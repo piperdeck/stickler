@@ -1,0 +1,439 @@
+import AppKit
+
+/// The archive: every closed note, searchable, with a preview. Notes can be put back or deleted.
+final class ArchiveWindowController: NSWindowController, NSWindowDelegate, NSToolbarDelegate,
+    NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate, NSMenuItemValidation, NSToolbarItemValidation {
+
+    private let store: NoteStore
+    private weak var notes: NotesController?
+    private var results: [Note] = []
+    private var terms: [String] = []
+
+    private let tableView = ArchiveTableView()
+    private let preview = NoteTextView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+    private let previewScroll = NSScrollView()
+    private let metaLabel = NSTextField(labelWithString: "")
+    private let emptyTitle = NSTextField(labelWithString: "")
+    private let emptyDetail = NSTextField(labelWithString: "")
+    private let searchItem = NSSearchToolbarItem(itemIdentifier: .archiveSearch)
+
+    init(store: NoteStore, notes: NotesController) {
+        self.store = store
+        self.notes = notes
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 780, height: 500),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                              backing: .buffered, defer: true)
+        window.title = "Archive"
+        window.isReleasedWhenClosed = false
+        window.tabbingMode = .disallowed
+        window.minSize = NSSize(width: 560, height: 320)
+        window.toolbarStyle = .unified
+        super.init(window: window)
+        window.delegate = self
+
+        let split = NSSplitViewController()
+        let sidebar = NSSplitViewItem(sidebarWithViewController: makeListController())
+        sidebar.minimumThickness = 230
+        sidebar.maximumThickness = 420
+        sidebar.canCollapse = false
+        split.addSplitViewItem(sidebar)
+        let detail = NSSplitViewItem(viewController: makeDetailController())
+        detail.minimumThickness = 300
+        split.addSplitViewItem(detail)
+        window.contentViewController = split
+        window.setContentSize(NSSize(width: 780, height: 500))
+
+        let toolbar = NSToolbar(identifier: "SticklerArchiveToolbar")
+        toolbar.delegate = self
+        toolbar.displayMode = .iconOnly
+        window.toolbar = toolbar
+
+        searchItem.searchField.placeholderString = "Search Archive"
+        searchItem.searchField.delegate = self
+        searchItem.searchField.sendsSearchStringImmediately = true
+        searchItem.searchField.target = self
+        searchItem.searchField.action = #selector(searchChanged(_:))
+
+        window.center()
+        window.setFrameAutosaveName("SticklerArchiveWindow")
+        NotificationCenter.default.addObserver(self, selector: #selector(storeChanged(_:)),
+                                               name: .noteStoreDidChange, object: store)
+        reload()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    // MARK: Views
+
+    private func makeListController() -> NSViewController {
+        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("note"))
+        column.resizingMask = .autoresizingMask
+        tableView.addTableColumn(column)
+        tableView.headerView = nil
+        tableView.style = .sourceList
+        tableView.rowHeight = 50
+        tableView.allowsMultipleSelection = true
+        tableView.allowsEmptySelection = true
+        tableView.dataSource = self
+        tableView.delegate = self
+        tableView.target = self
+        tableView.doubleAction = #selector(restoreSelection(_:))
+        tableView.onRestore = { [weak self] in self?.restoreSelection(nil) }
+        tableView.onDelete = { [weak self] in self?.deleteSelection(nil) }
+
+        let menu = NSMenu()
+        menu.addItem(withTitle: "Put Back on Desktop", action: #selector(restoreSelection(_:)), keyEquivalent: "").target = self
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Delete…", action: #selector(deleteSelection(_:)), keyEquivalent: "").target = self
+        tableView.menu = menu
+
+        let scroll = NSScrollView()
+        scroll.documentView = tableView
+        scroll.hasVerticalScroller = true
+        scroll.drawsBackground = false
+        scroll.automaticallyAdjustsContentInsets = true
+
+        let controller = NSViewController()
+        controller.view = scroll
+        return controller
+    }
+
+    private func makeDetailController() -> NSViewController {
+        let paper = PaperView()
+
+        metaLabel.font = .systemFont(ofSize: 11)
+        metaLabel.textColor = .secondaryLabelColor
+        metaLabel.alignment = .center
+        metaLabel.lineBreakMode = .byTruncatingTail
+
+        preview.isEditable = false
+        preview.isSelectable = true
+        preview.textContainerInset = NSSize(width: 26, height: 12)
+        previewScroll.documentView = preview
+        previewScroll.drawsBackground = false
+        previewScroll.hasVerticalScroller = true
+        previewScroll.autohidesScrollers = true
+        previewScroll.automaticallyAdjustsContentInsets = false
+
+        emptyTitle.font = .systemFont(ofSize: 17, weight: .semibold)
+        emptyTitle.textColor = .secondaryLabelColor
+        emptyTitle.alignment = .center
+        emptyDetail.font = .systemFont(ofSize: 13)
+        emptyDetail.textColor = .tertiaryLabelColor
+        emptyDetail.alignment = .center
+        let emptyStack = NSStackView(views: [emptyTitle, emptyDetail])
+        emptyStack.orientation = .vertical
+        emptyStack.spacing = 6
+
+        for view in [metaLabel, previewScroll, emptyStack] as [NSView] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            paper.addSubview(view)
+        }
+        let safe = paper.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            metaLabel.topAnchor.constraint(equalTo: safe.topAnchor, constant: 12),
+            metaLabel.leadingAnchor.constraint(equalTo: paper.leadingAnchor, constant: 26),
+            metaLabel.trailingAnchor.constraint(equalTo: paper.trailingAnchor, constant: -26),
+            previewScroll.topAnchor.constraint(equalTo: metaLabel.bottomAnchor, constant: 4),
+            previewScroll.leadingAnchor.constraint(equalTo: paper.leadingAnchor),
+            previewScroll.trailingAnchor.constraint(equalTo: paper.trailingAnchor),
+            previewScroll.bottomAnchor.constraint(equalTo: paper.bottomAnchor),
+            emptyStack.centerXAnchor.constraint(equalTo: paper.centerXAnchor),
+            emptyStack.centerYAnchor.constraint(equalTo: safe.centerYAnchor),
+            emptyStack.leadingAnchor.constraint(greaterThanOrEqualTo: paper.leadingAnchor, constant: 24),
+        ])
+
+        let controller = NSViewController()
+        controller.view = paper
+        return controller
+    }
+
+    // MARK: Data
+
+    @objc private func storeChanged(_ notification: Notification) {
+        guard let id = notification.userInfo?["id"] as? UUID else { return reload() }
+        let wasListed = results.contains { $0.id == id }
+        let isArchived = store.note(id)?.isArchived ?? false
+        if wasListed || isArchived { reload() }
+    }
+
+    private func reload() {
+        let selected = Set(selectedNotes.map(\.id))
+        let all = store.archivedNotes
+        results = terms.isEmpty ? all : all.filter { note in
+            terms.allSatisfy { note.text.range(of: $0, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+        }
+        tableView.reloadData()
+        let rows = IndexSet(results.indices.filter { selected.contains(results[$0].id) })
+        tableView.selectRowIndexes(rows, byExtendingSelection: false)
+        if rows.isEmpty, !results.isEmpty, !terms.isEmpty || selected.isEmpty {
+            tableView.selectRowIndexes([0], byExtendingSelection: false)
+        }
+        let total = all.count == 1 ? "1 note" : "\(all.count) notes"
+        window?.subtitle = all.isEmpty ? "" : (terms.isEmpty ? total : "\(results.count) of \(total)")
+        updatePreview()
+    }
+
+    private var selectedNotes: [Note] {
+        tableView.selectedRowIndexes.compactMap { results.indices.contains($0) ? results[$0] : nil }
+    }
+
+    /// Notes the current action applies to: the clicked row if it's outside the selection.
+    private var targetNotes: [Note] {
+        let clicked = tableView.clickedRow
+        if clicked >= 0, results.indices.contains(clicked), !tableView.selectedRowIndexes.contains(clicked) {
+            return [results[clicked]]
+        }
+        return selectedNotes
+    }
+
+    private func updatePreview() {
+        let selection = selectedNotes
+        if selection.count == 1, let note = selection.first {
+            showEmptyState(nil, nil)
+            let when = note.archivedAt ?? note.modifiedAt
+            metaLabel.stringValue = "Archived \(when.formatted(date: .long, time: .shortened))"
+            preview.style = NoteStyle(fontSize: CGFloat(note.fontSize))
+            preview.setContent(NoteDocument.attributedString(text: note.text, bold: note.bold, italic: note.italic))
+            preview.setSelectedRange(NSRange(location: 0, length: 0))
+            highlightMatches()
+        } else if selection.count > 1 {
+            showEmptyState("\(selection.count) Notes Selected", nil)
+        } else if results.isEmpty && !terms.isEmpty {
+            showEmptyState("No Results", "No archived notes match your search.")
+        } else if results.isEmpty {
+            showEmptyState("No Archived Notes", "Close a note and it will be kept here.")
+        } else {
+            showEmptyState("No Note Selected", nil)
+        }
+    }
+
+    private func showEmptyState(_ title: String?, _ detail: String?) {
+        let isEmpty = title != nil
+        emptyTitle.stringValue = title ?? ""
+        emptyDetail.stringValue = detail ?? ""
+        emptyDetail.isHidden = detail == nil
+        emptyTitle.superview?.isHidden = !isEmpty
+        previewScroll.isHidden = isEmpty
+        metaLabel.isHidden = isEmpty
+    }
+
+    private func highlightMatches() {
+        guard let layout = preview.layoutManager else { return }
+        let text = preview.string as NSString
+        let full = NSRange(location: 0, length: text.length)
+        layout.removeTemporaryAttribute(.backgroundColor, forCharacterRange: full)
+        var first: NSRange?
+        for term in terms {
+            var search = full
+            while search.length > 0 {
+                let found = text.range(of: term, options: [.caseInsensitive, .diacriticInsensitive], range: search)
+                guard found.location != NSNotFound, found.length > 0 else { break }
+                layout.addTemporaryAttribute(.backgroundColor, value: NSColor.controlAccentColor.withAlphaComponent(0.28),
+                                             forCharacterRange: found)
+                if first == nil || found.location < first!.location { first = found }
+                search = NSRange(location: NSMaxRange(found), length: text.length - NSMaxRange(found))
+            }
+        }
+        preview.scrollRangeToVisible(first ?? NSRange(location: 0, length: 0))
+    }
+
+    // MARK: Table
+
+    func numberOfRows(in tableView: NSTableView) -> Int { results.count }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        let id = NSUserInterfaceItemIdentifier("ArchiveCell")
+        let cell = tableView.makeView(withIdentifier: id, owner: nil) as? ArchiveCellView ?? ArchiveCellView(identifier: id)
+        cell.configure(with: results[row])
+        return cell
+    }
+
+    func tableViewSelectionDidChange(_ notification: Notification) {
+        updatePreview()
+    }
+
+    // MARK: Actions
+
+    @objc func searchChanged(_ sender: NSSearchField) {
+        terms = sender.stringValue.split(whereSeparator: \.isWhitespace).map(String.init)
+        reload()
+    }
+
+    /// Down-arrow or Return in the search field moves into the results.
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        if selector == #selector(NSResponder.moveDown(_:)) || selector == #selector(NSResponder.insertNewline(_:)) {
+            guard !results.isEmpty else { return true }
+            window?.makeFirstResponder(tableView)
+            if tableView.selectedRow < 0 { tableView.selectRowIndexes([0], byExtendingSelection: false) }
+            return true
+        }
+        return false
+    }
+
+    @objc func restoreSelection(_ sender: Any?) {
+        let ids = targetNotes.map(\.id)
+        guard !ids.isEmpty else { return }
+        notes?.restore(ids)
+    }
+
+    @objc func deleteSelection(_ sender: Any?) {
+        let targets = targetNotes
+        guard !targets.isEmpty, let window else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        if targets.count == 1 {
+            let title = targets[0].title
+            alert.messageText = title.isEmpty ? "Delete this note?" : "Delete “\(String(title.prefix(40)))”?"
+        } else {
+            alert.messageText = "Delete \(targets.count) notes?"
+        }
+        alert.informativeText = "This can’t be undone."
+        alert.addButton(withTitle: "Delete").hasDestructiveAction = true
+        alert.addButton(withTitle: "Cancel")
+        let ids = targets.map(\.id)
+        alert.beginSheetModal(for: window) { [weak self] response in
+            if response == .alertFirstButtonReturn { self?.notes?.deletePermanently(ids) }
+        }
+    }
+
+    /// Edit ▸ Delete.
+    @objc func delete(_ sender: Any?) { deleteSelection(sender) }
+
+    /// Edit ▸ Find… focuses the search field.
+    @objc override func performTextFinderAction(_ sender: Any?) {
+        searchItem.beginSearchInteraction()
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(restoreSelection(_:)), #selector(deleteSelection(_:)), #selector(delete(_:)):
+            return !targetNotes.isEmpty
+        case #selector(performTextFinderAction(_:)):
+            return item.tag == NSTextFinder.Action.showFindInterface.rawValue
+        default:
+            return true
+        }
+    }
+
+    func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
+        !selectedNotes.isEmpty
+    }
+
+    // MARK: Toolbar
+
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        [.sidebarTrackingSeparator, .flexibleSpace, .archiveRestore, .archiveDelete, .archiveSearch]
+    }
+
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        toolbarDefaultItemIdentifiers(toolbar)
+    }
+
+    func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier,
+                 willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+        switch identifier {
+        case .archiveSearch:
+            return searchItem
+        case .archiveRestore:
+            return makeItem(identifier, label: "Put Back", symbol: "arrow.uturn.backward",
+                            tip: "Put the selected note back on the desktop", action: #selector(restoreSelection(_:)))
+        case .archiveDelete:
+            return makeItem(identifier, label: "Delete", symbol: "trash",
+                            tip: "Delete the selected note permanently", action: #selector(deleteSelection(_:)))
+        default:
+            return nil
+        }
+    }
+
+    private func makeItem(_ identifier: NSToolbarItem.Identifier, label: String, symbol: String, tip: String,
+                          action: Selector) -> NSToolbarItem {
+        let item = NSToolbarItem(itemIdentifier: identifier)
+        item.label = label
+        item.toolTip = tip
+        item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+        item.isBordered = true
+        item.target = self
+        item.action = action
+        return item
+    }
+}
+
+private extension NSToolbarItem.Identifier {
+    static let archiveSearch = NSToolbarItem.Identifier("archiveSearch")
+    static let archiveRestore = NSToolbarItem.Identifier("archiveRestore")
+    static let archiveDelete = NSToolbarItem.Identifier("archiveDelete")
+}
+
+/// The note-colored backdrop of the preview pane.
+private final class PaperView: NSView {
+    override var isOpaque: Bool { true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        Theme.paper.setFill()
+        dirtyRect.fill()
+    }
+}
+
+/// Return puts a note back; Delete removes it.
+final class ArchiveTableView: NSTableView {
+    var onRestore: (() -> Void)?
+    var onDelete: (() -> Void)?
+
+    override func keyDown(with event: NSEvent) {
+        switch event.keyCode {
+        case 36, 76: onRestore?()
+        case 51, 117: onDelete?()
+        default: super.keyDown(with: event)
+        }
+    }
+}
+
+final class ArchiveCellView: NSTableCellView {
+    private let titleLabel = NSTextField(labelWithString: "")
+    private let detailLabel = NSTextField(labelWithString: "")
+
+    init(identifier: NSUserInterfaceItemIdentifier) {
+        super.init(frame: .zero)
+        self.identifier = identifier
+        titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+        titleLabel.lineBreakMode = .byTruncatingTail
+        detailLabel.font = .systemFont(ofSize: 11.5)
+        detailLabel.textColor = .secondaryLabelColor
+        detailLabel.lineBreakMode = .byTruncatingTail
+        for label in [titleLabel, detailLabel] {
+            label.translatesAutoresizingMaskIntoConstraints = false
+            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            addSubview(label)
+        }
+        textField = titleLabel
+        NSLayoutConstraint.activate([
+            titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: 8),
+            titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
+            titleLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
+            detailLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 3),
+            detailLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
+            detailLabel.trailingAnchor.constraint(equalTo: titleLabel.trailingAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    func configure(with note: Note) {
+        let title = note.title
+        titleLabel.stringValue = title.isEmpty ? "Untitled Note" : title
+        let date = Self.shortDate(note.archivedAt ?? note.modifiedAt)
+        let snippet = note.snippet
+        detailLabel.stringValue = snippet.isEmpty ? date : "\(date)  \(snippet)"
+    }
+
+    static func shortDate(_ date: Date) -> String {
+        let calendar = Calendar.current
+        if calendar.isDateInToday(date) { return date.formatted(date: .omitted, time: .shortened) }
+        if calendar.isDateInYesterday(date) { return "Yesterday" }
+        if calendar.isDate(date, equalTo: Date(), toGranularity: .year) {
+            return date.formatted(.dateTime.month(.abbreviated).day())
+        }
+        return date.formatted(date: .numeric, time: .omitted)
+    }
+}

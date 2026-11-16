@@ -1,0 +1,187 @@
+import AppKit
+
+public enum SticklerApp {
+    private static var delegate: AppDelegate?
+
+    public static func run() {
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        self.delegate = delegate
+        app.delegate = delegate
+        app.setActivationPolicy(.regular)
+        app.run()
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private let notes = NotesController(store: .shared)
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        NSWindow.allowsAutomaticWindowTabbing = false
+        NSApp.mainMenu = MainMenu.build()
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        notes.start()
+        NSApp.activate()
+    }
+
+    // MARK: Saving — nothing is ever lost on the way out.
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        notes.saveAll()
+        return .terminateNow
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        notes.saveAll()
+    }
+
+    func applicationDidResignActive(_ notification: Notification) {
+        notes.saveAll()
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !notes.hasOpenNotes { notes.newNote() }
+        return true
+    }
+
+    func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
+
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        let menu = NSMenu()
+        menu.addItem(withTitle: "New Note", action: #selector(newNote(_:)), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Show Archive", action: #selector(showArchive(_:)), keyEquivalent: "").target = self
+        return menu
+    }
+
+    // MARK: Actions
+
+    @objc func newNote(_ sender: Any?) {
+        notes.newNote()
+        NSApp.activate()
+    }
+
+    @objc func showArchive(_ sender: Any?) {
+        notes.showArchive()
+        NSApp.activate()
+    }
+}
+
+enum MainMenu {
+    static func build() -> NSMenu {
+        let main = NSMenu()
+        for menu in [appMenu(), fileMenu(), editMenu(), formatMenu(), windowMenu()] {
+            let item = NSMenuItem()
+            item.submenu = menu
+            main.addItem(item)
+        }
+        return main
+    }
+
+    private static func item(_ title: String, _ action: Selector?, _ key: String = "",
+                             _ modifiers: NSEvent.ModifierFlags = [.command], tag: Int = 0) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+        item.keyEquivalentModifierMask = modifiers
+        item.tag = tag
+        return item
+    }
+
+    private static func appMenu() -> NSMenu {
+        let name = "Stickler"
+        let menu = NSMenu(title: name)
+        menu.addItem(item("About \(name)", #selector(NSApplication.orderFrontStandardAboutPanel(_:))))
+        menu.addItem(.separator())
+        let services = NSMenuItem(title: "Services", action: nil, keyEquivalent: "")
+        services.submenu = NSMenu(title: "Services")
+        NSApp.servicesMenu = services.submenu
+        menu.addItem(services)
+        menu.addItem(.separator())
+        menu.addItem(item("Hide \(name)", #selector(NSApplication.hide(_:)), "h"))
+        menu.addItem(item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]))
+        menu.addItem(item("Show All", #selector(NSApplication.unhideAllApplications(_:))))
+        menu.addItem(.separator())
+        menu.addItem(item("Quit \(name)", #selector(NSApplication.terminate(_:)), "q"))
+        return menu
+    }
+
+    private static func fileMenu() -> NSMenu {
+        let menu = NSMenu(title: "File")
+        menu.addItem(item("New Note", #selector(AppDelegate.newNote(_:)), "n"))
+        menu.addItem(item("Show Archive", #selector(AppDelegate.showArchive(_:)), "a", [.command, .shift]))
+        menu.addItem(.separator())
+        menu.addItem(item("Close", #selector(NSWindow.performClose(_:)), "w"))
+        return menu
+    }
+
+    private static func editMenu() -> NSMenu {
+        let menu = NSMenu(title: "Edit")
+        menu.addItem(item("Undo", Selector(("undo:")), "z"))
+        menu.addItem(item("Redo", Selector(("redo:")), "z", [.command, .shift]))
+        menu.addItem(.separator())
+        menu.addItem(item("Cut", #selector(NSText.cut(_:)), "x"))
+        menu.addItem(item("Copy", #selector(NSText.copy(_:)), "c"))
+        menu.addItem(item("Paste", #selector(NSText.paste(_:)), "v"))
+        menu.addItem(item("Paste and Match Style", #selector(NSTextView.pasteAsPlainText(_:)), "v", [.command, .option, .shift]))
+        menu.addItem(item("Delete", #selector(NSText.delete(_:))))
+        menu.addItem(item("Select All", #selector(NSText.selectAll(_:)), "a"))
+        menu.addItem(.separator())
+
+        let find = NSMenu(title: "Find")
+        let finder = #selector(NSResponder.performTextFinderAction(_:))
+        find.addItem(item("Find…", finder, "f", tag: NSTextFinder.Action.showFindInterface.rawValue))
+        find.addItem(item("Find Next", finder, "g", tag: NSTextFinder.Action.nextMatch.rawValue))
+        find.addItem(item("Find Previous", finder, "g", [.command, .shift], tag: NSTextFinder.Action.previousMatch.rawValue))
+        find.addItem(item("Use Selection for Find", finder, "e", tag: NSTextFinder.Action.setSearchString.rawValue))
+        let findItem = NSMenuItem(title: "Find", action: nil, keyEquivalent: "")
+        findItem.submenu = find
+        menu.addItem(findItem)
+
+        let spelling = NSMenu(title: "Spelling and Grammar")
+        spelling.addItem(item("Show Spelling and Grammar", #selector(NSText.showGuessPanel(_:)), ":"))
+        spelling.addItem(item("Check Document Now", #selector(NSText.checkSpelling(_:)), ";"))
+        spelling.addItem(.separator())
+        spelling.addItem(item("Check Spelling While Typing", #selector(NSTextView.toggleContinuousSpellChecking(_:))))
+        spelling.addItem(item("Correct Spelling Automatically", #selector(NSTextView.toggleAutomaticSpellingCorrection(_:))))
+        let spellingItem = NSMenuItem(title: "Spelling and Grammar", action: nil, keyEquivalent: "")
+        spellingItem.submenu = spelling
+        menu.addItem(spellingItem)
+        return menu
+    }
+
+    private static func formatMenu() -> NSMenu {
+        let menu = NSMenu(title: "Format")
+        menu.addItem(item("Bold", #selector(NoteTextView.toggleBold(_:)), "b"))
+        menu.addItem(item("Italic", #selector(NoteTextView.toggleItalic(_:)), "i"))
+        menu.addItem(.separator())
+        menu.addItem(item("Bulleted List", #selector(NoteTextView.toggleBulletList(_:)), "7", [.command, .shift]))
+        menu.addItem(item("Checklist", #selector(NoteTextView.toggleChecklist(_:)), "l", [.command, .shift]))
+        menu.addItem(item("Mark as Checked", #selector(NoteTextView.toggleChecked(_:)), "u", [.command, .shift]))
+        menu.addItem(.separator())
+        menu.addItem(item("Indent", #selector(NoteTextView.indentLines(_:)), "]"))
+        menu.addItem(item("Outdent", #selector(NoteTextView.outdentLines(_:)), "["))
+        menu.addItem(.separator())
+        menu.addItem(item("Bigger", #selector(NoteWindowController.makeTextBigger(_:)), "+"))
+        // ⌘= is the same physical key as ⌘+ without Shift.
+        let plainEquals = item("Bigger", #selector(NoteWindowController.makeTextBigger(_:)), "=")
+        plainEquals.isHidden = true
+        plainEquals.allowsKeyEquivalentWhenHidden = true
+        menu.addItem(plainEquals)
+        menu.addItem(item("Smaller", #selector(NoteWindowController.makeTextSmaller(_:)), "-"))
+        menu.addItem(item("Actual Size", #selector(NoteWindowController.makeTextStandardSize(_:)), "0"))
+        return menu
+    }
+
+    private static func windowMenu() -> NSMenu {
+        let menu = NSMenu(title: "Window")
+        menu.addItem(item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"))
+        menu.addItem(item("Collapse Note", #selector(NoteWindowController.toggleCollapsed(_:)), "m", [.command, .option]))
+        menu.addItem(item("Float on Top", #selector(NoteWindowController.toggleFloating(_:)), "f", [.command, .option]))
+        menu.addItem(.separator())
+        menu.addItem(item("Bring All to Front", #selector(NSApplication.arrangeInFront(_:))))
+        NSApp.windowsMenu = menu
+        return menu
+    }
+}

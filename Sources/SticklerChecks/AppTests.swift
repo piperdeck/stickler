@@ -1,0 +1,339 @@
+import AppKit
+@testable import SticklerKit
+
+/// Records which menu action a keyboard shortcut reaches.
+final class ShortcutRecorder: NSObject {
+    var fired: [String] = []
+    @objc func makeTextBigger(_ sender: Any?) { fired.append("bigger") }
+    @objc func makeTextSmaller(_ sender: Any?) { fired.append("smaller") }
+    @objc func makeTextStandardSize(_ sender: Any?) { fired.append("standard") }
+    @objc func toggleBold(_ sender: Any?) { fired.append("bold") }
+    @objc func toggleItalic(_ sender: Any?) { fired.append("italic") }
+    @objc func indentLines(_ sender: Any?) { fired.append("indent") }
+    @objc func outdentLines(_ sender: Any?) { fired.append("outdent") }
+    @objc func toggleChecklist(_ sender: Any?) { fired.append("checklist") }
+    @objc func toggleBulletList(_ sender: Any?) { fired.append("bullets") }
+    @objc func toggleChecked(_ sender: Any?) { fired.append("checked") }
+    @objc func newNote(_ sender: Any?) { fired.append("new") }
+    @objc func showArchive(_ sender: Any?) { fired.append("archive") }
+}
+
+@MainActor
+struct AppTests {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("stickler-app-\(UUID().uuidString)")
+
+    func makeNotes() -> NotesController {
+        NotesController(store: NoteStore(directory: directory))
+    }
+
+    func cleanUp() { try? FileManager.default.removeItem(at: directory) }
+
+    func type(_ text: String, into view: NoteTextView) {
+        for ch in text {
+            if ch == "\n" { view.doCommand(by: #selector(NSResponder.insertNewline(_:))); continue }
+            view.insertText(String(ch), replacementRange: NSRange(location: NSNotFound, length: 0))
+        }
+    }
+
+    func wait(_ seconds: TimeInterval) {
+        RunLoop.main.run(until: Date().addingTimeInterval(seconds))
+    }
+
+    func savedNote(_ id: UUID) -> Note? {
+        let fresh = NoteStore(directory: directory)
+        fresh.load()
+        return fresh.note(id)
+    }
+
+    func firstLaunchShowsWelcomeNote() {
+        defer { cleanUp() }
+        let notes = makeNotes()
+        notes.start()
+        expect(notes.store.openNotes.count == 1)
+        expect(notes.store.openNotes.first?.title == "Welcome to Stickler")
+    }
+
+    func typingAutosavesWithoutAnyAction() {
+        defer { cleanUp() }
+        let notes = makeNotes()
+        notes.store.load()
+        let controller = notes.newNote()
+        type("* milk\neggs", into: controller.textView)
+        expect(savedNote(controller.note.id)?.text == "")  // debounce hasn't fired yet
+        wait(0.7)
+        expect(savedNote(controller.note.id)?.text == "• milk\n• eggs")
+    }
+
+    func quitSavesImmediately() {
+        defer { cleanUp() }
+        let notes = makeNotes()
+        notes.store.load()
+        let controller = notes.newNote()
+        type("unsaved thought", into: controller.textView)
+        controller.textView.setSelectedRange(NSRange(location: 0, length: 7))
+        controller.textView.toggleBold(nil)
+        notes.saveAll()  // what quitting does
+        let saved = savedNote(controller.note.id)
+        expect(saved?.text == "unsaved thought")
+        expect(saved?.bold == [Span(0, 7)])
+    }
+
+    func closingArchivesAndRestoringReopens() {
+        defer { cleanUp() }
+        let notes = makeNotes()
+        notes.store.load()
+        let controller = notes.newNote()
+        let id = controller.note.id
+        type("-[call sam", into: controller.textView)
+        let window = controller.window!
+        expect(controller.windowShouldClose(window))
+        window.close()
+        expect(notes.store.openNotes.isEmpty)
+        expect(notes.store.archivedNotes.map(\.id) == [id])
+        expect(savedNote(id)?.archivedAt != nil)
+        expect(savedNote(id)?.text == "[ ] call sam")
+        expect(!notes.hasOpenNotes)
+
+        notes.restore([id])
+        expect(notes.hasOpenNotes)
+        expect(notes.store.archivedNotes.isEmpty)
+        expect(savedNote(id)?.archivedAt == nil)
+
+        notes.deletePermanently([id])
+        expect(savedNote(id) == nil)
+        expect(!notes.hasOpenNotes)
+    }
+
+    func closingBlankNoteDiscardsIt() {
+        defer { cleanUp() }
+        let notes = makeNotes()
+        notes.store.load()
+        let controller = notes.newNote()
+        type("* ", into: controller.textView)
+        _ = controller.windowShouldClose(controller.window!)
+        controller.window?.close()
+        expect(notes.store.notes.isEmpty)
+    }
+
+    func fontSizeIsPerNoteAndPersists() {
+        defer { cleanUp() }
+        let notes = makeNotes()
+        notes.store.load()
+        let a = notes.newNote()
+        type("hello", into: a.textView)
+        a.makeTextBigger(nil)
+        a.makeTextBigger(nil)
+        expect(a.textView.style.fontSize == 16)
+        let font = a.textView.textStorage!.attribute(.font, at: 0, effectiveRange: nil) as! NSFont
+        expect(font.pointSize == 16)
+        a.makeTextSmaller(nil)
+        expect(a.textView.style.fontSize == 15)
+        // Text typed after resizing uses the new size.
+        type("!", into: a.textView)
+        let typed = a.textView.textStorage!.attribute(.font, at: 5, effectiveRange: nil) as! NSFont
+        expect(typed.pointSize == 15)
+        notes.saveAll()
+        expect(savedNote(a.note.id)?.fontSize == 15)
+        a.makeTextStandardSize(nil)
+        expect(a.textView.style.fontSize == 14)
+    }
+
+    func notesReopenWhereTheyWere() {
+        defer { cleanUp() }
+        let notes = makeNotes()
+        notes.store.load()
+        let controller = notes.newNote()
+        type("remember me", into: controller.textView)
+        controller.textView.setSelectedRange(NSRange(location: 0, length: 8))
+        controller.textView.toggleItalic(nil)
+        let screen = NSScreen.main!.visibleFrame
+        let frame = NSRect(x: screen.minX + 60, y: screen.minY + 80, width: 320, height: 210)
+        controller.window?.setFrame(frame, display: false)
+        controller.toggleFloating(nil)
+        notes.saveAll()
+
+        let relaunched = makeNotes()
+        relaunched.start()
+        let saved = relaunched.store.openNotes
+        expect(saved.count == 1)
+        expect(saved.first?.frame == frame)
+        expect(saved.first?.floating == true)
+        expect(saved.first?.italic == [Span(0, 8)])
+        expect(saved.first?.text == "remember me")
+    }
+
+    func collapseKeepsExpandedSize() {
+        defer { cleanUp() }
+        let notes = makeNotes()
+        notes.store.load()
+        let controller = notes.newNote()
+        type("x", into: controller.textView)
+        let window = controller.window!
+        let expanded = window.frame
+        controller.toggleCollapsed(nil)
+        wait(0.5)
+        expect(window.frame.height < 60)
+        expect(window.frame.maxY == expanded.maxY)
+        notes.saveAll()
+        expect(savedNote(controller.note.id)?.collapsed == true)
+        expect(savedNote(controller.note.id)?.frame == expanded)
+        controller.toggleCollapsed(nil)
+        wait(0.5)
+        expect(window.frame == expanded)
+    }
+
+    func shortcutsReachTheRightActions() {
+        let menu = MainMenu.build()
+        let recorder = ShortcutRecorder()
+        func retarget(_ menu: NSMenu) {
+            for item in menu.items {
+                if let action = item.action, recorder.responds(to: action) { item.target = recorder }
+                if let submenu = item.submenu { retarget(submenu) }
+            }
+        }
+        retarget(menu)
+
+        // Events are built from virtual key codes, so the system fills in the characters
+        // exactly as it would for a physical key press on the current layout.
+        func press(_ keyCode: CGKeyCode, _ flags: CGEventFlags) -> String? {
+            recorder.fired = []
+            guard let cg = CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: true) else { return nil }
+            cg.flags = flags
+            guard let event = NSEvent(cgEvent: cg) else { return nil }
+            _ = menu.performKeyEquivalent(with: event)
+            return recorder.fired.first
+        }
+
+        expect(press(24, .maskCommand) == "bigger")                          // ⌘=
+        expect(press(24, [.maskCommand, .maskShift]) == "bigger")            // ⌘+
+        expect(press(69, [.maskCommand, .maskNumericPad]) == "bigger")       // keypad +
+        expect(press(27, .maskCommand) == "smaller")                         // ⌘-
+        expect(press(78, [.maskCommand, .maskNumericPad]) == "smaller")      // keypad -
+        expect(press(29, .maskCommand) == "standard")                        // ⌘0
+        expect(press(11, .maskCommand) == "bold")                            // ⌘B
+        expect(press(34, .maskCommand) == "italic")                          // ⌘I
+        expect(press(30, .maskCommand) == "indent")                          // ⌘]
+        expect(press(33, .maskCommand) == "outdent")                         // ⌘[
+        expect(press(37, [.maskCommand, .maskShift]) == "checklist")         // ⇧⌘L
+        expect(press(32, [.maskCommand, .maskShift]) == "checked")           // ⇧⌘U
+        expect(press(26, [.maskCommand, .maskShift]) == "bullets")           // ⇧⌘7
+        expect(press(45, .maskCommand) == "new")                             // ⌘N
+        expect(press(0, [.maskCommand, .maskShift]) == "archive")            // ⇧⌘A
+        expect(press(11, [.maskCommand, .maskShift]) == nil)                 // ⇧⌘B is unbound
+    }
+
+    func clickingCircleTogglesCheckbox() {
+        defer { cleanUp() }
+        let notes = makeNotes()
+        notes.store.load()
+        let controller = notes.newNote()
+        let view = controller.textView
+        type("-[task one\nsecond", into: view)
+        view.layoutManager!.ensureLayout(for: view.textContainer!)
+
+        func click(_ point: NSPoint) {
+            let inWindow = view.convert(point, to: nil)
+            let event = NSEvent.mouseEvent(with: .leftMouseDown, location: inWindow, modifierFlags: [],
+                                           timestamp: ProcessInfo.processInfo.systemUptime,
+                                           windowNumber: controller.window!.windowNumber, context: nil,
+                                           eventNumber: 0, clickCount: 1, pressure: 1)!
+            view.mouseDown(with: event)
+        }
+        let box = view.noteLayoutManager.markerRect(forCharacterAt: 0)!
+        let center = NSPoint(x: box.midX + view.textContainerOrigin.x, y: box.midY + view.textContainerOrigin.y)
+        let caret = view.selectedRange()
+        click(center)
+        expect(view.string == "[x] task one\n[ ] second")
+        expect(view.selectedRange() == caret)  // toggling doesn't move the caret
+        click(center)
+        expect(view.string == "[ ] task one\n[ ] second")
+        // Text to the right of the circle is not a checkbox hit.
+        expect(view.checkboxParagraph(at: NSPoint(x: center.x + 60, y: center.y)) == nil)
+        // The second row's circle is its own target.
+        let second = view.noteLayoutManager.markerRect(forCharacterAt: 13)!
+        expect(second.minY > box.maxY)
+        click(NSPoint(x: second.midX + view.textContainerOrigin.x, y: second.midY + view.textContainerOrigin.y))
+        expect(view.string == "[ ] task one\n[x] second")
+    }
+
+    func undoStepsThroughRealEventGroups() {
+        defer { cleanUp() }
+        let notes = makeNotes()
+        notes.store.load()
+        let controller = notes.newNote()
+        let view = controller.textView
+        let undo = controller.window!.undoManager!
+        expect(undo.groupsByEvent)
+        for ch in "* a" {
+            type(String(ch), into: view)
+            wait(0.02)  // let the event's undo group close, as it does between key presses
+        }
+        expect(view.string == "• a")
+        undo.undo()
+        wait(0.02)
+        expect(view.string == "• ")
+        undo.undo()
+        wait(0.02)
+        expect(view.string == "* ")  // the shortcut conversion is its own undo step
+        undo.undo()
+        wait(0.02)
+        expect(view.string == "")
+        undo.redo()
+        undo.redo()
+        wait(0.02)
+        expect(view.string == "• ")
+    }
+
+    func emojiAndOtherScriptsKeepTheirFonts() {
+        defer { cleanUp() }
+        let notes = makeNotes()
+        notes.store.load()
+        let controller = notes.newNote()
+        let view = controller.textView
+        type("* ok 😀 你好", into: view)
+        controller.makeTextBigger(nil)
+        let storage = view.textStorage!
+        storage.ensureAttributesAreFixed(in: NSRange(location: 0, length: storage.length))
+        let emojiIndex = (view.string as NSString).range(of: "😀").location
+        let emojiFont = storage.attribute(.font, at: emojiIndex, effectiveRange: nil) as! NSFont
+        expect(emojiFont.fontName.contains("Emoji"))
+        expect(emojiFont.pointSize == 15)
+    }
+
+    func archiveSearchFiltersNotes() {
+        defer { cleanUp() }
+        let notes = makeNotes()
+        notes.store.load()
+        notes.store.save(Note(text: "Wifi password\nlakehouse-2024", archivedAt: Date()))
+        notes.store.save(Note(text: "Book list\n• Piranesi", archivedAt: Date().addingTimeInterval(-60)))
+        notes.store.save(Note(text: "still open"))
+        let archive = ArchiveWindowController(store: notes.store, notes: notes)
+        let table = archive.window!.contentViewController!.children[0].view.subviews
+            .compactMap { ($0 as? NSClipView)?.documentView as? NSTableView }.first!
+        expect(table.numberOfRows == 2)
+        let field = NSSearchField()
+        field.stringValue = "PIRANESI book"
+        archive.searchChanged(field)
+        expect(table.numberOfRows == 1)
+        field.stringValue = "nothing matches this"
+        archive.searchChanged(field)
+        expect(table.numberOfRows == 0)
+    }
+}
+
+@MainActor
+let appChecks: [(String, () throws -> Void)] = [
+    ("AppTests.firstLaunchShowsWelcomeNote", { AppTests().firstLaunchShowsWelcomeNote() }),
+    ("AppTests.typingAutosavesWithoutAnyAction", { AppTests().typingAutosavesWithoutAnyAction() }),
+    ("AppTests.quitSavesImmediately", { AppTests().quitSavesImmediately() }),
+    ("AppTests.closingArchivesAndRestoringReopens", { AppTests().closingArchivesAndRestoringReopens() }),
+    ("AppTests.closingBlankNoteDiscardsIt", { AppTests().closingBlankNoteDiscardsIt() }),
+    ("AppTests.fontSizeIsPerNoteAndPersists", { AppTests().fontSizeIsPerNoteAndPersists() }),
+    ("AppTests.notesReopenWhereTheyWere", { AppTests().notesReopenWhereTheyWere() }),
+    ("AppTests.collapseKeepsExpandedSize", { AppTests().collapseKeepsExpandedSize() }),
+    ("AppTests.shortcutsReachTheRightActions", { AppTests().shortcutsReachTheRightActions() }),
+    ("AppTests.clickingCircleTogglesCheckbox", { AppTests().clickingCircleTogglesCheckbox() }),
+    ("AppTests.undoStepsThroughRealEventGroups", { AppTests().undoStepsThroughRealEventGroups() }),
+    ("AppTests.emojiAndOtherScriptsKeepTheirFonts", { AppTests().emojiAndOtherScriptsKeepTheirFonts() }),
+    ("AppTests.archiveSearchFiltersNotes", { AppTests().archiveSearchFiltersNotes() }),
+]

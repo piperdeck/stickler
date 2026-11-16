@@ -1,0 +1,99 @@
+import Foundation
+
+extension Notification.Name {
+    /// Posted after a note is saved or deleted. `userInfo["id"]` holds the note's UUID.
+    public static let noteStoreDidChange = Notification.Name("SticklerNoteStoreDidChange")
+}
+
+/// Persists each note as its own JSON file, written atomically.
+public final class NoteStore {
+    public static let shared = NoteStore(directory: NoteStore.defaultDirectory)
+
+    public static var defaultDirectory: URL {
+        // STICKLER_NOTES_DIR points the app at a scratch folder, for development.
+        if let override = ProcessInfo.processInfo.environment["STICKLER_NOTES_DIR"], !override.isEmpty {
+            return URL(fileURLWithPath: override, isDirectory: true)
+        }
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        return base.appendingPathComponent("Stickler", isDirectory: true)
+            .appendingPathComponent("Notes", isDirectory: true)
+    }
+
+    public let directory: URL
+    public private(set) var notes: [UUID: Note] = [:]
+    /// True when the notes folder didn't exist before this launch.
+    public private(set) var isFirstLaunch = false
+
+    private let encoder: JSONEncoder = {
+        let e = JSONEncoder()
+        e.outputFormatting = [.prettyPrinted, .sortedKeys]
+        e.dateEncodingStrategy = .iso8601
+        return e
+    }()
+
+    private let decoder: JSONDecoder = {
+        let d = JSONDecoder()
+        d.dateDecodingStrategy = .iso8601
+        return d
+    }()
+
+    public init(directory: URL) {
+        self.directory = directory
+    }
+
+    public func load() {
+        let fm = FileManager.default
+        if !fm.fileExists(atPath: directory.path) {
+            isFirstLaunch = true
+            try? fm.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
+        notes = [:]
+        let files = (try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+        for url in files where url.pathExtension == "json" {
+            guard let data = try? Data(contentsOf: url),
+                  let note = try? decoder.decode(Note.self, from: data) else {
+                NSLog("Stickler: skipping unreadable note at \(url.path)")
+                continue
+            }
+            notes[note.id] = note
+        }
+    }
+
+    public var openNotes: [Note] {
+        notes.values.filter { !$0.isArchived }.sorted { $0.modifiedAt < $1.modifiedAt }
+    }
+
+    public var archivedNotes: [Note] {
+        notes.values.filter(\.isArchived).sorted { ($0.archivedAt ?? .distantPast) > ($1.archivedAt ?? .distantPast) }
+    }
+
+    public func note(_ id: UUID) -> Note? { notes[id] }
+
+    @discardableResult
+    public func save(_ note: Note) -> Bool {
+        if notes[note.id] == note, FileManager.default.fileExists(atPath: url(for: note.id).path) {
+            return true
+        }
+        notes[note.id] = note
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let data = try encoder.encode(note)
+            try data.write(to: url(for: note.id), options: .atomic)
+        } catch {
+            NSLog("Stickler: failed to save note \(note.id): \(error)")
+            return false
+        }
+        NotificationCenter.default.post(name: .noteStoreDidChange, object: self, userInfo: ["id": note.id])
+        return true
+    }
+
+    public func delete(_ id: UUID) {
+        notes[id] = nil
+        try? FileManager.default.removeItem(at: url(for: id))
+        NotificationCenter.default.post(name: .noteStoreDidChange, object: self, userInfo: ["id": id])
+    }
+
+    private func url(for id: UUID) -> URL {
+        directory.appendingPathComponent("\(id.uuidString).json")
+    }
+}

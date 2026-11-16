@@ -1,0 +1,57 @@
+import AppKit
+
+/// A tiny test runner: `swift run SticklerChecks`. (The Command Line Tools' Swift Testing
+/// doesn't discover tests, so the suite runs as a plain executable.)
+
+nonisolated(unsafe) var failures: [String] = []
+nonisolated(unsafe) var currentCheck = ""
+
+struct RequireError: Error {}
+
+func expect(_ condition: @autoclosure () -> Bool, file: StaticString = #fileID, line: UInt = #line) {
+    if !condition() { failures.append("\(currentCheck) — \(file):\(line)") }
+}
+
+func require<T>(_ value: T?, file: StaticString = #fileID, line: UInt = #line) throws -> T {
+    guard let value else {
+        failures.append("\(currentCheck) — required value was nil at \(file):\(line)")
+        throw RequireError()
+    }
+    return value
+}
+
+MainActor.assumeIsolated {
+    _ = NSApplication.shared
+    if CommandLine.arguments.dropFirst().first == "snapshot" {
+        do {
+            try Snapshots.run(directory: CommandLine.arguments.count > 2 ? CommandLine.arguments[2] : "snapshots")
+            exit(0)
+        } catch {
+            print("Snapshot failed: \(error)")
+            exit(1)
+        }
+    }
+    if CommandLine.arguments.dropFirst().first == "live" {
+        do {
+            try Snapshots.runLive(directory: CommandLine.arguments.count > 2 ? CommandLine.arguments[2] : "snapshots")
+            exit(0)
+        } catch {
+            print("Live capture failed: \(error)")
+            exit(1)
+        }
+    }
+    let filter = CommandLine.arguments.dropFirst().first
+    var ran = 0
+    for (name, body) in allChecks + appChecks where filter.map({ name.contains($0) }) ?? true {
+        currentCheck = name
+        ran += 1
+        do { try body() } catch { if !(error is RequireError) { failures.append("\(name) threw \(error)") } }
+    }
+    if failures.isEmpty {
+        print("✓ \(ran) checks passed")
+        exit(0)
+    }
+    print("✗ \(failures.count) failure(s) in \(ran) checks:")
+    failures.forEach { print("  • \($0)") }
+    exit(1)
+}

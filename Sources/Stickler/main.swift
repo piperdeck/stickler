@@ -1,0 +1,3 @@
+import SticklerKit
+
+SticklerApp.run()

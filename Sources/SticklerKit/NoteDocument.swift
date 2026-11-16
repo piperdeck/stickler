@@ -1,0 +1,146 @@
+import AppKit
+
+/// Conversions between persisted notes, the editor's attributed text, and the pasteboard.
+enum NoteDocument {
+    // MARK: Note <-> attributed string
+
+    static func attributedString(text: String, bold: [Span], italic: [Span]) -> NSMutableAttributedString {
+        let s = NSMutableAttributedString(string: text)
+        apply(.stBold, spans: bold, to: s)
+        apply(.stItalic, spans: italic, to: s)
+        return s
+    }
+
+    private static func apply(_ key: NSAttributedString.Key, spans: [Span], to s: NSMutableAttributedString) {
+        for span in spans {
+            let start = max(0, min(span.location, s.length))
+            let end = max(start, min(span.location + span.length, s.length))
+            if end > start { s.addAttribute(key, value: true, range: NSRange(location: start, length: end - start)) }
+        }
+    }
+
+    static func spans(of key: NSAttributedString.Key, in s: NSAttributedString) -> [Span] {
+        var spans: [Span] = []
+        s.enumerateAttribute(key, in: NSRange(location: 0, length: s.length), options: []) { value, range, _ in
+            guard value != nil else { return }
+            if let last = spans.last, last.location + last.length == range.location {
+                spans[spans.count - 1].length += range.length
+            } else {
+                spans.append(Span(range))
+            }
+        }
+        return spans
+    }
+
+    // MARK: Pasteboard
+
+    static let readableTypes: [NSPasteboard.PasteboardType] = [.rtf, .rtfd, .string]
+
+    /// Plain-text-plus-bold/italic RTF for other apps, at the note's size, with no colors.
+    static func rtfData(for s: NSAttributedString, fontSize: CGFloat) -> Data? {
+        let style = NoteStyle(fontSize: fontSize)
+        let out = NSMutableAttributedString(string: s.string)
+        s.enumerateAttributes(in: NSRange(location: 0, length: s.length), options: []) { attrs, range, _ in
+            out.addAttribute(.font, value: style.font(bold: attrs[.stBold] != nil, italic: attrs[.stItalic] != nil), range: range)
+        }
+        return out.rtf(from: NSRange(location: 0, length: out.length),
+                       documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf])
+    }
+
+    static func read(from pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> NSMutableAttributedString? {
+        var source: NSAttributedString?
+        if type == .rtf, let data = pboard.data(forType: .rtf) {
+            source = NSAttributedString(rtf: data, documentAttributes: nil)
+        } else if type == .rtfd, let data = pboard.data(forType: .rtfd) {
+            source = NSAttributedString(rtfd: data, documentAttributes: nil)
+        }
+        if source == nil, let string = pboard.string(forType: .string) {
+            source = NSAttributedString(string: string)
+        }
+        return source.map(sanitized)
+    }
+
+    /// Keeps only characters, bold and italic; normalizes newlines and drops attachments.
+    static func sanitized(_ source: NSAttributedString) -> NSMutableAttributedString {
+        let out = NSMutableAttributedString(string: source.string)
+        source.enumerateAttributes(in: NSRange(location: 0, length: source.length), options: []) { attrs, range, _ in
+            var bold = attrs[.stBold] != nil
+            var italic = attrs[.stItalic] != nil
+            if let font = attrs[.font] as? NSFont {
+                let traits = font.fontDescriptor.symbolicTraits
+                bold = bold || traits.contains(.bold) || isHeavy(font)
+                italic = italic || traits.contains(.italic)
+            }
+            if bold { out.addAttribute(.stBold, value: true, range: range) }
+            if italic { out.addAttribute(.stItalic, value: true, range: range) }
+        }
+        let text = out.mutableString
+        for (target, replacement) in [("\r\n", "\n"), ("\r", "\n"), ("\u{2028}", "\n"), ("\u{2029}", "\n"),
+                                      ("\u{FFFC}", ""), ("\u{0}", "")] {
+            text.replaceOccurrences(of: target, with: replacement, options: [.literal],
+                                    range: NSRange(location: 0, length: text.length))
+        }
+        return out
+    }
+
+    private static func isHeavy(_ font: NSFont) -> Bool {
+        let traits = font.fontDescriptor.object(forKey: .traits) as? [NSFontDescriptor.TraitKey: Any]
+        let weight = (traits?[.weight] as? NSNumber)?.doubleValue ?? 0
+        return weight >= Double(NSFont.Weight.semibold.rawValue) - 0.01
+    }
+
+    enum FirstLineMode { case convert, strip, keep }
+
+    private static let checkboxPattern = try! NSRegularExpression(
+        pattern: #"^([ \t]*)(?:[-*+•◦▪‣⁃]\s+)?\[([ xX])\][ \t]+"#)
+    private static let bulletPattern = try! NSRegularExpression(
+        pattern: #"^([ \t]*)[-*+•◦▪‣⁃][ \t]+"#)
+
+    /// Turns Markdown-ish list lines ("- item", "* item", "- [ ] task") into note markers,
+    /// converting leading spaces to indentation levels.
+    static func normalizeLists(_ s: NSMutableAttributedString, firstLine: FirstLineMode) {
+        let ns = s.string as NSString
+        struct Match { var range: NSRange; var whitespace: String; var marker: Marker; var line: Int }
+        var matches: [Match] = []
+        var loc = 0
+        var lineNumber = 0
+        while loc < ns.length || (loc == 0 && ns.length == 0) {
+            let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
+            let prefix = LineParser.parse(ns, paragraphRange: para)
+            let line = ns.substring(with: NSRange(location: para.location, length: prefix.contentEnd - para.location))
+            let lineRange = NSRange(location: 0, length: (line as NSString).length)
+            if let m = checkboxPattern.firstMatch(in: line, range: lineRange) {
+                let mark = (line as NSString).substring(with: m.range(at: 2)) == " " ? Marker.unchecked : .checked
+                matches.append(Match(range: NSRange(location: para.location, length: m.range.length),
+                                     whitespace: (line as NSString).substring(with: m.range(at: 1)),
+                                     marker: mark, line: lineNumber))
+            } else if let m = bulletPattern.firstMatch(in: line, range: lineRange) {
+                matches.append(Match(range: NSRange(location: para.location, length: m.range.length),
+                                     whitespace: (line as NSString).substring(with: m.range(at: 1)),
+                                     marker: .bullet, line: lineNumber))
+            }
+            lineNumber += 1
+            guard NSMaxRange(para) > loc else { break }
+            loc = NSMaxRange(para)
+        }
+        guard !matches.isEmpty else { return }
+
+        let spaceCounts = matches.map { $0.whitespace.filter { $0 == " " }.count }.filter { $0 > 0 }
+        let unit = max(2, min(4, spaceCounts.min() ?? 4))
+
+        for match in matches.reversed() {
+            if match.line == 0 && firstLine == .keep { continue }
+            let replacement: String
+            if match.line == 0 && firstLine == .strip {
+                replacement = ""
+            } else {
+                let tabs = match.whitespace.filter { $0 == "\t" }.count
+                let spaces = match.whitespace.filter { $0 == " " }.count
+                let level = min(LineParser.maxIndent, tabs + spaces / unit)
+                replacement = String(repeating: "\t", count: level) + match.marker.text
+            }
+            let attrs = match.range.length > 0 ? s.attributes(at: match.range.location, effectiveRange: nil) : [:]
+            s.replaceCharacters(in: match.range, with: NSAttributedString(string: replacement, attributes: attrs))
+        }
+    }
+}

@@ -1,0 +1,15 @@
+// swift-tools-version: 6.0
+import PackageDescription
+
+let settings: [SwiftSetting] = [.swiftLanguageMode(.v5)]
+
+let package = Package(
+    name: "Stickler",
+    platforms: [.macOS(.v14)],
+    targets: [
+        .target(name: "SticklerKit", swiftSettings: settings),
+        .executableTarget(name: "Stickler", dependencies: ["SticklerKit"], swiftSettings: settings),
+        // Editor and storage checks: `swift run SticklerChecks`
+        .executableTarget(name: "SticklerChecks", dependencies: ["SticklerKit"], swiftSettings: settings),
+    ]
+)

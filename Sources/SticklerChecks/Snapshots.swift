@@ -1,0 +1,123 @@
+import AppKit
+@testable import SticklerKit
+
+/// `swift run SticklerChecks snapshot <dir>` renders the app's windows to PNGs for a visual check.
+@MainActor
+enum Snapshots {
+    static let sampleText = """
+    Weekend plans
+    Pick up the cake before noon, then head to the lake.
+    [x] Book the cabin
+    [ ] Pack the car with everything on the camping list so nothing is forgotten
+    [ ] Call Sam
+    • Groceries
+    \t• Coffee
+    \t• Oat milk
+    • Remember: tide is at 4pm
+    """
+
+    static func sampleNote() -> Note {
+        let ns = sampleText as NSString
+        var note = Note(text: sampleText)
+        note.bold = [Span(ns.range(of: "Weekend plans"))]
+        note.italic = [Span(ns.range(of: "before noon")), Span(ns.range(of: "Remember:"))]
+        note.frame = NSRect(x: 200, y: 300, width: 300, height: 290)
+        return note
+    }
+
+    static func run(directory: String) throws {
+        let out = URL(fileURLWithPath: directory, isDirectory: true)
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        let storeDir = FileManager.default.temporaryDirectory.appendingPathComponent("stickler-snap-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: storeDir) }
+        let store = NoteStore(directory: storeDir)
+        store.load()
+
+        for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            let controller = NoteWindowController(note: sampleNote(), store: store)
+            controller.window?.appearance = NSAppearance(named: appearance)
+            try capture(controller.window!, to: out.appendingPathComponent("note-\(name).png"))
+
+            var big = sampleNote()
+            big.fontSize = 20
+            let bigController = NoteWindowController(note: big, store: store)
+            bigController.window?.appearance = NSAppearance(named: appearance)
+            try capture(bigController.window!, to: out.appendingPathComponent("note-large-\(name).png"))
+        }
+
+        // Archive with a few notes and an active search.
+        var first = sampleNote()
+        first.archivedAt = Date()
+        store.save(first)
+        store.save(Note(text: "Wifi password\nguest network: lakehouse-2024", archivedAt: Date().addingTimeInterval(-86_400)))
+        store.save(Note(text: "Book list\n• The Overstory\n• Piranesi\n[x] Return library books",
+                        archivedAt: Date().addingTimeInterval(-9 * 86_400)))
+        let notes = NotesController(store: store)
+        for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            let archive = ArchiveWindowController(store: store, notes: notes)
+            archive.window?.appearance = NSAppearance(named: appearance)
+            try capture(archive.window!, to: out.appendingPathComponent("archive-\(name).png"))
+        }
+        print("Snapshots written to \(out.path)")
+    }
+
+    /// `swift run SticklerChecks live <dir>` puts real windows on screen (without activating
+    /// the app) and captures each one by window ID, so the result includes real window chrome.
+    static func runLive(directory: String) throws {
+        let out = URL(fileURLWithPath: directory, isDirectory: true)
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        let storeDir = FileManager.default.temporaryDirectory.appendingPathComponent("stickler-live-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: storeDir) }
+        NSApp.setActivationPolicy(.accessory)
+        let store = NoteStore(directory: storeDir)
+        store.load()
+        var first = sampleNote()
+        first.archivedAt = Date()
+        store.save(first)
+        store.save(Note(text: "Wifi password\nguest network: lakehouse-2024", archivedAt: Date().addingTimeInterval(-86_400)))
+        store.save(Note(text: "Book list\n• The Overstory\n• Piranesi\n[x] Return library books",
+                        archivedAt: Date().addingTimeInterval(-9 * 86_400)))
+        let notes = NotesController(store: store)
+
+        let archive = ArchiveWindowController(store: store, notes: notes)
+        archive.window?.orderFront(nil)
+
+        let hovered = NoteWindowController(note: sampleNote(), store: store)
+        hovered.window?.orderFront(nil)
+        hovered.mouseEntered(with: NSEvent())
+
+        var collapsedNote = sampleNote()
+        collapsedNote.frame = NSRect(x: 560, y: 300, width: 300, height: 290)
+        let collapsed = NoteWindowController(note: collapsedNote, store: store)
+        collapsed.window?.orderFront(nil)
+        collapsed.toggleCollapsed(nil)
+
+        RunLoop.main.run(until: Date().addingTimeInterval(1.5))
+        let searching = ArchiveWindowController(store: store, notes: notes)
+        searching.window?.orderFront(nil)
+        let field = NSSearchField()
+        field.stringValue = "list"
+        searching.searchChanged(field)
+        RunLoop.main.run(until: Date().addingTimeInterval(1.0))
+
+        for (name, window) in [("live-archive", archive.window), ("live-archive-search", searching.window),
+                               ("live-note-hover", hovered.window), ("live-note-collapsed", collapsed.window)] {
+            guard let window else { continue }
+            let task = Process()
+            task.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+            task.arguments = ["-x", "-l", String(window.windowNumber), out.appendingPathComponent("\(name).png").path]
+            try task.run()
+            task.waitUntilExit()
+        }
+        print("Live captures written to \(out.path)")
+    }
+
+    static func capture(_ window: NSWindow, to url: URL) throws {
+        window.layoutIfNeeded()
+        window.displayIfNeeded()
+        guard let view = window.contentView?.superview,
+              let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        try rep.representation(using: .png, properties: [:])?.write(to: url)
+    }
+}

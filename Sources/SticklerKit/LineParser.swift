@@ -1,0 +1,126 @@
+import AppKit
+
+extension NSAttributedString.Key {
+    /// User-applied bold. The only persisted formatting besides italic.
+    static let stBold = NSAttributedString.Key("app.stickler.bold")
+    /// User-applied italic.
+    static let stItalic = NSAttributedString.Key("app.stickler.italic")
+    /// Display-only: marks the glyphs of a list marker that the layout manager draws itself.
+    static let stMarker = NSAttributedString.Key("app.stickler.marker")
+}
+
+/// A list marker at the start of a line (after any indentation tabs).
+public enum Marker: Int, Equatable {
+    case bullet = 1
+    case unchecked = 2
+    case checked = 3
+
+    /// Canonical text, including the trailing space.
+    public var text: String {
+        switch self {
+        case .bullet: return "• "
+        case .unchecked: return "[ ] "
+        case .checked: return "[x] "
+        }
+    }
+
+    public var length: Int { (text as NSString).length }
+    public var isCheckbox: Bool { self != .bullet }
+}
+
+/// The structural prefix of one paragraph: `\t* (marker)?`.
+public struct LinePrefix: Equatable {
+    /// Paragraph range including its terminating newline, if any.
+    public var paragraphRange: NSRange
+    /// End of the paragraph's text, before the newline.
+    public var contentEnd: Int
+    public var indent: Int
+    public var marker: Marker?
+
+    public var start: Int { paragraphRange.location }
+    public var markerLocation: Int { start + indent }
+    /// Total prefix length: tabs plus marker (with its space).
+    public var length: Int { indent + (marker?.length ?? 0) }
+    public var contentStart: Int { start + length }
+    public var contentRange: NSRange { NSRange(location: contentStart, length: max(0, contentEnd - contentStart)) }
+    public var isContentEmpty: Bool { contentEnd <= contentStart }
+    public var markerRange: NSRange? {
+        marker.map { NSRange(location: markerLocation, length: $0.length) }
+    }
+}
+
+public enum LineParser {
+    public static let maxIndent = 10
+
+    public static func parse(_ s: NSString, paragraphContaining location: Int) -> LinePrefix {
+        let loc = max(0, min(location, s.length))
+        return parse(s, paragraphRange: s.paragraphRange(for: NSRange(location: loc, length: 0)))
+    }
+
+    public static func parse(_ s: NSString, paragraphRange para: NSRange) -> LinePrefix {
+        var contentEnd = NSMaxRange(para)
+        while contentEnd > para.location, isNewline(s.character(at: contentEnd - 1)) {
+            contentEnd -= 1
+        }
+        var i = para.location
+        var indent = 0
+        while i < contentEnd, s.character(at: i) == 0x09 {
+            indent += 1
+            i += 1
+        }
+        let marker = markerAt(s, i, contentEnd)
+        return LinePrefix(paragraphRange: para, contentEnd: contentEnd, indent: indent, marker: marker)
+    }
+
+    static func markerAt(_ s: NSString, _ i: Int, _ end: Int) -> Marker? {
+        if i + 2 <= end, s.character(at: i) == 0x2022, s.character(at: i + 1) == 0x20 {
+            return .bullet
+        }
+        if i + 4 <= end, s.character(at: i) == 0x5B, s.character(at: i + 2) == 0x5D, s.character(at: i + 3) == 0x20 {
+            switch s.character(at: i + 1) {
+            case 0x20: return .unchecked
+            case 0x78, 0x58: return .checked  // x, X
+            default: return nil
+            }
+        }
+        return nil
+    }
+
+    static func isNewline(_ c: unichar) -> Bool {
+        c == 0x0A || c == 0x0D || c == 0x2028 || c == 0x2029
+    }
+
+    /// Start offsets of every paragraph touched by `range`. A selection that ends exactly
+    /// at the start of a paragraph doesn't include that paragraph.
+    public static func paragraphStarts(_ s: NSString, covering range: NSRange) -> [Int] {
+        let startLoc = min(range.location, s.length)
+        var lastLoc = NSMaxRange(range)
+        if range.length > 0 { lastLoc -= 1 }
+        lastLoc = min(max(lastLoc, startLoc), s.length)
+        var starts: [Int] = []
+        var loc = s.paragraphRange(for: NSRange(location: startLoc, length: 0)).location
+        while true {
+            starts.append(loc)
+            let next = NSMaxRange(s.paragraphRange(for: NSRange(location: loc, length: 0)))
+            if next <= loc || next > lastLoc { break }
+            // The end of the text only starts a paragraph when it follows a newline.
+            if next == s.length && !isNewline(s.character(at: next - 1)) { break }
+            loc = next
+        }
+        return starts
+    }
+
+    /// Each line's text with indentation and list markers removed.
+    public static func contentLines(of text: String) -> [String] {
+        let ns = text as NSString
+        var lines: [String] = []
+        var loc = 0
+        while loc < ns.length {
+            let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
+            let prefix = parse(ns, paragraphRange: para)
+            lines.append(ns.substring(with: prefix.contentRange))
+            loc = NSMaxRange(para)
+        }
+        return lines
+    }
+}
