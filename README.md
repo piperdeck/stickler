@@ -32,6 +32,7 @@ scripts/build.sh install    # also copies it to /Applications
 | End a list | Press Return on an empty item |
 | Archive a note | Close it (⌘W) |
 | Search the archive | ⇧⌘A |
+| Switch to the next or previous window | ⌘\` / ⇧⌘\` |
 | Pin a note above other apps' windows | The pin at the right of the title bar, or ⌥⌘P |
 | Change a note's color or font | The color and Aa buttons in the title bar, or Note ▸ Color, Format ▸ Font |
 | Give a note a title | Double-click the title bar, or ⌥⌘T |
