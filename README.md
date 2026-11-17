@@ -26,7 +26,7 @@ scripts/build.sh install    # also copies it to /Applications
 | Open a link | Click its chip |
 | Edit a link's title, address or icon | Right-click its chip (or select it and press ⌘K). Return keeps the changes, Escape discards them |
 | Add an image | Paste it (a screenshot, an image copied from a browser, or image files copied in the Finder), or drag it in from the Finder, a browser or Photos. PNG, JPEG, GIF, HEIC, WebP, TIFF, PDF and SVG all work |
-| Move an image | Drag it up or down. A line shows the gap between paragraphs it will go into, as it does when you drag an image in from another app |
+| Move text or images | Drag a selection (text, images or both), or an image on its own, to another place in the note or into another note. Hold ⌥ to copy instead. Bold, italic, links and image settings come along. Images go between paragraphs, shown by a line; text goes where the caret shows. Dropped into another app, it's always a copy |
 | Resize an image | Drag its edge or corner to set its maximum width. Double-click it to make it fill the note's width |
 | Change an image | Right-click it: maximum width, fill width, alignment, a background color behind transparent images, Copy Image, Save Image… |
 | Code block | Type ```` ``` ```` on its own line and press Return, or select whole lines and type `` ` `` |

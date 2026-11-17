@@ -1340,6 +1340,9 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             trackResize(hit, edge: edge, from: event)
             return true
         }
+        // Pressing an image that's part of a larger selection drags the whole selection.
+        let sel = selectedRange()
+        if event.clickCount == 1, sel.length > 1, NSLocationInRange(hit.index, sel) { return false }
         setSelectedRange(NSRange(location: hit.index, length: 1))
         if event.clickCount == 2 {
             updateImage(at: hit.index, actionName: "Fill Width") { $0.maxWidth = nil }
@@ -1390,22 +1393,14 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         return slots.min { abs($0.y - point.y) < abs($1.y - point.y) }
     }
 
-    /// The line showing where a dragged image will land.
-    private var dropIndicator: DropSlot? {
-        didSet { if dropIndicator != oldValue { needsDisplay = true } }
-    }
-
-    /// A faint copy of an image being moved, following the pointer.
-    private var moveGhost: (image: NSImage, rect: NSRect)? {
-        didSet { needsDisplay = true }
-    }
-
     public override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
-        if let ghost = moveGhost {
-            ghost.image.draw(in: ghost.rect, from: .zero, operation: .sourceOver, fraction: 0.45, respectFlipped: true, hints: nil)
+        guard let target = dropIndicator, let container = textContainer else { return }
+        NSColor.controlAccentColor.set()
+        guard case .gap(let slot) = target else {
+            if case .caret(_, let rect) = target { rect.fill() }
+            return
         }
-        guard let slot = dropIndicator, let container = textContainer else { return }
         let left = textContainerOrigin.x, right = left + container.size.width
         let y = slot.y.rounded()
         NSColor.controlAccentColor.set()
@@ -1417,44 +1412,192 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         NSRect(x: left + 1 + dot, y: y - 1, width: right - left - 1 - dot, height: 2).fill()
     }
 
-    /// Dragging an image moves it to the gap between paragraphs under the pointer. A click
-    /// that doesn't move just selects it.
+    // MARK: Dragging text and images
+
+    /// Dragging an image drags just it. A click that doesn't move selects it.
     private func trackMove(_ hit: ImageHit, from event: NSEvent) {
         guard let window else { return }
         let origin = convert(event.locationInWindow, from: nil)
-        var moved = false
-        var slot: DropSlot?
-        let size = hit.rect.size
-        let scale = min(1, 160 / max(size.width, 1), 160 / max(size.height, 1))
-        let ghostSize = NSSize(width: size.width * scale, height: size.height * scale)
-        let grab = NSPoint(x: (origin.x - hit.rect.minX) * scale, y: (origin.y - hit.rect.minY) * scale)
         while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]), next.type == .leftMouseDragged {
             let p = convert(next.locationInWindow, from: nil)
-            guard moved || hypot(p.x - origin.x, p.y - origin.y) > 4 else { continue }
-            if !moved { setBeingMoved(hit, true) }
-            moved = true
-            NSCursor.closedHand.set()
-            autoscroll(with: next)
-            let q = convert(next.locationInWindow, from: nil)
-            if let image = hit.attachment.block.image {
-                moveGhost = (image, NSRect(origin: NSPoint(x: q.x - grab.x, y: q.y - grab.y), size: ghostSize))
-            }
-            slot = dropSlot(at: q)
-            dropIndicator = slot
-            displayIfNeeded()
+            guard hypot(p.x - origin.x, p.y - origin.y) > 4 else { continue }
+            // The picture under the pointer, scaled down if it's big, held where it was grabbed.
+            let size = hit.rect.size
+            let scale = min(1, 160 / max(size.width, 1), 160 / max(size.height, 1))
+            let frame = NSRect(x: origin.x - (origin.x - hit.rect.minX) * scale, y: origin.y - (origin.y - hit.rect.minY) * scale,
+                               width: size.width * scale, height: size.height * scale)
+            let picture = hit.attachment.block.image ?? NSImage(size: frame.size)
+            beginDrag(of: NSRange(location: hit.index, length: 1), event: event, picture: picture, frame: frame)
+            return
         }
-        moveGhost = nil
-        dropIndicator = nil
-        setBeingMoved(hit, false)
-        NSCursor.arrow.set()
-        guard moved, let slot else { return }
-        moveImage(at: hit.index, to: slot.index)
     }
 
-    /// While it's dragged, the image itself is faded in place.
-    private func setBeingMoved(_ hit: ImageHit, _ on: Bool) {
-        hit.attachment.block.isBeingMoved = on
-        noteLayoutManager.invalidateDisplay(forCharacterRange: NSRange(location: hit.index, length: 1))
+    /// Dragging selected text (and any images in it) goes through the same drag as an image.
+    public override func dragSelection(with event: NSEvent, offset mouseOffset: NSSize, slideBack: Bool) -> Bool {
+        let sel = selectedRange()
+        var origin = NSPoint.zero
+        guard isEditable, selectedRanges.count == 1, sel.length > 0,
+              let picture = dragImageForSelection(with: event, origin: &origin) else {
+            return super.dragSelection(with: event, offset: mouseOffset, slideBack: slideBack)
+        }
+        // The origin is the picture's lower-left corner, and this view is flipped.
+        let frame = NSRect(x: origin.x, y: origin.y - picture.size.height, width: picture.size.width, height: picture.size.height)
+        beginDrag(of: sel, event: event, picture: picture, frame: frame)
+        return true
+    }
+
+    /// What's being dragged out of this note, while it is.
+    private(set) var dragSource: (range: NSRange, text: NSAttributedString)?
+    /// Set when the drop has already dealt with the original: a move within this note.
+    private var dragHandled = false
+
+    private func beginDrag(of range: NSRange, event: NSEvent, picture: NSImage, frame: NSRect) {
+        guard let item = startDrag(of: range) else { return }
+        let dragging = NSDraggingItem(pasteboardWriter: item)
+        dragging.setDraggingFrame(frame, contents: picture)
+        beginDraggingSession(with: [dragging], event: event, source: self)
+    }
+
+    /// Notes what's being dragged out of `range`, and returns what the drag carries.
+    func startDrag(of range: NSRange) -> NSPasteboardItem? {
+        let fragment = ownedStorage.attributedSubstring(from: range)
+        guard let item = Self.dragItem(for: fragment, fontSize: style.fontSize) else { return nil }
+        dragSource = (range, fragment)
+        dragHandled = false
+        setImagesFaded(true, in: range)
+        return item
+    }
+
+    /// What a drag out of a note carries: Stickler's own format for notes (text, bold, italic,
+    /// link chips, and images with their settings), and text, rich text or the image file for other apps.
+    static func dragItem(for fragment: NSAttributedString, fontSize: CGFloat) -> NSPasteboardItem? {
+        guard let data = NoteDocument.fragmentData(for: fragment) else { return nil }
+        let item = NSPasteboardItem()
+        item.setData(data, forType: NoteDocument.noteFragmentType)
+        let text = NoteDocument.removingImages(fragment)
+        if text.length > 0 {
+            item.setString(NoteDocument.markdownExport(NoteDocument.flatteningChips(text)).string, forType: .string)
+            if let rtf = NoteDocument.rtfData(for: NoteDocument.markdownExport(NoteDocument.linkingChips(text)), fontSize: fontSize) {
+                item.setData(rtf, forType: .rtf)
+            }
+        }
+        if fragment.length == 1, let image = fragment.attribute(.attachment, at: 0, effectiveRange: nil) as? ImageAttachment {
+            for (type, data) in imageRepresentations(image.block) { item.setData(data, forType: type) }
+        }
+        return item
+    }
+
+    public override func draggingSession(_ session: NSDraggingSession,
+                                         sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        guard dragSource != nil else { return super.draggingSession(session, sourceOperationMaskFor: context) }
+        // Other apps only ever get a copy, so nothing is lost to them.
+        return context == .withinApplication ? [.move, .copy] : .copy
+    }
+
+    /// Images being dragged stay faded while they'd be moved, and not while Option makes a copy.
+    public override func draggingSession(_ session: NSDraggingSession, movedTo screenPoint: NSPoint) {
+        guard let source = dragSource else { return }
+        setImagesFaded(!NSEvent.modifierFlags.contains(.option), in: source.range)
+    }
+
+    public override func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint,
+                                         operation: NSDragOperation) {
+        guard dragSource != nil else { return super.draggingSession(session, endedAt: screenPoint, operation: operation) }
+        finishDrag(operation: operation)
+    }
+
+    /// After a drag out of this note: a move into another note removes the original.
+    func finishDrag(operation: NSDragOperation) {
+        guard let source = dragSource else { return }
+        dragSource = nil
+        setImagesFaded(false, in: source.range)
+        defer { dragHandled = false }
+        guard operation == .move, !dragHandled, NSMaxRange(source.range) <= ns.length,
+              ownedStorage.attributedSubstring(from: source.range).string == source.text.string else { return }
+        let range = removalRange(for: source.range)
+        breakUndoCoalescing()
+        guard shouldChangeText(in: range, replacementString: "") else { return }
+        ownedStorage.replaceCharacters(in: range, with: "")
+        didChangeText()
+        undoManager?.setActionName("Move")
+        setSelectedRange(NSRange(location: min(range.location, ns.length), length: 0))
+        breakUndoCoalescing()
+    }
+
+    private func setImagesFaded(_ on: Bool, in range: NSRange) {
+        guard NSMaxRange(range) <= ownedStorage.length else { return }
+        ownedStorage.enumerateAttribute(.attachment, in: range, options: []) { value, run, _ in
+            guard let block = (value as? ImageAttachment)?.block, block.isBeingMoved != on else { return }
+            block.isBeingMoved = on
+            noteLayoutManager.invalidateDisplay(forCharacterRange: run)
+        }
+    }
+
+    private func containsImages(_ s: NSAttributedString) -> Bool { !NoteDocument.images(in: s).isEmpty }
+
+    /// What to take away when `range` is moved somewhere else. Lines of images go whole: a
+    /// selection of whole lines takes its line break too (the one before it, on the last line).
+    private func removalRange(for range: NSRange) -> NSRange {
+        guard containsImages(ownedStorage.attributedSubstring(from: range)) else { return range }
+        let end = NSMaxRange(range)
+        let startsLine = range.location == 0 || ns.character(at: range.location - 1) == 0x0A
+        guard startsLine, end == ns.length || ns.character(at: end) == 0x0A || ns.character(at: end - 1) == 0x0A else {
+            return range
+        }
+        if ns.character(at: end - 1) == 0x0A { return range }
+        if end < ns.length { return NSRange(location: range.location, length: range.length + 1) }
+        return range.location > 0 ? NSRange(location: range.location - 1, length: range.length + 1) : range
+    }
+
+    /// Inserts dragged text at `target` and selects it. Text with images in it goes between
+    /// paragraphs (`target` is the start of one), as whole lines.
+    private func insertDropped(_ fragment: NSMutableAttributedString, at target: Int, actionName: String) {
+        let target = min(target, ns.length)
+        if containsImages(fragment) {
+            let attrs = attributesForInsertion(at: NSRange(location: target, length: 0))
+            if !fragment.string.hasSuffix("\n") { fragment.append(NSAttributedString(string: "\n", attributes: attrs)) }
+            if target == ns.length, ns.length > 0, ns.character(at: ns.length - 1) != 0x0A {
+                fragment.insert(NSAttributedString(string: "\n", attributes: attrs), at: 0)
+            }
+            let range = NSRange(location: target, length: 0)
+            guard shouldChangeText(in: range, replacementString: fragment.string) else { return }
+            ownedStorage.replaceCharacters(in: range, with: fragment)
+            didChangeText()
+        } else {
+            setSelectedRange(NSRange(location: target, length: 0))
+            insertPasted(fragment)
+        }
+        undoManager?.setActionName(actionName)
+        setSelectedRange(NSRange(location: target, length: min(fragment.length, ns.length - target)))
+    }
+
+    /// Drops text dragged from a note (this one or another) at `target`. Moving within this
+    /// note is done here as one change; a move from another note is finished by that note,
+    /// which removes the original.
+    func dropFragment(_ fragment: NSMutableAttributedString, from source: NoteTextView?, at target: Int, copying: Bool) {
+        breakUndoCoalescing()
+        defer { breakUndoCoalescing() }
+        guard source === self, !copying, let original = dragSource else {
+            insertDropped(fragment, at: target, actionName: copying ? "Copy" : "Move")
+            return
+        }
+        dragHandled = true
+        let removal = removalRange(for: original.range)
+        // Dropped on itself: nothing changes.
+        guard target <= removal.location || target >= NSMaxRange(removal) else { return }
+        guard shouldChangeText(in: removal, replacementString: "") else { return }
+        ownedStorage.replaceCharacters(in: removal, with: "")
+        didChangeText()
+        insertDropped(fragment, at: target > removal.location ? target - removal.length : target, actionName: "Move")
+    }
+
+    /// Selects the first image at or after `start`.
+    private func selectImage(from start: Int) {
+        var found = min(start, ns.length)
+        while found < ns.length, !(ownedStorage.attribute(.attachment, at: found, effectiveRange: nil) is ImageAttachment) {
+            found += 1
+        }
+        if found < ns.length { setSelectedRange(NSRange(location: found, length: 1)) }
     }
 
     /// Moves the image at `index` to the paragraph boundary `target`, as one undoable change.
@@ -1462,17 +1605,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         guard isEditable, index < ns.length,
               let attachment = ownedStorage.attribute(.attachment, at: index, effectiveRange: nil) as? ImageAttachment
         else { return }
-        // The image's line goes with it, when the image is all that's on it.
-        let para = ns.paragraphRange(for: NSRange(location: index, length: 1))
-        let content = ns.substring(with: para).trimmingCharacters(in: .newlines)
-        var removal = NSRange(location: index, length: 1)
-        if content == "\u{FFFC}" {
-            removal = para
-            if !ns.substring(with: para).hasSuffix("\n"), para.location > 0 {
-                // The last line: take the line break before it instead.
-                removal = NSRange(location: para.location - 1, length: para.length + 1)
-            }
-        }
+        // The image's line goes with it.
+        let removal = removalRange(for: NSRange(location: index, length: 1))
         // Dropping it where it already is changes nothing.
         guard target < removal.location || target > NSMaxRange(removal) else {
             setSelectedRange(NSRange(location: index, length: 1))
@@ -1486,10 +1620,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         setSelectedRange(NSRange(location: min(newTarget, ns.length), length: 0))
         insertImages([attachment.block], actionName: "Move Image")
         // insertImages makes a new attachment for the same image; select it.
-        let start = min(newTarget, ns.length)
-        var found = start
-        while found < ns.length, !(ownedStorage.attribute(.attachment, at: found, effectiveRange: nil) is ImageAttachment) { found += 1 }
-        if found < ns.length { setSelectedRange(NSRange(location: found, length: 1)) }
+        selectImage(from: newTarget)
         breakUndoCoalescing()
     }
 
@@ -1607,27 +1738,91 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     }
 
     public override func dragOperation(for dragInfo: NSDraggingInfo, type: NSPasteboard.PasteboardType) -> NSDragOperation {
-        if isEditable, dragInfo.draggingSource as? NoteTextView !== self,
-           ImagePasteboard.mayHoldImages(dragInfo.draggingPasteboard) {
-            return .copy
-        }
+        if dropTarget(for: dragInfo) != nil { return dropOperation(dragInfo) }
         return super.dragOperation(for: dragInfo, type: type)
     }
 
-    /// Whether a drag holds images from outside this note, to be dropped between paragraphs.
-    private func isImageDrag(_ info: NSDraggingInfo) -> Bool {
-        isEditable && info.draggingSource as? NoteTextView !== self && ImagePasteboard.mayHoldImages(info.draggingPasteboard)
+    /// Where a drop would go: a gap between paragraphs (for images), or a caret position (for text).
+    enum DropTarget: Equatable {
+        case gap(DropSlot)
+        case caret(index: Int, rect: NSRect)
+
+        var index: Int {
+            switch self {
+            case .gap(let slot): return slot.index
+            case .caret(let index, _): return index
+            }
+        }
+    }
+
+    private var dropIndicator: DropTarget? {
+        didSet { if dropIndicator != oldValue { needsDisplay = true } }
+    }
+
+    /// The text a drag from a note carries, if this drag is one.
+    private func draggedFragment(_ info: NSDraggingInfo) -> NSMutableAttributedString? {
+        guard info.draggingSource is NoteTextView else { return nil }
+        return NoteDocument.read(from: info.draggingPasteboard, type: NoteDocument.noteFragmentType)
+    }
+
+    /// Where `info` would drop, if this note takes it: text and images dragged from a note, or
+    /// images from another app. Nil for anything else (which NSTextView handles as usual).
+    func dropTarget(for info: NSDraggingInfo) -> DropTarget? {
+        guard isEditable else { return nil }
+        let point = convert(info.draggingLocation, from: nil)
+        if let fragment = draggedFragment(info) {
+            if containsImages(fragment) { return dropSlot(at: point).map(DropTarget.gap) }
+            let index = characterIndexForInsertion(at: point)
+            if info.draggingSource as? NoteTextView === self, let original = dragSource,
+               index > original.range.location, index < NSMaxRange(original.range) {
+                return nil
+            }
+            return .caret(index: index, rect: caretRect(at: index))
+        }
+        guard info.draggingSource as? NoteTextView !== self, ImagePasteboard.mayHoldImages(info.draggingPasteboard) else {
+            return nil
+        }
+        return dropSlot(at: point).map(DropTarget.gap)
+    }
+
+    /// Where the caret is drawn at `index`, in view coordinates.
+    private func caretRect(at index: Int) -> NSRect {
+        guard let container = textContainer else { return .zero }
+        let layout = noteLayoutManager
+        let font = style.regular
+        if index >= ns.length, layout.extraLineFragmentRect.height > 0 {
+            let line = layout.extraLineFragmentRect
+            return NSRect(x: line.minX + textContainerOrigin.x, y: line.minY + textContainerOrigin.y, width: 2,
+                          height: ceil(font.ascender - font.descender))
+        }
+        let glyphs = layout.glyphRange(forCharacterRange: NSRange(location: min(index, max(ns.length - 1, 0)), length: ns.length > 0 ? 1 : 0),
+                                       actualCharacterRange: nil)
+        var rect = layout.boundingRect(forGlyphRange: glyphs, in: container)
+        if index >= ns.length { rect.origin.x = rect.maxX }
+        rect.size.width = 2
+        return rect.offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
+    }
+
+    /// A drag from a note moves unless Option is held (which leaves only copying allowed).
+    private func dropOperation(_ info: NSDraggingInfo) -> NSDragOperation {
+        let mask = info.draggingSourceOperationMask
+        if info.draggingSource is NoteTextView, mask.contains(.move) { return .move }
+        return mask.contains(.copy) ? .copy : .generic
     }
 
     public override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        guard isImageDrag(sender) else { return super.draggingEntered(sender) }
+        guard dropTarget(for: sender) != nil || sender.draggingSource as? NoteTextView === self else {
+            return super.draggingEntered(sender)
+        }
         return draggingUpdated(sender)
     }
 
     public override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-        guard isImageDrag(sender) else { return super.draggingUpdated(sender) }
-        dropIndicator = dropSlot(at: convert(sender.draggingLocation, from: nil))
-        return .copy
+        let target = dropTarget(for: sender)
+        let ours = target != nil || (sender.draggingSource is NoteTextView && draggedFragment(sender) != nil)
+        guard ours else { return super.draggingUpdated(sender) }
+        dropIndicator = target
+        return target == nil ? [] : dropOperation(sender)
     }
 
     public override func draggingExited(_ sender: NSDraggingInfo?) {
@@ -1636,14 +1831,23 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     }
 
     public override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        isImageDrag(sender) || super.prepareForDragOperation(sender)
+        dropTarget(for: sender) != nil || super.prepareForDragOperation(sender)
     }
 
     public override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        guard isImageDrag(sender) else { return super.performDragOperation(sender) }
-        let slot = dropSlot(at: convert(sender.draggingLocation, from: nil))
+        guard let target = dropTarget(for: sender) else { return super.performDragOperation(sender) }
         dropIndicator = nil
-        guard let slot, dropImages(from: sender.draggingPasteboard, at: slot.index) else { return false }
+        if let fragment = draggedFragment(sender) {
+            dropFragment(fragment, from: sender.draggingSource as? NoteTextView, at: target.index,
+                         copying: dropOperation(sender) != .move)
+        } else if !dropImages(from: sender.draggingPasteboard, at: target.index) {
+            return false
+        }
+        // The note dropped into comes forward.
+        if let window, !window.isKeyWindow {
+            NSApp.activate()
+            window.makeKeyAndOrderFront(nil)
+        }
         window?.makeFirstResponder(self)
         return true
     }
@@ -1679,20 +1883,24 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         return true
     }
 
-    /// Puts the image's file on `pboard` in its own format, plus TIFF when that format is one
-    /// few apps read.
+    /// The image's file in its own format, plus TIFF when that format is one few apps read.
+    static func imageRepresentations(_ block: ImageBlock) -> [(NSPasteboard.PasteboardType, Data)] {
+        let store = ImageStore.shared
+        guard let data = store.data(for: block.file), let type = store.type(of: block.file) else { return [] }
+        var out = [(NSPasteboard.PasteboardType(type.identifier), data)]
+        let widelyRead: [UTType] = [.png, .jpeg, .tiff, .pdf, .gif]
+        if !widelyRead.contains(type), let tiff = block.image?.tiffRepresentation { out.append((.tiff, tiff)) }
+        return out
+    }
+
+    /// Puts the image on `pboard` (see `imageRepresentations`).
     @discardableResult
     func writeImage(_ block: ImageBlock, to pboard: NSPasteboard, clearing: Bool) -> Bool {
-        let store = ImageStore.shared
-        guard let data = store.data(for: block.file), let type = store.type(of: block.file) else { return false }
-        let pbType = NSPasteboard.PasteboardType(type.identifier)
-        var types = [pbType]
-        let widelyRead: [UTType] = [.png, .jpeg, .tiff, .pdf, .gif]
-        let tiff = widelyRead.contains(type) ? nil : block.image?.tiffRepresentation
-        if tiff != nil { types.append(.tiff) }
+        let representations = Self.imageRepresentations(block)
+        guard !representations.isEmpty else { return false }
+        let types = representations.map(\.0)
         if clearing { pboard.declareTypes(types, owner: nil) } else { pboard.addTypes(types, owner: nil) }
-        pboard.setData(data, forType: pbType)
-        if let tiff { pboard.setData(tiff, forType: .tiff) }
+        for (type, data) in representations { pboard.setData(data, forType: type) }
         return true
     }
 

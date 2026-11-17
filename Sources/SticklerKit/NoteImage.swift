@@ -177,7 +177,7 @@ enum ImagePasteboard {
     // MARK: Dragging
 
     static let dragTypes: [NSPasteboard.PasteboardType] =
-        types.map { NSPasteboard.PasteboardType($0.identifier) } + [.fileURL] + NSFilePromiseReceiver.readableDraggedTypes.map {
+        [NoteDocument.noteFragmentType] + types.map { NSPasteboard.PasteboardType($0.identifier) } + [.fileURL] + NSFilePromiseReceiver.readableDraggedTypes.map {
             NSPasteboard.PasteboardType($0)
         }
 
