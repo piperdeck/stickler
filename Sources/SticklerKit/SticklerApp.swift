@@ -82,6 +82,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         notes.showArchive()
         NSApp.activate()
     }
+
+    @objc func cycleWindows(_ sender: Any?) { MainActor.assumeIsolated { WindowCycle.advance(reversed: false) } }
+    @objc func cycleWindowsBackwards(_ sender: Any?) { MainActor.assumeIsolated { WindowCycle.advance(reversed: true) } }
 }
 
 enum MainMenu {
@@ -248,6 +251,11 @@ enum MainMenu {
     private static func windowMenu() -> NSMenu {
         let menu = NSMenu(title: "Window")
         menu.addItem(item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"))
+        menu.addItem(.separator())
+        menu.addItem(item("Cycle Through Windows", #selector(AppDelegate.cycleWindows(_:)), "`"))
+        let backwards = item("Cycle Backwards", #selector(AppDelegate.cycleWindowsBackwards(_:)), "`", [.command, .shift])
+        backwards.isAlternate = true
+        menu.addItem(backwards)
         menu.addItem(.separator())
         menu.addItem(item("Bring All to Front", #selector(NSApplication.arrangeInFront(_:))))
         NSApp.windowsMenu = menu

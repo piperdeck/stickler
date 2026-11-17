@@ -36,9 +36,39 @@ enum WindowLevels {
 
     /// Ordinary document-style windows: notes, the archive, Settings. Menus, panels and
     /// other system windows keep their own levels.
-    @MainActor private static func manages(_ window: NSWindow) -> Bool {
+    @MainActor static func manages(_ window: NSWindow) -> Bool {
         if window.windowController is NoteWindowController { return true }
         return !(window is NSPanel) && window.styleMask.contains(.titled)
             && (window.level == .normal || window.level == .floating)
+    }
+}
+
+/// ⌘` and ⇧⌘`: move to the next or previous window.
+///
+/// AppKit's own cycling follows the windows' front-to-back order, which `WindowLevels` changes
+/// whenever focus moves (the window in use floats), so it would bounce between two windows.
+/// Stickler cycles in a fixed order instead, the order the windows were first shown in.
+enum WindowCycle {
+    /// The window after `current` in `windows` (or before it, `reversed`), wrapping round.
+    static func next<W: AnyObject>(after current: W?, in windows: [W], reversed: Bool = false) -> W? {
+        guard !windows.isEmpty else { return nil }
+        guard let current, let index = windows.firstIndex(where: { $0 === current }) else {
+            return reversed ? windows.last : windows.first
+        }
+        let step = reversed ? windows.count - 1 : 1
+        return windows[(index + step) % windows.count]
+    }
+
+    /// Notes, the archive and Settings, if they're on screen.
+    @MainActor static var candidates: [NSWindow] {
+        NSApp.windows
+            .filter { $0.isVisible && !$0.isMiniaturized && $0.canBecomeKey && WindowLevels.manages($0) }
+            .sorted { $0.windowNumber < $1.windowNumber }
+    }
+
+    @MainActor static func advance(reversed: Bool) {
+        guard let target = next(after: NSApp.keyWindow, in: candidates, reversed: reversed),
+              target !== NSApp.keyWindow else { return }
+        target.makeKeyAndOrderFront(nil)
     }
 }

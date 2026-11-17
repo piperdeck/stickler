@@ -20,6 +20,8 @@ final class ShortcutRecorder: NSObject {
     @objc func setHeading(_ sender: Any?) { fired.append("heading\((sender as? NSMenuItem)?.tag ?? -1)") }
     @objc func togglePinned(_ sender: Any?) { fired.append("pin") }
     @objc func editTitle(_ sender: Any?) { fired.append("title") }
+    @objc func cycleWindows(_ sender: Any?) { fired.append("cycle") }
+    @objc func cycleWindowsBackwards(_ sender: Any?) { fired.append("cycleBack") }
 }
 
 @MainActor
@@ -210,7 +212,33 @@ struct AppTests {
         expect(press(29, [.maskCommand, .maskAlternate]) == "heading0")      // ⌥⌘0
         expect(press(35, [.maskCommand, .maskAlternate]) == "pin")           // ⌥⌘P
         expect(press(17, [.maskCommand, .maskAlternate]) == "title")         // ⌥⌘T
+        expect(press(50, .maskCommand) == "cycle")                           // ⌘`
+        expect(press(50, [.maskCommand, .maskShift]) == "cycleBack")         // ⇧⌘`
         expect(press(11, [.maskCommand, .maskShift]) == nil)                 // ⇧⌘B is unbound
+    }
+
+    func windowCycleVisitsEveryWindowInTurn() {
+        let a = NSObject(), b = NSObject(), c = NSObject()
+        let windows = [a, b, c]
+        var current: NSObject? = c
+        var visited: [NSObject] = []
+        for _ in 0..<3 { current = WindowCycle.next(after: current, in: windows); visited.append(current!) }
+        expect(visited == [a, b, c])
+        expect(WindowCycle.next(after: a, in: windows, reversed: true) === c)
+        expect(WindowCycle.next(after: b, in: windows, reversed: true) === a)
+        expect(WindowCycle.next(after: nil, in: windows) === a)
+        expect(WindowCycle.next(after: NSObject(), in: windows, reversed: true) === c)
+        expect(WindowCycle.next(after: a, in: [NSObject]()) == nil)
+    }
+
+    func settingsWindowOpensFullyOnScreen() {
+        let controller = SettingsWindowController.shared
+        controller.show()
+        wait(0.5)
+        defer { controller.window?.orderOut(nil) }
+        guard let window = controller.window, let visible = window.screen?.visibleFrame else { return expect(false) }
+        expect(window.frame.height > 200)
+        expect(visible.contains(window.frame))
     }
 
     func clickingCircleTogglesCheckbox() {
@@ -392,6 +420,8 @@ let appChecks: [(String, () throws -> Void)] = [
     ("AppTests.fontSizeIsPerNoteAndPersists", { AppTests().fontSizeIsPerNoteAndPersists() }),
     ("AppTests.notesReopenWhereTheyWere", { AppTests().notesReopenWhereTheyWere() }),
     ("AppTests.shortcutsReachTheRightActions", { AppTests().shortcutsReachTheRightActions() }),
+    ("AppTests.windowCycleVisitsEveryWindowInTurn", { AppTests().windowCycleVisitsEveryWindowInTurn() }),
+    ("AppTests.settingsWindowOpensFullyOnScreen", { AppTests().settingsWindowOpensFullyOnScreen() }),
     ("AppTests.clickingCircleTogglesCheckbox", { AppTests().clickingCircleTogglesCheckbox() }),
     ("AppTests.undoStepsThroughRealEventGroups", { AppTests().undoStepsThroughRealEventGroups() }),
     ("AppTests.emojiAndOtherScriptsKeepTheirFonts", { AppTests().emojiAndOtherScriptsKeepTheirFonts() }),
