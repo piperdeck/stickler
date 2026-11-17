@@ -85,11 +85,11 @@ extension NoteTextView {
         guard isEditable, selectedRanges.count == 1, sel.length == 0 else { return }
         if sel.location > 0, ownedStorage.attribute(.attachment, at: sel.location - 1, effectiveRange: nil) is WidgetAttachment,
            sel.location == ns.length || LineParser.isNewline(ns.character(at: sel.location)) {
-            insertNewlineIgnoringFieldEditor(nil)
+            super.insertText("\n", replacementRange: sel)
         } else if sel.location < ns.length,
                   ownedStorage.attribute(.attachment, at: sel.location, effectiveRange: nil) is WidgetAttachment,
                   sel.location == 0 || LineParser.isNewline(ns.character(at: sel.location - 1)) {
-            insertNewlineIgnoringFieldEditor(nil)
+            super.insertText("\n", replacementRange: sel)
             setSelectedRange(NSRange(location: sel.location, length: 0))
         }
     }
