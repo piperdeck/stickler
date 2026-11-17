@@ -232,7 +232,14 @@ final class LinkChipCell: NSTextAttachmentCell {
     override func cellFrame(for textContainer: NSTextContainer, proposedLineFragment lineFrag: NSRect,
                             glyphPosition position: NSPoint, characterIndex charIndex: Int) -> NSRect {
         let font = Self.font(at: charIndex, in: textContainer.layoutManager)
-        return frame(for: font, maxWidth: max(40, lineFrag.width - 2))
+        // Never wider than a line of its paragraph, so a long title truncates instead of overflowing.
+        var available = lineFrag.width
+        if let storage = textContainer.layoutManager?.textStorage, charIndex < storage.length,
+           let paragraph = storage.attribute(.paragraphStyle, at: charIndex, effectiveRange: nil) as? NSParagraphStyle {
+            available -= max(paragraph.headIndent, paragraph.firstLineHeadIndent)
+            if paragraph.tailIndent < 0 { available += paragraph.tailIndent }
+        }
+        return frame(for: font, maxWidth: max(40, available - 2))
     }
 
     override func cellSize() -> NSSize { frame(for: .systemFont(ofSize: NSFont.systemFontSize), maxWidth: 300).size }

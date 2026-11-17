@@ -59,6 +59,38 @@ enum Snapshots {
         return note
     }
 
+    /// Link chips: with and without icons, in a heading, a list, and with a long title.
+    static func linksNote() -> Note {
+        let c = "\u{FFFC}"
+        let text = "## Reading \(c)\nStart with \(c) then the guide.\n• \(c)\n• Later: \(c)"
+        let icon = NSImage(size: NSSize(width: 64, height: 64), flipped: false) { r in
+            NSColor.systemOrange.setFill()
+            NSBezierPath(roundedRect: r, xRadius: 14, yRadius: 14).fill()
+            ("S" as NSString).draw(at: NSPoint(x: 18, y: 8), withAttributes: [.font: NSFont.boldSystemFont(ofSize: 44),
+                                                                             .foregroundColor: NSColor.white])
+            return true
+        }
+        let ns = text as NSString
+        var locations: [Int] = []
+        var search = NSRange(location: 0, length: ns.length)
+        while true {
+            let found = ns.range(of: c, range: search)
+            guard found.location != NSNotFound else { break }
+            locations.append(found.location)
+            search = NSRange(location: NSMaxRange(found), length: ns.length - NSMaxRange(found))
+        }
+        let links = [
+            NoteLink(location: locations[0], url: "https://swift.org", title: "Swift", icon: LinkChip.pngData(icon)),
+            NoteLink(location: locations[1], url: "https://developer.apple.com/documentation/appkit", title: "AppKit"),
+            NoteLink(location: locations[2], url: "https://example.com/a/very/long/path",
+                     title: "A remarkably long page title that will not fit on one line of a note", icon: LinkChip.pngData(icon)),
+            NoteLink(location: locations[3], url: "https://news.ycombinator.com", title: ""),
+        ]
+        var note = Note(text: text, links: links)
+        note.frame = NSRect(x: 200, y: 300, width: 300, height: 200)
+        return note
+    }
+
     static func run(directory: String) throws {
         let out = URL(fileURLWithPath: directory, isDirectory: true)
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
@@ -77,6 +109,16 @@ enum Snapshots {
             let bigController = NoteWindowController(note: big, store: store)
             bigController.window?.appearance = NSAppearance(named: appearance)
             try capture(bigController.window!, to: out.appendingPathComponent("note-large-\(name).png"))
+
+            let linked = NoteWindowController(note: linksNote(), store: store)
+            linked.window?.appearance = NSAppearance(named: appearance)
+            try capture(linked.window!, to: out.appendingPathComponent("note-links-\(name).png"))
+
+            let chip = LinkChip(url: "https://swift.org", title: "Swift")
+            let editor = LinkChipEditor(chip: chip, isNew: false) { _ in }
+            let editorWindow = NSWindow(contentViewController: editor)
+            editorWindow.appearance = NSAppearance(named: appearance)
+            try capture(editorWindow, to: out.appendingPathComponent("link-editor-\(name).png"))
 
             let code = NoteWindowController(note: codeNote(), store: store)
             code.window?.appearance = NSAppearance(named: appearance)

@@ -89,6 +89,9 @@ final class LinkChipEditor: NSViewController, NSTextFieldDelegate, NSPopoverDele
         buttons.translatesAutoresizingMaskIntoConstraints = false
         buttons.widthAnchor.constraint(equalTo: top.widthAnchor).isActive = true
         view = stack
+        let size = stack.fittingSize
+        stack.frame.size = size
+        preferredContentSize = size
     }
 
     private func label(_ text: String) -> NSTextField {
