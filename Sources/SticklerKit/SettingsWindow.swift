@@ -13,13 +13,31 @@ final class SettingsWindowController: NSWindowController {
         window.styleMask = [.titled, .closable]
         window.isReleasedWhenClosed = false
         window.tabbingMode = .disallowed
-        window.center()
         super.init(window: window)
+    }
+
+    /// SwiftUI sizes the form only once it's laid out, and the window grows downward from its
+    /// top edge when it does. Centering before that left the window hanging off the bottom of
+    /// the screen, so size it to the form first, then center it within the visible screen.
+    private func placeOnScreen(_ window: NSWindow) {
+        guard let view = contentViewController?.view else { return }
+        view.layoutSubtreeIfNeeded()
+        let size = view.fittingSize
+        if size.width > 0, size.height > 0 { window.setContentSize(size) }
+        let screen = NSApp.keyWindow?.screen ?? NSScreen.main ?? window.screen
+        guard let visible = screen?.visibleFrame else { window.center(); return }
+        var frame = window.frame
+        frame.size.height = min(frame.height, visible.height)
+        frame.origin.x = visible.midX - frame.width / 2
+        // A little above center, as NSWindow.center() places windows.
+        frame.origin.y = visible.minY + max(0, (visible.height - frame.height) * 2 / 3)
+        window.setFrame(frame, display: false)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     func show() {
+        if let window, !window.isVisible { placeOnScreen(window) }
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
     }
