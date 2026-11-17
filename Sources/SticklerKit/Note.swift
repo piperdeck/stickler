@@ -29,11 +29,46 @@ public struct Span: Codable, Equatable {
     }
 }
 
+/// The paper color of a note.
+public enum NoteColor: String, Codable, CaseIterable {
+    case yellow, coral, peach, mint, sage, fog, storm, dusk, blossom, clay, chalk
+
+    public var displayName: String {
+        switch self {
+        case .yellow: return "Yellow"
+        case .coral: return "Coral"
+        case .peach: return "Peach"
+        case .mint: return "Mint"
+        case .sage: return "Sage"
+        case .fog: return "Fog"
+        case .storm: return "Storm"
+        case .dusk: return "Dusk"
+        case .blossom: return "Blossom"
+        case .clay: return "Clay"
+        case .chalk: return "Chalk"
+        }
+    }
+}
+
+/// The typeface family a note is set in.
+public enum NoteFont: String, Codable, CaseIterable {
+    case sans, serif, mono
+
+    public var displayName: String {
+        switch self {
+        case .sans: return "Sans-Serif"
+        case .serif: return "Serif"
+        case .mono: return "Monospaced"
+        }
+    }
+}
+
 /// One sticky note. The text is the single source of truth for structure:
-/// leading tabs are indentation, and a leading "• ", "[ ] " or "[x] " is a list marker.
-/// Bold and italic are the only formatting, stored as ranges.
+/// leading tabs are indentation, a leading "• ", "[ ] " or "[x] " is a list marker, and a
+/// leading "# ", "## " or "### " is a heading. Bold and italic are stored as ranges.
 public struct Note: Codable, Identifiable, Equatable {
     public static let defaultFontSize: Double = 14
+    public static let widgetSlots = 4
 
     public var id: UUID
     public var text: String
@@ -42,14 +77,22 @@ public struct Note: Codable, Identifiable, Equatable {
     public var fontSize: Double
     /// The note's window frame in screen coordinates.
     public var frame: CGRect?
-    public var floating: Bool
+    /// Pinned notes float above other apps' windows.
+    public var pinned: Bool
+    public var color: NoteColor
+    public var font: NoteFont
+    /// A title set by hand. When empty, the note's first line is its title.
+    public var customTitle: String
+    /// Which "Sticky Note" widget (1…`Note.widgetSlots`) shows this note, if any.
+    public var widgetSlot: Int?
     public var createdAt: Date
     public var modifiedAt: Date
     /// Set when the note is closed. Archived notes live in the searchable archive.
     public var archivedAt: Date?
 
     public init(id: UUID = UUID(), text: String = "", bold: [Span] = [], italic: [Span] = [],
-                fontSize: Double = Note.defaultFontSize, frame: CGRect? = nil, floating: Bool = false,
+                fontSize: Double = Note.defaultFontSize, frame: CGRect? = nil, pinned: Bool = false,
+                color: NoteColor = .yellow, font: NoteFont = .sans, customTitle: String = "", widgetSlot: Int? = nil,
                 createdAt: Date = Date(), modifiedAt: Date = Date(), archivedAt: Date? = nil) {
         self.id = id
         self.text = text
@@ -57,7 +100,11 @@ public struct Note: Codable, Identifiable, Equatable {
         self.italic = italic
         self.fontSize = fontSize
         self.frame = frame
-        self.floating = floating
+        self.pinned = pinned
+        self.color = color
+        self.font = font
+        self.customTitle = customTitle
+        self.widgetSlot = widgetSlot
         self.createdAt = createdAt
         self.modifiedAt = modifiedAt
         self.archivedAt = archivedAt
@@ -71,10 +118,39 @@ public struct Note: Codable, Identifiable, Equatable {
         italic = try c.decodeIfPresent([Span].self, forKey: .italic) ?? []
         fontSize = try c.decodeIfPresent(Double.self, forKey: .fontSize) ?? Note.defaultFontSize
         frame = try c.decodeIfPresent(CGRect.self, forKey: .frame)
-        floating = try c.decodeIfPresent(Bool.self, forKey: .floating) ?? false
+        // Pinning used to be called floating.
+        pinned = try c.decodeIfPresent(Bool.self, forKey: .pinned)
+            ?? c.decodeIfPresent(Bool.self, forKey: .floating) ?? false
+        color = (try? c.decodeIfPresent(NoteColor.self, forKey: .color)) ?? .yellow
+        font = (try? c.decodeIfPresent(NoteFont.self, forKey: .font)) ?? .sans
+        customTitle = try c.decodeIfPresent(String.self, forKey: .customTitle) ?? ""
+        widgetSlot = try c.decodeIfPresent(Int.self, forKey: .widgetSlot)
         createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
         modifiedAt = try c.decodeIfPresent(Date.self, forKey: .modifiedAt) ?? createdAt
         archivedAt = try c.decodeIfPresent(Date.self, forKey: .archivedAt)
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, text, bold, italic, fontSize, frame, pinned, floating, color, font, customTitle, widgetSlot
+        case createdAt, modifiedAt, archivedAt
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(text, forKey: .text)
+        try c.encode(bold, forKey: .bold)
+        try c.encode(italic, forKey: .italic)
+        try c.encode(fontSize, forKey: .fontSize)
+        try c.encodeIfPresent(frame, forKey: .frame)
+        try c.encode(pinned, forKey: .pinned)
+        try c.encode(color, forKey: .color)
+        try c.encode(font, forKey: .font)
+        if !customTitle.isEmpty { try c.encode(customTitle, forKey: .customTitle) }
+        try c.encodeIfPresent(widgetSlot, forKey: .widgetSlot)
+        try c.encode(createdAt, forKey: .createdAt)
+        try c.encode(modifiedAt, forKey: .modifiedAt)
+        try c.encodeIfPresent(archivedAt, forKey: .archivedAt)
     }
 
     public var isArchived: Bool { archivedAt != nil }
@@ -83,18 +159,24 @@ public struct Note: Codable, Identifiable, Equatable {
         LineParser.contentLines(of: text).allSatisfy { $0.trimmingCharacters(in: .whitespaces).isEmpty }
     }
 
-    /// First non-empty line, without list markers.
+    private var trimmedCustomTitle: String { customTitle.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// The custom title if there is one, otherwise the first non-empty line without list
+    /// markers or heading marks.
     public var title: String {
-        LineParser.contentLines(of: text)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .first { !$0.isEmpty } ?? ""
+        let custom = trimmedCustomTitle
+        return custom.isEmpty ? (displayLines.first ?? "") : custom
     }
 
-    /// The text after the title line, flattened for previews.
+    /// The text after the title line (all of it, for a note with a custom title), flattened
+    /// for previews.
     public var snippet: String {
-        let lines = LineParser.contentLines(of: text)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
+        (trimmedCustomTitle.isEmpty ? displayLines.dropFirst() : displayLines[...]).joined(separator: "  ")
+    }
+
+    private var displayLines: [String] {
+        LineParser.contentLines(of: text)
+            .map { HeadingParser.stripped($0).trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
-        return lines.dropFirst().joined(separator: "  ")
     }
 }

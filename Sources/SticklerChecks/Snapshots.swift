@@ -40,6 +40,24 @@ enum Snapshots {
         return note
     }
 
+    /// Headings, a custom title, a color, a font and pinning.
+    static func styledNote(color: NoteColor, font: NoteFont, width: CGFloat) -> Note {
+        let text = """
+        # Trip
+        ## Packing
+        • Tent and `stakes`
+        [ ] Stove
+        ### Later
+        Call the ranger station
+        """
+        let ns = text as NSString
+        var note = Note(text: text, pinned: true, color: color, font: font, customTitle: "Lake weekend")
+        note.bold = [Span(ns.range(of: "Tent"))]
+        note.italic = [Span(ns.range(of: "ranger"))]
+        note.frame = NSRect(x: 200, y: 300, width: width, height: 260)
+        return note
+    }
+
     static func run(directory: String) throws {
         let out = URL(fileURLWithPath: directory, isDirectory: true)
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
@@ -63,6 +81,15 @@ enum Snapshots {
             code.window?.appearance = NSAppearance(named: appearance)
             code.setTitleBarVisible(true, animated: false)
             try capture(code.window!, to: out.appendingPathComponent("note-code-\(name).png"))
+
+            for (suffix, color, font, width, hover) in [("wide", NoteColor.sage, NoteFont.serif, CGFloat(340), true),
+                                                        ("narrow", .coral, .sans, 200, true),
+                                                        ("resting", .fog, .mono, 280, false)] {
+                let styled = NoteWindowController(note: styledNote(color: color, font: font, width: width), store: store)
+                styled.window?.appearance = NSAppearance(named: appearance)
+                styled.setTitleBarVisible(hover, animated: false)
+                try capture(styled.window!, to: out.appendingPathComponent("note-styled-\(suffix)-\(name).png"))
+            }
         }
 
         // Archive with a few notes and an active search.
@@ -106,12 +133,20 @@ enum Snapshots {
         hovered.window?.orderFront(nil)
         hovered.setTitleBarVisible(true, animated: false)
 
+        // `live <dir> focused` activates the app and focuses the archive, whose toolbar and
+        // sidebar only show their real look in the key window.
+        if CommandLine.arguments.dropFirst(3).first == "focused" {
+            NSApp.setActivationPolicy(.regular)
+            NSApp.activate(ignoringOtherApps: true)
+            archive.window?.makeKeyAndOrderFront(nil)
+        }
         RunLoop.main.run(until: Date().addingTimeInterval(1.5))
         let searching = ArchiveWindowController(store: store, notes: notes)
         searching.window?.orderFront(nil)
         let field = NSSearchField()
         field.stringValue = "list"
         searching.searchChanged(field)
+        archive.window?.makeKeyAndOrderFront(nil)
         RunLoop.main.run(until: Date().addingTimeInterval(1.0))
 
         for (name, window) in [("live-archive", archive.window), ("live-archive-search", searching.window),

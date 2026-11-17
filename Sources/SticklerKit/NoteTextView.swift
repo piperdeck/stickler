@@ -13,6 +13,14 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
     var noteLayoutManager: NoteLayoutManager { layoutManager as! NoteLayoutManager }
 
+    /// The note's paper color, which a few drawn details (like the check mark) depend on.
+    public var palette = NotePalette.of(.yellow) {
+        didSet {
+            noteLayoutManager.palette = palette
+            needsDisplay = true
+        }
+    }
+
     public var style: NoteStyle {
         didSet {
             noteLayoutManager.style = style
@@ -158,9 +166,14 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         get { super.typingAttributes }
         set {
             var attrs = Self.withoutDerivedKeys(newValue)
+            if newValue[.stCodeBlock] != nil || newValue[.stInlineCode] != nil {
+                // Code is never bold or italic.
+                attrs[.stBold] = nil
+                attrs[.stItalic] = nil
+            }
             let isBold = attrs[.stBold] != nil, isItalic = attrs[.stItalic] != nil
             if newValue[.stCodeBlock] != nil {
-                attrs[.font] = style.monoFont(bold: isBold, italic: isItalic)
+                attrs[.font] = style.monoFont(bold: false, italic: false)
             } else {
                 attrs[.font] = style.font(bold: isBold, italic: isItalic)
                 if newValue[.stInlineCode] != nil { attrs[.foregroundColor] = Theme.text }
@@ -710,8 +723,12 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
     private func toggle(_ key: NSAttributedString.Key, actionName: String) {
         guard isEditable else { return }
-        let ranges = selectedRanges.map(\.rangeValue).filter { $0.length > 0 }
+        let selected = selectedRanges.map(\.rangeValue).filter { $0.length > 0 }
+        // Code can't be bold or italic, so those parts of the selection are left alone.
+        let ranges = selected.flatMap(textOutsideCode)
+        if !selected.isEmpty && ranges.isEmpty { NSSound.beep(); return }
         if ranges.isEmpty {
+            if isCaretInCode { NSSound.beep(); return }
             var attrs = typingAttributes
             attrs[key] = attrs[key] == nil ? true : nil
             attrs[.font] = style.font(bold: attrs[.stBold] != nil, italic: attrs[.stItalic] != nil)
@@ -759,9 +776,178 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         }
     }
 
-    private func isActive(_ key: NSAttributedString.Key) -> Bool {
-        let ranges = selectedRanges.map(\.rangeValue).filter { $0.length > 0 }
-        return ranges.isEmpty ? typingAttributes[key] != nil : isApplied(key, in: ranges)
+    func isActive(_ key: NSAttributedString.Key) -> Bool {
+        let selected = selectedRanges.map(\.rangeValue).filter { $0.length > 0 }
+        if selected.isEmpty { return !isCaretInCode && typingAttributes[key] != nil }
+        let ranges = selected.flatMap(textOutsideCode)
+        return !ranges.isEmpty && isApplied(key, in: ranges)
+    }
+
+    /// Whether bold and italic can apply to the selection: some of it is outside code.
+    var canStyleSelection: Bool {
+        let selected = selectedRanges.map(\.rangeValue).filter { $0.length > 0 }
+        return selected.isEmpty ? !isCaretInCode : !selected.flatMap(textOutsideCode).isEmpty
+    }
+
+    // MARK: Code
+
+    /// Inline code spans and fenced blocks that overlap `range`.
+    func codeRanges(overlapping range: NSRange) -> [NSRange] {
+        var result = CodeParser.fencedBlocks(ns).filter { NSIntersectionRange($0, range).length > 0 }
+        for start in LineParser.paragraphStarts(ns, covering: range) {
+            let prefix = LineParser.parse(ns, paragraphContaining: start)
+            guard !isInCodeBlock(prefix) else { continue }
+            result += CodeParser.inlineSpans(ns, in: prefix.contentRange).filter { NSIntersectionRange($0, range).length > 0 }
+        }
+        return result.sorted { $0.location < $1.location }
+    }
+
+    /// The parts of `range` that aren't code.
+    func textOutsideCode(_ range: NSRange) -> [NSRange] {
+        var pieces: [NSRange] = []
+        var loc = range.location
+        for code in codeRanges(overlapping: range) {
+            if code.location > loc { pieces.append(NSRange(location: loc, length: code.location - loc)) }
+            loc = max(loc, NSMaxRange(code))
+        }
+        if loc < NSMaxRange(range) { pieces.append(NSRange(location: loc, length: NSMaxRange(range) - loc)) }
+        return pieces
+    }
+
+    /// Whether the caret is inside code, between its backticks or within a fenced block.
+    var isCaretInCode: Bool {
+        let caret = selectedRange().location
+        return codeContaining(caret) != nil
+    }
+
+    /// The inline span or fenced block that a caret at `location` would type into.
+    private func codeContaining(_ location: Int) -> NSRange? {
+        let prefix = LineParser.parse(ns, paragraphContaining: location)
+        if isInCodeBlock(prefix) {
+            return CodeParser.fencedBlocks(ns).first { NSLocationInRange(prefix.start, $0) }
+        }
+        return CodeParser.inlineSpans(ns, in: prefix.contentRange).first {
+            location > $0.location && location < NSMaxRange($0)
+        }
+    }
+
+    /// Whether the selection is code: inside one inline span or one fenced block.
+    var isSelectionCode: Bool {
+        let sel = selectedRange()
+        guard let code = codeContaining(sel.location) ?? codeContaining(sel.location + 1) else { return false }
+        return sel.location >= code.location && NSMaxRange(sel) <= NSMaxRange(code)
+    }
+
+    /// Turns the selection into inline code, or back into text. Bold and italic are removed
+    /// from text that becomes code. A selection across lines becomes a fenced block, and
+    /// inside a fenced block this removes the fences.
+    @objc public func toggleCode(_ sender: Any?) {
+        guard isEditable, selectedRanges.count == 1 else { NSSound.beep(); return }
+        let sel = selectedRange()
+        let prefix = LineParser.parse(ns, paragraphContaining: sel.location)
+
+        if isInCodeBlock(prefix), let block = CodeParser.fencedBlocks(ns).first(where: { NSLocationInRange(prefix.start, $0) }) {
+            removeFences(of: block)
+            return
+        }
+        let spans = CodeParser.inlineSpans(ns, in: prefix.contentRange)
+        if let span = spans.first(where: { sel.location >= $0.location && NSMaxRange(sel) <= NSMaxRange($0)
+                                           && (sel.length > 0 || (sel.location > $0.location && sel.location < NSMaxRange($0))) }) {
+            var ticks = 0
+            while ticks < span.length, ns.character(at: span.location + ticks) == 0x60 { ticks += 1 }
+            asSeparateUndoStep {
+                applyEdits([(NSRange(location: span.location, length: ticks), ""),
+                            (NSRange(location: NSMaxRange(span) - ticks, length: ticks), "")], actionName: "Code")
+            }
+            return
+        }
+        if sel.length == 0 {
+            asSeparateUndoStep {
+                applyEdits([(sel, "``")], selection: NSRange(location: sel.location + 1, length: 0), actionName: "Code")
+            }
+            setAutoCloser(true, at: sel.location + 1)
+            return
+        }
+        if ns.substring(with: sel).contains(where: \.isNewline) {
+            wrapSelection(sel, open: "`", close: "`")
+            return
+        }
+
+        // Absorb any code the selection overlaps, so the result is one span.
+        var range = sel
+        for span in spans where NSIntersectionRange(span, sel).length > 0 { range = NSUnionRange(range, span) }
+        let inner = NSMutableAttributedString(attributedString: ownedStorage.attributedSubstring(from: range))
+        for span in spans.reversed() where NSIntersectionRange(span, range).length == span.length {
+            var ticks = 0
+            while ticks < span.length, ns.character(at: span.location + ticks) == 0x60 { ticks += 1 }
+            let local = span.location - range.location
+            inner.deleteCharacters(in: NSRange(location: local + span.length - ticks, length: ticks))
+            inner.deleteCharacters(in: NSRange(location: local, length: ticks))
+        }
+        let all = NSRange(location: 0, length: inner.length)
+        for key in [NSAttributedString.Key.stBold, .stItalic, .stInlineCode, .stAutoCloser] { inner.removeAttribute(key, range: all) }
+        let fence = inner.string.contains("`") ? "``" : "`"
+        var tickAttrs = inner.length > 0 ? inner.attributes(at: 0, effectiveRange: nil) : typingAttributes
+        tickAttrs = Self.withoutDerivedKeys(tickAttrs)
+        tickAttrs[.stBold] = nil
+        tickAttrs[.stItalic] = nil
+        let replacement = NSMutableAttributedString(string: fence, attributes: tickAttrs)
+        replacement.append(inner)
+        replacement.append(NSAttributedString(string: fence, attributes: tickAttrs))
+        asSeparateUndoStep {
+            guard shouldChangeText(in: range, replacementString: replacement.string) else { return }
+            ownedStorage.replaceCharacters(in: range, with: replacement)
+            didChangeText()
+            undoManager?.setActionName("Code")
+            setSelectedRange(NSRange(location: range.location + fence.utf16.count, length: inner.length))
+        }
+    }
+
+    private func removeFences(of block: NSRange) {
+        let open = ns.paragraphRange(for: NSRange(location: block.location, length: 0))
+        let closeStart = ns.paragraphRange(for: NSRange(location: NSMaxRange(block) - 1, length: 0))
+        var close = closeStart
+        // The closing fence ends the text: take the newline before it instead of after.
+        if NSMaxRange(close) == ns.length, close.location > NSMaxRange(open),
+           !LineParser.isNewline(ns.character(at: NSMaxRange(close) - 1)) {
+            close = NSRange(location: close.location - 1, length: close.length + 1)
+        }
+        asSeparateUndoStep {
+            applyEdits([(open, ""), (close, "")], actionName: "Code")
+        }
+    }
+
+    // MARK: Headings
+
+    /// The heading level of the paragraph holding the caret (or the selection's first line).
+    var currentHeadingLevel: Int {
+        let prefix = LineParser.parse(ns, paragraphContaining: selectedRange().location)
+        return isInCodeBlock(prefix) ? 0 : HeadingParser.level(ns, prefix)
+    }
+
+    /// Menu and toolbar action: the sender's tag is the level, 0 for body text.
+    @objc public func setHeading(_ sender: Any?) {
+        let level = (sender as? NSMenuItem)?.tag ?? (sender as? NSControl)?.tag ?? 0
+        applyHeading(level: level)
+    }
+
+    /// Makes every selected line a heading of `level` (0 for body text). Applying the level
+    /// the lines already have turns them back into body text. List markers are replaced.
+    public func applyHeading(level: Int) {
+        guard isEditable, (0...HeadingParser.maxLevel).contains(level) else { return }
+        let prefixes = selectedPrefixes.filter { !isInCodeBlock($0) && !CodeParser.isFence(ns, $0) }
+        guard !prefixes.isEmpty else { NSSound.beep(); return }
+        let target = level > 0 && prefixes.allSatisfy { HeadingParser.level(ns, $0) == level } ? 0 : level
+        var edits: [(NSRange, String)] = []
+        for prefix in prefixes {
+            let current = HeadingParser.level(ns, prefix)
+            guard current != target || prefix.marker != nil else { continue }
+            let marks = target > 0 ? String(repeating: "#", count: target) + " " : ""
+            let end = prefix.contentStart + (current > 0 ? current + 1 : 0)
+            edits.append((NSRange(location: prefix.markerLocation, length: end - prefix.markerLocation), marks))
+        }
+        guard !edits.isEmpty else { return }
+        applyEdits(edits, actionName: target > 0 ? "Heading" : "Body Text")
     }
 
     public override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
@@ -776,9 +962,15 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         switch item.action {
         case #selector(toggleBold(_:)):
             (item as? NSMenuItem)?.state = isActive(.stBold) ? .on : .off
-            return isEditable
+            return isEditable && canStyleSelection
         case #selector(toggleItalic(_:)):
             (item as? NSMenuItem)?.state = isActive(.stItalic) ? .on : .off
+            return isEditable && canStyleSelection
+        case #selector(toggleCode(_:)):
+            (item as? NSMenuItem)?.state = isSelectionCode ? .on : .off
+            return isEditable
+        case #selector(setHeading(_:)):
+            if let menuItem = item as? NSMenuItem { menuItem.state = currentHeadingLevel == menuItem.tag ? .on : .off }
             return isEditable
         case #selector(toggleChecked(_:)):
             return isEditable && selectedPrefixes.contains { $0.marker?.isCheckbox == true }

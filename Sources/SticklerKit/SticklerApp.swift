@@ -48,6 +48,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
+    /// stickler://note/<id> opens a note; widgets link to their note this way.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls where url.scheme == "stickler" && url.host == "note" {
+            if let id = UUID(uuidString: url.lastPathComponent) { notes.open(id) }
+        }
+        NSApp.activate()
+    }
+
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
 
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
@@ -73,7 +81,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 enum MainMenu {
     static func build() -> NSMenu {
         let main = NSMenu()
-        for menu in [appMenu(), fileMenu(), editMenu(), formatMenu(), windowMenu()] {
+        for menu in [appMenu(), fileMenu(), editMenu(), formatMenu(), noteMenu(), windowMenu()] {
             let item = NSMenuItem()
             item.submenu = menu
             main.addItem(item)
@@ -155,6 +163,15 @@ enum MainMenu {
         let menu = NSMenu(title: "Format")
         menu.addItem(item("Bold", #selector(NoteTextView.toggleBold(_:)), "b"))
         menu.addItem(item("Italic", #selector(NoteTextView.toggleItalic(_:)), "i"))
+        menu.addItem(item("Code", #selector(NoteTextView.toggleCode(_:)), "c", [.command, .option]))
+        menu.addItem(.separator())
+        let styles = NSMenu(title: "Text Style")
+        for (title, level) in headingLevels {
+            styles.addItem(item(title, #selector(NoteTextView.setHeading(_:)),
+                                "\(level)", [.command, .option], tag: level))
+        }
+        menu.addItem(submenu(styles))
+        menu.addItem(submenu(fontMenu()))
         menu.addItem(.separator())
         menu.addItem(item("Bulleted List", #selector(NoteTextView.toggleBulletList(_:)), "7", [.command, .shift]))
         menu.addItem(item("Checklist", #selector(NoteTextView.toggleChecklist(_:)), "l", [.command, .shift]))
@@ -174,10 +191,54 @@ enum MainMenu {
         return menu
     }
 
+    /// Heading levels as shown in menus, with 0 for body text.
+    static let headingLevels: [(String, Int)] = [("Title", 1), ("Heading", 2), ("Subheading", 3), ("Body", 0)]
+
+    static func fontMenu() -> NSMenu {
+        let menu = NSMenu(title: "Font")
+        for font in NoteFont.allCases {
+            let entry = item(font.displayName, #selector(NoteWindowController.setNoteFont(_:)), "", [])
+            entry.representedObject = font.rawValue
+            menu.addItem(entry)
+        }
+        return menu
+    }
+
+    static func colorMenu() -> NSMenu {
+        let menu = NSMenu(title: "Color")
+        for color in NoteColor.allCases {
+            let entry = item(color.displayName, #selector(NoteWindowController.setNoteColor(_:)), "", [])
+            entry.representedObject = color.rawValue
+            entry.image = NotePalette.swatch(color)
+            menu.addItem(entry)
+        }
+        return menu
+    }
+
+    private static func submenu(_ menu: NSMenu) -> NSMenuItem {
+        let entry = NSMenuItem(title: menu.title, action: nil, keyEquivalent: "")
+        entry.submenu = menu
+        return entry
+    }
+
+    private static func noteMenu() -> NSMenu {
+        let menu = NSMenu(title: "Note")
+        menu.addItem(item("Set Title…", #selector(NoteWindowController.editTitle(_:)), "t", [.command, .option]))
+        menu.addItem(submenu(colorMenu()))
+        let widgets = NSMenu(title: "Show as Widget")
+        let action = #selector(NoteWindowController.setWidgetSlot(_:))
+        widgets.addItem(item("None", action, "", [], tag: 0))
+        widgets.addItem(.separator())
+        for slot in 1...Note.widgetSlots { widgets.addItem(item("Sticky Note \(slot)", action, "", [], tag: slot)) }
+        menu.addItem(submenu(widgets))
+        menu.addItem(.separator())
+        menu.addItem(item("Pin on Top", #selector(NoteWindowController.togglePinned(_:)), "p", [.command, .option]))
+        return menu
+    }
+
     private static func windowMenu() -> NSMenu {
         let menu = NSMenu(title: "Window")
         menu.addItem(item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"))
-        menu.addItem(item("Float on Top", #selector(NoteWindowController.toggleFloating(_:)), "f", [.command, .option]))
         menu.addItem(.separator())
         menu.addItem(item("Bring All to Front", #selector(NSApplication.arrangeInFront(_:))))
         NSApp.windowsMenu = menu

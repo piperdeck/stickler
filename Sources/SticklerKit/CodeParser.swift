@@ -59,3 +59,36 @@ public enum CodeParser {
         return spans
     }
 }
+
+/// Markdown-style headings: a line whose text starts with "# ", "## " or "### ". Like code,
+/// the marks stay in the text (shown dimmed) and only change how the line is displayed.
+public enum HeadingParser {
+    public static let maxLevel = 3
+
+    /// The heading level (1…3) of a paragraph, or 0. List items are never headings.
+    public static func level(_ s: NSString, _ prefix: LinePrefix) -> Int {
+        guard prefix.marker == nil else { return 0 }
+        return level(s, at: prefix.contentStart, end: prefix.contentEnd)
+    }
+
+    static func level(_ s: NSString, at start: Int, end: Int) -> Int {
+        var i = start
+        while i < end, s.character(at: i) == 0x23 { i += 1 }
+        let hashes = i - start
+        guard (1...maxLevel).contains(hashes), i < end, s.character(at: i) == 0x20 else { return 0 }
+        return hashes
+    }
+
+    /// The "#… " marks at the start of a heading paragraph's text.
+    public static func marksRange(_ s: NSString, _ prefix: LinePrefix) -> NSRange? {
+        let level = level(s, prefix)
+        return level > 0 ? NSRange(location: prefix.contentStart, length: level + 1) : nil
+    }
+
+    /// A line's text without its heading marks.
+    public static func stripped(_ line: String) -> String {
+        let ns = line as NSString
+        let level = level(ns, at: 0, end: ns.length)
+        return level > 0 ? ns.substring(from: level + 1) : line
+    }
+}

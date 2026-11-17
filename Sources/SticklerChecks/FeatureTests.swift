@@ -1,0 +1,409 @@
+import AppKit
+@testable import SticklerKit
+
+extension Editor {
+    func load(_ text: String) {
+        view.setContent(NoteDocument.attributedString(text: text, bold: [], italic: []))
+    }
+}
+
+/// Bold, italic and code: text can be bold and italic at once, but code is never either.
+@MainActor
+struct CodeFormattingTests {
+    func boldSkipsInlineCode() {
+        let e = Editor()
+        e.load("a `code` b")
+        e.select(0, 10)
+        e.event { e.view.toggleBold(nil) }
+        expect(e.view.boldSpans == [Span(0, 2), Span(8, 2)])
+        // Turning it off again treats the selection as fully bold.
+        e.event { e.view.toggleBold(nil) }
+        expect(e.view.boldSpans.isEmpty)
+    }
+
+    func boldInsideCodeDoesNothing() {
+        let e = Editor()
+        e.load("a `code` b")
+        e.select(3, 4)
+        expect(!e.view.canStyleSelection)
+        e.event { e.view.toggleBold(nil) }
+        expect(e.view.boldSpans.isEmpty)
+        e.select(5, 0)
+        expect(!e.view.canStyleSelection)
+    }
+
+    func boldAndItalicCombine() {
+        let e = Editor()
+        e.load("both")
+        e.select(0, 4)
+        e.event { e.view.toggleBold(nil) }
+        e.event { e.view.toggleItalic(nil) }
+        let traits = (e.attribute(.font, at: 1) as! NSFont).fontDescriptor.symbolicTraits
+        expect(traits.contains(.bold) && traits.contains(.italic))
+    }
+
+    func codeRemovesBoldAndItalic() {
+        let e = Editor()
+        e.load("make this code")
+        e.select(0, 14)
+        e.event { e.view.toggleBold(nil) }
+        e.select(5, 4)
+        e.event { e.view.toggleCode(nil) }
+        expect(e.text == "make `this` code")
+        expect(e.view.boldSpans == [Span(0, 5), Span(11, 5)])
+        expect(e.view.selectedRange() == NSRange(location: 6, length: 4))
+        expect(e.view.isSelectionCode)
+        let font = e.attribute(.font, at: 7) as! NSFont
+        expect(font.isFixedPitch && !font.fontDescriptor.symbolicTraits.contains(.bold))
+        // Undo brings the bold back.
+        e.undo.undo()
+        expect(e.text == "make this code")
+        expect(e.view.boldSpans == [Span(0, 14)])
+    }
+
+    func codeToggleUnwraps() {
+        let e = Editor()
+        e.load("x `y` z")
+        e.select(3, 1)
+        e.event { e.view.toggleCode(nil) }
+        expect(e.text == "x y z")
+        // A caret inside the span works too.
+        e.load("x `yy` z")
+        e.select(4, 0)
+        e.event { e.view.toggleCode(nil) }
+        expect(e.text == "x yy z")
+    }
+
+    func codeAbsorbsOverlappingSpans() {
+        let e = Editor()
+        e.load("a `b` c")
+        e.select(0, 7)
+        e.event { e.view.toggleCode(nil) }
+        expect(e.text == "`a b c`")
+    }
+
+    func codeWithCaretInsertsPair() {
+        let e = Editor()
+        e.load("x ")
+        e.select(2)
+        e.event { e.view.toggleCode(nil) }
+        expect(e.text == "x ``")
+        expect(e.caret == 3)
+        e.type("`")  // steps over the closer
+        expect(e.text == "x ``")
+        expect(e.caret == 4)
+    }
+
+    func codeInFencedBlockRemovesFences() {
+        let e = Editor()
+        e.load("before\n```\nlet x\n```")
+        e.select(13)
+        e.event { e.view.toggleCode(nil) }
+        expect(e.text == "before\nlet x")
+    }
+
+    func typingInCodeIsNeverBold() {
+        let e = Editor()
+        e.load("`ab`")
+        e.select(2)
+        var attrs = e.view.typingAttributes
+        attrs[.stBold] = true
+        attrs[.stInlineCode] = true
+        e.view.typingAttributes = attrs
+        expect(e.view.typingAttributes[.stBold] == nil)
+    }
+}
+
+@MainActor
+struct HeadingTests {
+    func headingLevelsApplyAndToggle() {
+        let e = Editor()
+        e.load("Hello\nworld")
+        e.select(2)
+        e.event { e.view.applyHeading(level: 1) }
+        expect(e.text == "# Hello\nworld")
+        expect(e.caret == 4)
+        let font = e.attribute(.font, at: 3) as! NSFont
+        expect(font.pointSize == 21 && font.fontDescriptor.symbolicTraits.contains(.bold))
+        expect(e.attribute(.foregroundColor, at: 0) as? NSColor == Theme.codeDelimiter)
+        expect(e.view.currentHeadingLevel == 1)
+        e.event { e.view.applyHeading(level: 2) }
+        expect(e.text == "## Hello\nworld")
+        e.event { e.view.applyHeading(level: 2) }   // same level again: back to body text
+        expect(e.text == "Hello\nworld")
+        let body = e.attribute(.font, at: 1) as! NSFont
+        expect(body.pointSize == 14)
+    }
+
+    func headingReplacesListMarker() {
+        let e = Editor()
+        e.load("• item")
+        e.select(4)
+        e.event { e.view.applyHeading(level: 3) }
+        expect(e.text == "### item")
+        e.event { e.view.applyHeading(level: 0) }
+        expect(e.text == "item")
+    }
+
+    func typedHashMakesHeading() {
+        let e = Editor()
+        e.type("## Plan")
+        let font = e.attribute(.font, at: 4) as! NSFont
+        expect(font.pointSize == 18)
+        expect(e.view.currentHeadingLevel == 2)
+    }
+
+    func hashInCodeBlockIsNotHeading() {
+        let e = Editor()
+        e.load("```\n# comment\n```")
+        let font = e.attribute(.font, at: 6) as! NSFont
+        expect(font.isFixedPitch && font.pointSize < 14)
+        e.select(6)
+        expect(e.view.currentHeadingLevel == 0)
+    }
+
+    func titleIgnoresHeadingMarks() {
+        expect(Note(text: "# Groceries\nmilk").title == "Groceries")
+        expect(Note(text: "#hashtag").title == "#hashtag")
+        let titled = Note(text: "milk\neggs", customTitle: "Shopping")
+        expect(titled.title == "Shopping")
+        expect(titled.snippet == "milk  eggs")
+    }
+}
+
+@MainActor
+struct StyleTests {
+    func fontFamiliesDiffer() {
+        let sans = NoteStyle(fontSize: 14)
+        let serif = NoteStyle(fontSize: 14, family: .serif)
+        let mono = NoteStyle(fontSize: 14, family: .mono)
+        expect(serif.regular.fontName != sans.regular.fontName)
+        expect(mono.regular.isFixedPitch)
+        expect(!sans.regular.isFixedPitch)
+        expect(serif.bold.fontDescriptor.symbolicTraits.contains(.bold))
+        expect(mono.italic.fontDescriptor.symbolicTraits.contains(.italic))
+    }
+
+    func legacyFloatingDecodesAsPinned() throws {
+        let json = #"{"id":"5A1F1D7E-2E58-4D7B-9E3B-6C1C8C3A9B10","text":"hi","floating":true}"#
+        let note = try JSONDecoder().decode(Note.self, from: Data(json.utf8))
+        expect(note.pinned)
+        expect(note.color == .yellow && note.font == .sans && note.customTitle.isEmpty && note.widgetSlot == nil)
+        let encoder = JSONEncoder()
+        let roundTrip = try JSONDecoder().decode(Note.self, from: encoder.encode(
+            Note(text: "x", pinned: true, color: .sage, font: .serif, customTitle: "T", widgetSlot: 2)))
+        expect(roundTrip.pinned && roundTrip.color == .sage && roundTrip.font == .serif)
+        expect(roundTrip.customTitle == "T" && roundTrip.widgetSlot == 2)
+    }
+
+    func widgetPayloadBreaksNoteIntoLines() {
+        let text = "## Plan\n• **b** `c`\n[x] done\n```\nlet y\n```"
+        let ns = text as NSString
+        let note = Note(text: text, bold: [Span(ns.range(of: "**b**"))], widgetSlot: 1)
+        let payload = WidgetPublisher.payload(for: [note, Note(text: "not a widget")])
+        expect(payload.notes.count == 1)
+        let lines = payload.notes.first?.lines ?? []
+        expect(lines.count == 4)
+        expect(lines.first?.heading == 2 && lines.first?.runs.map(\.text) == ["Plan"])
+        expect(lines.count > 1 && lines[1].marker == "bullet")
+        expect(lines.count > 1 && lines[1].runs.first?.bold == true)
+        expect(lines.count > 1 && lines[1].runs.last?.code == true && lines[1].runs.last?.text == "c")
+        expect(lines.count > 2 && lines[2].marker == "checked")
+        expect(lines.count > 3 && lines[3].code && lines[3].runs.first?.text == "let y")
+        expect(payload.notes.first?.title == "Plan")
+    }
+}
+
+@MainActor
+struct NoteChromeTests {
+    let app = AppTests()
+
+    func toolbarAlwaysLeavesRoomToDrag() {
+        defer { app.cleanUp() }
+        let notes = app.makeNotes()
+        notes.store.load()
+        let controller = notes.newNote()
+        let window = controller.window!
+        controller.setTitleBarVisible(true, animated: false)
+        let bar = controller.chrome.bar
+        var hiddenCounts: [Int] = []
+        for width in stride(from: 150, through: 600, by: 10) {
+            window.setContentSize(NSSize(width: CGFloat(width), height: 250))
+            window.contentView?.layoutSubtreeIfNeeded()
+            expect(bar.dragRegion.width >= NoteTitleBar.minimumDragWidth)
+            expect(bar.pinButton.frame.maxX <= bar.bounds.maxX && bar.pinButton.frame.maxX > bar.bounds.maxX - 10)
+            let visible = bar.visibleItems.map { bar.button($0).frame }
+            expect(visible.allSatisfy { $0.minX >= bar.dragRegion.maxX && $0.maxX <= bar.moreButton.frame.minX })
+            hiddenCounts.append(bar.hiddenItems.count)
+        }
+        expect(hiddenCounts.first == NoteTitleBar.Item.allCases.count)
+        expect(hiddenCounts.last == 0)
+        expect(hiddenCounts == hiddenCounts.sorted(by: >))
+        // The color button is the last to go.
+        window.setContentSize(NSSize(width: 170, height: 250))
+        window.contentView?.layoutSubtreeIfNeeded()
+        expect(bar.visibleItems == [.color])
+        // Whatever is hidden shows up in the ⋯ menu.
+        let more = controller.moreMenu(hidden: bar.hiddenItems)
+        expect(more.items.contains { $0.title == "Bold" })
+        expect(more.items.contains { $0.title == "Set Title…" })
+        expect(!more.items.contains { $0.title == "Color" })
+    }
+
+    func pinningFloatsAndLeavesABadge() {
+        defer { app.cleanUp() }
+        let notes = app.makeNotes()
+        notes.store.load()
+        let controller = notes.newNote()
+        let badge = controller.chrome.subviews.compactMap { $0 as? NSImageView }.first!
+        expect(badge.isHidden)
+        controller.togglePinned(nil)
+        expect(controller.window?.level == .floating)
+        expect(!badge.isHidden && badge.alphaValue < 1)
+        controller.setTitleBarVisible(true, animated: false)
+        expect(badge.isHidden)  // the bar's own pin button takes over
+        expect(controller.chrome.bar.pinButton.isActive)
+        controller.setTitleBarVisible(false, animated: false)
+        expect(!badge.isHidden)
+        controller.togglePinned(nil)
+        expect(badge.isHidden && controller.window?.level == .normal)
+    }
+
+    func colorFontAndTitlePersist() {
+        defer { app.cleanUp() }
+        let notes = app.makeNotes()
+        notes.store.load()
+        let controller = notes.newNote()
+        app.type("milk", into: controller.textView)
+        controller.setColor(.mint)
+        expect(controller.window?.backgroundColor == NotePalette.of(.mint).paper)
+        controller.setFont(.serif)
+        expect(controller.textView.style.family == .serif)
+        let scroll = controller.textView.enclosingScrollView!
+        let fullHeight = controller.chrome.bounds.height
+        expect(scroll.frame.height == fullHeight)
+        controller.setTitle("  Groceries ")
+        expect(controller.chrome.titleField.stringValue == "Groceries")
+        expect(!controller.chrome.titleField.isHidden)
+        expect(controller.chrome.titleField.frame.width >= NoteTitleBar.minimumDragWidth - 4)
+        expect(scroll.frame.height < fullHeight)  // the title gets its own strip above the text
+        expect(controller.window?.title == "Groceries")
+        notes.saveAll()
+
+        let saved = app.savedNote(controller.note.id)
+        expect(saved?.color == .mint)
+        expect(saved?.font == .serif)
+        expect(saved?.customTitle == "Groceries")
+        expect(saved?.title == "Groceries")
+
+        let reopened = NoteWindowController(note: saved!, store: notes.store)
+        expect(reopened.textView.style.family == .serif)
+        expect(reopened.window?.backgroundColor == NotePalette.of(.mint).paper)
+        expect(reopened.chrome.titleField.stringValue == "Groceries")
+        controller.setTitle("")
+        expect(controller.chrome.titleField.isHidden)
+        expect(scroll.frame.height == fullHeight)
+    }
+
+    func widgetSlotsAreUniqueAndPublished() throws {
+        defer { app.cleanUp() }
+        let notes = app.makeNotes()
+        notes.store.load()
+        let a = notes.newNote()
+        app.type("first", into: a.textView)
+        let b = notes.newNote()
+        app.type("second", into: b.textView)
+        let slot1 = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+        slot1.tag = 1
+        a.setWidgetSlot(slot1)
+        expect(a.note.widgetSlot == 1)
+        b.setWidgetSlot(slot1)
+        expect(b.note.widgetSlot == 1)
+        expect(a.note.widgetSlot == nil)
+        notes.saveAll()
+        notes.widgets.publish()
+        let data = try Data(contentsOf: notes.widgets.fileURL)
+        let payload = try JSONDecoder().decode(WidgetPayload.self, from: data)
+        expect(payload.notes.map(\.id) == [b.note.id])
+        expect(payload.notes.first?.lines.first?.runs.first?.text == "second")
+    }
+
+    func openingFromWidgetRestoresArchivedNote() {
+        defer { app.cleanUp() }
+        let notes = app.makeNotes()
+        notes.store.load()
+        let controller = notes.newNote()
+        app.type("keep me", into: controller.textView)
+        let id = controller.note.id
+        expect(controller.windowShouldClose(controller.window!))
+        controller.window?.close()
+        expect(notes.store.note(id)?.isArchived == true)
+        notes.open(id)
+        expect(notes.store.note(id)?.isArchived == false)
+        expect(notes.hasOpenNotes)
+    }
+
+    /// With a title, the whole title strip brings up the bar; without one, only the top edge.
+    func titledNoteHotZoneCoversTitle() {
+        defer { app.cleanUp() }
+        let notes = app.makeNotes()
+        notes.store.load()
+        let controller = notes.newNote()
+        let chrome = controller.chrome
+        expect(chrome.hotZone.height == chrome.hotZoneHeight)
+        controller.setTitle("Groceries")
+        expect(chrome.titleStripHeight > chrome.hotZoneHeight)
+        expect(chrome.hotZone.height == chrome.titleStripHeight)
+        // The text starts below the title, so none of it sits in the hot zone.
+        expect(controller.textView.coveredTopHeight == 0)
+        controller.setTitle("")
+        expect(chrome.hotZone.height == chrome.hotZoneHeight)
+    }
+
+    /// Long lines in the archive preview wrap at the pane's edge.
+    func archivePreviewWrapsToPane() {
+        defer { app.cleanUp() }
+        let notes = app.makeNotes()
+        notes.store.load()
+        notes.store.save(Note(text: String(repeating: "a long line that should wrap ", count: 40), archivedAt: Date()))
+        let archive = ArchiveWindowController(store: notes.store, notes: notes)
+        let window = archive.window!
+        window.layoutIfNeeded()
+        func find(_ v: NSView) -> NoteTextView? { (v as? NoteTextView) ?? v.subviews.lazy.compactMap(find).first }
+        let preview = find(window.contentView!)!
+        let clip = preview.enclosingScrollView!.contentView
+        expect(clip.bounds.width > 0)
+        expect(preview.frame.width == clip.bounds.width)
+        window.setContentSize(NSSize(width: window.frame.width + 120, height: window.frame.height))
+        window.layoutIfNeeded()
+        expect(preview.frame.width == clip.bounds.width)
+    }
+}
+
+@MainActor
+let featureChecks: [(String, () throws -> Void)] = [
+    ("CodeFormattingTests.boldSkipsInlineCode", { CodeFormattingTests().boldSkipsInlineCode() }),
+    ("CodeFormattingTests.boldInsideCodeDoesNothing", { CodeFormattingTests().boldInsideCodeDoesNothing() }),
+    ("CodeFormattingTests.boldAndItalicCombine", { CodeFormattingTests().boldAndItalicCombine() }),
+    ("CodeFormattingTests.codeRemovesBoldAndItalic", { CodeFormattingTests().codeRemovesBoldAndItalic() }),
+    ("CodeFormattingTests.codeToggleUnwraps", { CodeFormattingTests().codeToggleUnwraps() }),
+    ("CodeFormattingTests.codeAbsorbsOverlappingSpans", { CodeFormattingTests().codeAbsorbsOverlappingSpans() }),
+    ("CodeFormattingTests.codeWithCaretInsertsPair", { CodeFormattingTests().codeWithCaretInsertsPair() }),
+    ("CodeFormattingTests.codeInFencedBlockRemovesFences", { CodeFormattingTests().codeInFencedBlockRemovesFences() }),
+    ("CodeFormattingTests.typingInCodeIsNeverBold", { CodeFormattingTests().typingInCodeIsNeverBold() }),
+    ("HeadingTests.headingLevelsApplyAndToggle", { HeadingTests().headingLevelsApplyAndToggle() }),
+    ("HeadingTests.headingReplacesListMarker", { HeadingTests().headingReplacesListMarker() }),
+    ("HeadingTests.typedHashMakesHeading", { HeadingTests().typedHashMakesHeading() }),
+    ("HeadingTests.hashInCodeBlockIsNotHeading", { HeadingTests().hashInCodeBlockIsNotHeading() }),
+    ("HeadingTests.titleIgnoresHeadingMarks", { HeadingTests().titleIgnoresHeadingMarks() }),
+    ("StyleTests.fontFamiliesDiffer", { StyleTests().fontFamiliesDiffer() }),
+    ("StyleTests.legacyFloatingDecodesAsPinned", { try StyleTests().legacyFloatingDecodesAsPinned() }),
+    ("StyleTests.widgetPayloadBreaksNoteIntoLines", { StyleTests().widgetPayloadBreaksNoteIntoLines() }),
+    ("NoteChromeTests.toolbarAlwaysLeavesRoomToDrag", { NoteChromeTests().toolbarAlwaysLeavesRoomToDrag() }),
+    ("NoteChromeTests.pinningFloatsAndLeavesABadge", { NoteChromeTests().pinningFloatsAndLeavesABadge() }),
+    ("NoteChromeTests.colorFontAndTitlePersist", { NoteChromeTests().colorFontAndTitlePersist() }),
+    ("NoteChromeTests.widgetSlotsAreUniqueAndPublished", { try NoteChromeTests().widgetSlotsAreUniqueAndPublished() }),
+    ("NoteChromeTests.openingFromWidgetRestoresArchivedNote", { NoteChromeTests().openingFromWidgetRestoresArchivedNote() }),
+    ("NoteChromeTests.titledNoteHotZoneCoversTitle", { NoteChromeTests().titledNoteHotZoneCoversTitle() }),
+    ("NoteChromeTests.archivePreviewWrapsToPane", { NoteChromeTests().archivePreviewWrapsToPane() }),
+]

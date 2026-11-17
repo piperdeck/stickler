@@ -1,6 +1,6 @@
 # Stickler
 
-A small native macOS replacement for Stickies. Notes are plain text with bold and italic, they save themselves, and closing one moves it to a searchable archive.
+A small native macOS replacement for Stickies. Notes are plain text with bold, italic, code and headings, they save themselves, and closing one moves it to a searchable archive.
 
 ## Build and install
 
@@ -16,7 +16,8 @@ scripts/build.sh install    # also copies it to /Applications
 | To do this | Do this |
 | --- | --- |
 | New note | ⌘N |
-| Bold, italic | ⌘B, ⌘I |
+| Bold, italic, code | ⌘B, ⌘I, ⌥⌘C |
+| Title, heading, subheading, body text | ⌥⌘1, ⌥⌘2, ⌥⌘3, ⌥⌘0 (or type `#`, `##` or `###` and a space) |
 | Bigger or smaller text (whole note) | ⌘+ / ⌘− (⌘0 resets) |
 | Start a bullet list | Type `*` or `-`, then a space, at the start of a line |
 | Start a checklist | Type `-[` (or `- [`) at the start of a line |
@@ -28,17 +29,28 @@ scripts/build.sh install    # also copies it to /Applications
 | End a list | Press Return on an empty item |
 | Archive a note | Close it (⌘W) |
 | Search the archive | ⇧⌘A |
-| Keep a note above other windows | Window ▸ Float on Top (⌥⌘F) |
+| Pin a note above other apps' windows | The pin at the right of the title bar, or ⌥⌘P |
+| Change a note's color or font | The color and Aa buttons in the title bar, or Note ▸ Color, Format ▸ Font |
+| Give a note a title | Double-click the title bar, or ⌥⌘T |
+| Show a note as a desktop widget | ⋯ ▸ Show as Widget ▸ Sticky Note 1–4, then add that widget from Edit Widgets |
 
-Brackets, quotes and backticks close themselves as you type; typing the closing character steps over the one that was added for you, and Backspace on an empty pair removes both. The title bar, close button included, stays out of sight until the pointer reaches the top edge of a note; drag that bar to move the note.
+The title bar, which appears when the pointer reaches the top edge of a note, holds bold, italic, code, text style, font and color buttons, a ⋯ menu, and the pin. As a note gets narrower the buttons move into the ⋯ menu, so there is always free bar to drag the note by. A pinned note keeps a faint pin in its corner while the bar is hidden.
+
+Code is never bold or italic: bold and italic skip any code in the selection, and turning text into code removes them. Headings keep their `#` marks in the text, shown dimmed, like the backticks around code.
+
+Brackets, quotes and backticks close themselves as you type; typing the closing character steps over the one that was added for you, and Backspace on an empty pair removes both. The title bar stays out of sight until the pointer reaches the top edge of a note.
 
 There is no Save command. Notes are written to disk a moment after you stop typing, when a note loses focus, and when you quit. Open notes come back where you left them. Closing an empty note discards it.
 
 In the archive, double-click a note (or press Return) to put it back on the desktop, or press Delete to remove it for good.
 
+## Widgets
+
+Stickler comes with four "Sticky Note" widgets for the desktop and Notification Center. Assign a note to one from its ⋯ menu (Show as Widget ▸ Sticky Note 1–4), then add that widget from Edit Widgets. Each slot holds one note at a time, and clicking the widget opens the note. A widget with a built-in "choose a note" setting needs App Intents metadata that only Xcode can generate, so with the Command Line Tools alone the slots are chosen in the app.
+
 ## Where notes live
 
-Each note is one JSON file in `~/Library/Application Support/Stickler/Notes/`. The text is stored as-is: leading tabs are indentation, and a line starting with `• `, `[ ] ` or `[x] ` is a bullet or checklist item.
+Each note is one JSON file in `~/Library/Application Support/Stickler/Notes/`. The text is stored as-is: leading tabs are indentation, a line starting with `• `, `[ ] ` or `[x] ` is a bullet or checklist item, and one starting with `# `, `## ` or `### ` is a heading. What the widgets show is written to `~/Library/Application Support/Stickler/Widgets.json`, which the sandboxed widget extension is allowed to read.
 
 ## Development
 
@@ -50,4 +62,4 @@ STICKLER_NOTES_DIR=/tmp/notes swift run Stickler   # run against a scratch notes
 
 The app icon is designed in `Resources/Stickler.icon` with Icon Composer. Without Xcode it can't be compiled the usual way, so `scripts/build.sh` renders it with Icon Composer's `ictool` into `Resources/AppIcon.icns` whenever the `.icon` changes. Commit the regenerated `.icns` along with the `.icon`.
 
-The code is in `Sources/SticklerKit`. `NoteTextView` holds the editing behavior, `NoteStyler` derives all display attributes from the text, and `NoteStore` handles persistence.
+The code is in `Sources/SticklerKit`. `NoteTextView` holds the editing behavior, `NoteStyler` derives all display attributes from the text, and `NoteStore` handles persistence. `Sources/SticklerWidget` is the widget extension, which `scripts/build.sh` packages into `Stickler.app/Contents/PlugIns`.

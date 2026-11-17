@@ -8,7 +8,9 @@ APP="build/Stickler.app"
 
 echo "▸ Compiling"
 swift build -c release --product Stickler
-BIN="$(swift build -c release --show-bin-path)/Stickler"
+swift build -c release --product SticklerWidget
+BIN_DIR="$(swift build -c release --show-bin-path)"
+BIN="$BIN_DIR/Stickler"
 
 # The icon is designed in Resources/Stickler.icon (Icon Composer). Compiling it the usual way
 # needs Xcode's actool, so instead Icon Composer's ictool renders it, and the result is
@@ -37,6 +39,22 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/Stickler"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+
+# The "Sticky Note" widgets are an app extension. Extensions must be sandboxed; its
+# entitlements let it read the widget data Stickler writes to Application Support.
+APPEX="$APP/Contents/PlugIns/SticklerWidget.appex"
+mkdir -p "$APPEX/Contents/MacOS"
+cp "$BIN_DIR/SticklerWidget" "$APPEX/Contents/MacOS/SticklerWidget"
+cp Resources/SticklerWidget-Info.plist "$APPEX/Contents/Info.plist"
+
+# SwiftPM records the deployment target as the SDK version, and AppKit uses that version to
+# decide which look to give the app: anything before 26 gets the old, pre-Liquid Glass look,
+# with an awkward toolbar and sidebar. Record the SDK it was really built with.
+SDK_VERSION="$(xcrun --show-sdk-version)"
+for bin in "$APP/Contents/MacOS/Stickler" "$APPEX/Contents/MacOS/SticklerWidget"; do
+    vtool -set-build-version macos 14.0 "$SDK_VERSION" -replace -output "$bin" "$bin"
+done
+codesign --force --sign - --entitlements Resources/SticklerWidget.entitlements "$APPEX"
 codesign --force --sign - "$APP" 2>/dev/null
 
 if [ "${1:-}" = "install" ]; then
@@ -44,6 +62,8 @@ if [ "${1:-}" = "install" ]; then
     osascript -e 'tell application id "app.stickler.Stickler" to quit' >/dev/null 2>&1 || true
     rm -rf /Applications/Stickler.app
     ditto "$APP" /Applications/Stickler.app
+    # Register the app (and its widget extension) with Launch Services right away.
+    /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f /Applications/Stickler.app
     echo "✓ Installed. Open it with: open -a Stickler"
 else
     echo "✓ Built $APP"

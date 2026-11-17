@@ -13,6 +13,7 @@ final class ArchiveWindowController: NSWindowController, NSWindowDelegate, NSToo
     private let preview = NoteTextView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
     private let previewScroll = NSScrollView()
     private let metaLabel = NSTextField(labelWithString: "")
+    private let paper = PaperView()
     private let emptyTitle = NSTextField(labelWithString: "")
     private let emptyDetail = NSTextField(labelWithString: "")
     private let searchItem = NSSearchToolbarItem(itemIdentifier: .archiveSearch)
@@ -99,7 +100,6 @@ final class ArchiveWindowController: NSWindowController, NSWindowDelegate, NSToo
     }
 
     private func makeDetailController() -> NSViewController {
-        let paper = PaperView()
 
         metaLabel.font = .systemFont(ofSize: 11)
         metaLabel.textColor = .secondaryLabelColor
@@ -114,6 +114,12 @@ final class ArchiveWindowController: NSWindowController, NSWindowDelegate, NSToo
         previewScroll.hasVerticalScroller = true
         previewScroll.autohidesScrollers = true
         previewScroll.automaticallyAdjustsContentInsets = false
+        // The clip view resizes the text by the change in its own width, so a text view that
+        // starts wider than the (still zero-sized) pane stays too wide and lines run off the
+        // right edge. Keep the text exactly as wide as the visible pane instead.
+        previewScroll.contentView.postsFrameChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(previewClipResized(_:)),
+                                               name: NSView.frameDidChangeNotification, object: previewScroll.contentView)
 
         emptyTitle.font = .systemFont(ofSize: 17, weight: .semibold)
         emptyTitle.textColor = .secondaryLabelColor
@@ -146,6 +152,16 @@ final class ArchiveWindowController: NSWindowController, NSWindowDelegate, NSToo
         let controller = NSViewController()
         controller.view = paper
         return controller
+    }
+
+    @objc private func previewClipResized(_ notification: Notification) {
+        fitPreviewWidth()
+    }
+
+    private func fitPreviewWidth() {
+        let width = previewScroll.contentView.bounds.width
+        guard preview.frame.width != width else { return }
+        preview.setFrameSize(NSSize(width: width, height: preview.frame.height))
     }
 
     // MARK: Data
@@ -194,8 +210,11 @@ final class ArchiveWindowController: NSWindowController, NSWindowDelegate, NSToo
             let when = note.archivedAt ?? note.modifiedAt
             metaLabel.stringValue = "Archived \(when.formatted(date: .long, time: .shortened))"
             preview.setContent(NoteDocument.attributedString(text: note.text, bold: note.bold, italic: note.italic),
-                               style: NoteStyle(fontSize: CGFloat(note.fontSize)))
+                               style: NoteStyle(fontSize: CGFloat(note.fontSize), family: note.font))
+            preview.palette = NotePalette.of(note.color)
+            paper.color = NotePalette.of(note.color).paper
             preview.setSelectedRange(NSRange(location: 0, length: 0))
+            fitPreviewWidth()
             highlightMatches()
         } else if selection.count > 1 {
             showEmptyState("\(selection.count) Notes Selected", nil)
@@ -367,10 +386,12 @@ private extension NSToolbarItem.Identifier {
 
 /// The note-colored backdrop of the preview pane.
 private final class PaperView: NSView {
+    var color = Theme.paper { didSet { needsDisplay = true } }
+
     override var isOpaque: Bool { true }
 
     override func draw(_ dirtyRect: NSRect) {
-        Theme.paper.setFill()
+        color.setFill()
         dirtyRect.fill()
     }
 }

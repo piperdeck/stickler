@@ -16,6 +16,10 @@ final class ShortcutRecorder: NSObject {
     @objc func toggleChecked(_ sender: Any?) { fired.append("checked") }
     @objc func newNote(_ sender: Any?) { fired.append("new") }
     @objc func showArchive(_ sender: Any?) { fired.append("archive") }
+    @objc func toggleCode(_ sender: Any?) { fired.append("code") }
+    @objc func setHeading(_ sender: Any?) { fired.append("heading\((sender as? NSMenuItem)?.tag ?? -1)") }
+    @objc func togglePinned(_ sender: Any?) { fired.append("pin") }
+    @objc func editTitle(_ sender: Any?) { fired.append("title") }
 }
 
 @MainActor
@@ -149,7 +153,7 @@ struct AppTests {
         let screen = NSScreen.main!.visibleFrame
         let frame = NSRect(x: screen.minX + 60, y: screen.minY + 80, width: 320, height: 210)
         controller.window?.setFrame(frame, display: false)
-        controller.toggleFloating(nil)
+        controller.togglePinned(nil)
         notes.saveAll()
 
         let relaunched = makeNotes()
@@ -157,7 +161,7 @@ struct AppTests {
         let saved = relaunched.store.openNotes
         expect(saved.count == 1)
         expect(saved.first?.frame == frame)
-        expect(saved.first?.floating == true)
+        expect(saved.first?.pinned == true)
         expect(saved.first?.italic == [Span(0, 8)])
         expect(saved.first?.text == "remember me")
     }
@@ -199,6 +203,13 @@ struct AppTests {
         expect(press(26, [.maskCommand, .maskShift]) == "bullets")           // ⇧⌘7
         expect(press(45, .maskCommand) == "new")                             // ⌘N
         expect(press(0, [.maskCommand, .maskShift]) == "archive")            // ⇧⌘A
+        expect(press(8, [.maskCommand, .maskAlternate]) == "code")           // ⌥⌘C
+        expect(press(18, [.maskCommand, .maskAlternate]) == "heading1")      // ⌥⌘1
+        expect(press(19, [.maskCommand, .maskAlternate]) == "heading2")      // ⌥⌘2
+        expect(press(20, [.maskCommand, .maskAlternate]) == "heading3")      // ⌥⌘3
+        expect(press(29, [.maskCommand, .maskAlternate]) == "heading0")      // ⌥⌘0
+        expect(press(35, [.maskCommand, .maskAlternate]) == "pin")           // ⌥⌘P
+        expect(press(17, [.maskCommand, .maskAlternate]) == "title")         // ⌥⌘T
         expect(press(11, [.maskCommand, .maskShift]) == nil)                 // ⇧⌘B is unbound
     }
 
@@ -325,14 +336,18 @@ struct AppTests {
         expect(window.standardWindowButton(.closeButton)?.alphaValue == 0)
 
         controller.setTitleBarVisible(true, animated: false)
-        expect(hit() is NoteTitleBar)
+        // The bar's free space, left of the buttons, drags the note.
+        let bar = controller.chrome.bar
+        let free = bar.convert(NSPoint(x: bar.dragRegion.midX, y: bar.bounds.midY), to: nil)
+        expect(frameView.hitTest(frameView.convert(free, from: nil)) is NoteTitleBar)
         expect(window.standardWindowButton(.closeButton)?.alphaValue == 1)
         // The text's I-beam must stop where the bar begins.
         expect(view.coveredTopHeight > 0)
 
         controller.setTitleBarVisible(false, animated: false)
         expect(hit()?.isDescendant(of: view) == true)
-        expect(view.coveredTopHeight == 0)
+        // With the bar down, only the hot zone along the top edge keeps the arrow.
+        expect(view.coveredTopHeight == controller.chrome.hotZone.height)
 
         // The text area reaches the top of the window, under where the title bar was, and
         // nothing pushes the first line down from its margin.

@@ -32,6 +32,83 @@ enum Theme {
         }
         return NSColor(srgbRed: 0.965, green: 0.920, blue: 0.730, alpha: 1)
     }
+
+    static func isDark(_ appearance: NSAppearance) -> Bool {
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+    }
+}
+
+/// The colors that depend on a note's paper color, each adapting to light and dark mode.
+public struct NotePalette {
+    public let color: NoteColor
+    public let paper: NSColor
+    let titleBar: NSColor
+    let codeBackground: NSColor
+
+    private static var cache: [NoteColor: NotePalette] = [:]
+
+    public static func of(_ color: NoteColor) -> NotePalette {
+        if let cached = cache[color] { return cached }
+        let palette = NotePalette(color)
+        cache[color] = palette
+        return palette
+    }
+
+    private init(_ color: NoteColor) {
+        self.color = color
+        guard color != .yellow else {
+            paper = Theme.paper
+            titleBar = Theme.titleBar
+            codeBackground = Theme.codeBackground
+            return
+        }
+        let (light, dark) = NotePalette.hex(color)
+        let lightPaper = NotePalette.rgb(light), darkPaper = NotePalette.rgb(dark)
+        paper = NSColor(name: "SticklerPaper-\(color.rawValue)") { Theme.isDark($0) ? darkPaper : lightPaper }
+        let lightBar = lightPaper.blended(withFraction: 0.05, of: .black) ?? lightPaper
+        let darkBar = darkPaper.blended(withFraction: 0.07, of: .white) ?? darkPaper
+        titleBar = NSColor(name: "SticklerTitleBar-\(color.rawValue)") { Theme.isDark($0) ? darkBar : lightBar }
+        codeBackground = NSColor(name: "SticklerCodeBackground-\(color.rawValue)") {
+            Theme.isDark($0) ? NSColor(white: 1, alpha: 0.08) : NSColor(white: 0, alpha: 0.065)
+        }
+    }
+
+    /// Light and dark paper, in the spirit of Google Keep's palette.
+    static func hex(_ color: NoteColor) -> (UInt32, UInt32) {
+        switch color {
+        case .yellow: return (0xFFF6CC, 0x353128)
+        case .coral: return (0xFAAFA8, 0x77172E)
+        case .peach: return (0xF8C5A4, 0x692B17)
+        case .mint: return (0xE2F6D3, 0x264D3B)
+        case .sage: return (0xB4DDD3, 0x0C625D)
+        case .fog: return (0xD4E4ED, 0x256377)
+        case .storm: return (0xAECCDC, 0x284255)
+        case .dusk: return (0xD3BFDB, 0x472E5B)
+        case .blossom: return (0xF6E2DD, 0x6C394F)
+        case .clay: return (0xE9E3D4, 0x4B443A)
+        case .chalk: return (0xEFEFF1, 0x2D2E30)
+        }
+    }
+
+    static func rgb(_ hex: UInt32) -> NSColor {
+        NSColor(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
+                blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
+    }
+
+    /// A round swatch of the paper color, for menus and the color button.
+    public static func swatch(_ color: NoteColor, diameter: CGFloat = 14) -> NSImage {
+        let palette = NotePalette.of(color)
+        let image = NSImage(size: NSSize(width: diameter, height: diameter), flipped: false) { rect in
+            let circle = NSBezierPath(ovalIn: rect.insetBy(dx: 0.75, dy: 0.75))
+            palette.paper.setFill()
+            circle.fill()
+            NSColor.tertiaryLabelColor.setStroke()
+            circle.lineWidth = 1
+            circle.stroke()
+            return true
+        }
+        return image
+    }
 }
 
 /// Fonts and metrics for one note at one font size. Every display attribute in a note
@@ -40,6 +117,7 @@ public final class NoteStyle {
     public static let sizes: [CGFloat] = [9, 10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 24, 28, 32, 36, 42, 48, 56, 64, 72]
 
     public let fontSize: CGFloat
+    public let family: NoteFont
     let regular: NSFont
     let bold: NSFont
     let italic: NSFont
@@ -56,14 +134,16 @@ public final class NoteStyle {
     let textLineHeight: CGFloat
     private var paragraphStyles: [Int: NSParagraphStyle] = [:]
     private var kerns: [Marker: CGFloat] = [:]
+    private var headingFonts: [Int: NSFont] = [:]
 
-    public init(fontSize: CGFloat) {
+    public init(fontSize: CGFloat, family: NoteFont = .sans) {
         let size = min(max(fontSize, NoteStyle.sizes.first!), NoteStyle.sizes.last!)
         self.fontSize = size
-        regular = NSFont.systemFont(ofSize: size)
-        bold = NoteStyle.font(size, [.bold])
-        italic = NoteStyle.font(size, [.italic])
-        boldItalic = NoteStyle.font(size, [.bold, .italic])
+        self.family = family
+        regular = NoteStyle.font(size, family, [])
+        bold = NoteStyle.font(size, family, [.bold])
+        italic = NoteStyle.font(size, family, [.italic])
+        boldItalic = NoteStyle.font(size, family, [.bold, .italic])
         let monoSize = (size * 0.9).rounded()
         monoFaces = [(false, false), (true, false), (false, true), (true, true)].map { isBold, isItalic in
             let base = NSFont.monospacedSystemFont(ofSize: monoSize, weight: isBold ? .bold : .regular)
@@ -77,10 +157,25 @@ public final class NoteStyle {
         textLineHeight = NSLayoutManager().defaultLineHeight(for: regular)
     }
 
-    private static func font(_ size: CGFloat, _ traits: NSFontDescriptor.SymbolicTraits) -> NSFont {
-        let base = NSFont.systemFont(ofSize: size)
-        let descriptor = base.fontDescriptor.withSymbolicTraits(traits)
+    static func font(_ size: CGFloat, _ family: NoteFont, _ traits: NSFontDescriptor.SymbolicTraits) -> NSFont {
+        let base: NSFont = family == .mono ? .monospacedSystemFont(ofSize: size, weight: .regular) : .systemFont(ofSize: size)
+        var descriptor = base.fontDescriptor
+        if family == .serif { descriptor = descriptor.withDesign(.serif) ?? descriptor }
+        if !traits.isEmpty { descriptor = descriptor.withSymbolicTraits(traits) }
         return NSFont(descriptor: descriptor, size: size) ?? base
+    }
+
+    /// Size multiplier for each heading level.
+    static let headingScale: [Int: CGFloat] = [1: 1.5, 2: 1.25, 3: 1.1]
+
+    /// Headings are always bold, in the note's family, larger than its text.
+    func headingFont(level: Int, italic isItalic: Bool) -> NSFont {
+        let key = level * 2 + (isItalic ? 1 : 0)
+        if let cached = headingFonts[key] { return cached }
+        let size = (fontSize * (NoteStyle.headingScale[level] ?? 1)).rounded()
+        let font = NoteStyle.font(size, family, isItalic ? [.bold, .italic] : [.bold])
+        headingFonts[key] = font
+        return font
     }
 
     public static func nextSize(after size: CGFloat) -> CGFloat {
@@ -107,8 +202,8 @@ public final class NoteStyle {
     /// Inset of code from the edges of its block's background.
     var codePadding: CGFloat { (fontSize * 0.6).rounded() }
 
-    func paragraphStyle(indent: Int, hasMarker: Bool, inCodeBlock: Bool = false) -> NSParagraphStyle {
-        let key = indent * 4 + (hasMarker ? 1 : 0) + (inCodeBlock ? 2 : 0)
+    func paragraphStyle(indent: Int, hasMarker: Bool, inCodeBlock: Bool = false, heading: Int = 0) -> NSParagraphStyle {
+        let key = (indent * 4 + (hasMarker ? 1 : 0) + (inCodeBlock ? 2 : 0)) * 8 + heading
         if let cached = paragraphStyles[key] { return cached }
         let style = NSMutableParagraphStyle()
         style.lineSpacing = lineSpacing
@@ -117,7 +212,7 @@ public final class NoteStyle {
         let pad = inCodeBlock ? codePadding : 0
         // Inline code is set in a smaller monospaced face, so a line holding nothing else
         // would otherwise come out shorter than its neighbours.
-        if !inCodeBlock { style.minimumLineHeight = textLineHeight }
+        if !inCodeBlock && heading == 0 { style.minimumLineHeight = textLineHeight }
         style.firstLineHeadIndent = pad
         style.headIndent = CGFloat(indent) * indentWidth + (hasMarker ? markerWidth : 0) + pad
         style.tailIndent = -pad
@@ -190,7 +285,9 @@ enum NoteStyler {
     private static func styleParagraph(_ storage: NSTextStorage, ns: NSString, paragraph para: NSRange,
                                        style: NoteStyle, inCodeBlock: Bool) {
         let prefix = LineParser.parse(ns, paragraphRange: para)
-        let paragraphStyle = style.paragraphStyle(indent: prefix.indent, hasMarker: prefix.marker != nil, inCodeBlock: inCodeBlock)
+        let heading = inCodeBlock ? 0 : HeadingParser.level(ns, prefix)
+        let paragraphStyle = style.paragraphStyle(indent: prefix.indent, hasMarker: prefix.marker != nil,
+                                                  inCodeBlock: inCodeBlock, heading: heading)
         let isFence = inCodeBlock && CodeParser.isFence(ns, prefix)
         let color = isFence ? Theme.codeDelimiter : prefix.marker == .checked ? Theme.checkedText : Theme.text
 
@@ -199,8 +296,14 @@ enum NoteStyler {
             var next: [NSAttributedString.Key: Any] = [:]
             for key in preservedKeys { if let v = attrs[key] { next[key] = v } }
             let isBold = attrs[.stBold] != nil, isItalic = attrs[.stItalic] != nil
-            next[.font] = inCodeBlock ? style.monoFont(bold: isBold, italic: isItalic)
-                                      : style.font(bold: isBold, italic: isItalic)
+            // Code is never bold or italic, whatever its flags say.
+            if inCodeBlock {
+                next[.font] = style.monoFont(bold: false, italic: false)
+            } else if heading > 0 {
+                next[.font] = style.headingFont(level: heading, italic: isItalic)
+            } else {
+                next[.font] = style.font(bold: isBold, italic: isItalic)
+            }
             next[.foregroundColor] = color
             next[.paragraphStyle] = paragraphStyle
             if inCodeBlock { next[.stCodeBlock] = true }
@@ -213,10 +316,7 @@ enum NoteStyler {
         if !inCodeBlock {
             for span in CodeParser.inlineSpans(ns, in: prefix.contentRange) {
                 storage.addAttribute(.stInlineCode, value: true, range: span)
-                storage.enumerateAttributes(in: span, options: []) { attrs, run, _ in
-                    storage.addAttribute(.font, value: style.monoFont(bold: attrs[.stBold] != nil, italic: attrs[.stItalic] != nil),
-                                         range: run)
-                }
+                storage.addAttribute(.font, value: style.monoFont(bold: false, italic: false), range: span)
                 var ticks = span.location
                 while ticks < NSMaxRange(span), ns.character(at: ticks) == 0x60 { ticks += 1 }
                 let tickCount = ticks - span.location
@@ -225,6 +325,11 @@ enum NoteStyler {
                 storage.addAttribute(.foregroundColor, value: Theme.codeDelimiter,
                                      range: NSRange(location: NSMaxRange(span) - tickCount, length: tickCount))
             }
+        }
+
+        if heading > 0 {
+            storage.addAttribute(.foregroundColor, value: Theme.codeDelimiter,
+                                 range: NSRange(location: prefix.contentStart, length: heading))
         }
 
         guard prefix.length > 0 else { return }

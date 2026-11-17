@@ -4,6 +4,7 @@ import AppKit
 /// glyphs are never drawn; this draws a crisp bullet or round checkbox in their place.
 final class NoteLayoutManager: NSLayoutManager {
     var style = NoteStyle(fontSize: Note.defaultFontSize)
+    var palette = NotePalette.of(.yellow)
 
     override func drawGlyphs(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
         guard let storage = textStorage, storage.length > 0 else {
@@ -44,7 +45,7 @@ final class NoteLayoutManager: NSLayoutManager {
             let charRange = characterRange(forGlyphRange: glyphsToShow, actualGlyphRange: nil)
             let all = NSRange(location: 0, length: storage.length)
             let lineSpacing = style.lineSpacing
-            Theme.codeBackground.setFill()
+            palette.codeBackground.setFill()
 
             var blocksDrawn = Set<Int>()
             storage.enumerateAttribute(.stCodeBlock, in: charRange, options: []) { value, range, _ in
@@ -125,7 +126,7 @@ final class NoteLayoutManager: NSLayoutManager {
             check.lineWidth = max(1.4, d / 9)
             check.lineCapStyle = .round
             check.lineJoinStyle = .round
-            Theme.paper.setStroke()
+            palette.paper.setStroke()
             check.stroke()
         }
     }
