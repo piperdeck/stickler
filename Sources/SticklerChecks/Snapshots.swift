@@ -179,9 +179,9 @@ enum Snapshots {
             widgets.window?.appearance = NSAppearance(named: appearance)
             try capture(widgets.window!, to: out.appendingPathComponent("note-widgets-\(name).png"))
 
-            let menu = WidgetMenu(completion: WidgetCompletion(range: NSRange(location: 0, length: 1), query: "",
-                                                               matches: NoteWidget.Kind.allCases, selected: 1),
-                                  textView: NoteTextView(frame: .zero))
+            let rows = NoteWidget.Kind.allCases.map { CompletionMenu.Row(title: ":" + $0.name, detail: $0.summary) }
+            let menu = CompletionMenu(content: CompletionMenu.Content(rows: rows, selected: 1, anchor: 0),
+                                      textView: NoteTextView(frame: .zero))
             let menuWindow = NSWindow(contentViewController: menu)
             menuWindow.appearance = NSAppearance(named: appearance)
             try capture(menuWindow, to: out.appendingPathComponent("widget-menu-\(name).png"))

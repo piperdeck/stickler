@@ -32,11 +32,8 @@ enum Theme {
             ? NSColor(white: 1, alpha: 0.08)
             : NSColor(srgbRed: 0.45, green: 0.36, blue: 0.0, alpha: 0.09)
     }
-    /// Answers worked out by a math widget.
-    static let mathAnswer = NSColor(name: "SticklerMathAnswer") { appearance in
-        isDark(appearance) ? NSColor(srgbRed: 0.45, green: 0.78, blue: 1.0, alpha: 1)
-                           : NSColor(srgbRed: 0.0, green: 0.40, blue: 0.80, alpha: 1)
-    }
+    /// Answers worked out by a math widget: the accent color chosen in System Settings.
+    static var mathAnswer: NSColor { .controlAccentColor }
     /// The hover title bar: the paper, a shade darker.
     static let titleBar = NSColor(name: "SticklerTitleBar") { appearance in
         if appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua {

@@ -19,6 +19,20 @@ enum WidgetEngine {
         var highlights: [Highlight] = []
         /// Answers to `… =` lines: the answer and the character it is drawn after.
         var answers: [Answer] = []
+        /// Every variable set in a math area, in the order they're set.
+        var variables: [Variable] = []
+    }
+
+    struct Variable: Equatable {
+        /// As first typed, with single spaces.
+        var name: String
+        var value: Double
+        /// The start of the line that sets it.
+        var line: Int
+        /// The math area it belongs to.
+        var area: NSRange
+
+        var key: String { name.lowercased() }
     }
 
     struct Highlight: Equatable {
@@ -50,7 +64,9 @@ enum WidgetEngine {
             case .wc:
                 results.values[widget.location] = Numbers.grouped(wordCount(s, range))
             case .math:
-                results.answers += MathArea.answers(s, range: range)
+                let area = MathArea.evaluate(s, range: range)
+                results.answers += area.answers
+                results.variables += area.variables
             case .end:
                 break
             }
@@ -173,8 +189,9 @@ enum MathArea {
     /// Walks the lines a math widget can see, top to bottom. `name = expression` sets a
     /// variable; a line ending in `=` gets its answer drawn after it (`name = expression =`
     /// does both).
-    static func answers(_ s: NSString, range: NSRange) -> [WidgetEngine.Answer] {
+    static func evaluate(_ s: NSString, range: NSRange) -> (answers: [WidgetEngine.Answer], variables: [WidgetEngine.Variable]) {
         var answers: [WidgetEngine.Answer] = []
+        var defined: [WidgetEngine.Variable] = []
         var variables: [String: Double] = [:]
         var loc = range.location
         while loc < NSMaxRange(range) {
@@ -197,7 +214,12 @@ enum MathArea {
             case 2:
                 let name = MathExpression.variableName(parts[0])
                 value = MathExpression.evaluate(parts[1], variables: variables)
-                if let name, let value { variables[name] = value }
+                if let name, let value {
+                    variables[name] = value
+                    let spelled = parts[0].split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                    let first = defined.first { $0.key == name }?.name ?? spelled
+                    defined.append(WidgetEngine.Variable(name: first, value: value, line: para.location, area: range))
+                }
                 if name == nil && asks { value = nil }
             default:
                 guard asks else { continue }
@@ -207,7 +229,7 @@ enum MathArea {
                 answers.append(WidgetEngine.Answer(location: prefix.contentEnd - 1, text: text))
             }
         }
-        return answers
+        return (answers, defined)
     }
 }
 

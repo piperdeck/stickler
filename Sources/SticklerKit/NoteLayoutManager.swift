@@ -124,25 +124,43 @@ final class NoteLayoutManager: NSLayoutManager {
         }
     }
 
-    /// Answers to math lines, drawn just after the line's last character.
+    /// The math answer the note has selected, if any.
+    var selectedAnswer: Int?
+
+    /// How the answer drawn after the character at `location` is laid out, in container coordinates.
+    func mathAnswerLayout(at location: Int) -> (rect: NSRect, text: String, attributes: [NSAttributedString.Key: Any])? {
+        guard let storage = textStorage, location < storage.length, let container = textContainers.first,
+              let answer = storage.attribute(.stMathAnswer, at: location, effectiveRange: nil) as? String else { return nil }
+        let glyph = glyphIndexForCharacter(at: location)
+        guard glyph < numberOfGlyphs else { return nil }
+        let line = lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+        let glyphRect = boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container)
+        let font = storage.attribute(.font, at: location, effectiveRange: nil) as? NSFont ?? style.regular
+        let baseline = line.minY + self.location(forGlyphAt: glyph).y
+        let ns = storage.string as NSString
+        let gap = ns.character(at: location) == 0x20 ? 0 : (" " as NSString).size(withAttributes: [.font: font]).width
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask), .foregroundColor: Theme.mathAnswer,
+        ]
+        let size = (answer as NSString).size(withAttributes: attrs)
+        let rect = NSRect(x: glyphRect.maxX + gap, y: baseline - font.ascender, width: ceil(size.width), height: ceil(size.height))
+        return (rect, answer, attrs)
+    }
+
+    /// Answers to math lines, drawn just after the line's last character. A selected answer
+    /// sits on the selection color.
     private func drawMathAnswers(in charRange: NSRange, at origin: NSPoint) {
         guard let storage = textStorage else { return }
-        let ns = storage.string as NSString
         storage.enumerateAttribute(.stMathAnswer, in: charRange, options: []) { value, range, _ in
-            guard let answer = value as? String else { return }
-            let glyph = glyphIndexForCharacter(at: range.location)
-            guard glyph < numberOfGlyphs else { return }
-            let line = lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
-            let glyphRect = boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: textContainers[0])
-            let font = storage.attribute(.font, at: range.location, effectiveRange: nil) as? NSFont ?? style.regular
-            let baseline = line.minY + location(forGlyphAt: glyph).y
-            let text = (ns.character(at: range.location) == 0x20 ? "" : " ") + answer
-            let attrs: [NSAttributedString.Key: Any] = [
-                .font: NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask), .foregroundColor: Theme.mathAnswer,
-            ]
-            let size = (text as NSString).size(withAttributes: attrs)
-            let rect = NSRect(x: glyphRect.maxX, y: baseline - font.ascender, width: size.width + 1, height: size.height)
-            (text as NSString).draw(with: rect.offsetBy(dx: origin.x, dy: origin.y), options: [.usesLineFragmentOrigin], attributes: attrs)
+            guard value != nil, let layout = mathAnswerLayout(at: range.location) else { return }
+            let rect = layout.rect.offsetBy(dx: origin.x, dy: origin.y)
+            if range.location == selectedAnswer {
+                let view = firstTextView
+                let focused = view?.window?.isKeyWindow == true && view?.window?.firstResponder === view
+                (focused ? NSColor.selectedTextBackgroundColor : NSColor.unemphasizedSelectedTextBackgroundColor).setFill()
+                NSBezierPath(roundedRect: rect.insetBy(dx: -3, dy: -1), xRadius: 4, yRadius: 4).fill()
+            }
+            (layout.text as NSString).draw(with: rect, options: [.usesLineFragmentOrigin], attributes: layout.attributes)
         }
     }
 

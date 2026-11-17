@@ -257,6 +257,78 @@ struct WidgetEditorTests {
         expect(f.view.widgets.map(\.kind) == [.sum, .end])
         expect(f.widgetValues == ["1", ""])
     }
+
+    func offersVariablesInMathArea() {
+        let e = Editor()
+        e.loadWithWidgets(":math\ncarrots = 4\nCarrot price = 2.5\n")
+        e.select((e.text as NSString).length)
+        e.type("car")
+        expect(e.view.variableCompletion?.matches.map(\.name) == ["carrots", "Carrot price"])
+        e.type("rot p")
+        expect(e.view.variableCompletion?.matches.map(\.name) == ["Carrot price"])
+        expect(e.view.completionMenuContent?.rows.first?.detail == "= 2.5")
+        e.returnKey()
+        expect(e.text.hasSuffix("\nCarrot price"))
+        expect(e.view.variableCompletion == nil)
+        e.type(" * 2 =")
+        let end = (e.text as NSString).length - 1
+        expect(e.attribute(.stMathAnswer, at: end) as? String == "5")
+    }
+
+    func variablesOnlyFromEarlierLinesOfTheArea() {
+        let e = Editor()
+        e.loadWithWidgets("total = 3\n:math\nx = 1\n")
+        e.select((e.text as NSString).length)
+        e.type("to")
+        expect(e.view.variableCompletion == nil)
+        // An exact name needs no completing.
+        e.type("\nx")
+        expect(e.view.variableCompletion == nil)
+        e.type("\nxylophone = 2\nx")
+        expect(e.view.variableCompletion?.matches.map(\.name) == ["xylophone"])
+        // Escape puts it away for this name.
+        e.press(#selector(NSResponder.cancelOperation(_:)))
+        expect(e.view.variableCompletion == nil)
+        e.type("y")
+        expect(e.view.variableCompletion == nil)
+        e.backspace()
+        e.backspace()
+        e.type("xy")
+        expect(e.view.variableCompletion?.matches.map(\.name) == ["xylophone"])
+    }
+
+    func movingTheCaretDoesNotOfferVariables() {
+        let e = Editor()
+        e.loadWithWidgets(":math\nxylophone = 2\nx + 1")
+        e.select((e.text as NSString).length - 4)
+        expect(e.view.variableCompletion == nil)
+    }
+
+    func answersSelectAndCopy() throws {
+        let e = Editor()
+        e.loadWithWidgets(":math\n6 * 7 =\nmore")
+        let equals = (e.text as NSString).range(of: "=").location
+        let rect = try require(e.view.answerRect(at: equals))
+        expect(e.view.mathAnswer(at: NSPoint(x: rect.midX, y: rect.midY)) == equals)
+        expect(e.view.mathAnswer(at: NSPoint(x: rect.minX - 20, y: rect.midY)) == nil)
+        e.view.selectAnswer(at: equals)
+        expect(e.view.selectedAnswer == equals)
+        expect(e.view.selectedRange() == NSRange(location: equals + 1, length: 0))
+
+        let pb = NSPasteboard(name: NSPasteboard.Name("stickler-test-\(UUID().uuidString)"))
+        let saved = NoteTextView.answerPasteboard
+        NoteTextView.answerPasteboard = pb
+        defer { NoteTextView.answerPasteboard = saved }
+        e.view.copy(nil)
+        expect(pb.string(forType: .string) == "42")
+
+        // Delete lets go of it rather than deleting text; moving the caret does too.
+        e.backspace()
+        expect(e.view.selectedAnswer == nil && e.text.contains("6 * 7 ="))
+        e.view.selectAnswer(at: equals)
+        e.select(0)
+        expect(e.view.selectedAnswer == nil)
+    }
 }
 
 @MainActor
@@ -281,5 +353,9 @@ let widgetChecks: [(String, () throws -> Void)] = [
     ("WidgetEditorTests.mathAnswersAreMarked", { WidgetEditorTests().mathAnswersAreMarked() }),
     ("WidgetEditorTests.typingBesideWidgetStartsNewLine", { WidgetEditorTests().typingBesideWidgetStartsNewLine() }),
     ("WidgetEditorTests.backspaceAfterWidgetSelectsIt", { WidgetEditorTests().backspaceAfterWidgetSelectsIt() }),
+    ("WidgetEditorTests.offersVariablesInMathArea", { WidgetEditorTests().offersVariablesInMathArea() }),
+    ("WidgetEditorTests.variablesOnlyFromEarlierLinesOfTheArea", { WidgetEditorTests().variablesOnlyFromEarlierLinesOfTheArea() }),
+    ("WidgetEditorTests.movingTheCaretDoesNotOfferVariables", { WidgetEditorTests().movingTheCaretDoesNotOfferVariables() }),
+    ("WidgetEditorTests.answersSelectAndCopy", { try WidgetEditorTests().answersSelectAndCopy() }),
     ("WidgetEditorTests.widgetsSaveAndCopy", { try WidgetEditorTests().widgetsSaveAndCopy() }),
 ]

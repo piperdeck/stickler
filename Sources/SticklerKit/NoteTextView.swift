@@ -18,6 +18,22 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     var widgetCompletion: WidgetCompletion?
     /// The list as it was when Escape put it away; it stays away until the line changes.
     var dismissedWidgetCompletion: WidgetCompletion?
+    /// The variables on offer while a name is being typed in a math area.
+    var variableCompletion: VariableCompletion?
+    /// Put away with Escape; it stays away until a different name is typed.
+    var dismissedVariableCompletion: VariableCompletion?
+    /// What the widgets worked out after the last edit.
+    var widgetResults = WidgetEngine.Results()
+    /// The math answer selected by clicking it: the location of the character it's drawn after.
+    var selectedAnswer: Int? {
+        didSet {
+            guard selectedAnswer != oldValue else { return }
+            noteLayoutManager.selectedAnswer = selectedAnswer
+            needsDisplay = true
+            updateInsertionPointStateAndRestartTimer(true)
+        }
+    }
+    var isSelectingAnswer = false
 
     var noteLayoutManager: NoteLayoutManager { layoutManager as! NoteLayoutManager }
 
@@ -455,9 +471,9 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
     public override func resignFirstResponder() -> Bool {
         let resigned = super.resignFirstResponder()
-        if resigned, widgetCompletion != nil {
-            widgetCompletion = nil
-            Self.presentWidgetMenu(self, nil)
+        if resigned {
+            hideCompletionMenu()
+            if selectedAnswer != nil { needsDisplay = true }
         }
         return resigned
     }
@@ -580,6 +596,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     }
 
     public override func deleteBackward(_ sender: Any?) {
+        // An answer isn't text, so there's nothing to delete; Delete just lets go of it.
+        if selectedAnswer != nil { selectedAnswer = nil; return }
         let sel = selectedRange()
         dashBulletCaret = nil
         if sel.length == 0, selectedRanges.count == 1, !hasMarkedText() {
@@ -605,6 +623,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     }
 
     public override func deleteForward(_ sender: Any?) {
+        if selectedAnswer != nil { selectedAnswer = nil; return }
         let sel = selectedRange()
         if sel.length == 0, selectedRanges.count == 1, !hasMarkedText() {
             let prefix = LineParser.parse(ns, paragraphContaining: sel.location)
@@ -634,8 +653,9 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
                 adjusted = [NSValue(range: NSRange(location: prefix.contentStart, length: 0))]
             }
         }
+        if !isSelectingAnswer { selectedAnswer = nil }
         super.setSelectedRanges(adjusted, affinity: affinity, stillSelecting: stillSelecting)
-        if !stillSelecting { updateWidgetCompletion() }
+        if !stillSelecting { updateWidgetCompletion(typing: false) }
     }
 
     /// If the caret sits at the start of an item's text, moving left jumps to the previous line.
@@ -686,6 +706,10 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         if isEditable, event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty,
            let index = widgetArrow(at: point) {
             toggleWidgetDirection(at: index)
+            return
+        }
+        if !event.modifierFlags.contains(.control), !event.modifierFlags.contains(.shift), let location = mathAnswer(at: point) {
+            selectAnswer(at: location)
             return
         }
         if isEditable, event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty,
@@ -1069,11 +1093,29 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     }
 
     public override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
-        validateFormatItem(item) ?? super.validateUserInterfaceItem(item)
+        if item.action == #selector(copy(_:)), selectedAnswer != nil { return true }
+        return validateFormatItem(item) ?? super.validateUserInterfaceItem(item)
     }
 
     public override func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        validateFormatItem(item) ?? super.validateMenuItem(item)
+        if item.action == #selector(copy(_:)), selectedAnswer != nil { return true }
+        return validateFormatItem(item) ?? super.validateMenuItem(item)
+    }
+
+    /// Where ⌘C puts a selected math answer. Checks swap in a private pasteboard.
+    nonisolated(unsafe) static var answerPasteboard: NSPasteboard = .general
+
+    /// With a math answer selected, copies the answer.
+    public override func copy(_ sender: Any?) {
+        guard let answer = selectedAnswerText else { return super.copy(sender) }
+        let pboard = Self.answerPasteboard
+        pboard.clearContents()
+        pboard.setString(answer, forType: .string)
+    }
+
+    /// The caret stays out of sight while an answer is selected.
+    public override func drawInsertionPoint(in rect: NSRect, color: NSColor, turnedOn flag: Bool) {
+        super.drawInsertionPoint(in: rect, color: color, turnedOn: flag && selectedAnswer == nil)
     }
 
     private func validateFormatItem(_ item: NSValidatedUserInterfaceItem) -> Bool? {

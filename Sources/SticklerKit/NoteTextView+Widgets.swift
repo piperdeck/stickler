@@ -19,6 +19,17 @@ struct WidgetCompletion: Equatable {
     var selectedKind: NoteWidget.Kind { matches[selected] }
 }
 
+/// The variables offered while a name is typed in a math area.
+struct VariableCompletion: Equatable {
+    /// The part of the name typed so far: what a chosen variable replaces.
+    var range: NSRange
+    var query: String
+    var matches: [WidgetEngine.Variable]
+    var selected: Int
+
+    var selectedVariable: WidgetEngine.Variable { matches[selected] }
+}
+
 extension NoteTextView {
     // MARK: Working out what widgets show
 
@@ -38,6 +49,7 @@ extension NoteTextView {
     func refreshWidgets() {
         let found = widgetAttachments
         guard !found.isEmpty || hasWidgetDecorations else { return }
+        if selectedAnswer != nil { selectedAnswer = nil }
         let results = WidgetEngine.evaluate(ns, widgets: found.map {
             WidgetEngine.Widget(location: $0.0, kind: $0.1.block.kind, direction: $0.1.block.direction, color: $0.1.block.color)
         })
@@ -68,6 +80,7 @@ extension NoteTextView {
         ownedStorage.endEditing()
         isRestyling = false
         hasWidgetDecorations = !found.isEmpty
+        widgetResults = results
 
         // A chip whose value changed may have changed width.
         for location in changed {
@@ -166,8 +179,9 @@ extension NoteTextView {
                                 query: query, matches: matches, selected: 0)
     }
 
-    /// Shows, updates or hides the list of widgets to match the text at the caret.
-    func updateWidgetCompletion() {
+    /// Shows, updates or hides the list of widgets, or of variables, to match the text at the
+    /// caret. Only typing opens the list of variables; moving the caret just keeps it up to date.
+    func updateWidgetCompletion(typing: Bool = true) {
         var next = widgetCompletionCandidate()
         if let dismissed = dismissedWidgetCompletion {
             if let candidate = next, candidate.range == dismissed.range, candidate.query == dismissed.query {
@@ -182,37 +196,131 @@ extension NoteTextView {
             candidate.selected = kept
             next = candidate
         }
-        guard next != widgetCompletion else { return }
+
+        var nextVariables = next == nil ? variableCompletionCandidate() : nil
+        if let dismissed = dismissedVariableCompletion {
+            if let candidate = nextVariables, candidate.range.location == dismissed.range.location {
+                nextVariables = nil
+            } else {
+                dismissedVariableCompletion = nil
+            }
+        }
+        if !typing && variableCompletion == nil { nextVariables = nil }
+        if let current = variableCompletion, var candidate = nextVariables,
+           let kept = candidate.matches.firstIndex(where: { $0.key == current.selectedVariable.key }) {
+            candidate.selected = kept
+            nextVariables = candidate
+        }
+
+        guard next != widgetCompletion || nextVariables != variableCompletion else { return }
         widgetCompletion = next
-        Self.presentWidgetMenu(self, next)
+        variableCompletion = nextVariables
+        showCompletionMenu()
     }
 
-    /// Shows the list of widgets. Checks swap it out so no popover appears.
-    nonisolated(unsafe) static var presentWidgetMenu: (NoteTextView, WidgetCompletion?) -> Void = { view, completion in
-        WidgetMenu.update(for: view, completion: completion)
+    /// The variables set above the caret's line in the math area it's in, matching the name
+    /// being typed. A name can be several words, so the longest typed run that matches wins.
+    func variableCompletionCandidate() -> VariableCompletion? {
+        let sel = selectedRange()
+        guard isEditable, !hasMarkedText(), selectedRanges.count == 1, sel.length == 0,
+              !widgetResults.variables.isEmpty else { return nil }
+        let prefix = LineParser.parse(ns, paragraphContaining: sel.location)
+        guard sel.location > prefix.contentStart, sel.location <= prefix.contentEnd, !isInCodeBlock(prefix) else { return nil }
+        let isWordChar: (Character) -> Bool = { $0.isLetter || $0.isNumber || $0 == "_" }
+        if sel.location < prefix.contentEnd,
+           let next = ns.substring(with: NSRange(location: sel.location, length: 1)).first, isWordChar(next) { return nil }
+
+        // What this line can use: the variables set on earlier lines of its area, latest value.
+        var known: [WidgetEngine.Variable] = []
+        for variable in widgetResults.variables
+        where variable.line < prefix.start && prefix.start >= variable.area.location && prefix.start <= NSMaxRange(variable.area) {
+            if let i = known.firstIndex(where: { $0.key == variable.key }) {
+                known[i].value = variable.value
+            } else {
+                known.append(variable)
+            }
+        }
+        guard !known.isEmpty else { return nil }
+
+        let typed = Array(ns.substring(with: NSRange(location: prefix.contentStart, length: sel.location - prefix.contentStart)))
+        guard let last = typed.last, isWordChar(last) else { return nil }
+        var runStart = typed.count
+        while runStart > 0, isWordChar(typed[runStart - 1]) || typed[runStart - 1] == " " { runStart -= 1 }
+        for start in runStart..<typed.count {
+            guard typed[start].isLetter || typed[start] == "_", start == 0 || !isWordChar(typed[start - 1]) else { continue }
+            let query = String(typed[start...])
+            let normalized = query.split(separator: " ").joined(separator: " ").lowercased()
+            let matches = known.filter { $0.key.hasPrefix(normalized) && $0.key != normalized }
+            guard !matches.isEmpty else { continue }
+            let length = (query as NSString).length
+            return VariableCompletion(range: NSRange(location: sel.location - length, length: length),
+                                      query: query, matches: matches, selected: 0)
+        }
+        return nil
     }
 
-    /// Handles a key while the list of widgets is showing. Returns false to handle it normally.
+    /// What the list shows now: widgets or variables, or nothing.
+    var completionMenuContent: CompletionMenu.Content? {
+        if let completion = widgetCompletion {
+            return CompletionMenu.Content(
+                rows: completion.matches.map { CompletionMenu.Row(title: ":" + $0.name, detail: $0.summary) },
+                selected: completion.selected, anchor: completion.range.location)
+        }
+        if let completion = variableCompletion {
+            return CompletionMenu.Content(
+                rows: completion.matches.map { CompletionMenu.Row(title: $0.name, detail: "= " + Numbers.format($0.value)) },
+                selected: completion.selected, anchor: completion.range.location)
+        }
+        return nil
+    }
+
+    func showCompletionMenu() { Self.presentCompletionMenu(self, completionMenuContent) }
+
+    /// Shows the list. Checks swap it out so no popover appears.
+    nonisolated(unsafe) static var presentCompletionMenu: (NoteTextView, CompletionMenu.Content?) -> Void = { view, content in
+        CompletionMenu.update(for: view, content: content)
+    }
+
+    func hideCompletionMenu() {
+        guard widgetCompletion != nil || variableCompletion != nil else { return }
+        widgetCompletion = nil
+        variableCompletion = nil
+        showCompletionMenu()
+    }
+
+    /// Takes the row at `index` of whichever list is showing.
+    func chooseCompletion(at index: Int) {
+        if let completion = widgetCompletion, completion.matches.indices.contains(index) {
+            insertWidget(completion.matches[index], replacing: completion.range)
+        } else if let completion = variableCompletion, completion.matches.indices.contains(index) {
+            insertVariable(completion.matches[index], replacing: completion.range)
+        }
+    }
+
+    /// Handles a key while a list is showing. Returns false to handle it normally.
     func handleWidgetMenuCommand(_ selector: Selector) -> Bool {
-        guard var completion = widgetCompletion else { return false }
+        guard let content = completionMenuContent else { return false }
+        let count = content.rows.count
+        var selected = content.selected
         switch selector {
         case #selector(moveDown(_:)):
-            completion.selected = (completion.selected + 1) % completion.matches.count
+            selected = (selected + 1) % count
         case #selector(moveUp(_:)):
-            completion.selected = (completion.selected + completion.matches.count - 1) % completion.matches.count
+            selected = (selected + count - 1) % count
         case #selector(insertNewline(_:)), #selector(insertTab(_:)), #selector(insertLineBreak(_:)):
-            insertWidget(completion.selectedKind, replacing: completion.range)
+            chooseCompletion(at: selected)
             return true
         case #selector(cancelOperation(_:)), #selector(complete(_:)):
-            dismissedWidgetCompletion = completion
-            widgetCompletion = nil
-            Self.presentWidgetMenu(self, nil)
+            dismissedWidgetCompletion = widgetCompletion
+            dismissedVariableCompletion = variableCompletion
+            hideCompletionMenu()
             return true
         default:
             return false
         }
-        widgetCompletion = completion
-        Self.presentWidgetMenu(self, completion)
+        widgetCompletion?.selected = selected
+        variableCompletion?.selected = selected
+        showCompletionMenu()
         return true
     }
 
@@ -227,9 +335,8 @@ extension NoteTextView {
     /// Replaces `range` (a line's text) with a widget, and leaves the caret on an empty line
     /// below it.
     func insertWidget(_ kind: NoteWidget.Kind, replacing range: NSRange) {
-        widgetCompletion = nil
         dismissedWidgetCompletion = nil
-        Self.presentWidgetMenu(self, nil)
+        hideCompletionMenu()
         var attrs = attributesForInsertion(at: range)
         attrs[.stBold] = nil
         attrs[.stItalic] = nil
@@ -247,46 +354,106 @@ extension NoteTextView {
         setSelectedRange(NSRange(location: range.location + 2, length: 0))
         scrollRangeToVisible(selectedRange())
     }
+
+    /// Replaces the typed part of a name with the whole variable name.
+    func insertVariable(_ variable: WidgetEngine.Variable, replacing range: NSRange) {
+        hideCompletionMenu()
+        let length = (variable.name as NSString).length
+        asSeparateUndoStep {
+            applyEdits([(range, variable.name)], selection: NSRange(location: range.location + length, length: 0),
+                       actionName: "Complete Name")
+        }
+        // Completing never reopens the list for the same name.
+        hideCompletionMenu()
+    }
+
+    // MARK: Selecting answers
+
+    /// Where the answer drawn after `location` is, in view coordinates.
+    func answerRect(at location: Int) -> NSRect? {
+        noteLayoutManager.mathAnswerLayout(at: location)?.rect.offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
+    }
+
+    /// The answer under `point` (view coordinates): the location of the character it's drawn after.
+    func mathAnswer(at point: NSPoint) -> Int? {
+        var found: Int?
+        ownedStorage.enumerateAttribute(.stMathAnswer, in: NSRange(location: 0, length: ownedStorage.length),
+                                        options: []) { value, range, stop in
+            guard value != nil, let rect = answerRect(at: range.location), rect.insetBy(dx: -2, dy: -1).contains(point) else { return }
+            found = range.location
+            stop.pointee = true
+        }
+        return found
+    }
+
+    /// Selects the answer drawn after `location`, as one piece. The caret waits at the end of
+    /// its line, hidden, so typing carries on there.
+    func selectAnswer(at location: Int) {
+        guard location < ownedStorage.length, ownedStorage.attribute(.stMathAnswer, at: location, effectiveRange: nil) != nil
+        else { return }
+        window?.makeFirstResponder(self)
+        isSelectingAnswer = true
+        setSelectedRange(NSRange(location: location + 1, length: 0))
+        isSelectingAnswer = false
+        selectedAnswer = location
+    }
+
+    /// The selected answer's text, as shown.
+    var selectedAnswerText: String? {
+        guard let location = selectedAnswer, location < ownedStorage.length else { return nil }
+        return ownedStorage.attribute(.stMathAnswer, at: location, effectiveRange: nil) as? String
+    }
 }
 
-// MARK: - The list of widgets
+// MARK: - The list of widgets or variables
 
-/// A small popover under the caret listing the widgets that match what's been typed. It never
-/// takes the keyboard: the note keeps typing, and arrow keys, Return, Tab and Escape are
-/// passed to it by the note.
-final class WidgetMenu: NSViewController {
-    private static var shown: (popover: NSPopover, menu: WidgetMenu, view: NoteTextView)?
+/// A small popover under the caret listing the widgets or variables that match what's been
+/// typed. It never takes the keyboard: the note keeps typing, and arrow keys, Return, Tab and
+/// Escape are passed to it by the note.
+final class CompletionMenu: NSViewController {
+    struct Row: Equatable {
+        var title: String
+        var detail: String
+    }
 
-    private var completion: WidgetCompletion
+    struct Content: Equatable {
+        var rows: [Row]
+        var selected: Int
+        /// The character the popover points at.
+        var anchor: Int
+    }
+
+    private static var shown: (popover: NSPopover, menu: CompletionMenu, view: NoteTextView)?
+
+    private(set) var content: Content
     private weak var textView: NoteTextView?
     private let stack = NSStackView()
 
-    init(completion: WidgetCompletion, textView: NoteTextView) {
-        self.completion = completion
+    init(content: Content, textView: NoteTextView) {
+        self.content = content
         self.textView = textView
         super.init(nibName: nil, bundle: nil)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    static func update(for view: NoteTextView, completion: WidgetCompletion?) {
-        guard let completion, view.window != nil else {
+    static func update(for view: NoteTextView, content: Content?) {
+        guard let content, view.window != nil else {
             if let shown, shown.view === view {
                 shown.popover.close()
                 Self.shown = nil
             }
             return
         }
-        let anchor = view.rect(forCharacterAt: max(completion.range.location, NSMaxRange(completion.range) - 1))
+        let anchor = view.rect(forCharacterAt: content.anchor)
         // Moving the highlight redraws the list in place; a different list gets a popover of its own size.
-        if let shown, shown.view === view, shown.menu.completion.matches == completion.matches {
-            shown.menu.completion = completion
+        if let shown, shown.view === view, shown.menu.content.rows == content.rows, shown.menu.content.anchor == content.anchor {
+            shown.menu.content = content
             shown.menu.reload()
-            shown.popover.positioningRect = anchor
             return
         }
         shown?.popover.close()
-        let menu = WidgetMenu(completion: completion, textView: view)
+        let menu = CompletionMenu(content: content, textView: view)
         let popover = NSPopover()
         popover.behavior = .applicationDefined
         popover.animates = false
@@ -306,8 +473,8 @@ final class WidgetMenu: NSViewController {
 
     func reload() {
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        let rows = completion.matches.enumerated().map { i, kind in
-            WidgetMenuRow(kind: kind, selected: i == completion.selected) { [weak self] in self?.choose(kind) }
+        let rows = content.rows.enumerated().map { i, row in
+            CompletionMenuRow(row, selected: i == content.selected) { [weak self] in self?.choose(i) }
         }
         // Sized from the rows: the popover pins its view's frame, so the stack can't report a
         // smaller size by itself when the list gets shorter.
@@ -323,30 +490,30 @@ final class WidgetMenu: NSViewController {
         view.setFrameSize(size)
     }
 
-    private func choose(_ kind: NoteWidget.Kind) {
-        guard let textView, let completion = textView.widgetCompletion else { return }
+    private func choose(_ index: Int) {
+        guard let textView else { return }
         textView.window?.makeKey()
         textView.window?.makeFirstResponder(textView)
-        textView.insertWidget(kind, replacing: completion.range)
+        textView.chooseCompletion(at: index)
     }
 }
 
-/// One widget in the list: its name and what it does.
-private final class WidgetMenuRow: NSView {
+/// One row of the list: a name, and what it does or holds.
+private final class CompletionMenuRow: NSView {
     private let onChoose: () -> Void
     private let selected: Bool
 
-    init(kind: NoteWidget.Kind, selected: Bool, onChoose: @escaping () -> Void) {
+    init(_ content: CompletionMenu.Row, selected: Bool, onChoose: @escaping () -> Void) {
         self.onChoose = onChoose
         self.selected = selected
         super.init(frame: .zero)
-        let name = NSTextField(labelWithString: ":" + kind.name)
+        let name = NSTextField(labelWithString: content.title)
         name.font = .monospacedSystemFont(ofSize: 13, weight: .semibold)
-        let summary = NSTextField(labelWithString: kind.summary)
-        summary.font = .systemFont(ofSize: 12)
-        summary.textColor = selected ? .alternateSelectedControlTextColor : .secondaryLabelColor
+        let detail = NSTextField(labelWithString: content.detail)
+        detail.font = .systemFont(ofSize: 12)
+        detail.textColor = selected ? .alternateSelectedControlTextColor : .secondaryLabelColor
         name.textColor = selected ? .alternateSelectedControlTextColor : .labelColor
-        let row = NSStackView(views: [name, summary])
+        let row = NSStackView(views: [name, detail])
         row.spacing = 10
         row.edgeInsets = NSEdgeInsets(top: 3, left: 8, bottom: 3, right: 10)
         row.translatesAutoresizingMaskIntoConstraints = false
