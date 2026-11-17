@@ -191,6 +191,10 @@ enum MainMenu {
         menu.addItem(.separator())
         menu.addItem(item("Indent", #selector(NoteTextView.indentLines(_:)), "]"))
         menu.addItem(item("Outdent", #selector(NoteTextView.outdentLines(_:)), "["))
+        menu.addItem(item("Move Line Up", #selector(NoteTextView.moveLinesUp(_:)),
+                          String(UnicodeScalar(NSUpArrowFunctionKey)!), [.option]))
+        menu.addItem(item("Move Line Down", #selector(NoteTextView.moveLinesDown(_:)),
+                          String(UnicodeScalar(NSDownArrowFunctionKey)!), [.option]))
         menu.addItem(.separator())
         menu.addItem(item("Bigger", #selector(NoteWindowController.makeTextBigger(_:)), "+"))
         // ⌘= is the same physical key as ⌘+ without Shift.

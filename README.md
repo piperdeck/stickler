@@ -29,6 +29,7 @@ scripts/build.sh install    # also copies it to /Applications
 | Wrap a selection in brackets or quotes | Select it and type `(`, `[`, `{`, `"`, `'` or `` ` `` |
 | Check an item off | Click its circle, or ⇧⌘U |
 | Indent, outdent | Tab, Shift-Tab |
+| Move lines up or down | ⌥↑ / ⌥↓ (moves the line with the caret, or every line the selection touches) |
 | End a list | Press Return on an empty item |
 | Archive a note | Close it (⌘W) |
 | Search the archive | ⇧⌘A |
