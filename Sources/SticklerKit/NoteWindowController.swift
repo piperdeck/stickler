@@ -143,7 +143,8 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
     }
 
     private func updateTitle() {
-        var probe = Note(text: textView.plainText, links: textView.links, images: textView.images)
+        var probe = Note(text: textView.plainText, links: textView.links, images: textView.images,
+                         widgets: textView.widgets)
         probe.customTitle = note.customTitle
         let title = probe.title
         window?.title = title.isEmpty ? "New Note" : String(title.prefix(80))
@@ -158,6 +159,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         note.italic = textView.italicSpans
         note.links = textView.links
         note.images = textView.images
+        note.widgets = textView.widgets
         note.fontSize = Double(textView.style.fontSize)
         note.font = textView.style.family
         note.frame = window?.frame ?? note.frame

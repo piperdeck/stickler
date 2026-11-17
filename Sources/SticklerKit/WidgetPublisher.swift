@@ -104,10 +104,12 @@ public final class WidgetPublisher: NSObject {
     static func lines(of note: Note) -> [WidgetPayload.Line] {
         let styled = NoteDocument.attributedString(note)
         let ns = note.text as NSString
-        // Images aren't shown in widgets: each is spelled as nothing, and a line holding only images is skipped.
-        let chipTitles = Dictionary(note.links.map { ($0.location, $0.displayTitle) } + note.images.map { ($0.location, "") },
+        // Images and in-note widgets aren't shown in desktop widgets: each is spelled as nothing,
+        // and a line holding only those is skipped.
+        let hidden = note.images.map(\.location) + note.widgets.map(\.location)
+        let chipTitles = Dictionary(note.links.map { ($0.location, $0.displayTitle) } + hidden.map { ($0, "") },
                                     uniquingKeysWith: { a, _ in a })
-        let imageLocations = Set(note.images.map(\.location))
+        let imageLocations = Set(hidden)
         let blocks = CodeParser.fencedBlocks(ns)
         var lines: [WidgetPayload.Line] = []
         var loc = 0

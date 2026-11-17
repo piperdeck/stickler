@@ -26,6 +26,7 @@ final class NoteLayoutManager: NSLayoutManager {
         if cursor < NSMaxRange(glyphsToShow) {
             super.drawGlyphs(forGlyphRange: NSRange(location: cursor, length: NSMaxRange(glyphsToShow) - cursor), at: origin)
         }
+        drawMathAnswers(in: charRange, at: origin)
 
         var drawn = Set<Int>()
         storage.enumerateAttribute(.stMarker, in: charRange, options: []) { value, range, _ in
@@ -64,6 +65,8 @@ final class NoteLayoutManager: NSLayoutManager {
                 NSBezierPath(roundedRect: box, xRadius: 6, yRadius: 6).fill()
             }
 
+            drawNumberHighlights(in: charRange, container: container, at: origin)
+
             storage.enumerateAttribute(.stInlineCode, in: charRange, options: []) { value, range, _ in
                 guard value != nil else { return }
                 var span = NSRange()
@@ -93,6 +96,54 @@ final class NoteLayoutManager: NSLayoutManager {
             }
         }
         super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
+    }
+
+    /// Numbers seen by sums: a rounded patch in the sum's color, or a left-to-right blend of
+    /// the colors of every sum that saw it.
+    private func drawNumberHighlights(in charRange: NSRange, container: NSTextContainer, at origin: NSPoint) {
+        guard let storage = textStorage else { return }
+        storage.enumerateAttribute(.stNumberHighlight, in: charRange, options: []) { value, range, _ in
+            guard let colors = value as? [Int], !colors.isEmpty else { return }
+            let glyphs = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            enumerateEnclosingRects(forGlyphRange: glyphs, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
+                                    in: container) { rect, _ in
+                // Only around the text itself, not the space below the line.
+                let font = storage.attribute(.font, at: range.location, effectiveRange: nil) as? NSFont ?? self.style.regular
+                let top = self.lineFragmentRect(forGlyphAt: glyphs.location, effectiveRange: nil).minY
+                    + self.location(forGlyphAt: glyphs.location).y - font.ascender
+                let box = NSRect(x: rect.minX - 2, y: top - 1, width: rect.width + 4, height: font.ascender - font.descender + 2)
+                    .offsetBy(dx: origin.x, dy: origin.y)
+                let path = NSBezierPath(roundedRect: box, xRadius: 3.5, yRadius: 3.5)
+                if colors.count == 1 {
+                    WidgetColors.highlight(colors[0]).setFill()
+                    path.fill()
+                } else {
+                    NSGradient(colors: colors.map(WidgetColors.highlight))?.draw(in: path, angle: 0)
+                }
+            }
+        }
+    }
+
+    /// Answers to math lines, drawn just after the line's last character.
+    private func drawMathAnswers(in charRange: NSRange, at origin: NSPoint) {
+        guard let storage = textStorage else { return }
+        let ns = storage.string as NSString
+        storage.enumerateAttribute(.stMathAnswer, in: charRange, options: []) { value, range, _ in
+            guard let answer = value as? String else { return }
+            let glyph = glyphIndexForCharacter(at: range.location)
+            guard glyph < numberOfGlyphs else { return }
+            let line = lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+            let glyphRect = boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: textContainers[0])
+            let font = storage.attribute(.font, at: range.location, effectiveRange: nil) as? NSFont ?? style.regular
+            let baseline = line.minY + location(forGlyphAt: glyph).y
+            let text = (ns.character(at: range.location) == 0x20 ? "" : " ") + answer
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask), .foregroundColor: Theme.mathAnswer,
+            ]
+            let size = (text as NSString).size(withAttributes: attrs)
+            let rect = NSRect(x: glyphRect.maxX, y: baseline - font.ascender, width: size.width + 1, height: size.height)
+            (text as NSString).draw(with: rect.offsetBy(dx: origin.x, dy: origin.y), options: [.usesLineFragmentOrigin], attributes: attrs)
+        }
     }
 
     /// An image selected on its own is outlined by its cell instead of highlighted.

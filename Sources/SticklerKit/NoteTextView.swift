@@ -6,11 +6,18 @@ import UniformTypeIdentifiers
 /// Brackets, quotes and backticks close themselves, and wrap the selection when there is one.
 public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     /// The text system is built by hand (TextKit 1), so the storage must be owned here.
-    private let ownedStorage: NSTextStorage
-    private var isRestyling = false
+    let ownedStorage: NSTextStorage
+    var isRestyling = false
     private var isReplacingContent = false
     /// Whether typing an opening bracket, quote or backtick also inserts its closer.
     public var autoPairsEnabled = true
+    /// Whether the text carries highlights or answers from widgets, which must be cleared
+    /// when the last widget goes.
+    var hasWidgetDecorations = false
+    /// The list of widgets on offer while `:name` is being typed.
+    var widgetCompletion: WidgetCompletion?
+    /// The list as it was when Escape put it away; it stays away until the line changes.
+    var dismissedWidgetCompletion: WidgetCompletion?
 
     var noteLayoutManager: NoteLayoutManager { layoutManager as! NoteLayoutManager }
 
@@ -93,6 +100,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         NoteStyler.restyleAll(ownedStorage, style: style)
         ownedStorage.endEditing()
         isRestyling = false
+        refreshWidgets()
         breakUndoCoalescing()
         undoManager?.removeAllActions()
         setSelectedRange(NSRange(location: ownedStorage.length, length: 0))
@@ -106,11 +114,12 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     var italicSpans: [Span] { NoteDocument.spans(of: .stItalic, in: ownedStorage) }
     var links: [NoteLink] { NoteDocument.links(in: ownedStorage) }
     var images: [NoteImage] { NoteDocument.images(in: ownedStorage) }
+    var widgets: [NoteWidget] { NoteDocument.widgets(in: ownedStorage) }
 
     /// Called when a chip changes outside of an edit, e.g. when its page's title arrives.
     var onChipChange: (() -> Void)?
 
-    private var ns: NSString { ownedStorage.string as NSString }
+    var ns: NSString { ownedStorage.string as NSString }
 
     private func restyleAll() {
         isRestyling = true
@@ -118,6 +127,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         NoteStyler.restyleAll(ownedStorage, style: style)
         ownedStorage.endEditing()
         isRestyling = false
+        refreshWidgets()
     }
 
     // MARK: NSTextStorageDelegate
@@ -156,11 +166,14 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         NoteStyler.restyle(ownedStorage, range: range, style: style, blocks: blocks)
         ownedStorage.endEditing()
         isRestyling = false
+        // What widgets show depends on text anywhere in the note.
+        refreshWidgets()
     }
 
     public override func didChangeText() {
         flushRestyle()
         super.didChangeText()
+        updateWidgetCompletion()
     }
 
     // MARK: Typing attributes
@@ -194,7 +207,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
     static func withoutDerivedKeys(_ attrs: [NSAttributedString.Key: Any]) -> [NSAttributedString.Key: Any] {
         var attrs = attrs
-        for key in [NSAttributedString.Key.stMarker, .stCodeBlock, .stInlineCode, .stAutoCloser, .attachment] { attrs[key] = nil }
+        for key in [NSAttributedString.Key.stMarker, .stCodeBlock, .stInlineCode, .stAutoCloser, .attachment,
+                    .stNumberHighlight, .stMathAnswer] { attrs[key] = nil }
         return attrs
     }
 
@@ -246,7 +260,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         return true
     }
 
-    private func attributesForInsertion(at range: NSRange) -> [NSAttributedString.Key: Any] {
+    func attributesForInsertion(at range: NSRange) -> [NSAttributedString.Key: Any] {
         guard ownedStorage.length > 0 else { return typingAttributes }
         let index = range.length > 0 ? range.location : max(0, range.location - 1)
         return Self.withoutDerivedKeys(ownedStorage.attributes(at: min(index, ownedStorage.length - 1), effectiveRange: nil))
@@ -269,7 +283,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
     /// Runs `body` as its own undo step, separate from surrounding typing — so ⌘Z after
     /// an automatic conversion restores what was typed, like autocorrect.
-    private func asSeparateUndoStep(_ body: () -> Void) {
+    func asSeparateUndoStep(_ body: () -> Void) {
         breakUndoCoalescing()
         if let undo = undoManager, undo.groupingLevel > 0 {
             undo.endUndoGrouping()
@@ -289,6 +303,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         let typed = (string as? String) ?? (string as? NSAttributedString)?.string ?? ""
         let dashBullet = dashBulletCaret
         dashBulletCaret = nil
+        if replacementRange.location == NSNotFound, !hasMarkedText(), completeWidget(onTyping: typed) { return }
+        if replacementRange.location == NSNotFound, !hasMarkedText() { keepTypingOffWidgetLines() }
         if replacementRange.location == NSNotFound, !hasMarkedText(), insertPair(typed, dashBullet: dashBullet) { return }
         super.insertText(string, replacementRange: replacementRange)
         guard !hasMarkedText() else { return }
@@ -297,7 +313,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         }
     }
 
-    private func isInCodeBlock(_ prefix: LinePrefix) -> Bool {
+    func isInCodeBlock(_ prefix: LinePrefix) -> Bool {
         prefix.paragraphRange.length > 0 && ownedStorage.attribute(.stCodeBlock, at: prefix.start, effectiveRange: nil) != nil
     }
 
@@ -431,6 +447,21 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         }
     }
 
+    /// While the list of widgets is showing, it gets the arrow keys, Return, Tab and Escape.
+    public override func doCommand(by selector: Selector) {
+        if handleWidgetMenuCommand(selector) { return }
+        super.doCommand(by: selector)
+    }
+
+    public override func resignFirstResponder() -> Bool {
+        let resigned = super.resignFirstResponder()
+        if resigned, widgetCompletion != nil {
+            widgetCompletion = nil
+            Self.presentWidgetMenu(self, nil)
+        }
+        return resigned
+    }
+
     // MARK: Return, Tab, Delete
 
     public override func insertNewline(_ sender: Any?) {
@@ -559,6 +590,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
                 setSelectedRange(NSRange(location: sel.location - 1, length: 2))
                 return super.deleteBackward(sender)
             }
+            if selectWidgetBeforeLine() { return }
             let prefix = LineParser.parse(ns, paragraphContaining: sel.location)
             if prefix.length > 0, sel.location == prefix.contentStart {
                 if let range = prefix.markerRange {
@@ -603,6 +635,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             }
         }
         super.setSelectedRanges(adjusted, affinity: affinity, stillSelecting: stillSelecting)
+        if !stillSelecting { updateWidgetCompletion() }
     }
 
     /// If the caret sits at the start of an item's text, moving left jumps to the previous line.
@@ -650,6 +683,11 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     public override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         if !event.modifierFlags.contains(.control), handleImageMouseDown(event, at: point) { return }
+        if isEditable, event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty,
+           let index = widgetArrow(at: point) {
+            toggleWidgetDirection(at: index)
+            return
+        }
         if isEditable, event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty,
            let prefix = checkboxParagraph(at: point) {
             toggleCheckboxes(at: [prefix])
@@ -731,7 +769,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         }
         let hoveredChip = chip(at: point)
         setHoveredChip(hoveredChip?.0)
-        let overCheckbox = (isEditable && checkboxParagraph(at: point) != nil) || hoveredChip != nil
+        let overCheckbox = (isEditable && (checkboxParagraph(at: point) != nil || widgetArrow(at: point) != nil))
+            || hoveredChip != nil
         var cursor: NSCursor? = overCheckbox ? .pointingHand : nil
         if let hit = image(at: point) {
             cursor = isEditable ? hit.edge?.cursor ?? .arrow : .arrow
@@ -1474,7 +1513,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         guard let data = NoteDocument.fragmentData(for: fragment) else { return nil }
         let item = NSPasteboardItem()
         item.setData(data, forType: NoteDocument.noteFragmentType)
-        let text = NoteDocument.removingImages(fragment)
+        let text = NoteDocument.forOtherApps(fragment)
         if text.length > 0 {
             item.setString(NoteDocument.markdownExport(NoteDocument.flatteningChips(text)).string, forType: .string)
             if let rtf = NoteDocument.rtfData(for: NoteDocument.markdownExport(NoteDocument.linkingChips(text)), fontSize: fontSize) {
@@ -2037,10 +2076,10 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             guard let data = NoteDocument.fragmentData(for: selection) else { return false }
             return pboard.setData(data, forType: type)
         case .string:
-            let exported = NoteDocument.markdownExport(NoteDocument.flatteningChips(NoteDocument.removingImages(selection)))
+            let exported = NoteDocument.markdownExport(NoteDocument.flatteningChips(NoteDocument.forOtherApps(selection)))
             return pboard.setString(exported.string, forType: .string)
         case .rtf:
-            let exported = NoteDocument.markdownExport(NoteDocument.linkingChips(NoteDocument.removingImages(selection)))
+            let exported = NoteDocument.markdownExport(NoteDocument.linkingChips(NoteDocument.forOtherApps(selection)))
             guard let data = NoteDocument.rtfData(for: exported, fontSize: style.fontSize) else { return false }
             return pboard.setData(data, forType: .rtf)
         default:
@@ -2079,6 +2118,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         }
         // Web addresses become chips, except in code, where they're just text.
         let chips = type == NoteDocument.noteFragmentType || isSelectionInCode ? [] : NoteDocument.makeChips(in: incoming)
+        if type != NoteDocument.noteFragmentType, !isSelectionInCode { NoteDocument.makeWidgets(in: incoming) }
         insertPasted(incoming)
         for chip in chips { lookUp(chip, title: chip.title.isEmpty, icon: true) }
         return true

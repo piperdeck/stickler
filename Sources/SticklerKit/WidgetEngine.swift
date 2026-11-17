@@ -1,0 +1,390 @@
+import Foundation
+
+/// Works out what every widget in a note shows. Each widget looks up or down the note,
+/// paragraph by paragraph, to the end of the note or the first `:end` in the way.
+enum WidgetEngine {
+    struct Widget {
+        var location: Int
+        var kind: NoteWidget.Kind
+        var direction: NoteWidget.Direction
+        var color: Int?
+    }
+
+    struct Results: Equatable {
+        /// What each widget shows, by its location.
+        var values: [Int: String] = [:]
+        /// The color each sum is drawn in, by its location.
+        var colors: [Int: Int] = [:]
+        /// Numbers sums have seen, each with the colors of every sum that saw it, in order.
+        var highlights: [Highlight] = []
+        /// Answers to `… =` lines: the answer and the character it is drawn after.
+        var answers: [Answer] = []
+    }
+
+    struct Highlight: Equatable {
+        var range: NSRange
+        var colors: [Int]
+    }
+
+    struct Answer: Equatable {
+        var location: Int
+        var text: String
+    }
+
+    static func evaluate(_ s: NSString, widgets: [Widget]) -> Results {
+        var results = Results()
+        guard !widgets.isEmpty else { return results }
+        let sorted = widgets.sorted { $0.location < $1.location }
+        results.colors = assignColors(sorted)
+        let ends = sorted.filter { $0.kind == .end }.map(\.location)
+
+        var seen: [NSRange: [Int]] = [:]
+        for widget in sorted {
+            let range = sightline(of: widget, ends: ends, in: s)
+            switch widget.kind {
+            case .sum:
+                let color = results.colors[widget.location] ?? 0
+                let numbers = Numbers.find(in: s, range: range)
+                for number in numbers { seen[number.range, default: []].append(color) }
+                results.values[widget.location] = Numbers.formatSum(numbers)
+            case .wc:
+                results.values[widget.location] = Numbers.grouped(wordCount(s, range))
+            case .math:
+                results.answers += MathArea.answers(s, range: range)
+            case .end:
+                break
+            }
+        }
+        results.highlights = seen.map { Highlight(range: $0.key, colors: $0.value) }
+            .sorted { $0.range.location < $1.range.location }
+        results.answers.sort { $0.location < $1.location }
+        return results
+    }
+
+    /// The text a widget can see: whole paragraphs, from beside it to the end of the note or
+    /// the nearest `:end` in its direction.
+    static func sightline(of widget: Widget, ends: [Int], in s: NSString) -> NSRange {
+        let own = s.paragraphRange(for: NSRange(location: widget.location, length: 0))
+        switch widget.direction {
+        case .down:
+            let start = NSMaxRange(own)
+            let stop = ends.first { $0 > widget.location }
+                .map { s.paragraphRange(for: NSRange(location: $0, length: 0)).location } ?? s.length
+            return NSRange(location: start, length: max(0, stop - start))
+        case .up:
+            let stop = own.location
+            let start = ends.last { $0 < widget.location }
+                .map { NSMaxRange(s.paragraphRange(for: NSRange(location: $0, length: 0))) } ?? 0
+            return NSRange(location: start, length: max(0, stop - start))
+        }
+    }
+
+    /// Gives each sum a color no other sum in the note has, keeping the one it already has
+    /// where it can. With more sums than colors, the least used color is shared.
+    static func assignColors(_ widgets: [Widget]) -> [Int: Int] {
+        var assigned: [Int: Int] = [:]
+        var uses = [Int](repeating: 0, count: WidgetColors.count)
+        let sums = widgets.filter { $0.kind == .sum }
+        var pending: [Widget] = []
+        for sum in sums {
+            if let color = sum.color, (0..<WidgetColors.count).contains(color), uses[color] == 0 {
+                assigned[sum.location] = color
+                uses[color] += 1
+            } else {
+                pending.append(sum)
+            }
+        }
+        for sum in pending {
+            let color = uses.indices.min { uses[$0] < uses[$1] } ?? 0
+            assigned[sum.location] = color
+            uses[color] += 1
+        }
+        return assigned
+    }
+
+    static func wordCount(_ s: NSString, _ range: NSRange) -> Int {
+        guard range.length > 0 else { return 0 }
+        // Widgets, chips and images aren't words.
+        let text = s.substring(with: range).replacingOccurrences(of: "\u{FFFC}", with: " ")
+        var count = 0
+        text.enumerateSubstrings(in: text.startIndex..., options: [.byWords, .substringNotRequired]) { _, _, _, _ in
+            count += 1
+        }
+        return count
+    }
+}
+
+// MARK: - Numbers
+
+enum Numbers {
+    struct Found {
+        var range: NSRange
+        var value: Double
+        var decimals: Int
+    }
+
+    /// A number standing on its own: not part of a word ("H2O", "v2") or another number. A
+    /// minus sign counts when nothing is right before it ("-5", but "10-5" is 10 and 5).
+    /// Thousands may be grouped with commas.
+    static let pattern = try! NSRegularExpression(
+        pattern: #"(?<![\p{L}\p{N}_.])(?:-(?=\.?\d))?(?:\d{1,3}(?:,\d{3})+(?!\d)|\d+)?(?:\.\d+)?(?<=\d)(?![\p{N}])"#)
+
+    static func find(in s: NSString, range: NSRange) -> [Found] {
+        guard range.length > 0 else { return [] }
+        return pattern.matches(in: s as String, range: range).compactMap { match in
+            let text = s.substring(with: match.range)
+            guard let value = Double(text.replacingOccurrences(of: ",", with: "")) else { return nil }
+            let decimals = text.firstIndex(of: ".").map { text.distance(from: $0, to: text.endIndex) - 1 } ?? 0
+            return Found(range: match.range, value: value, decimals: decimals)
+        }
+    }
+
+    static func formatSum(_ numbers: [Found]) -> String {
+        let total = numbers.reduce(0) { $0 + $1.value }
+        return format(total, decimals: min(6, numbers.map(\.decimals).max() ?? 0))
+    }
+
+    /// With exactly `decimals` places, or up to `maxDecimals` when `decimals` is nil.
+    static func format(_ value: Double, decimals: Int? = nil, maxDecimals: Int = 10) -> String {
+        let formatter = NumberFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.numberStyle = .decimal
+        formatter.usesGroupingSeparator = true
+        formatter.groupingSeparator = ","
+        formatter.groupingSize = 3
+        formatter.decimalSeparator = "."
+        formatter.minimumFractionDigits = decimals ?? 0
+        formatter.maximumFractionDigits = decimals ?? maxDecimals
+        formatter.roundingMode = .halfUp
+        var text = formatter.string(from: NSNumber(value: value)) ?? String(value)
+        // Rounding can leave "-0" or "-0.00".
+        if text.hasPrefix("-"), text.dropFirst().allSatisfy({ $0 == "0" || $0 == "." || $0 == "," }) {
+            text.removeFirst()
+        }
+        return text
+    }
+
+    static func grouped(_ n: Int) -> String { format(Double(n), decimals: 0) }
+}
+
+// MARK: - Math
+
+enum MathArea {
+    /// Walks the lines a math widget can see, top to bottom. `name = expression` sets a
+    /// variable; a line ending in `=` gets its answer drawn after it (`name = expression =`
+    /// does both).
+    static func answers(_ s: NSString, range: NSRange) -> [WidgetEngine.Answer] {
+        var answers: [WidgetEngine.Answer] = []
+        var variables: [String: Double] = [:]
+        var loc = range.location
+        while loc < NSMaxRange(range) {
+            let para = s.paragraphRange(for: NSRange(location: loc, length: 0))
+            guard para.length > 0 else { break }
+            loc = NSMaxRange(para)
+            let prefix = LineParser.parse(s, paragraphRange: para)
+            guard !prefix.isContentEmpty else { continue }
+            let content = HeadingParser.stripped(s.substring(with: prefix.contentRange))
+            guard content.contains("=") else { continue }
+            let trimmed = content.trimmingCharacters(in: .whitespaces)
+            let asks = trimmed.hasSuffix("=")
+            var parts = trimmed.components(separatedBy: "=")
+            if asks { parts.removeLast() }
+
+            var value: Double?
+            switch parts.count {
+            case 1:
+                value = MathExpression.evaluate(parts[0], variables: variables)
+            case 2:
+                let name = MathExpression.variableName(parts[0])
+                value = MathExpression.evaluate(parts[1], variables: variables)
+                if let name, let value { variables[name] = value }
+                if name == nil && asks { value = nil }
+            default:
+                guard asks else { continue }
+            }
+            if asks {
+                let text = value.map { Numbers.format($0) } ?? "?"
+                answers.append(WidgetEngine.Answer(location: prefix.contentEnd - 1, text: text))
+            }
+        }
+        return answers
+    }
+}
+
+/// Arithmetic: + − × ÷ (or * and /), ^, %, parentheses, variables, a few functions
+/// (sqrt, abs, round, floor, ceil, ln, log, exp, sin, cos, tan) and pi.
+enum MathExpression {
+    enum Token: Equatable {
+        case number(Double)
+        case word(String)
+        case op(Character)
+        case open, close
+    }
+
+    static let functions: [String: (Double) -> Double] = [
+        "sqrt": { $0.squareRoot() }, "abs": { Swift.abs($0) }, "round": { $0.rounded() }, "floor": { $0.rounded(.down) },
+        "ceil": { $0.rounded(.up) }, "ln": { Foundation.log($0) }, "log": { Foundation.log10($0) }, "exp": { Foundation.exp($0) },
+        "sin": { Foundation.sin($0) }, "cos": { Foundation.cos($0) }, "tan": { Foundation.tan($0) },
+    ]
+
+    static let constants: [String: Double] = ["pi": .pi, "π": .pi]
+
+    /// A variable's name in its canonical form (lowercased, single spaces), if `text` is one:
+    /// words of letters, digits and underscores, starting with a letter.
+    static func variableName(_ text: String) -> String? {
+        let words = text.split(whereSeparator: \.isWhitespace).map { $0.lowercased() }
+        guard !words.isEmpty, let first = words.first?.first, first.isLetter || first == "_",
+              words.allSatisfy({ $0.allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" } }) else { return nil }
+        let name = words.joined(separator: " ")
+        return functions[name] == nil ? name : nil
+    }
+
+    static func tokenize(_ text: String) -> [Token]? {
+        var tokens: [Token] = []
+        let chars = Array(text)
+        var i = 0
+        while i < chars.count {
+            let c = chars[i]
+            if c.isWhitespace || "$€£¥".contains(c) { i += 1; continue }
+            if c.isNumber || (c == "." && i + 1 < chars.count && chars[i + 1].isNumber) {
+                var j = i
+                var digits = ""
+                while j < chars.count {
+                    let d = chars[j]
+                    if d.isNumber || d == "." {
+                        digits.append(d)
+                        j += 1
+                    } else if d == ",", !digits.isEmpty, !digits.contains("."), j + 3 < chars.count,
+                              chars[(j + 1)...(j + 3)].allSatisfy(\.isNumber),
+                              j + 4 >= chars.count || !chars[j + 4].isNumber {
+                        j += 1  // a thousands separator
+                    } else {
+                        break
+                    }
+                }
+                guard let value = Double(digits) else { return nil }
+                tokens.append(.number(value))
+                i = j
+                continue
+            }
+            if c.isLetter || c == "_" {
+                var j = i
+                while j < chars.count, chars[j].isLetter || chars[j].isNumber || chars[j] == "_" { j += 1 }
+                tokens.append(.word(String(chars[i..<j]).lowercased()))
+                i = j
+                continue
+            }
+            switch c {
+            case "+", "^", "%": tokens.append(.op(c))
+            case "-", "−", "–": tokens.append(.op("-"))
+            case "*", "×", "·": tokens.append(.op("*"))
+            case "/", "÷": tokens.append(.op("/"))
+            case "(": tokens.append(.open)
+            case ")": tokens.append(.close)
+            default: return nil
+            }
+            i += 1
+        }
+        return tokens
+    }
+
+    static func evaluate(_ text: String, variables: [String: Double] = [:]) -> Double? {
+        guard let tokens = tokenize(text), !tokens.isEmpty else { return nil }
+        var parser = Parser(tokens: tokens, variables: variables)
+        guard let value = parser.expression(), parser.index == tokens.count, value.isFinite else { return nil }
+        return value
+    }
+
+    private struct Parser {
+        let tokens: [Token]
+        let variables: [String: Double]
+        var index = 0
+
+        var next: Token? { index < tokens.count ? tokens[index] : nil }
+
+        mutating func expression() -> Double? {
+            guard var value = term() else { return nil }
+            while case .op(let c)? = next, c == "+" || c == "-" {
+                index += 1
+                guard let rhs = term() else { return nil }
+                value = c == "+" ? value + rhs : value - rhs
+            }
+            return value
+        }
+
+        mutating func term() -> Double? {
+            guard var value = unary() else { return nil }
+            while case .op(let c)? = next, c == "*" || c == "/" {
+                index += 1
+                guard let rhs = unary() else { return nil }
+                value = c == "*" ? value * rhs : value / rhs
+            }
+            return value
+        }
+
+        mutating func unary() -> Double? {
+            if case .op(let c)? = next, c == "-" || c == "+" {
+                index += 1
+                guard let value = unary() else { return nil }
+                return c == "-" ? -value : value
+            }
+            return power()
+        }
+
+        mutating func power() -> Double? {
+            guard let base = postfix() else { return nil }
+            if case .op("^")? = next {
+                index += 1
+                guard let exponent = unary() else { return nil }
+                return Foundation.pow(base, exponent)
+            }
+            return base
+        }
+
+        mutating func postfix() -> Double? {
+            guard var value = primary() else { return nil }
+            while case .op("%")? = next {
+                index += 1
+                value /= 100
+            }
+            return value
+        }
+
+        mutating func primary() -> Double? {
+            switch next {
+            case .number(let value)?:
+                index += 1
+                return value
+            case .open?:
+                index += 1
+                guard let value = expression(), next == .close else { return nil }
+                index += 1
+                return value
+            case .word?:
+                return wordValue()
+            default:
+                return nil
+            }
+        }
+
+        /// The longest run of words that names a variable, else a function call or a constant.
+        mutating func wordValue() -> Double? {
+            var words: [String] = []
+            var j = index
+            while j < tokens.count, case .word(let w) = tokens[j] { words.append(w); j += 1 }
+            for count in stride(from: words.count, through: 1, by: -1) {
+                if let value = variables[words[0..<count].joined(separator: " ")] {
+                    index += count
+                    return value
+                }
+            }
+            let word = words[0]
+            index += 1
+            if let function = MathExpression.functions[word], next == .open {
+                guard let argument = primary() else { return nil }
+                return function(argument)
+            }
+            return MathExpression.constants[word]
+        }
+    }
+}
