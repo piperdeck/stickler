@@ -117,6 +117,53 @@ struct ImageTests {
         expect(ImagePasteboard.images(from: pb).isEmpty)
     }
 
+    func droppingImages() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("stickler-img-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let png = dir.appendingPathComponent("photo.png"), txt = dir.appendingPathComponent("notes.txt")
+        try Self.png(width: 12, height: 6).write(to: png)
+        try Data("hi".utf8).write(to: txt)
+        let pb = NSPasteboard(name: NSPasteboard.Name("stickler-test-\(UUID().uuidString)"))
+        defer { pb.releaseGlobally() }
+        pb.clearContents()
+        pb.writeObjects([png as NSURL])
+        // The Finder also puts the file's name on the pasteboard as text; the image still wins.
+        pb.addTypes([.string], owner: nil)
+        pb.setString("photo.png", forType: .string)
+        expect(ImagePasteboard.mayHoldImages(pb))
+        expect(NoteTextView(frame: .zero).readablePasteboardTypes.contains(.fileURL))
+
+        let e = Editor()
+        e.type("one\ntwo")
+        e.select(7)
+        // Dropped mid-text, at the drop point rather than the caret.
+        e.event { expect(e.view.dropImages(from: pb, at: 2)) }
+        expect(e.text == "on\n\(Self.mark)\ne\ntwo")
+        expect(e.undo.undoActionName == "Drop Image")
+        // At the end of a line, the line break that's there is used.
+        e.event { expect(e.view.dropImages(from: pb, at: 7)) }
+        expect(e.text == "on\n\(Self.mark)\ne\n\(Self.mark)\ntwo")
+        expect(e.caret == 9)
+        // NSTextView's own drop puts the caret at the drop point and reads the pasteboard.
+        let f = Editor()
+        f.type("a\n")
+        f.event { expect(f.view.readSelection(from: pb, type: .fileURL)) }
+        expect(f.text == "a\n\(Self.mark)\n")
+
+        // Files that aren't all images aren't taken as images.
+        pb.clearContents()
+        pb.writeObjects([png as NSURL, txt as NSURL])
+        expect(!ImagePasteboard.mayHoldImages(pb))
+        expect(!e.view.dropImages(from: pb, at: 0))
+        // Nor is text that happens to come with an image.
+        pb.clearContents()
+        pb.declareTypes([.png, .string], owner: nil)
+        pb.setData(Self.png(width: 4, height: 4), forType: .png)
+        pb.setString("a caption", forType: .string)
+        expect(!ImagePasteboard.mayHoldImages(pb))
+    }
+
     func layoutFillsOrCapsWidth() throws {
         let e = Editor()  // 320 wide, with 14 points of inset each side.
         paste(Self.png(width: 100, height: 50), into: e)
@@ -277,6 +324,7 @@ let imageChecks: [(String, () throws -> Void)] = [
     ("ImageTests.pastingAtStartOfLineAddsNoBlankLine", { ImageTests().pastingAtStartOfLineAddsNoBlankLine() }),
     ("ImageTests.textOnClipboardWinsOverImage", { ImageTests().textOnClipboardWinsOverImage() }),
     ("ImageTests.imageFilesFromFinder", { try ImageTests().imageFilesFromFinder() }),
+    ("ImageTests.droppingImages", { try ImageTests().droppingImages() }),
     ("ImageTests.layoutFillsOrCapsWidth", { try ImageTests().layoutFillsOrCapsWidth() }),
     ("ImageTests.changesAreUndoable", { try ImageTests().changesAreUndoable() }),
     ("ImageTests.widthPickerSetsMaximum", { try ImageTests().widthPickerSetsMaximum() }),

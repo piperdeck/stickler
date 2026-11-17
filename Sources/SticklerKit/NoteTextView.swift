@@ -44,6 +44,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         super.init(frame: frame, textContainer: container)
         ownedStorage.delegate = self
         configure()
+        updateDragTypeRegistration()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -1405,6 +1406,12 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         guard isEditable else { return false }
         let items = ImagePasteboard.images(from: pboard)
         guard !items.isEmpty else { return false }
+        insertImageItems(items, actionName: items.count == 1 ? "Paste Image" : "Paste Images")
+        return true
+    }
+
+    /// Saves the images and inserts them at the caret.
+    private func insertImageItems(_ items: [ImagePasteboard.Item], actionName: String, isDrop: Bool = false) {
         let blocks = items.compactMap { item -> ImageBlock? in
             guard let file = ImageStore.shared.add(item.data, type: item.type) else { return nil }
             let block = ImageBlock(file: file)
@@ -1412,13 +1419,13 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             if block.image != nil { block.maxWidth = block.naturalSize.width.rounded() }
             return block
         }
-        guard !blocks.isEmpty else { NSSound.beep(); return true }
-        insertImages(blocks)
-        return true
+        guard !blocks.isEmpty else { return NSSound.beep() }
+        insertImages(blocks, actionName: actionName, usingNextLineBreak: isDrop)
     }
 
-    /// Inserts images at the caret, each on a line of its own.
-    func insertImages(_ blocks: [ImageBlock]) {
+    /// Inserts images at the caret, each on a line of its own. A drop at the end of a line uses
+    /// the line break already there, rather than leaving an empty line after the images.
+    func insertImages(_ blocks: [ImageBlock], actionName: String, usingNextLineBreak: Bool = false) {
         let range = rangeForUserTextChange
         guard range.location != NSNotFound else { return }
         var attrs = attributesForInsertion(at: range)
@@ -1431,12 +1438,52 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             out.append(ImageAttachment.string(for: block, attributes: attrs))
             out.append(NSAttributedString(string: "\n", attributes: attrs))
         }
+        let end = NSMaxRange(range)
+        if usingNextLineBreak, end < ns.length, ns.character(at: end) == 0x0A {
+            out.deleteCharacters(in: NSRange(location: out.length - 1, length: 1))
+        }
         guard shouldChangeText(in: range, replacementString: out.string) else { return }
         ownedStorage.replaceCharacters(in: range, with: out)
         didChangeText()
-        undoManager?.setActionName(blocks.count == 1 ? "Paste Image" : "Paste Images")
-        setSelectedRange(NSRange(location: range.location + out.length, length: 0))
+        undoManager?.setActionName(actionName)
+        let caret = range.location + out.length
+        setSelectedRange(NSRange(location: out.string.hasSuffix("\n") ? caret : caret + 1, length: 0))
         scrollRangeToVisible(selectedRange())
+    }
+
+    // MARK: Dropping images
+
+    public override var acceptableDragTypes: [NSPasteboard.PasteboardType] {
+        super.acceptableDragTypes + ImagePasteboard.dragTypes
+    }
+
+    public override func dragOperation(for dragInfo: NSDraggingInfo, type: NSPasteboard.PasteboardType) -> NSDragOperation {
+        if isEditable, dragInfo.draggingSource as? NoteTextView !== self,
+           ImagePasteboard.mayHoldImages(dragInfo.draggingPasteboard) {
+            return .copy
+        }
+        return super.dragOperation(for: dragInfo, type: type)
+    }
+
+    /// Drops the images on `pboard` at `index`: image files and data at once, and images other
+    /// apps (like Photos) only promise, once they've been written out.
+    @discardableResult
+    func dropImages(from pboard: NSPasteboard, at index: Int) -> Bool {
+        let items = ImagePasteboard.images(from: pboard)
+        if !items.isEmpty {
+            setSelectedRange(NSRange(location: min(index, ns.length), length: 0))
+            insertImageItems(items, actionName: items.count == 1 ? "Drop Image" : "Drop Images", isDrop: true)
+            return true
+        }
+        let receivers = ImagePasteboard.imagePromises(on: pboard)
+        guard !receivers.isEmpty else { return false }
+        let marker = NSRange(location: min(index, ns.length), length: 0)
+        ImagePasteboard.receive(receivers) { [weak self] items in
+            guard let self, !items.isEmpty else { return }
+            self.setSelectedRange(NSRange(location: min(marker.location, self.ns.length), length: 0))
+            self.insertImageItems(items, actionName: items.count == 1 ? "Drop Image" : "Drop Images", isDrop: true)
+        }
+        return true
     }
 
     /// Puts the image's file on `pboard` in its own format, plus TIFF when that format is one
@@ -1456,7 +1503,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         return true
     }
 
-    private func imageMenu(for event: NSEvent) -> NSMenu? {
+    func imageMenu(for event: NSEvent) -> NSMenu? {
         guard isEditable, let hit = image(at: convert(event.locationInWindow, from: nil)) else { return nil }
         window?.makeFirstResponder(self)
         setSelectedRange(NSRange(location: hit.index, length: 1))
@@ -1611,10 +1658,17 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         if !pasteImages(from: Self.imagePasteboard) { super.paste(sender) }
     }
 
-    public override var readablePasteboardTypes: [NSPasteboard.PasteboardType] { NoteDocument.readableTypes }
+    /// Image types come last, so text is preferred when both are there. (They're readable so
+    /// images can be dropped in.)
+    public override var readablePasteboardTypes: [NSPasteboard.PasteboardType] {
+        NoteDocument.readableTypes + ImagePasteboard.dragTypes
+    }
 
     public override func readSelection(from pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
-        guard isEditable, let incoming = NoteDocument.read(from: pboard, type: type) else { return false }
+        guard isEditable else { return false }
+        // A drop puts the caret where the images go. (A paste of images never gets here.)
+        if type != NoteDocument.noteFragmentType, dropImages(from: pboard, at: rangeForUserTextChange.location) { return true }
+        guard let incoming = NoteDocument.read(from: pboard, type: type) else { return false }
         if type == .string {
             // Plain text picks up the current bold/italic, like typing would.
             let range = NSRange(location: 0, length: incoming.length)
@@ -1652,7 +1706,12 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     // MARK: Context menu
 
     public override func menu(for event: NSEvent) -> NSMenu? {
-        if let menu = imageMenu(for: event) { return menu }
+        // The image menu is shown here rather than returned, so AppKit doesn't add the text
+        // view's AutoFill and Services items to it.
+        if let menu = imageMenu(for: event) {
+            menu.popUp(positioning: nil, at: convert(event.locationInWindow, from: nil), in: self)
+            return nil
+        }
         // Right-clicking a chip edits it instead.
         if isEditable, let (index, attachment) = chip(at: convert(event.locationInWindow, from: nil)) {
             DispatchQueue.main.async { [weak self] in self?.editChip(attachment, at: index, isNew: false) }
