@@ -491,13 +491,15 @@ struct SettingsTests {
         controller.updateDiscreet()
         expect(!controller.isDiscreet)
         controller.togglePinned(nil)
+        controller.completePaperFade()
         // The checks run without activating, so Stickler counts as in the background.
         expect(controller.isDiscreet == !NSApp.isActive)
         if controller.isDiscreet {
-            expect(!window.isOpaque && !window.hasShadow)
+            expect(!window.hasShadow)
             settings.discreetFloating = false
             controller.applySettings()
-            expect(!controller.isDiscreet && window.isOpaque)
+            controller.completePaperFade()
+            expect(!controller.isDiscreet && window.hasShadow)
         }
         controller.togglePinned(nil)
         expect(!controller.isDiscreet)

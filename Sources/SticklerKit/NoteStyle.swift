@@ -96,7 +96,7 @@ public struct NotePalette {
     }
 
     /// How much paper a discreet note keeps.
-    static let discreetAlpha: CGFloat = 0.12
+    static let discreetAlpha: CGFloat = 0.3
 
     /// The paper, see-through.
     func paper(alpha: CGFloat) -> NSColor {

@@ -30,6 +30,9 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         window.collectionBehavior = [.fullScreenAuxiliary]
         window.contentMinSize = Self.minContentSize
         window.animationBehavior = .documentWindow
+        // Always see-through, so a pinned note can fade its paper without the window switching
+        // to non-opaque at the start of the fade, which redraws it and makes it flicker.
+        window.isOpaque = false
 
         // The text runs under the (hidden) title bar, so the margin can be even all round.
         let contentSize = window.contentRect(forFrameRect: window.frame).size
@@ -244,15 +247,8 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
 
     public var isPinned: Bool { note.pinned }
 
-    /// A pinned note floats over other apps' windows only while Stickler is in the background.
-    /// While it's active, pinned notes stack like any other note, so a new or clicked note
-    /// can come in front of them.
-    func applyLevel() {
-        guard let window else { return }
-        let level: NSWindow.Level = note.pinned && !NSApp.isActive ? .floating : .normal
-        guard window.level != level else { return }
-        window.level = level
-    }
+    /// Pinned notes float above other apps' windows; see `WindowLevels`.
+    func applyLevel() { WindowLevels.apply(to: window) }
 
     /// Pinned notes float above every other app's windows.
     @objc public func togglePinned(_ sender: Any?) {
@@ -301,13 +297,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
     public private(set) var isDiscreet = false
 
     @objc private func appActivationChanged(_ notification: Notification) {
-        let wasFloating = window?.level == .floating
-        applyLevel()
         updateDiscreet()
-        // Dropping to the normal level can put a pinned note in front of the note being used.
-        if wasFloating, window?.level == .normal {
-            DispatchQueue.main.async { NSApp.keyWindow?.orderFront(nil) }
-        }
     }
 
     func updateDiscreet() {
@@ -315,16 +305,75 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         let discreet = Settings.shared.discreetFloating && isPinned && !NSApp.isActive && !chrome.isPointerInside
         guard discreet != isDiscreet else { return }
         isDiscreet = discreet
-        applyColor()
-        window.isOpaque = !discreet
-        window.hasShadow = !discreet
-        window.invalidateShadow()
+        fadePaper(to: discreet ? NotePalette.discreetAlpha : 1)
         if discreet {
             setTitleBarVisible(false)
         } else {
             setTitleBarVisible(chrome.isPointerInHotZone)
         }
         chrome.isDiscreet = discreet
+    }
+
+    // MARK: Paper fade
+
+    /// How much of the paper shows: 1 normally, `NotePalette.discreetAlpha` while discreet.
+    private var paperAlpha: CGFloat = 1
+    private var paperFade: (from: CGFloat, to: CGFloat, start: CFTimeInterval, duration: CFTimeInterval)?
+    private var paperLink: CADisplayLink?
+
+    /// Fades the paper (not the text) to `alpha`, easing in and out, in step with the display.
+    private func fadePaper(to alpha: CGFloat) {
+        guard let window else { return }
+        guard window.isVisible, alpha != paperAlpha else {
+            paperLink?.invalidate(); paperLink = nil; paperFade = nil
+            paperAlpha = alpha
+            finishPaperFade()
+            return
+        }
+        // Fading out lingers a little; coming back is quicker, since the pointer is waiting.
+        let duration: CFTimeInterval = alpha < paperAlpha ? 0.2 : 0.2
+        paperFade = (paperAlpha, alpha, CACurrentMediaTime(), duration)
+        window.hasShadow = true
+        if paperLink == nil {
+            let link = window.displayLink(target: self, selector: #selector(paperFadeStep(_:)))
+            link.add(to: .main, forMode: .common)
+            paperLink = link
+        }
+    }
+
+    @objc private func paperFadeStep(_ link: CADisplayLink) {
+        guard let fade = paperFade else { link.invalidate(); paperLink = nil; return }
+        let t = min(max((CACurrentMediaTime() - fade.start) / fade.duration, 0), 1)
+        // Ease in and out, like Core Animation's default timing curve.
+        let eased = t * t * (3 - 2 * t)
+        paperAlpha = fade.from + (fade.to - fade.from) * CGFloat(eased)
+        applyPaper()
+        window?.invalidateShadow()
+        if t >= 1 {
+            link.invalidate(); paperLink = nil; paperFade = nil
+            finishPaperFade()
+        }
+    }
+
+    /// Jumps a running fade to its end.
+    public func completePaperFade() {
+        guard let fade = paperFade else { return }
+        paperLink?.invalidate(); paperLink = nil; paperFade = nil
+        paperAlpha = fade.to
+        finishPaperFade()
+    }
+
+    /// Settles the window once the paper is fully shown or fully discreet.
+    private func finishPaperFade() {
+        guard let window else { return }
+        applyPaper()
+        window.hasShadow = paperAlpha >= 1
+        window.invalidateShadow()
+    }
+
+    private func applyPaper() {
+        let palette = NotePalette.of(note.color)
+        window?.backgroundColor = paperAlpha >= 1 ? palette.paper : palette.paper(alpha: paperAlpha)
     }
 
     // MARK: Color
@@ -345,7 +394,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
 
     private func applyColor() {
         let palette = NotePalette.of(note.color)
-        window?.backgroundColor = isDiscreet ? palette.paper(alpha: NotePalette.discreetAlpha) : palette.paper
+        applyPaper()
         chrome.palette = palette
         textView.palette = palette
     }

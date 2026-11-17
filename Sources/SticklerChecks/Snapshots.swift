@@ -143,6 +143,7 @@ enum Snapshots {
         let discreet = NoteWindowController(note: pinnedNote, store: store)
         discreet.window?.orderFront(nil)
         discreet.updateDiscreet()
+        discreet.completePaperFade()
 
         // `live <dir> focused` activates the app and focuses the archive, whose toolbar and
         // sidebar only show their real look in the key window.

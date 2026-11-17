@@ -35,7 +35,7 @@ scripts/build.sh install    # also copies it to /Applications
 | Change fonts, new-note defaults and behavior | Stickler ▸ Settings… (⌘,) |
 | Show a note as a desktop widget | ⋯ ▸ Show as Widget ▸ Sticky Note 1–4, then add that widget from Edit Widgets |
 
-The title bar, which appears when the pointer reaches the top edge of a note, holds bold, italic, code, text style, font and color buttons, a ⋯ menu, and the pin. As a note gets narrower the buttons move into the ⋯ menu, so there is always free bar to drag the note by. A pinned note keeps a faint pin in its corner while the bar is hidden.
+The title bar, which appears when the pointer reaches the top edge of a note, holds bold, italic, code, text style, font and color buttons, a ⋯ menu, and the pin. As a note gets narrower the buttons move into the ⋯ menu, so there is always free bar to drag the note by. A pinned note floats above other windows, and keeps a faint pin in its corner while the bar is hidden. While you work in Stickler, the window you are using comes in front of pinned notes.
 
 Code is never bold or italic: bold and italic skip any code in the selection, and turning text into code removes them. Headings keep their `#` marks in the text, shown dimmed, like the backticks around code.
 
@@ -47,7 +47,7 @@ Stickler ▸ Settings… (⌘,) holds:
 
 - **Fonts**: the families used for sans-serif, serif and monospaced notes, and for code. Each defaults to the system face.
 - **New Notes**: the font, size and color a new note starts with. ⌘0 resets a note to this size.
-- **Discreet floating** (on by default): while Stickler is in the background, pinned notes fade to just their text. They come back when you switch to Stickler or point at them.
+- **Discreet floating** (on by default): while Stickler is in the background, pinned notes slowly fade down to a faint wash of paper behind their text. They come back when you switch to Stickler or point at them.
 - **Auto-hide title bars** (on by default): turned off, every note keeps its title bar showing, with the text starting below it.
 - **Smart quotes and brackets** (on by default): brackets, quotes and backticks close themselves as you type.
 - **Disable spell checking** (off by default).
