@@ -67,7 +67,13 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         chrome.bar.controller = self
         chrome.titleField.delegate = self
         chrome.titleField.onDoubleClick = { [weak self] in self?.beginEditingTitle() }
-        textView.setContent(NoteDocument.attributedString(text: note.text, bold: note.bold, italic: note.italic))
+        textView.setContent(NoteDocument.attributedString(note))
+        textView.onChipChange = { [weak self] in
+            guard let self else { return }
+            self.note.modifiedAt = Date()
+            self.updateTitle()
+            self.scheduleSave()
+        }
 
         configureTitlebar()
         applyColor()
@@ -137,7 +143,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
     }
 
     private func updateTitle() {
-        var probe = Note(text: textView.plainText)
+        var probe = Note(text: textView.plainText, links: textView.links)
         probe.customTitle = note.customTitle
         let title = probe.title
         window?.title = title.isEmpty ? "New Note" : String(title.prefix(80))
@@ -150,6 +156,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         note.text = textView.plainText
         note.bold = textView.boldSpans
         note.italic = textView.italicSpans
+        note.links = textView.links
         note.fontSize = Double(textView.style.fontSize)
         note.font = textView.style.family
         note.frame = window?.frame ?? note.frame

@@ -176,9 +176,7 @@ final class ArchiveWindowController: NSWindowController, NSWindowDelegate, NSToo
     private func reload() {
         let selected = Set(selectedNotes.map(\.id))
         let all = store.archivedNotes
-        results = terms.isEmpty ? all : all.filter { note in
-            terms.allSatisfy { note.text.range(of: $0, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
-        }
+        results = terms.isEmpty ? all : all.filter { $0.matches(terms) }
         tableView.reloadData()
         let rows = IndexSet(results.indices.filter { selected.contains(results[$0].id) })
         tableView.selectRowIndexes(rows, byExtendingSelection: false)
@@ -209,7 +207,7 @@ final class ArchiveWindowController: NSWindowController, NSWindowDelegate, NSToo
             showEmptyState(nil, nil)
             let when = note.archivedAt ?? note.modifiedAt
             metaLabel.stringValue = "Archived \(when.formatted(date: .long, time: .shortened))"
-            preview.setContent(NoteDocument.attributedString(text: note.text, bold: note.bold, italic: note.italic),
+            preview.setContent(NoteDocument.attributedString(note),
                                style: NoteStyle(fontSize: CGFloat(note.fontSize), family: note.font))
             preview.palette = NotePalette.of(note.color)
             paper.color = NotePalette.of(note.color).paper

@@ -4,11 +4,40 @@ import AppKit
 enum NoteDocument {
     // MARK: Note <-> attributed string
 
-    static func attributedString(text: String, bold: [Span], italic: [Span]) -> NSMutableAttributedString {
+    static func attributedString(_ note: Note) -> NSMutableAttributedString {
+        attributedString(text: note.text, bold: note.bold, italic: note.italic, links: note.links)
+    }
+
+    static func attributedString(text: String, bold: [Span], italic: [Span], links: [NoteLink] = []) -> NSMutableAttributedString {
         let s = NSMutableAttributedString(string: text)
         apply(.stBold, spans: bold, to: s)
         apply(.stItalic, spans: italic, to: s)
+        let ns = s.string as NSString
+        for link in links where link.location >= 0 && link.location < ns.length && ns.character(at: link.location) == 0xFFFC {
+            s.addAttribute(.attachment, value: LinkChipAttachment(LinkChip(link)), range: NSRange(location: link.location, length: 1))
+        }
         return s
+    }
+
+    /// The link chips in `s`, with their locations.
+    static func links(in s: NSAttributedString) -> [NoteLink] {
+        var links: [NoteLink] = []
+        s.enumerateAttribute(.attachment, in: NSRange(location: 0, length: s.length), options: []) { value, range, _ in
+            guard let chip = (value as? LinkChipAttachment)?.chip else { return }
+            for i in 0..<range.length { links.append(chip.noteLink(at: range.location + i)) }
+        }
+        return links
+    }
+
+    /// A copy of `s` whose chips are fresh objects, so editing one copy never changes another.
+    static func detachingChips(_ s: NSAttributedString) -> NSMutableAttributedString {
+        let out = NSMutableAttributedString(attributedString: s)
+        s.enumerateAttribute(.attachment, in: NSRange(location: 0, length: s.length), options: []) { value, range, _ in
+            if let attachment = value as? LinkChipAttachment {
+                out.addAttribute(.attachment, value: LinkChipAttachment(attachment.copyOfChip()), range: range)
+            }
+        }
+        return out
     }
 
     private static func apply(_ key: NSAttributedString.Key, spans: [Span], to s: NSMutableAttributedString) {
@@ -34,7 +63,48 @@ enum NoteDocument {
 
     // MARK: Pasteboard
 
-    static let readableTypes: [NSPasteboard.PasteboardType] = [.rtf, .rtfd, .string]
+    /// Stickler's own format: text, bold, italic and link chips, so chips survive copy and paste.
+    static let noteFragmentType = NSPasteboard.PasteboardType("app.stickler.note-fragment")
+    static let readableTypes: [NSPasteboard.PasteboardType] = [noteFragmentType, .rtf, .rtfd, .string]
+
+    static func fragmentData(for s: NSAttributedString) -> Data? {
+        let note = Note(text: s.string, bold: spans(of: .stBold, in: s), italic: spans(of: .stItalic, in: s),
+                        links: links(in: s))
+        return try? JSONEncoder().encode(note)
+    }
+
+    /// Replaces each chip with what other apps should see: its Markdown, or its bare address
+    /// when the chip is all there is.
+    static func flatteningChips(_ s: NSAttributedString) -> NSAttributedString {
+        let links = links(in: s)
+        guard !links.isEmpty else { return s }
+        let out = NSMutableAttributedString(attributedString: s)
+        let loneChip = links.count == 1 && s.length == 1
+        for link in links.reversed() {
+            var attrs = out.attributes(at: link.location, effectiveRange: nil)
+            attrs[.attachment] = nil
+            attrs[.link] = URL(string: link.url)
+            let text = loneChip ? link.url : "[\(link.displayTitle)](\(link.url))"
+            out.replaceCharacters(in: NSRange(location: link.location, length: 1),
+                                  with: NSAttributedString(string: text, attributes: attrs))
+        }
+        return out
+    }
+
+    /// For RTF: each chip becomes its title, linked to its address.
+    static func linkingChips(_ s: NSAttributedString) -> NSAttributedString {
+        let links = links(in: s)
+        guard !links.isEmpty else { return s }
+        let out = NSMutableAttributedString(attributedString: s)
+        for link in links.reversed() {
+            var attrs = out.attributes(at: link.location, effectiveRange: nil)
+            attrs[.attachment] = nil
+            attrs[.link] = URL(string: link.url)
+            out.replaceCharacters(in: NSRange(location: link.location, length: 1),
+                                  with: NSAttributedString(string: link.displayTitle, attributes: attrs))
+        }
+        return out
+    }
 
     /// Plain-text-plus-bold/italic RTF for other apps, at the note's size, with no colors.
     /// Rewrites list markers as Markdown for other apps: "• " → "- ", "[ ] " → "- [ ] ",
@@ -70,12 +140,17 @@ enum NoteDocument {
         let out = NSMutableAttributedString(string: s.string)
         s.enumerateAttributes(in: NSRange(location: 0, length: s.length), options: []) { attrs, range, _ in
             out.addAttribute(.font, value: style.font(bold: attrs[.stBold] != nil, italic: attrs[.stItalic] != nil), range: range)
+            if let link = attrs[.link] { out.addAttribute(.link, value: link, range: range) }
         }
         return out.rtf(from: NSRange(location: 0, length: out.length),
                        documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf])
     }
 
     static func read(from pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> NSMutableAttributedString? {
+        if type == noteFragmentType, let data = pboard.data(forType: noteFragmentType),
+           let note = try? JSONDecoder().decode(Note.self, from: data) {
+            return attributedString(note)
+        }
         var source: NSAttributedString?
         if type == .rtf, let data = pboard.data(forType: .rtf) {
             source = NSAttributedString(rtf: data, documentAttributes: nil)
@@ -109,6 +184,28 @@ enum NoteDocument {
                                     range: NSRange(location: 0, length: text.length))
         }
         return out
+    }
+
+    /// Turns pasted web addresses into chips: a paste that is only an address, and any
+    /// Markdown links `[title](https://…)`. Returns the chips made, so their pages can be looked up.
+    @discardableResult
+    static func makeChips(in s: NSMutableAttributedString) -> [LinkChip] {
+        if let url = LinkChip.webURL(in: s.string) {
+            let chip = LinkChip(url: url.absoluteString)
+            let attrs = s.length > 0 ? s.attributes(at: 0, effectiveRange: nil) : [:]
+            s.setAttributedString(LinkChipAttachment.string(for: chip, attributes: attrs))
+            return [chip]
+        }
+        var chips: [LinkChip] = []
+        let matches = LinkChip.markdownPattern.matches(in: s.string, range: NSRange(location: 0, length: s.length))
+        for match in matches.reversed() {
+            let ns = s.string as NSString
+            let chip = LinkChip(url: ns.substring(with: match.range(at: 2)), title: ns.substring(with: match.range(at: 1)))
+            let attrs = s.attributes(at: match.range.location, effectiveRange: nil)
+            s.replaceCharacters(in: match.range, with: LinkChipAttachment.string(for: chip, attributes: attrs))
+            chips.insert(chip, at: 0)
+        }
+        return chips
     }
 
     private static func isHeavy(_ font: NSFont) -> Bool {
