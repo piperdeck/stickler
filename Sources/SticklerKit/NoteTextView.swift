@@ -490,6 +490,61 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         applyEdits(edits, actionName: delta > 0 ? "Indent" : "Outdent")
     }
 
+    // MARK: Moving lines
+
+    @objc public func moveLinesUp(_ sender: Any?) { moveLines(up: true) }
+    @objc public func moveLinesDown(_ sender: Any?) { moveLines(up: false) }
+
+    /// The whole paragraphs the selection touches. A selection ending right at the start
+    /// of a line doesn't take that line along.
+    private var selectedLinesRange: NSRange {
+        var sel = unionOfSelection
+        if sel.length > 0, ns.character(at: NSMaxRange(sel) - 1) == 0x0A {
+            sel.length -= 1
+        }
+        return ns.paragraphRange(for: sel)
+    }
+
+    /// Swaps the selected lines with the line above or below them, keeping the selection on
+    /// the moved text.
+    func moveLines(up: Bool) {
+        guard isEditable, !hasMarkedText() else { return }
+        let block = selectedLinesRange
+        let neighbor: NSRange
+        if up {
+            guard block.location > 0 else { NSSound.beep(); return }
+            neighbor = ns.paragraphRange(for: NSRange(location: block.location - 1, length: 0))
+        } else {
+            guard NSMaxRange(block) < ns.length else { NSSound.beep(); return }
+            neighbor = ns.paragraphRange(for: NSRange(location: NSMaxRange(block), length: 0))
+        }
+        let (first, second) = up ? (neighbor, block) : (block, neighbor)
+        let whole = NSUnionRange(first, second)
+        // The lower of the two is the one that may lack a trailing newline (at the end of the
+        // note). After the swap the newline has to sit between them instead.
+        let upper = NSMutableAttributedString(attributedString: ownedStorage.attributedSubstring(from: first))
+        let lower = NSMutableAttributedString(attributedString: ownedStorage.attributedSubstring(from: second))
+        if !lower.string.hasSuffix("\n") {
+            let newline = upper.attributedSubstring(from: NSRange(location: upper.length - 1, length: 1))
+            upper.deleteCharacters(in: NSRange(location: upper.length - 1, length: 1))
+            lower.append(newline)
+        }
+        let result = NSMutableAttributedString(attributedString: lower)
+        result.append(upper)
+
+        let sel = selectedRange()
+        let shift = up ? -neighbor.length : lower.length
+        guard shouldChangeText(in: whole, replacementString: result.string) else { return }
+        ownedStorage.beginEditing()
+        ownedStorage.replaceCharacters(in: whole, with: result)
+        ownedStorage.endEditing()
+        didChangeText()
+        undoManager?.setActionName(up ? "Move Line Up" : "Move Line Down")
+        let start = sel.location + shift
+        setSelectedRange(NSRange(location: start, length: min(sel.length, ns.length - start)))
+        scrollRangeToVisible(selectedRange())
+    }
+
     public override func deleteBackward(_ sender: Any?) {
         let sel = selectedRange()
         dashBulletCaret = nil
@@ -993,7 +1048,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         case #selector(insertLink(_:)):
             return isEditable && !isSelectionInCode
         case #selector(toggleBulletList(_:)), #selector(toggleChecklist(_:)),
-             #selector(indentLines(_:)), #selector(outdentLines(_:)):
+             #selector(indentLines(_:)), #selector(outdentLines(_:)),
+             #selector(moveLinesUp(_:)), #selector(moveLinesDown(_:)):
             return isEditable
         default:
             return nil

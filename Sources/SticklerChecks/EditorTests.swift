@@ -174,6 +174,44 @@ struct CaretTests {
 }
 
 @MainActor
+struct MoveLineTests {
+    func optionArrowsMoveCaretLine() {
+        let e = Editor()
+        e.load("a\nbb\nc")
+        e.select(4)
+        e.press(#selector(NoteTextView.moveLinesUp(_:)))
+        expect(e.text == "bb\na\nc")
+        expect(e.caret == 2)
+        e.press(#selector(NoteTextView.moveLinesDown(_:)))
+        e.press(#selector(NoteTextView.moveLinesDown(_:)))
+        expect(e.text == "a\nc\nbb")
+        expect(e.caret == 6)
+        e.undo.undo()
+        expect(e.text == "a\nbb\nc")
+        e.undo.redo()
+        e.press(#selector(NoteTextView.moveLinesDown(_:)))
+        expect(e.text == "a\nc\nbb")
+    }
+
+    func movesEverySelectedLineAndKeepsFormatting() {
+        let e = Editor()
+        e.load("x\na\nb\ny")
+        e.select(2, 1)
+        e.press(#selector(NoteTextView.toggleBold(_:)))
+        e.select(2, 4)          // "a\nb\n": the trailing newline doesn't take "y" along
+        e.press(#selector(NoteTextView.moveLinesUp(_:)))
+        expect(e.text == "a\nb\nx\ny")
+        expect(e.view.selectedRange() == NSRange(location: 0, length: 4))
+        expect(e.attribute(.stBold, at: 0) != nil)
+        e.press(#selector(NoteTextView.moveLinesDown(_:)))
+        e.press(#selector(NoteTextView.moveLinesDown(_:)))
+        expect(e.text == "x\ny\na\nb")
+        expect(e.view.selectedRange() == NSRange(location: 4, length: 3))
+        expect(e.attribute(.stBold, at: 4) != nil)
+    }
+}
+
+@MainActor
 struct IndentTests {
     func tabIndentsAndShiftTabOutdents() {
         let e = Editor()
@@ -737,6 +775,8 @@ let allChecks: [(String, () throws -> Void)] = [
     ("ReturnKeyTests.returnSplitsItemInTheMiddle", { ReturnKeyTests().returnSplitsItemInTheMiddle() }),
     ("CaretTests.typingMidLineKeepsCaretInPlace", { CaretTests().typingMidLineKeepsCaretInPlace() }),
     ("CaretTests.typingMidItemKeepsCaretInPlace", { CaretTests().typingMidItemKeepsCaretInPlace() }),
+    ("MoveLineTests.optionArrowsMoveCaretLine", { MoveLineTests().optionArrowsMoveCaretLine() }),
+    ("MoveLineTests.movesEverySelectedLineAndKeepsFormatting", { MoveLineTests().movesEverySelectedLineAndKeepsFormatting() }),
     ("IndentTests.tabIndentsAndShiftTabOutdents", { IndentTests().tabIndentsAndShiftTabOutdents() }),
     ("IndentTests.tabIndentsEverySelectedLine", { IndentTests().tabIndentsEverySelectedLine() }),
     ("IndentTests.tabWorksAnywhereInTheLine", { IndentTests().tabWorksAnywhereInTheLine() }),

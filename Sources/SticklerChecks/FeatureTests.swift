@@ -125,7 +125,7 @@ struct HeadingTests {
         expect(e.caret == 4)
         let font = e.attribute(.font, at: 3) as! NSFont
         expect(font.pointSize == 21 && font.fontDescriptor.symbolicTraits.contains(.bold))
-        expect(e.attribute(.foregroundColor, at: 0) as? NSColor == Theme.codeDelimiter)
+        expect(e.attribute(.foregroundColor, at: 0) as? NSColor == Theme.headingMark)
         expect(e.view.currentHeadingLevel == 1)
         e.event { e.view.applyHeading(level: 2) }
         expect(e.text == "## Hello\nworld")
