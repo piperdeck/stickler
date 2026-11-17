@@ -225,7 +225,7 @@ enum MathArea {
                 guard asks else { continue }
             }
             if asks {
-                let text = value.map { Numbers.format($0) } ?? "?"
+                let text = value.map { Numbers.format($0) } ?? "err"
                 answers.append(WidgetEngine.Answer(location: prefix.contentEnd - 1, text: text))
             }
         }
