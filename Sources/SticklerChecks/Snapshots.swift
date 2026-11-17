@@ -134,6 +134,16 @@ enum Snapshots {
         hovered.window?.orderFront(nil)
         hovered.setTitleBarVisible(true, animated: false)
 
+        let settings = SettingsWindowController.shared
+        settings.window?.orderFront(nil)
+
+        // Pinned, with Stickler in the background: faded down to its text.
+        var pinnedNote = styledNote(color: .sage, font: .sans, width: 280)
+        pinnedNote.frame = NSRect(x: 560, y: 300, width: 280, height: 260)
+        let discreet = NoteWindowController(note: pinnedNote, store: store)
+        discreet.window?.orderFront(nil)
+        discreet.updateDiscreet()
+
         // `live <dir> focused` activates the app and focuses the archive, whose toolbar and
         // sidebar only show their real look in the key window.
         if CommandLine.arguments.dropFirst(3).first == "focused" {
@@ -151,7 +161,8 @@ enum Snapshots {
         RunLoop.main.run(until: Date().addingTimeInterval(1.0))
 
         for (name, window) in [("live-archive", archive.window), ("live-archive-search", searching.window),
-                               ("live-note-hover", hovered.window)] {
+                               ("live-note-hover", hovered.window), ("live-settings", settings.window),
+                               ("live-note-discreet", discreet.window)] {
             guard let window else { continue }
             let task = Process()
             task.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")

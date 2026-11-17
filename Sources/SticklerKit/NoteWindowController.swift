@@ -19,7 +19,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         self.store = store
         let frame = note.frame ?? NSRect(origin: .zero, size: Self.defaultSize)
 
-        let window = NSWindow(contentRect: frame, styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+        let window = NoteWindow(contentRect: frame, styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                               backing: .buffered, defer: true)
         window.setFrame(frame, display: false)
         window.titlebarAppearsTransparent = true
@@ -69,8 +69,16 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         configureTitlebar()
         applyColor()
         applyTitle()
-        window.level = note.pinned ? .floating : .normal
+        applyLevel()
         refreshBar()
+        applySettings()
+        chrome.onPointerInsideChange = { [weak self] _ in self?.updateDiscreet() }
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(settingsDidChange(_:)), name: Settings.didChange, object: nil)
+        center.addObserver(self, selector: #selector(appActivationChanged(_:)),
+                           name: NSApplication.didBecomeActiveNotification, object: nil)
+        center.addObserver(self, selector: #selector(appActivationChanged(_:)),
+                           name: NSApplication.didResignActiveNotification, object: nil)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -92,6 +100,8 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
     public var isTitleBarVisible: Bool { chrome.isBarVisible }
 
     func setTitleBarVisible(_ visible: Bool, animated: Bool = true) {
+        // With auto-hide off the bar always shows, except while the note is discreet.
+        let visible = (visible || !Settings.shared.autoHideTitleBars) && !isDiscreet
         chrome.setBarVisible(visible, animated: animated)
         updateCoveredTop()
         guard let closeButton else { return }
@@ -140,7 +150,6 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         note.fontSize = Double(textView.style.fontSize)
         note.font = textView.style.family
         note.frame = window?.frame ?? note.frame
-        note.pinned = window?.level == .floating
     }
 
     private func scheduleSave() {
@@ -208,7 +217,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
     }
 
     @objc public func makeTextStandardSize(_ sender: Any?) {
-        setFontSize(CGFloat(Note.defaultFontSize))
+        setFontSize(CGFloat(Settings.shared.defaultFontSize))
     }
 
     private func setFontSize(_ size: CGFloat) {
@@ -233,15 +242,89 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
 
     // MARK: Pinning
 
-    public var isPinned: Bool { window?.level == .floating }
+    public var isPinned: Bool { note.pinned }
+
+    /// A pinned note floats over other apps' windows only while Stickler is in the background.
+    /// While it's active, pinned notes stack like any other note, so a new or clicked note
+    /// can come in front of them.
+    func applyLevel() {
+        guard let window else { return }
+        let level: NSWindow.Level = note.pinned && !NSApp.isActive ? .floating : .normal
+        guard window.level != level else { return }
+        window.level = level
+    }
 
     /// Pinned notes float above every other app's windows.
     @objc public func togglePinned(_ sender: Any?) {
-        guard let window else { return }
-        window.level = window.level == .floating ? .normal : .floating
-        note.pinned = isPinned
+        guard window != nil else { return }
+        note.pinned.toggle()
+        applyLevel()
         refreshBar()
+        updateDiscreet()
         scheduleSave()
+    }
+
+    // MARK: Settings
+
+    /// The font families the style was built with, so a settings change only restyles when they change.
+    private var fontSignature: [String?] = []
+
+    private static var currentFontSignature: [String?] {
+        let settings = Settings.shared
+        return [settings.sansFamily, settings.serifFamily, settings.monoFamily, settings.codeFamily]
+    }
+
+    @objc private func settingsDidChange(_ notification: Notification) { applySettings() }
+
+    /// Brings the note in line with the app's settings.
+    func applySettings() {
+        let settings = Settings.shared
+        if fontSignature != Self.currentFontSignature {
+            let firstTime = fontSignature.isEmpty
+            fontSignature = Self.currentFontSignature
+            if !firstTime { textView.style = NoteStyle(fontSize: textView.style.fontSize, family: textView.style.family) }
+        }
+        textView.autoPairsEnabled = settings.autoPairs
+        textView.isContinuousSpellCheckingEnabled = !settings.disableSpellcheck
+        textView.isAutomaticSpellingCorrectionEnabled = !settings.disableSpellcheck
+            && NSSpellChecker.isAutomaticSpellingCorrectionEnabled
+        chrome.barAlwaysShown = !settings.autoHideTitleBars
+        chrome.updateTitleStrip(hasTitle: !note.customTitle.isEmpty || chrome.titleField.isEditing)
+        updateDiscreet()
+        setTitleBarVisible(chrome.isPointerInHotZone, animated: false)
+    }
+
+    // MARK: Discreet floating
+
+    /// Whether the note is faded down to its text: pinned, with Stickler in the background
+    /// and the pointer elsewhere.
+    public private(set) var isDiscreet = false
+
+    @objc private func appActivationChanged(_ notification: Notification) {
+        let wasFloating = window?.level == .floating
+        applyLevel()
+        updateDiscreet()
+        // Dropping to the normal level can put a pinned note in front of the note being used.
+        if wasFloating, window?.level == .normal {
+            DispatchQueue.main.async { NSApp.keyWindow?.orderFront(nil) }
+        }
+    }
+
+    func updateDiscreet() {
+        guard let window else { return }
+        let discreet = Settings.shared.discreetFloating && isPinned && !NSApp.isActive && !chrome.isPointerInside
+        guard discreet != isDiscreet else { return }
+        isDiscreet = discreet
+        applyColor()
+        window.isOpaque = !discreet
+        window.hasShadow = !discreet
+        window.invalidateShadow()
+        if discreet {
+            setTitleBarVisible(false)
+        } else {
+            setTitleBarVisible(chrome.isPointerInHotZone)
+        }
+        chrome.isDiscreet = discreet
     }
 
     // MARK: Color
@@ -262,7 +345,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
 
     private func applyColor() {
         let palette = NotePalette.of(note.color)
-        window?.backgroundColor = palette.paper
+        window?.backgroundColor = isDiscreet ? palette.paper(alpha: NotePalette.discreetAlpha) : palette.paper
         chrome.palette = palette
         textView.palette = palette
     }
@@ -442,7 +525,7 @@ extension NoteWindowController: NSMenuItemValidation {
         case #selector(makeTextSmaller(_:)):
             return size > NoteStyle.sizes.first!
         case #selector(makeTextStandardSize(_:)):
-            return size != CGFloat(Note.defaultFontSize)
+            return size != CGFloat(Settings.shared.defaultFontSize)
         case #selector(togglePinned(_:)):
             item.state = isPinned ? .on : .off
             return true
@@ -471,6 +554,12 @@ final class NoteChromeView: NSView {
     /// While true (a bar menu is open), leaving the bar doesn't hide it.
     var holdsBar = false
     private(set) var isBarVisible = false
+    /// With title bars set not to auto-hide, room is kept for the bar above the text.
+    var barAlwaysShown = false
+    /// A discreet note hides its pin badge along with its paper.
+    var isDiscreet = false { didSet { pinBadge.isHidden = !pinned || isBarVisible || isDiscreet } }
+    var onPointerInsideChange: ((Bool) -> Void)?
+    private(set) var isPointerInside = false
     let bar = NoteTitleBar()
     let titleField = NoteTitleField()
     private let pinBadge = NSImageView()
@@ -543,7 +632,7 @@ final class NoteChromeView: NSView {
     /// Reserves room above the text for the title, or gives it back.
     func updateTitleStrip(hasTitle: Bool) {
         titleField.isHidden = !hasTitle
-        let strip: CGFloat = hasTitle ? barHeight - 8 : 0
+        let strip: CGFloat = hasTitle || barAlwaysShown ? barHeight - 8 : 0
         guard strip != titleStripHeight else { return }
         titleStripHeight = strip
         needsLayout = true
@@ -554,7 +643,7 @@ final class NoteChromeView: NSView {
 
     func setPinBadgeVisible(_ visible: Bool) {
         pinned = visible
-        pinBadge.isHidden = !visible || isBarVisible
+        pinBadge.isHidden = !visible || isBarVisible || isDiscreet
     }
 
     func setBarVisible(_ visible: Bool, animated: Bool) {
@@ -569,7 +658,7 @@ final class NoteChromeView: NSView {
         let finish = { [weak self] in
             guard let self, !self.isBarVisible else { return }
             self.bar.isHidden = true
-            self.pinBadge.isHidden = !self.pinned
+            self.pinBadge.isHidden = !self.pinned || self.isDiscreet
         }
         guard animated else {
             bar.alphaValue = visible ? 1 : 0
@@ -585,7 +674,7 @@ final class NoteChromeView: NSView {
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         areas.forEach(removeTrackingArea)
-        areas = [("hot", hotZone), ("bar", barFrame)].map { name, rect in
+        areas = [("hot", hotZone), ("bar", barFrame), ("all", bounds)].map { name, rect in
             let area = NSTrackingArea(rect: rect, options: [.mouseEnteredAndExited, .activeAlways],
                                       owner: self, userInfo: ["zone": name])
             addTrackingArea(area)
@@ -600,7 +689,18 @@ final class NoteChromeView: NSView {
         addCursorRect(hotZone, cursor: .arrow)
     }
 
+    /// Whether the pointer is over the hot zone right now, for when no entered event was sent.
+    var isPointerInHotZone: Bool {
+        guard let window else { return false }
+        return hotZone.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil))
+    }
+
     override func mouseEntered(with event: NSEvent) {
+        if event.trackingArea?.userInfo?["zone"] as? String == "all" {
+            isPointerInside = true
+            onPointerInsideChange?(true)
+            return
+        }
         if event.trackingArea?.userInfo?["zone"] as? String == "hot" {
             NSCursor.arrow.set()
             onHoverChange?(true)
@@ -608,6 +708,11 @@ final class NoteChromeView: NSView {
     }
 
     override func mouseExited(with event: NSEvent) {
+        if event.trackingArea?.userInfo?["zone"] as? String == "all" {
+            isPointerInside = false
+            onPointerInsideChange?(false)
+            return
+        }
         if event.trackingArea?.userInfo?["zone"] as? String == "bar", !holdsBar { onHoverChange?(false) }
     }
 }
@@ -903,5 +1008,20 @@ final class NoteTitleField: NSTextField {
         } else {
             window?.performDrag(with: event)
         }
+    }
+}
+
+/// A note's window. Its close button is faded out while the title bar is hidden, and AppKit
+/// takes a fully transparent close button to mean the window can't close, which would
+/// disable ⌘W. Notes can always be closed.
+final class NoteWindow: NSWindow {
+    override func performClose(_ sender: Any?) {
+        if let delegate, delegate.windowShouldClose?(self) == false { return }
+        close()
+    }
+
+    override func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(performClose(_:)) { return true }
+        return super.validateMenuItem(item)
     }
 }

@@ -95,6 +95,19 @@ public struct NotePalette {
                 blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
     }
 
+    /// How much paper a discreet note keeps.
+    static let discreetAlpha: CGFloat = 0.12
+
+    /// The paper, see-through.
+    func paper(alpha: CGFloat) -> NSColor {
+        let paper = self.paper
+        return NSColor(name: nil) { appearance in
+            var resolved = paper
+            appearance.performAsCurrentDrawingAppearance { resolved = paper.usingColorSpace(.sRGB) ?? paper }
+            return resolved.withAlphaComponent(alpha)
+        }
+    }
+
     /// A round swatch of the paper color, for menus and the color button.
     public static func swatch(_ color: NoteColor, diameter: CGFloat = 14) -> NSImage {
         let palette = NotePalette.of(color)
@@ -154,7 +167,10 @@ public final class NoteStyle {
         italic = NoteStyle.font(size, family, [.italic])
         boldItalic = NoteStyle.font(size, family, [.bold, .italic])
         let monoSize = (size * 0.9).rounded()
+        let codeFamily = Settings.shared.codeFamily
         monoFaces = [(false, false), (true, false), (false, true), (true, true)].map { isBold, isItalic in
+            let traits: NSFontDescriptor.SymbolicTraits = [isBold ? .bold : [], isItalic ? .italic : []]
+            if let codeFamily, let face = NoteStyle.face(codeFamily, monoSize, traits) { return face }
             let base = NSFont.monospacedSystemFont(ofSize: monoSize, weight: isBold ? .bold : .regular)
             guard isItalic else { return base }
             return NSFont(descriptor: base.fontDescriptor.withSymbolicTraits(.italic), size: monoSize) ?? base
@@ -167,12 +183,25 @@ public final class NoteStyle {
         textLineHeight = NSLayoutManager().defaultLineHeight(for: regular)
     }
 
+    /// The note family's face, from the family chosen in Settings if there is one, otherwise
+    /// the system's sans-serif, serif or monospaced design.
     static func font(_ size: CGFloat, _ family: NoteFont, _ traits: NSFontDescriptor.SymbolicTraits) -> NSFont {
+        if let custom = Settings.shared.family(for: family), let face = face(custom, size, traits) { return face }
         let base: NSFont = family == .mono ? .monospacedSystemFont(ofSize: size, weight: .regular) : .systemFont(ofSize: size)
         var descriptor = base.fontDescriptor
         if family == .serif { descriptor = descriptor.withDesign(.serif) ?? descriptor }
         if !traits.isEmpty { descriptor = descriptor.withSymbolicTraits(traits) }
         return NSFont(descriptor: descriptor, size: size) ?? base
+    }
+
+    /// A face of an installed font family with the given traits, as near as the family has.
+    /// Nil if the family isn't installed.
+    static func face(_ family: String, _ size: CGFloat, _ traits: NSFontDescriptor.SymbolicTraits) -> NSFont? {
+        let manager = NSFontManager.shared
+        guard var font = manager.font(withFamily: family, traits: [], weight: 5, size: size) else { return nil }
+        if traits.contains(.bold) { font = manager.convert(font, toHaveTrait: .boldFontMask) }
+        if traits.contains(.italic) { font = manager.convert(font, toHaveTrait: .italicFontMask) }
+        return font
     }
 
     /// Size multiplier for each heading level.

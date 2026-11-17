@@ -32,6 +32,7 @@ scripts/build.sh install    # also copies it to /Applications
 | Pin a note above other apps' windows | The pin at the right of the title bar, or ⌥⌘P |
 | Change a note's color or font | The color and Aa buttons in the title bar, or Note ▸ Color, Format ▸ Font |
 | Give a note a title | Double-click the title bar, or ⌥⌘T |
+| Change fonts, new-note defaults and behavior | Stickler ▸ Settings… (⌘,) |
 | Show a note as a desktop widget | ⋯ ▸ Show as Widget ▸ Sticky Note 1–4, then add that widget from Edit Widgets |
 
 The title bar, which appears when the pointer reaches the top edge of a note, holds bold, italic, code, text style, font and color buttons, a ⋯ menu, and the pin. As a note gets narrower the buttons move into the ⋯ menu, so there is always free bar to drag the note by. A pinned note keeps a faint pin in its corner while the bar is hidden.
@@ -39,6 +40,19 @@ The title bar, which appears when the pointer reaches the top edge of a note, ho
 Code is never bold or italic: bold and italic skip any code in the selection, and turning text into code removes them. Headings keep their `#` marks in the text, shown dimmed, like the backticks around code.
 
 Brackets, quotes and backticks close themselves as you type; typing the closing character steps over the one that was added for you, and Backspace on an empty pair removes both. The title bar stays out of sight until the pointer reaches the top edge of a note.
+
+## Settings
+
+Stickler ▸ Settings… (⌘,) holds:
+
+- **Fonts**: the families used for sans-serif, serif and monospaced notes, and for code. Each defaults to the system face.
+- **New Notes**: the font, size and color a new note starts with. ⌘0 resets a note to this size.
+- **Discreet floating** (on by default): while Stickler is in the background, pinned notes fade to just their text. They come back when you switch to Stickler or point at them.
+- **Auto-hide title bars** (on by default): turned off, every note keeps its title bar showing, with the text starting below it.
+- **Smart quotes and brackets** (on by default): brackets, quotes and backticks close themselves as you type.
+- **Disable spell checking** (off by default).
+
+Changes apply to open notes straight away.
 
 There is no Save command. Notes are written to disk a moment after you stop typing, when a note loses focus, and when you quit. Open notes come back where you left them. Closing an empty note discards it.
 

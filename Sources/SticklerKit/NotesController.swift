@@ -35,16 +35,20 @@ public final class NotesController {
 
     @discardableResult
     public func newNote() -> NoteWindowController {
-        var note = Note()
+        let settings = Settings.shared
+        var note = Note(fontSize: settings.defaultFontSize, color: settings.defaultColor, font: settings.defaultFont)
         let size = NoteWindowController.defaultSize
-        if let key = keyNoteController, let frame = key.window?.frame {
-            note.fontSize = Double(key.textView.style.fontSize)
-            note.frame = NSRect(x: frame.minX + 28, y: frame.maxY - 28 - size.height, width: size.width, height: size.height)
+        let others = controllers.values.compactMap { $0.window?.frame }
+        if let key = keyNoteController, let window = key.window {
+            // Beside the note being used, or as near to it as there's room.
+            let frame = window.frame
+            let visible = (window.screen ?? NSScreen.main)?.visibleFrame ?? frame
+            let preferred = NSPoint(x: frame.maxX + Self.noteGap, y: frame.maxY - size.height)
+            note.frame = Self.freeSpot(for: size, near: preferred, in: visible, avoiding: others)
         } else {
-            let screen = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
-            let offset = CGFloat(controllers.count % 8) * 28
-            note.frame = NSRect(x: screen.midX - size.width / 2 + offset,
-                                y: screen.maxY - size.height - 120 - offset, width: size.width, height: size.height)
+            let visible = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
+            let preferred = NSPoint(x: visible.midX - size.width / 2, y: visible.maxY - size.height - 120)
+            note.frame = Self.freeSpot(for: size, near: preferred, in: visible, avoiding: others)
         }
         store.save(note)
         return show(note, makeKey: true)
@@ -72,6 +76,49 @@ public final class NotesController {
     private var keyNoteController: NoteWindowController? {
         if let key = NSApp.keyWindow?.windowController as? NoteWindowController { return key }
         return NSApp.orderedWindows.lazy.compactMap { $0.windowController as? NoteWindowController }.first
+    }
+
+    /// Space left between a new note and the notes around it.
+    static let noteGap: CGFloat = 12
+
+    /// Where to put a new note of `size`: the spot nearest `preferred` that covers no other
+    /// note, or failing that, the one that covers the least. Always on screen.
+    static func freeSpot(for size: NSSize, near preferred: NSPoint, in visible: NSRect, avoiding others: [NSRect]) -> NSRect {
+        let bounds = visible.insetBy(dx: 8, dy: 8)
+        let maxX = max(bounds.minX, bounds.maxX - size.width), maxY = max(bounds.minY, bounds.maxY - size.height)
+        func clamp(_ p: NSPoint) -> NSPoint {
+            NSPoint(x: min(max(p.x, bounds.minX), maxX), y: min(max(p.y, bounds.minY), maxY))
+        }
+        // Candidates: the preferred spot, spots snug against each note, and a grid over the screen.
+        var candidates = [clamp(preferred)]
+        for other in others {
+            let o = other.insetBy(dx: -noteGap, dy: -noteGap)
+            candidates += [NSPoint(x: o.maxX, y: other.maxY - size.height), NSPoint(x: o.minX - size.width, y: other.maxY - size.height),
+                           NSPoint(x: other.minX, y: o.minY - size.height), NSPoint(x: other.minX, y: o.maxY)].map(clamp)
+        }
+        let step: CGFloat = 24
+        var y = maxY
+        while y >= bounds.minY {
+            var x = bounds.minX
+            while x <= maxX {
+                candidates.append(NSPoint(x: x, y: y))
+                x += step
+            }
+            y -= step
+        }
+        func covered(_ p: NSPoint) -> CGFloat {
+            let rect = NSRect(origin: p, size: size).insetBy(dx: -noteGap / 2, dy: -noteGap / 2)
+            return others.reduce(0) { total, other in
+                let overlap = rect.intersection(other)
+                return total + (overlap.isNull ? 0 : overlap.width * overlap.height)
+            }
+        }
+        func distance(_ p: NSPoint) -> CGFloat { hypot(p.x - preferred.x, p.y - preferred.y) }
+        let best = candidates.min { a, b in
+            let ca = covered(a), cb = covered(b)
+            return ca != cb ? ca < cb : distance(a) < distance(b)
+        } ?? clamp(preferred)
+        return NSRect(origin: best, size: size)
     }
 
     /// Keeps a saved frame reachable if the display layout changed since it was stored.

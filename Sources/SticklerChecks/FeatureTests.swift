@@ -250,8 +250,26 @@ struct NoteChromeTests {
         expect(!more.items.contains { $0.title == "Color" })
     }
 
-    func pinningFloatsAndLeavesABadge() {
+    func commandWClosesWithBarHidden() {
         defer { app.cleanUp() }
+        let notes = app.makeNotes()
+        notes.store.load()
+        let controller = notes.newNote()
+        controller.textView.insertText("keep me", replacementRange: NSRange(location: 0, length: 0))
+        let window = controller.window!
+        expect(!controller.isTitleBarVisible)
+        let close = NSMenuItem(title: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        expect(window.validateMenuItem(close))
+        window.performClose(nil)
+        expect(!window.isVisible)
+        expect(!notes.hasOpenNotes)
+        expect(notes.store.note(controller.note.id)?.isArchived == true)
+    }
+
+    func pinningFloatsAndLeavesABadge() {
+        // The checks run with Stickler in the background, where a pinned note would go discreet.
+        Settings.shared.discreetFloating = false
+        defer { Settings.shared.discreetFloating = true; app.cleanUp() }
         let notes = app.makeNotes()
         notes.store.load()
         let controller = notes.newNote()
@@ -380,6 +398,170 @@ struct NoteChromeTests {
     }
 }
 
+/// The Settings window's options, applied to new and open notes.
+@MainActor
+struct SettingsTests {
+    let app = AppTests()
+    let settings = Settings.shared
+
+    /// Puts every setting back to its default.
+    func reset() {
+        settings.sansFamily = nil
+        settings.serifFamily = nil
+        settings.monoFamily = nil
+        settings.codeFamily = nil
+        settings.defaultFontSize = Note.defaultFontSize
+        settings.defaultColor = .yellow
+        settings.defaultFont = .sans
+        settings.discreetFloating = true
+        settings.autoHideTitleBars = true
+        settings.autoPairs = true
+        settings.disableSpellcheck = false
+    }
+
+    func newNotesUseDefaults() {
+        defer { reset(); app.cleanUp() }
+        let notes = app.makeNotes()
+        notes.store.load()
+        settings.defaultFontSize = 18
+        settings.defaultColor = .mint
+        settings.defaultFont = .serif
+        let controller = notes.newNote()
+        expect(controller.note.color == .mint)
+        expect(controller.textView.style.family == .serif)
+        expect(controller.textView.style.fontSize == 18)
+        // ⌘0 goes back to the default size, not the built-in one.
+        controller.makeTextBigger(nil)
+        controller.makeTextStandardSize(nil)
+        expect(controller.textView.style.fontSize == 18)
+        controller.window?.close()
+    }
+
+    func fontFamiliesFollowSettings() {
+        defer { reset() }
+        settings.sansFamily = "Helvetica Neue"
+        settings.codeFamily = "Menlo"
+        let style = NoteStyle(fontSize: 14, family: .sans)
+        expect(style.regular.familyName == "Helvetica Neue")
+        expect(style.bold.fontDescriptor.symbolicTraits.contains(.bold))
+        expect(style.italic.fontDescriptor.symbolicTraits.contains(.italic))
+        expect(style.monoFont(bold: false, italic: false).familyName == "Menlo")
+        // Serif is untouched, and a family that isn't installed falls back to the system face.
+        expect(NoteStyle(fontSize: 14, family: .serif).regular.familyName != "Helvetica Neue")
+        settings.sansFamily = "No Such Family 123"
+        expect(NoteStyle(fontSize: 14, family: .sans).regular.familyName == NSFont.systemFont(ofSize: 14).familyName)
+    }
+
+    func openNotesRestyleWhenFontsChange() {
+        defer { reset(); app.cleanUp() }
+        let notes = app.makeNotes()
+        notes.store.load()
+        let controller = notes.newNote()
+        settings.sansFamily = "Helvetica Neue"
+        controller.applySettings()
+        expect(controller.textView.style.regular.familyName == "Helvetica Neue")
+        expect((controller.textView.typingAttributes[.font] as? NSFont)?.familyName == "Helvetica Neue")
+        controller.window?.close()
+    }
+
+    func titleBarCanStayUp() {
+        defer { reset(); app.cleanUp() }
+        let notes = app.makeNotes()
+        notes.store.load()
+        let controller = notes.newNote()
+        expect(!controller.isTitleBarVisible)
+        settings.autoHideTitleBars = false
+        controller.applySettings()
+        expect(controller.isTitleBarVisible)
+        expect(controller.chrome.titleStripHeight > 0)
+        controller.setTitleBarVisible(false, animated: false)
+        expect(controller.isTitleBarVisible)
+        settings.autoHideTitleBars = true
+        controller.applySettings()
+        expect(controller.chrome.titleStripHeight == 0)
+        controller.window?.close()
+    }
+
+    func pinnedNotesGoDiscreetInBackground() {
+        defer { reset(); app.cleanUp() }
+        let notes = app.makeNotes()
+        notes.store.load()
+        let controller = notes.newNote()
+        let window = controller.window!
+        controller.updateDiscreet()
+        expect(!controller.isDiscreet)
+        controller.togglePinned(nil)
+        // The checks run without activating, so Stickler counts as in the background.
+        expect(controller.isDiscreet == !NSApp.isActive)
+        if controller.isDiscreet {
+            expect(!window.isOpaque && !window.hasShadow)
+            settings.discreetFloating = false
+            controller.applySettings()
+            expect(!controller.isDiscreet && window.isOpaque)
+        }
+        controller.togglePinned(nil)
+        expect(!controller.isDiscreet)
+        window.close()
+    }
+
+    func editingTogglesApply() {
+        defer { reset(); app.cleanUp() }
+        let notes = app.makeNotes()
+        notes.store.load()
+        let controller = notes.newNote()
+        expect(controller.textView.autoPairsEnabled && controller.textView.isContinuousSpellCheckingEnabled)
+        settings.autoPairs = false
+        settings.disableSpellcheck = true
+        controller.applySettings()
+        expect(!controller.textView.autoPairsEnabled)
+        expect(!controller.textView.isContinuousSpellCheckingEnabled)
+        controller.window?.close()
+    }
+}
+
+/// Where ⌘N puts a new note.
+@MainActor
+struct PlacementTests {
+    let app = AppTests()
+    let screen = NSRect(x: 0, y: 0, width: 1440, height: 900)
+    let size = NSSize(width: 280, height: 250)
+
+    func emptyScreenUsesPreferredSpot() {
+        let spot = NotesController.freeSpot(for: size, near: NSPoint(x: 300, y: 400), in: screen, avoiding: [])
+        expect(spot.origin == NSPoint(x: 300, y: 400))
+    }
+
+    func newNoteAvoidsOthers() {
+        let others = [NSRect(x: 300, y: 400, width: 280, height: 250), NSRect(x: 592, y: 400, width: 280, height: 250)]
+        let spot = NotesController.freeSpot(for: size, near: NSPoint(x: 300, y: 400), in: screen, avoiding: others)
+        expect(others.allSatisfy { !$0.intersects(spot) })
+        expect(screen.contains(spot))
+        // It lands snug beside one of them rather than somewhere far off.
+        expect(hypot(spot.minX - 300, spot.minY - 400) < 600)
+    }
+
+    func fullScreenStillPlacesOnScreen() {
+        var others: [NSRect] = []
+        for x in stride(from: 0, to: 1440, by: 280) {
+            for y in stride(from: 0, to: 900, by: 250) { others.append(NSRect(x: x, y: y, width: 280, height: 250)) }
+        }
+        let spot = NotesController.freeSpot(for: size, near: NSPoint(x: 2000, y: 2000), in: screen, avoiding: others)
+        expect(screen.contains(spot))
+    }
+
+    func commandNDoesNotCoverFrontNote() {
+        defer { app.cleanUp() }
+        let notes = app.makeNotes()
+        notes.store.load()
+        let first = notes.newNote()
+        first.togglePinned(nil)
+        let second = notes.newNote()
+        expect(!first.window!.frame.intersects(second.window!.frame))
+        first.window?.close()
+        second.window?.close()
+    }
+}
+
 @MainActor
 let featureChecks: [(String, () throws -> Void)] = [
     ("CodeFormattingTests.boldSkipsInlineCode", { CodeFormattingTests().boldSkipsInlineCode() }),
@@ -400,10 +582,21 @@ let featureChecks: [(String, () throws -> Void)] = [
     ("StyleTests.legacyFloatingDecodesAsPinned", { try StyleTests().legacyFloatingDecodesAsPinned() }),
     ("StyleTests.widgetPayloadBreaksNoteIntoLines", { StyleTests().widgetPayloadBreaksNoteIntoLines() }),
     ("NoteChromeTests.toolbarAlwaysLeavesRoomToDrag", { NoteChromeTests().toolbarAlwaysLeavesRoomToDrag() }),
+    ("NoteChromeTests.commandWClosesWithBarHidden", { NoteChromeTests().commandWClosesWithBarHidden() }),
     ("NoteChromeTests.pinningFloatsAndLeavesABadge", { NoteChromeTests().pinningFloatsAndLeavesABadge() }),
     ("NoteChromeTests.colorFontAndTitlePersist", { NoteChromeTests().colorFontAndTitlePersist() }),
     ("NoteChromeTests.widgetSlotsAreUniqueAndPublished", { try NoteChromeTests().widgetSlotsAreUniqueAndPublished() }),
     ("NoteChromeTests.openingFromWidgetRestoresArchivedNote", { NoteChromeTests().openingFromWidgetRestoresArchivedNote() }),
     ("NoteChromeTests.titledNoteHotZoneCoversTitle", { NoteChromeTests().titledNoteHotZoneCoversTitle() }),
     ("NoteChromeTests.archivePreviewWrapsToPane", { NoteChromeTests().archivePreviewWrapsToPane() }),
+    ("SettingsTests.newNotesUseDefaults", { SettingsTests().newNotesUseDefaults() }),
+    ("SettingsTests.fontFamiliesFollowSettings", { SettingsTests().fontFamiliesFollowSettings() }),
+    ("SettingsTests.openNotesRestyleWhenFontsChange", { SettingsTests().openNotesRestyleWhenFontsChange() }),
+    ("SettingsTests.titleBarCanStayUp", { SettingsTests().titleBarCanStayUp() }),
+    ("SettingsTests.pinnedNotesGoDiscreetInBackground", { SettingsTests().pinnedNotesGoDiscreetInBackground() }),
+    ("SettingsTests.editingTogglesApply", { SettingsTests().editingTogglesApply() }),
+    ("PlacementTests.emptyScreenUsesPreferredSpot", { PlacementTests().emptyScreenUsesPreferredSpot() }),
+    ("PlacementTests.newNoteAvoidsOthers", { PlacementTests().newNoteAvoidsOthers() }),
+    ("PlacementTests.fullScreenStillPlacesOnScreen", { PlacementTests().fullScreenStillPlacesOnScreen() }),
+    ("PlacementTests.commandNDoesNotCoverFrontNote", { PlacementTests().commandNDoesNotCoverFrontNote() }),
 ]
