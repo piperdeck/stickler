@@ -25,6 +25,10 @@ scripts/build.sh install    # also copies it to /Applications
 | Insert a link | Paste a web address (it becomes a chip with the page's icon and title), or ⌘K. ⌘K starts from the address on the clipboard, and uses any selected text as the title |
 | Open a link | Click its chip |
 | Edit a link's title, address or icon | Right-click its chip (or select it and press ⌘K). Return keeps the changes, Escape discards them |
+| Add an image | Paste it (a screenshot, an image copied from a browser, or image files copied in the Finder), or drag it in from the Finder, a browser or Photos. PNG, JPEG, GIF, HEIC, WebP, TIFF, PDF and SVG all work |
+| Move text or images | Drag a selection (text, images or both), or an image on its own, to another place in the note or into another note. Hold ⌥ to copy instead. Bold, italic, links and image settings come along. Images go between paragraphs, shown by a line; text goes where the caret shows. Dropped into another app, it's always a copy |
+| Resize an image | Drag its edge or corner to set its maximum width. Double-click it to make it fill the note's width |
+| Change an image | Right-click it: maximum width, fill width, alignment, a background color behind transparent images, Copy Image, Save Image… |
 | Code block | Type ```` ``` ```` on its own line and press Return, or select whole lines and type `` ` `` |
 | Wrap a selection in brackets or quotes | Select it and type `(`, `[`, `{`, `"`, `'` or `` ` `` |
 | Check an item off | Click its circle, or ⇧⌘U |
@@ -45,6 +49,8 @@ The title bar, which appears when the pointer reaches the top edge of a note, ho
 Code is never bold or italic: bold and italic skip any code in the selection, and turning text into code removes them. Headings keep their `#` marks in the text, shown dimmed, like the backticks around code.
 
 Links are shown as chips. A pasted web address, or a Markdown link like `[title](https://…)`, becomes a chip, and Stickler looks up the page's title and icon. A chip with no title shows the site's name. Addresses pasted into code, or in the middle of other text, stay as text. Copying a chip into another app gives its address, or `[title](address)` along with the text around it. Archive search matches link titles and addresses.
+
+Images sit on lines of their own, never beside text. A pasted image is shown at its own size, or narrower to fit the note; one set to fill the width grows and shrinks with the note. Click an image to select it (Delete removes it, ⌘C copies it). Save Image… writes out the file exactly as it was pasted, in its original format.
 
 Brackets, quotes and backticks close themselves as you type; typing the closing character steps over the one that was added for you, and Backspace on an empty pair removes both. The title bar stays out of sight until the pointer reaches the top edge of a note.
 
@@ -71,7 +77,7 @@ Stickler comes with four "Sticky Note" widgets for the desktop and Notification 
 
 ## Where notes live
 
-Each note is one JSON file in `~/Library/Application Support/Stickler/Notes/`. The text is stored as-is: leading tabs are indentation, a line starting with `• `, `[ ] ` or `[x] ` is a bullet or checklist item, and one starting with `# `, `## ` or `### ` is a heading. What the widgets show is written to `~/Library/Application Support/Stickler/Widgets.json`, which the sandboxed widget extension is allowed to read.
+Each note is one JSON file in `~/Library/Application Support/Stickler/Notes/`. The text is stored as-is: leading tabs are indentation, a line starting with `• `, `[ ] ` or `[x] ` is a bullet or checklist item, and one starting with `# `, `## ` or `### ` is a heading. Pasted images are kept, unchanged, in `Images/` inside that folder, named by a hash of their contents; an image no note uses any more is deleted the next time Stickler starts. Widgets leave images out. What the widgets show is written to `~/Library/Application Support/Stickler/Widgets.json`, which the sandboxed widget extension is allowed to read.
 
 ## Development
 

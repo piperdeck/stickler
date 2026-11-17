@@ -91,6 +91,39 @@ enum Snapshots {
         return note
     }
 
+    /// Images: one filling the width, a small transparent one centered on a background, and an SVG on the right.
+    static func imagesNote() -> Note {
+        let photo = NSImage(size: NSSize(width: 600, height: 300), flipped: false) { r in
+            NSGradient(colors: [.systemTeal, .systemIndigo])!.draw(in: r, angle: 30)
+            NSColor.systemYellow.setFill()
+            NSBezierPath(ovalIn: NSRect(x: 420, y: 170, width: 80, height: 80)).fill()
+            return true
+        }
+        let glyph = NSImage(size: NSSize(width: 64, height: 64), flipped: false) { r in
+            NSColor.black.setFill()
+            NSBezierPath(ovalIn: r.insetBy(dx: 8, dy: 8)).fill()
+            return true
+        }
+        func png(_ image: NSImage) -> Data {
+            NSBitmapImageRep(data: image.tiffRepresentation!)!.representation(using: .png, properties: [:])!
+        }
+        let svg = Data(##"<svg xmlns="http://www.w3.org/2000/svg" width="90" height="60"><rect width="90" height="60" rx="0" fill="#e4572e"/><circle cx="45" cy="30" r="20" fill="#fff"/></svg>"##.utf8)
+        let files = [ImageStore.shared.add(png(photo), type: .png)!, ImageStore.shared.add(png(glyph), type: .png)!,
+                     ImageStore.shared.add(svg, type: .svg)!]
+        let c = "\u{FFFC}"
+        let text = "Moodboard\n\(c)\nIcon on white:\n\(c)\n\(c)\nThe end"
+        let ns = text as NSString
+        var locations: [Int] = []
+        for i in 0..<ns.length where ns.character(at: i) == 0xFFFC { locations.append(i) }
+        var note = Note(text: text, images: [
+            NoteImage(location: locations[0], file: files[0]),
+            NoteImage(location: locations[1], file: files[1], maxWidth: 48, alignment: .center, background: .white),
+            NoteImage(location: locations[2], file: files[2], maxWidth: 90, alignment: .right),
+        ])
+        note.frame = NSRect(x: 200, y: 300, width: 300, height: 420)
+        return note
+    }
+
     static func run(directory: String) throws {
         let out = URL(fileURLWithPath: directory, isDirectory: true)
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
@@ -113,6 +146,10 @@ enum Snapshots {
             let linked = NoteWindowController(note: linksNote(), store: store)
             linked.window?.appearance = NSAppearance(named: appearance)
             try capture(linked.window!, to: out.appendingPathComponent("note-links-\(name).png"))
+
+            let pictured = NoteWindowController(note: imagesNote(), store: store)
+            pictured.window?.appearance = NSAppearance(named: appearance)
+            try capture(pictured.window!, to: out.appendingPathComponent("note-images-\(name).png"))
 
             let chip = LinkChip(url: "https://swift.org", title: "Swift")
             let editor = LinkChipEditor(chip: chip, isNew: false) { _ in }

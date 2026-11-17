@@ -76,6 +76,8 @@ public struct Note: Codable, Identifiable, Equatable {
     public var italic: [Span]
     /// Link chips, each at a U+FFFC character in `text`.
     public var links: [NoteLink]
+    /// Images, each at a U+FFFC character in `text`.
+    public var images: [NoteImage]
     public var fontSize: Double
     /// The note's window frame in screen coordinates.
     public var frame: CGRect?
@@ -93,7 +95,7 @@ public struct Note: Codable, Identifiable, Equatable {
     public var archivedAt: Date?
 
     public init(id: UUID = UUID(), text: String = "", bold: [Span] = [], italic: [Span] = [], links: [NoteLink] = [],
-                fontSize: Double = Note.defaultFontSize, frame: CGRect? = nil, pinned: Bool = false,
+                images: [NoteImage] = [], fontSize: Double = Note.defaultFontSize, frame: CGRect? = nil, pinned: Bool = false,
                 color: NoteColor = .yellow, font: NoteFont = .sans, customTitle: String = "", widgetSlot: Int? = nil,
                 createdAt: Date = Date(), modifiedAt: Date = Date(), archivedAt: Date? = nil) {
         self.id = id
@@ -101,6 +103,7 @@ public struct Note: Codable, Identifiable, Equatable {
         self.bold = bold
         self.italic = italic
         self.links = links
+        self.images = images
         self.fontSize = fontSize
         self.frame = frame
         self.pinned = pinned
@@ -120,6 +123,7 @@ public struct Note: Codable, Identifiable, Equatable {
         bold = try c.decodeIfPresent([Span].self, forKey: .bold) ?? []
         italic = try c.decodeIfPresent([Span].self, forKey: .italic) ?? []
         links = (try? c.decodeIfPresent([NoteLink].self, forKey: .links)) ?? []
+        images = (try? c.decodeIfPresent([NoteImage].self, forKey: .images)) ?? []
         fontSize = try c.decodeIfPresent(Double.self, forKey: .fontSize) ?? Note.defaultFontSize
         frame = try c.decodeIfPresent(CGRect.self, forKey: .frame)
         // Pinning used to be called floating.
@@ -135,7 +139,7 @@ public struct Note: Codable, Identifiable, Equatable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, text, bold, italic, links, fontSize, frame, pinned, floating, color, font, customTitle, widgetSlot
+        case id, text, bold, italic, links, images, fontSize, frame, pinned, floating, color, font, customTitle, widgetSlot
         case createdAt, modifiedAt, archivedAt
     }
 
@@ -146,6 +150,7 @@ public struct Note: Codable, Identifiable, Equatable {
         try c.encode(bold, forKey: .bold)
         try c.encode(italic, forKey: .italic)
         if !links.isEmpty { try c.encode(links, forKey: .links) }
+        if !images.isEmpty { try c.encode(images, forKey: .images) }
         try c.encode(fontSize, forKey: .fontSize)
         try c.encodeIfPresent(frame, forKey: .frame)
         try c.encode(pinned, forKey: .pinned)
@@ -160,16 +165,19 @@ public struct Note: Codable, Identifiable, Equatable {
 
     public var isArchived: Bool { archivedAt != nil }
 
-    /// The text with each link chip replaced by its title, for titles, previews and search.
+    /// The text with each link chip replaced by its title, and images left out, for titles,
+    /// previews and search.
     public var displayText: String {
-        guard !links.isEmpty else { return text }
+        guard !links.isEmpty || !images.isEmpty else { return text }
         let ns = text as NSString
+        let replacements = (links.map { ($0.location, $0.displayTitle) } + images.map { ($0.location, "") })
+            .sorted { $0.0 < $1.0 }
         var out = ""
         var loc = 0
-        for link in links.sorted(by: { $0.location < $1.location })
-        where link.location >= loc && link.location < ns.length && ns.character(at: link.location) == 0xFFFC {
-            out += ns.substring(with: NSRange(location: loc, length: link.location - loc)) + link.displayTitle
-            loc = link.location + 1
+        for (location, replacement) in replacements
+        where location >= loc && location < ns.length && ns.character(at: location) == 0xFFFC {
+            out += ns.substring(with: NSRange(location: loc, length: location - loc)) + replacement
+            loc = location + 1
         }
         return out + ns.substring(from: loc)
     }
@@ -181,7 +189,7 @@ public struct Note: Codable, Identifiable, Equatable {
     }
 
     public var isBlank: Bool {
-        LineParser.contentLines(of: displayText).allSatisfy { $0.trimmingCharacters(in: .whitespaces).isEmpty }
+        images.isEmpty && LineParser.contentLines(of: displayText).allSatisfy { $0.trimmingCharacters(in: .whitespaces).isEmpty }
     }
 
     private var trimmedCustomTitle: String { customTitle.trimmingCharacters(in: .whitespacesAndNewlines) }

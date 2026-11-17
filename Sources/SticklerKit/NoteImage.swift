@@ -1,0 +1,644 @@
+import AppKit
+import CryptoKit
+import UniformTypeIdentifiers
+
+/// An image saved in a note. In the text it is a single attachment character (U+FFFC) at
+/// `location`, on a line of its own; the image itself is a file in the `ImageStore`, kept
+/// exactly as it was pasted.
+public struct NoteImage: Codable, Equatable {
+    public enum Alignment: String, Codable, CaseIterable {
+        case left, center, right
+    }
+
+    /// A color drawn behind the image, for images whose transparency is hard to see on the paper.
+    public enum Background: String, Codable, CaseIterable {
+        case white, light, gray, dark, black
+
+        public var displayName: String {
+            switch self {
+            case .white: return "White"
+            case .light: return "Light Gray"
+            case .gray: return "Gray"
+            case .dark: return "Dark Gray"
+            case .black: return "Black"
+            }
+        }
+
+        var color: NSColor {
+            switch self {
+            case .white: return .white
+            case .light: return NSColor(white: 0.86, alpha: 1)
+            case .gray: return NSColor(white: 0.55, alpha: 1)
+            case .dark: return NSColor(white: 0.22, alpha: 1)
+            case .black: return .black
+            }
+        }
+    }
+
+    public var location: Int
+    /// The image's file name in the `ImageStore`.
+    public var file: String
+    /// The widest the image is drawn, in points. Nil: it fills the width of the note.
+    public var maxWidth: Double?
+    public var alignment: Alignment
+    public var background: Background?
+
+    public init(location: Int, file: String, maxWidth: Double? = nil, alignment: Alignment = .left,
+                background: Background? = nil) {
+        self.location = location
+        self.file = file
+        self.maxWidth = maxWidth
+        self.alignment = alignment
+        self.background = background
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        location = try c.decode(Int.self, forKey: .location)
+        file = try c.decode(String.self, forKey: .file)
+        maxWidth = try c.decodeIfPresent(Double.self, forKey: .maxWidth)
+        alignment = (try? c.decodeIfPresent(Alignment.self, forKey: .alignment)) ?? .left
+        background = try? c.decodeIfPresent(Background.self, forKey: .background)
+    }
+
+    enum CodingKeys: String, CodingKey { case location, file, maxWidth, alignment, background }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(location, forKey: .location)
+        try c.encode(file, forKey: .file)
+        try c.encodeIfPresent(maxWidth, forKey: .maxWidth)
+        try c.encode(alignment, forKey: .alignment)
+        try c.encodeIfPresent(background, forKey: .background)
+    }
+}
+
+// MARK: - Image files
+
+/// The image files notes refer to: one file per distinct image, named by a hash of its bytes,
+/// in the format it was pasted in.
+public final class ImageStore {
+    nonisolated(unsafe) public static var shared = ImageStore(directory: ImageStore.directory(besideNotesIn: NoteStore.defaultDirectory))
+
+    public static func directory(besideNotesIn notes: URL) -> URL {
+        notes.appendingPathComponent("Images", isDirectory: true)
+    }
+
+    public let directory: URL
+    private var cache: [String: NSImage] = [:]
+
+    public init(directory: URL) {
+        self.directory = directory
+    }
+
+    public func url(for file: String) -> URL { directory.appendingPathComponent(file) }
+
+    /// Saves `data` (unless an identical image is already saved) and returns its file name.
+    public func add(_ data: Data, type: UTType) -> String? {
+        let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        let ext = type.preferredFilenameExtension ?? "img"
+        let file = "\(hash.prefix(32)).\(ext)"
+        let url = url(for: file)
+        if !FileManager.default.fileExists(atPath: url.path) {
+            do {
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                try data.write(to: url, options: .atomic)
+            } catch {
+                NSLog("Stickler: failed to save image: \(error)")
+                return nil
+            }
+        }
+        return file
+    }
+
+    public func data(for file: String) -> Data? { try? Data(contentsOf: url(for: file)) }
+
+    func image(for file: String) -> NSImage? {
+        if let cached = cache[file] { return cached }
+        guard let image = NSImage(contentsOf: url(for: file)) else { return nil }
+        cache[file] = image
+        return image
+    }
+
+    /// The file's type, from its extension.
+    public func type(of file: String) -> UTType? {
+        UTType(filenameExtension: (file as NSString).pathExtension)
+    }
+
+    /// Deletes the image files no note refers to.
+    public func removeUnused(keeping used: Set<String>) {
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        for file in files where !used.contains(file) && !file.hasPrefix(".") {
+            try? FileManager.default.removeItem(at: url(for: file))
+            cache[file] = nil
+        }
+    }
+}
+
+// MARK: - Reading images from the pasteboard
+
+enum ImagePasteboard {
+    /// Image formats in the order they're preferred: vectors first, then lossless, then the rest.
+    static let types: [UTType] = [.svg, .pdf, .png, .jpeg, .gif, .heic, .webP, .tiff, .bmp]
+
+    struct Item {
+        var data: Data
+        var type: UTType
+    }
+
+    /// The images to paste from `pboard`, if what's on it is images rather than text: image
+    /// files copied in the Finder, or image data with no text beside it (or only the image's
+    /// own address, as browsers add).
+    static func images(from pboard: NSPasteboard) -> [Item] {
+        guard pboard.availableType(from: [NoteDocument.noteFragmentType]) == nil else { return [] }
+        let urls = pboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        if !urls.isEmpty {
+            // Files that aren't images are left to the usual paste (which gives their names).
+            let items = urls.compactMap { url -> Item? in
+                guard let type = UTType(filenameExtension: url.pathExtension), type.conforms(to: .image),
+                      let data = try? Data(contentsOf: url) else { return nil }
+                return Item(data: data, type: type)
+            }
+            return items.count == urls.count ? items : []
+        }
+        if let string = pboard.string(forType: .string),
+           !string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, LinkChip.webURL(in: string) == nil {
+            return []
+        }
+        for type in types {
+            let pbType = NSPasteboard.PasteboardType(type.identifier)
+            if let data = pboard.data(forType: pbType), NSImage(data: data) != nil { return [Item(data: data, type: type)] }
+        }
+        return []
+    }
+
+    static func hasImages(_ pboard: NSPasteboard) -> Bool { !images(from: pboard).isEmpty }
+
+    // MARK: Dragging
+
+    static let dragTypes: [NSPasteboard.PasteboardType] =
+        [NoteDocument.noteFragmentType] + types.map { NSPasteboard.PasteboardType($0.identifier) } + [.fileURL] + NSFilePromiseReceiver.readableDraggedTypes.map {
+            NSPasteboard.PasteboardType($0)
+        }
+
+    /// A quick check, made as a drag moves, that doesn't read any files.
+    static func mayHoldImages(_ pboard: NSPasteboard) -> Bool {
+        guard pboard.availableType(from: [NoteDocument.noteFragmentType]) == nil else { return false }
+        let urls = pboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        if !urls.isEmpty {
+            return urls.allSatisfy { UTType(filenameExtension: $0.pathExtension)?.conforms(to: .image) == true }
+        }
+        if !imagePromises(on: pboard).isEmpty { return true }
+        if let string = pboard.string(forType: .string),
+           !string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, LinkChip.webURL(in: string) == nil {
+            return false
+        }
+        return pboard.availableType(from: types.map { NSPasteboard.PasteboardType($0.identifier) }) != nil
+    }
+
+    /// Promised files (from apps like Photos) that are all images.
+    static func imagePromises(on pboard: NSPasteboard) -> [NSFilePromiseReceiver] {
+        let receivers = pboard.readObjects(forClasses: [NSFilePromiseReceiver.self]) as? [NSFilePromiseReceiver] ?? []
+        let images = receivers.filter { receiver in
+            receiver.fileTypes.allSatisfy { UTType($0)?.conforms(to: .image) == true }
+        }
+        return images.count == receivers.count ? images : []
+    }
+
+    private static let promiseQueue: OperationQueue = {
+        let queue = OperationQueue()
+        queue.qualityOfService = .userInitiated
+        return queue
+    }()
+
+    /// Has the promised files written to a temporary folder, then hands back their contents, in order.
+    static func receive(_ receivers: [NSFilePromiseReceiver], completion: @escaping ([Item]) -> Void) {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("stickler-drop-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let group = DispatchGroup()
+        let lock = NSLock()
+        var found: [(Int, Item)] = []
+        for (i, receiver) in receivers.enumerated() {
+            let count = max(1, receiver.fileTypes.count)
+            for _ in 0..<count { group.enter() }
+            receiver.receivePromisedFiles(atDestination: folder, options: [:], operationQueue: promiseQueue) { url, error in
+                defer { group.leave() }
+                guard error == nil, let type = UTType(filenameExtension: url.pathExtension), type.conforms(to: .image),
+                      let data = try? Data(contentsOf: url) else { return }
+                lock.lock()
+                found.append((i, Item(data: data, type: type)))
+                lock.unlock()
+            }
+        }
+        group.notify(queue: .main) {
+            try? FileManager.default.removeItem(at: folder)
+            completion(found.sorted { $0.0 < $1.0 }.map(\.1))
+        }
+    }
+}
+
+// MARK: - Live image state
+
+/// The live state of one image in the editor.
+final class ImageBlock: NSObject {
+    let file: String
+    var maxWidth: CGFloat?
+    var alignment: NoteImage.Alignment
+    var background: NoteImage.Background?
+    let image: NSImage?
+    /// Set while the image is being dragged somewhere else in the note.
+    var isBeingMoved = false
+
+    init(file: String, maxWidth: CGFloat? = nil, alignment: NoteImage.Alignment = .left,
+         background: NoteImage.Background? = nil, store: ImageStore = .shared) {
+        self.file = file
+        self.maxWidth = maxWidth
+        self.alignment = alignment
+        self.background = background
+        image = store.image(for: file)
+    }
+
+    convenience init(_ image: NoteImage) {
+        self.init(file: image.file, maxWidth: image.maxWidth.map { CGFloat($0) }, alignment: image.alignment,
+                  background: image.background)
+    }
+
+    func noteImage(at location: Int) -> NoteImage {
+        NoteImage(location: location, file: file, maxWidth: maxWidth.map { Double($0) }, alignment: alignment,
+                  background: background)
+    }
+
+    func duplicate() -> ImageBlock {
+        ImageBlock(file: file, maxWidth: maxWidth, alignment: alignment, background: background)
+    }
+
+    /// The image's own size in points; a stand-in for a missing file.
+    var naturalSize: NSSize {
+        guard let size = image?.size, size.width > 0, size.height > 0 else { return NSSize(width: 160, height: 90) }
+        return size
+    }
+
+    var aspect: CGFloat { naturalSize.height / naturalSize.width }
+
+    // MARK: Geometry
+
+    /// Room around the image for its shadow. (Text views clip drawing to their text container,
+    /// so the shadow can't fall in the note's margin.)
+    static let padX: CGFloat = 4
+    static let padTop: CGFloat = 4
+    static let padBottom: CGFloat = 8
+    static let minWidth: CGFloat = 24
+
+    /// The widest the image can be in a cell `cellWidth` wide.
+    static func contentWidth(inCellWidth cellWidth: CGFloat) -> CGFloat { max(minWidth, cellWidth - 2 * padX) }
+
+    func imageSize(cellWidth: CGFloat) -> NSSize {
+        let room = Self.contentWidth(inCellWidth: cellWidth)
+        let width = max(Self.minWidth, min(maxWidth ?? room, room)).rounded()
+        return NSSize(width: width, height: (width * aspect).rounded())
+    }
+
+    /// Where the image is drawn inside its cell, in a flipped view.
+    func imageRect(inCell cell: NSRect) -> NSRect {
+        let size = imageSize(cellWidth: cell.width)
+        let x: CGFloat
+        switch alignment {
+        case .left: x = cell.minX + Self.padX
+        case .center: x = cell.midX - size.width / 2
+        case .right: x = cell.maxX - Self.padX - size.width
+        }
+        return NSRect(x: x.rounded(), y: cell.minY + Self.padTop, width: size.width, height: size.height)
+    }
+}
+
+// MARK: - Attachment and drawing
+
+/// The attachment behind each image character. Its cell draws the image as a block across
+/// the whole line, so the image never shares a line with text.
+final class ImageAttachment: NSTextAttachment {
+    let block: ImageBlock
+
+    init(_ block: ImageBlock) {
+        self.block = block
+        super.init(data: nil, ofType: nil)
+        attachmentCell = ImageCell(block: block)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    static func string(for block: ImageBlock, attributes: [NSAttributedString.Key: Any] = [:]) -> NSMutableAttributedString {
+        let s = NSMutableAttributedString(attachment: ImageAttachment(block))
+        if !attributes.isEmpty {
+            var attrs = attributes
+            attrs[.attachment] = s.attribute(.attachment, at: 0, effectiveRange: nil)
+            s.setAttributes(attrs, range: NSRange(location: 0, length: s.length))
+        }
+        return s
+    }
+}
+
+final class ImageCell: NSTextAttachmentCell {
+    let block: ImageBlock
+
+    init(block: ImageBlock) {
+        self.block = block
+        super.init(textCell: "")
+    }
+
+    required init(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    private func frame(cellWidth: CGFloat, descender: CGFloat) -> NSRect {
+        let height = ImageBlock.padTop + block.imageSize(cellWidth: cellWidth).height + ImageBlock.padBottom
+        return NSRect(x: 0, y: descender.rounded(), width: cellWidth, height: height)
+    }
+
+    override func cellFrame(for textContainer: NSTextContainer, proposedLineFragment lineFrag: NSRect,
+                            glyphPosition position: NSPoint, characterIndex charIndex: Int) -> NSRect {
+        // As wide as a line of its paragraph, so nothing fits beside it.
+        var available = lineFrag.width
+        var descender: CGFloat = 0
+        if let storage = textContainer.layoutManager?.textStorage, charIndex < storage.length {
+            if let paragraph = storage.attribute(.paragraphStyle, at: charIndex, effectiveRange: nil) as? NSParagraphStyle {
+                available -= max(paragraph.headIndent, paragraph.firstLineHeadIndent)
+                if paragraph.tailIndent < 0 { available += paragraph.tailIndent }
+            }
+            if let font = storage.attribute(.font, at: charIndex, effectiveRange: nil) as? NSFont { descender = font.descender }
+        }
+        return frame(cellWidth: max(ImageBlock.minWidth + 2 * ImageBlock.padX, available), descender: descender)
+    }
+
+    override func cellSize() -> NSSize { frame(cellWidth: 300, descender: 0).size }
+    override func cellBaselineOffset() -> NSPoint { .zero }
+    override func wantsToTrackMouse() -> Bool { false }
+
+    override func draw(withFrame cellFrame: NSRect, in controlView: NSView?) {
+        draw(cellFrame, selected: false)
+    }
+
+    override func draw(withFrame cellFrame: NSRect, in controlView: NSView?, characterIndex charIndex: Int,
+                       layoutManager: NSLayoutManager) {
+        var selected = false
+        if let view = controlView as? NSTextView, view.window?.firstResponder === view {
+            selected = view.selectedRanges.count == 1 && view.selectedRange() == NSRange(location: charIndex, length: 1)
+        }
+        draw(cellFrame, selected: selected)
+    }
+
+    static let shadow: NSShadow = {
+        let shadow = NSShadow()
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.28)
+        shadow.shadowOffset = NSSize(width: 0, height: -1.5)
+        shadow.shadowBlurRadius = 4
+        return shadow
+    }()
+
+    private func draw(_ cellFrame: NSRect, selected: Bool) {
+        let rect = block.imageRect(inCell: cellFrame)
+        // While it's being moved, everything here is faded together. (NSImage drawing ignores
+        // the context's alpha, so it takes a transparency layer.)
+        let context = NSGraphicsContext.current?.cgContext
+        if block.isBeingMoved {
+            context?.saveGState()
+            context?.setAlpha(0.3)
+            context?.beginTransparencyLayer(auxiliaryInfo: nil)
+        }
+        defer {
+            if block.isBeingMoved {
+                context?.endTransparencyLayer()
+                context?.restoreGState()
+            }
+        }
+        NSGraphicsContext.saveGraphicsState()
+        Self.shadow.set()
+        if let background = block.background {
+            background.color.setFill()
+            rect.fill()
+            NSShadow().set()
+        }
+        if let image = block.image {
+            image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true,
+                       hints: [.interpolation: NSImageInterpolation.high.rawValue])
+        } else {
+            NSColor.labelColor.withAlphaComponent(0.06).setFill()
+            rect.fill()
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        if block.image == nil {
+            let text = "Image not found" as NSString
+            let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor]
+            let size = text.size(withAttributes: attrs)
+            text.draw(at: NSPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2), withAttributes: attrs)
+        }
+        if selected {
+            let outline = NSBezierPath(rect: rect.insetBy(dx: -1.5, dy: -1.5))
+            outline.lineWidth = 2
+            NSColor.controlAccentColor.setStroke()
+            outline.stroke()
+        }
+    }
+}
+
+// MARK: - Resizing
+
+/// Which edges of an image the pointer is on: -1 for the left or top, 1 for the right or
+/// bottom, 0 for neither.
+struct ImageEdge: Equatable {
+    var horizontal: Int
+    var vertical: Int
+
+    static let tolerance: CGFloat = 5
+
+    /// The edge of `rect` under `point` (both in a flipped view), if any.
+    static func at(_ point: NSPoint, of rect: NSRect) -> ImageEdge? {
+        let t = tolerance
+        guard rect.insetBy(dx: -t, dy: -t).contains(point) else { return nil }
+        let h = abs(point.x - rect.minX) <= t ? -1 : abs(point.x - rect.maxX) <= t ? 1 : 0
+        let v = abs(point.y - rect.minY) <= t ? -1 : abs(point.y - rect.maxY) <= t ? 1 : 0
+        return h == 0 && v == 0 ? nil : ImageEdge(horizontal: h, vertical: v)
+    }
+
+    /// The image's new width after dragging this edge by `delta`. A centered image grows on
+    /// both sides, so its edges follow the pointer.
+    func width(from start: NSSize, delta: NSPoint, alignment: NoteImage.Alignment) -> CGFloat {
+        let factor: CGFloat = alignment == .center ? 2 : 1
+        var candidates: [CGFloat] = []
+        if horizontal != 0 { candidates.append(start.width + CGFloat(horizontal) * delta.x * factor) }
+        if vertical != 0, start.height > 0 {
+            candidates.append((start.height + CGFloat(vertical) * delta.y) * start.width / start.height)
+        }
+        return candidates.max() ?? start.width
+    }
+
+    var cursor: NSCursor {
+        if #available(macOS 15.0, *) {
+            let position: NSCursor.FrameResizePosition
+            switch (horizontal, vertical) {
+            case (-1, -1): position = .topLeft
+            case (1, -1): position = .topRight
+            case (-1, 1): position = .bottomLeft
+            case (1, 1): position = .bottomRight
+            case (-1, _): position = .left
+            case (1, _): position = .right
+            case (_, -1): position = .top
+            default: position = .bottom
+            }
+            return .frameResize(position: position, directions: .all)
+        }
+        if vertical == 0 { return .resizeLeftRight }
+        if horizontal == 0 { return .resizeUpDown }
+        return .crosshair
+    }
+}
+
+// MARK: - Maximum width picker
+
+/// A small popover for typing an image's maximum width. Return or clicking away applies it;
+/// Escape cancels.
+final class ImageWidthPicker: NSViewController, NSTextFieldDelegate, NSPopoverDelegate {
+    private let initial: Int
+    private let range: ClosedRange<Int>
+    private let onFinish: (CGFloat?) -> Void
+    private let field = NSTextField()
+    private let stepper = NSStepper()
+    private var cancelled = false
+    private var finished = false
+    weak var presentingPopover: NSPopover?
+
+    init(width: CGFloat, range: ClosedRange<Int>, onFinish: @escaping (CGFloat?) -> Void) {
+        initial = Int(width.rounded())
+        self.range = range
+        self.onFinish = onFinish
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func loadView() {
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .none
+        formatter.allowsFloats = false
+        formatter.minimum = NSNumber(value: range.lowerBound)
+        formatter.maximum = NSNumber(value: range.upperBound)
+        field.formatter = formatter
+        field.integerValue = initial
+        field.alignment = .right
+        field.delegate = self
+        field.translatesAutoresizingMaskIntoConstraints = false
+        field.widthAnchor.constraint(equalToConstant: 64).isActive = true
+
+        stepper.minValue = Double(range.lowerBound)
+        stepper.maxValue = Double(range.upperBound)
+        stepper.increment = 10
+        stepper.valueWraps = false
+        stepper.integerValue = initial
+        stepper.target = self
+        stepper.action = #selector(stepped(_:))
+
+        let title = NSTextField(labelWithString: "Maximum width")
+        title.textColor = .secondaryLabelColor
+        let unit = NSTextField(labelWithString: "pt")
+        unit.textColor = .secondaryLabelColor
+        let row = NSStackView(views: [title, field, stepper, unit])
+        row.spacing = 6
+        row.edgeInsets = NSEdgeInsets(top: 12, left: 14, bottom: 12, right: 14)
+        view = row
+        let size = row.fittingSize
+        row.frame.size = size
+        preferredContentSize = size
+    }
+
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        view.window?.makeFirstResponder(field)
+    }
+
+    @objc private func stepped(_ sender: NSStepper) { field.integerValue = sender.integerValue }
+
+    func controlTextDidChange(_ obj: Notification) {
+        if let value = Int(field.stringValue) { stepper.integerValue = value }
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        switch selector {
+        case #selector(NSResponder.insertNewline(_:)): close(cancelling: false); return true
+        case #selector(NSResponder.cancelOperation(_:)): close(cancelling: true); return true
+        case #selector(NSResponder.moveUp(_:)): step(by: 10); return true
+        case #selector(NSResponder.moveDown(_:)): step(by: -10); return true
+        default: return false
+        }
+    }
+
+    private func step(by delta: Int) {
+        let value = min(max((Int(field.stringValue) ?? initial) + delta, range.lowerBound), range.upperBound)
+        field.integerValue = value
+        stepper.integerValue = value
+        field.currentEditor()?.selectAll(nil)
+    }
+
+    override func cancelOperation(_ sender: Any?) { close(cancelling: true) }
+
+    private func close(cancelling: Bool) {
+        cancelled = cancelling
+        if let popover = presentingPopover, popover.isShown { popover.performClose(nil) } else { finish() }
+    }
+
+    func popoverDidClose(_ notification: Notification) { finish() }
+
+    private func finish() {
+        guard !finished else { return }
+        finished = true
+        guard !cancelled, let value = Int(field.stringValue) else { return onFinish(nil) }
+        onFinish(CGFloat(min(max(value, range.lowerBound), range.upperBound)))
+    }
+
+    @discardableResult
+    static func show(width: CGFloat, range: ClosedRange<Int>, relativeTo rect: NSRect, of view: NSView,
+                     onFinish: @escaping (CGFloat?) -> Void) -> NSPopover {
+        let picker = ImageWidthPicker(width: width, range: range, onFinish: onFinish)
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentViewController = picker
+        popover.delegate = picker
+        picker.presentingPopover = popover
+        popover.show(relativeTo: rect, of: view, preferredEdge: .maxY)
+        return popover
+    }
+}
+
+// MARK: - Toast
+
+/// A brief message that fades in at the bottom of a window, then fades away.
+enum Toast {
+    static func show(_ message: String, in window: NSWindow?) {
+        guard let content = window?.contentView else { return }
+        let label = NSTextField(labelWithString: message)
+        label.font = .systemFont(ofSize: 12, weight: .medium)
+        label.textColor = .labelColor
+        let pill = NSVisualEffectView()
+        pill.material = .hudWindow
+        pill.blendingMode = .withinWindow
+        pill.state = .active
+        pill.wantsLayer = true
+        pill.layer?.cornerRadius = 8
+        pill.layer?.masksToBounds = true
+        pill.translatesAutoresizingMaskIntoConstraints = false
+        label.translatesAutoresizingMaskIntoConstraints = false
+        pill.addSubview(label)
+        content.addSubview(pill)
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: pill.leadingAnchor, constant: 12),
+            label.trailingAnchor.constraint(equalTo: pill.trailingAnchor, constant: -12),
+            label.topAnchor.constraint(equalTo: pill.topAnchor, constant: 6),
+            label.bottomAnchor.constraint(equalTo: pill.bottomAnchor, constant: -6),
+            pill.centerXAnchor.constraint(equalTo: content.centerXAnchor),
+            pill.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -14),
+            pill.widthAnchor.constraint(lessThanOrEqualTo: content.widthAnchor, constant: -16),
+        ])
+        pill.alphaValue = 0
+        NSAnimationContext.runAnimationGroup { $0.duration = 0.15; pill.animator().alphaValue = 1 }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+            NSAnimationContext.runAnimationGroup({ $0.duration = 0.4; pill.animator().alphaValue = 0 },
+                                                 completionHandler: { pill.removeFromSuperview() })
+        }
+    }
+}

@@ -23,6 +23,8 @@ public final class NoteStore {
     public private(set) var notes: [UUID: Note] = [:]
     /// True when the notes folder didn't exist before this launch.
     public private(set) var isFirstLaunch = false
+    /// True when some note file couldn't be read on the last load.
+    public private(set) var hadUnreadableNotes = false
 
     private let encoder: JSONEncoder = {
         let e = JSONEncoder()
@@ -48,11 +50,13 @@ public final class NoteStore {
             try? fm.createDirectory(at: directory, withIntermediateDirectories: true)
         }
         notes = [:]
+        hadUnreadableNotes = false
         let files = (try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
         for url in files where url.pathExtension == "json" {
             guard let data = try? Data(contentsOf: url),
                   let note = try? decoder.decode(Note.self, from: data) else {
                 NSLog("Stickler: skipping unreadable note at \(url.path)")
+                hadUnreadableNotes = true
                 continue
             }
             notes[note.id] = note

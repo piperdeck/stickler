@@ -18,6 +18,12 @@ public final class NotesController {
 
     public func start() {
         store.load()
+        ImageStore.shared = ImageStore(directory: ImageStore.directory(besideNotesIn: store.directory))
+        // Images no note uses any more (deleted, or in notes deleted from the archive) go at
+        // launch, when no undo can bring them back. Not if some note couldn't be read, though.
+        if !store.hadUnreadableNotes {
+            ImageStore.shared.removeUnused(keeping: Set(store.notes.values.flatMap { $0.images.map(\.file) }))
+        }
         widgets.publish()
         for note in store.openNotes {
             show(note, makeKey: false)
