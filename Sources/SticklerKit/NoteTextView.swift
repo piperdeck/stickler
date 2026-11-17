@@ -1341,8 +1341,156 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             return true
         }
         setSelectedRange(NSRange(location: hit.index, length: 1))
-        if event.clickCount == 2 { updateImage(at: hit.index, actionName: "Fill Width") { $0.maxWidth = nil } }
+        if event.clickCount == 2 {
+            updateImage(at: hit.index, actionName: "Fill Width") { $0.maxWidth = nil }
+        } else {
+            trackMove(hit, from: event)
+        }
         return true
+    }
+
+    // MARK: Moving images
+
+    /// Where a dragged image would go: the start of a paragraph (or the end of the text), and
+    /// the height of the gap above it, in view coordinates, for the indicator line.
+    struct DropSlot: Equatable {
+        var index: Int
+        var y: CGFloat
+    }
+
+    /// The gap between paragraphs nearest `point` (in view coordinates).
+    func dropSlot(at point: NSPoint) -> DropSlot? {
+        guard let container = textContainer else { return nil }
+        let layout = noteLayoutManager
+        layout.ensureLayout(for: container)
+        let origin = textContainerOrigin
+        var slots: [DropSlot] = []
+        var previousBottom: CGFloat?
+        var loc = 0
+        while loc < ns.length {
+            let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
+            let first = layout.glyphIndexForCharacter(at: para.location)
+            let last = layout.glyphIndexForCharacter(at: NSMaxRange(para) - 1)
+            let top = layout.lineFragmentRect(forGlyphAt: first, effectiveRange: nil).minY
+            let bottom = layout.lineFragmentUsedRect(forGlyphAt: last, effectiveRange: nil).maxY
+            slots.append(DropSlot(index: para.location, y: ((previousBottom ?? top) + top) / 2 + origin.y))
+            previousBottom = bottom
+            loc = NSMaxRange(para)
+        }
+        if ns.length == 0 {
+            slots.append(DropSlot(index: 0, y: origin.y))
+        } else if ns.character(at: ns.length - 1) == 0x0A {
+            // The empty line after a final line break.
+            let extra = layout.extraLineFragmentRect
+            let top = extra.isEmpty ? (previousBottom ?? 0) : extra.minY
+            slots.append(DropSlot(index: ns.length, y: ((previousBottom ?? top) + top) / 2 + origin.y))
+        } else {
+            slots.append(DropSlot(index: ns.length, y: (previousBottom ?? 0) + origin.y + 2))
+        }
+        return slots.min { abs($0.y - point.y) < abs($1.y - point.y) }
+    }
+
+    /// The line showing where a dragged image will land.
+    private var dropIndicator: DropSlot? {
+        didSet { if dropIndicator != oldValue { needsDisplay = true } }
+    }
+
+    /// A faint copy of an image being moved, following the pointer.
+    private var moveGhost: (image: NSImage, rect: NSRect)? {
+        didSet { needsDisplay = true }
+    }
+
+    public override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        if let ghost = moveGhost {
+            ghost.image.draw(in: ghost.rect, from: .zero, operation: .sourceOver, fraction: 0.45, respectFlipped: true, hints: nil)
+        }
+        guard let slot = dropIndicator, let container = textContainer else { return }
+        let left = textContainerOrigin.x, right = left + container.size.width
+        let y = slot.y.rounded()
+        NSColor.controlAccentColor.set()
+        let dot: CGFloat = 7
+        // Drawing is clipped to the text container, so the circle starts inside it.
+        let circle = NSBezierPath(ovalIn: NSRect(x: left + 1, y: y - dot / 2, width: dot, height: dot))
+        circle.lineWidth = 2
+        circle.stroke()
+        NSRect(x: left + 1 + dot, y: y - 1, width: right - left - 1 - dot, height: 2).fill()
+    }
+
+    /// Dragging an image moves it to the gap between paragraphs under the pointer. A click
+    /// that doesn't move just selects it.
+    private func trackMove(_ hit: ImageHit, from event: NSEvent) {
+        guard let window else { return }
+        let origin = convert(event.locationInWindow, from: nil)
+        var moved = false
+        var slot: DropSlot?
+        let size = hit.rect.size
+        let scale = min(1, 160 / max(size.width, 1), 160 / max(size.height, 1))
+        let ghostSize = NSSize(width: size.width * scale, height: size.height * scale)
+        let grab = NSPoint(x: (origin.x - hit.rect.minX) * scale, y: (origin.y - hit.rect.minY) * scale)
+        while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]), next.type == .leftMouseDragged {
+            let p = convert(next.locationInWindow, from: nil)
+            guard moved || hypot(p.x - origin.x, p.y - origin.y) > 4 else { continue }
+            if !moved { setBeingMoved(hit, true) }
+            moved = true
+            NSCursor.closedHand.set()
+            autoscroll(with: next)
+            let q = convert(next.locationInWindow, from: nil)
+            if let image = hit.attachment.block.image {
+                moveGhost = (image, NSRect(origin: NSPoint(x: q.x - grab.x, y: q.y - grab.y), size: ghostSize))
+            }
+            slot = dropSlot(at: q)
+            dropIndicator = slot
+            displayIfNeeded()
+        }
+        moveGhost = nil
+        dropIndicator = nil
+        setBeingMoved(hit, false)
+        NSCursor.arrow.set()
+        guard moved, let slot else { return }
+        moveImage(at: hit.index, to: slot.index)
+    }
+
+    /// While it's dragged, the image itself is faded in place.
+    private func setBeingMoved(_ hit: ImageHit, _ on: Bool) {
+        hit.attachment.block.isBeingMoved = on
+        noteLayoutManager.invalidateDisplay(forCharacterRange: NSRange(location: hit.index, length: 1))
+    }
+
+    /// Moves the image at `index` to the paragraph boundary `target`, as one undoable change.
+    func moveImage(at index: Int, to target: Int) {
+        guard isEditable, index < ns.length,
+              let attachment = ownedStorage.attribute(.attachment, at: index, effectiveRange: nil) as? ImageAttachment
+        else { return }
+        // The image's line goes with it, when the image is all that's on it.
+        let para = ns.paragraphRange(for: NSRange(location: index, length: 1))
+        let content = ns.substring(with: para).trimmingCharacters(in: .newlines)
+        var removal = NSRange(location: index, length: 1)
+        if content == "\u{FFFC}" {
+            removal = para
+            if !ns.substring(with: para).hasSuffix("\n"), para.location > 0 {
+                // The last line: take the line break before it instead.
+                removal = NSRange(location: para.location - 1, length: para.length + 1)
+            }
+        }
+        // Dropping it where it already is changes nothing.
+        guard target < removal.location || target > NSMaxRange(removal) else {
+            setSelectedRange(NSRange(location: index, length: 1))
+            return
+        }
+        let newTarget = target > removal.location ? target - removal.length : target
+        breakUndoCoalescing()
+        guard shouldChangeText(in: removal, replacementString: "") else { return }
+        ownedStorage.replaceCharacters(in: removal, with: "")
+        didChangeText()
+        setSelectedRange(NSRange(location: min(newTarget, ns.length), length: 0))
+        insertImages([attachment.block], actionName: "Move Image")
+        // insertImages makes a new attachment for the same image; select it.
+        let start = min(newTarget, ns.length)
+        var found = start
+        while found < ns.length, !(ownedStorage.attribute(.attachment, at: found, effectiveRange: nil) is ImageAttachment) { found += 1 }
+        if found < ns.length { setSelectedRange(NSRange(location: found, length: 1)) }
+        breakUndoCoalescing()
     }
 
     private func trackResize(_ hit: ImageHit, edge: ImageEdge, from event: NSEvent) {
@@ -1423,8 +1571,9 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         insertImages(blocks, actionName: actionName, usingNextLineBreak: isDrop)
     }
 
-    /// Inserts images at the caret, each on a line of its own. A drop at the end of a line uses
-    /// the line break already there, rather than leaving an empty line after the images.
+    /// Inserts images at the caret, each on a line of its own. A drop at the end of a line (not
+    /// on an empty one) uses the line break already there, rather than leaving an empty line
+    /// after the images.
     func insertImages(_ blocks: [ImageBlock], actionName: String, usingNextLineBreak: Bool = false) {
         let range = rangeForUserTextChange
         guard range.location != NSNotFound else { return }
@@ -1439,7 +1588,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             out.append(NSAttributedString(string: "\n", attributes: attrs))
         }
         let end = NSMaxRange(range)
-        if usingNextLineBreak, end < ns.length, ns.character(at: end) == 0x0A {
+        if usingNextLineBreak, range.location > prefix.contentStart, end < ns.length, ns.character(at: end) == 0x0A {
             out.deleteCharacters(in: NSRange(location: out.length - 1, length: 1))
         }
         guard shouldChangeText(in: range, replacementString: out.string) else { return }
@@ -1463,6 +1612,50 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             return .copy
         }
         return super.dragOperation(for: dragInfo, type: type)
+    }
+
+    /// Whether a drag holds images from outside this note, to be dropped between paragraphs.
+    private func isImageDrag(_ info: NSDraggingInfo) -> Bool {
+        isEditable && info.draggingSource as? NoteTextView !== self && ImagePasteboard.mayHoldImages(info.draggingPasteboard)
+    }
+
+    public override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard isImageDrag(sender) else { return super.draggingEntered(sender) }
+        return draggingUpdated(sender)
+    }
+
+    public override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard isImageDrag(sender) else { return super.draggingUpdated(sender) }
+        dropIndicator = dropSlot(at: convert(sender.draggingLocation, from: nil))
+        return .copy
+    }
+
+    public override func draggingExited(_ sender: NSDraggingInfo?) {
+        dropIndicator = nil
+        super.draggingExited(sender)
+    }
+
+    public override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        isImageDrag(sender) || super.prepareForDragOperation(sender)
+    }
+
+    public override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        guard isImageDrag(sender) else { return super.performDragOperation(sender) }
+        let slot = dropSlot(at: convert(sender.draggingLocation, from: nil))
+        dropIndicator = nil
+        guard let slot, dropImages(from: sender.draggingPasteboard, at: slot.index) else { return false }
+        window?.makeFirstResponder(self)
+        return true
+    }
+
+    public override func concludeDragOperation(_ sender: NSDraggingInfo?) {
+        dropIndicator = nil
+        super.concludeDragOperation(sender)
+    }
+
+    public override func draggingEnded(_ sender: NSDraggingInfo) {
+        dropIndicator = nil
+        super.draggingEnded(sender)
     }
 
     /// Drops the images on `pboard` at `index`: image files and data at once, and images other

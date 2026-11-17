@@ -246,6 +246,8 @@ final class ImageBlock: NSObject {
     var alignment: NoteImage.Alignment
     var background: NoteImage.Background?
     let image: NSImage?
+    /// Set while the image is being dragged somewhere else in the note.
+    var isBeingMoved = false
 
     init(file: String, maxWidth: CGFloat? = nil, alignment: NoteImage.Alignment = .left,
          background: NoteImage.Background? = nil, store: ImageStore = .shared) {
@@ -392,6 +394,20 @@ final class ImageCell: NSTextAttachmentCell {
 
     private func draw(_ cellFrame: NSRect, selected: Bool) {
         let rect = block.imageRect(inCell: cellFrame)
+        // While it's being moved, everything here is faded together. (NSImage drawing ignores
+        // the context's alpha, so it takes a transparency layer.)
+        let context = NSGraphicsContext.current?.cgContext
+        if block.isBeingMoved {
+            context?.saveGState()
+            context?.setAlpha(0.3)
+            context?.beginTransparencyLayer(auxiliaryInfo: nil)
+        }
+        defer {
+            if block.isBeingMoved {
+                context?.endTransparencyLayer()
+                context?.restoreGState()
+            }
+        }
         NSGraphicsContext.saveGraphicsState()
         Self.shadow.set()
         if let background = block.background {

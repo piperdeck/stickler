@@ -164,6 +164,63 @@ struct ImageTests {
         expect(!ImagePasteboard.mayHoldImages(pb))
     }
 
+    func movingImages() throws {
+        let m = Self.mark
+        let e = Editor()
+        e.type("a\nb\n")
+        paste(Self.png(width: 20, height: 10), into: e)
+        e.type("c")
+        expect(e.text == "a\nb\n\(m)\nc")
+        // Up, to the top: its line goes with it.
+        e.event { e.view.moveImage(at: 4, to: 0) }
+        expect(e.text == "\(m)\na\nb\nc")
+        expect(e.view.selectedRange() == NSRange(location: 0, length: 1))
+        expect(e.undo.undoActionName == "Move Image")
+        // Down, to the end of text that doesn't end in a line break.
+        e.event { e.view.moveImage(at: 0, to: e.text.utf16.count) }
+        expect(e.text == "a\nb\nc\n\(m)\n")
+        // Between two lines.
+        e.event { e.view.moveImage(at: 6, to: 2) }
+        expect(e.text == "a\n\(m)\nb\nc\n")
+        // Dropped where it already is: nothing changes.
+        e.view.moveImage(at: 2, to: 4)
+        e.view.moveImage(at: 2, to: 2)
+        expect(e.text == "a\n\(m)\nb\nc\n")
+        // Each move is one undo.
+        e.undo.undo()
+        expect(e.text == "a\nb\nc\n\(m)\n")
+        e.undo.undo()
+        expect(e.text == "\(m)\na\nb\nc")
+        e.undo.undo()
+        expect(e.text == "a\nb\n\(m)\nc")
+        expect(e.view.images.count == 1)
+        // An image on the last line, with no line break after it, moves without leaving one behind.
+        let f = Editor()
+        f.type("x\ny")
+        f.view.setContent(NoteDocument.attributedString(text: "x\ny\n\(m)", bold: [], italic: [],
+                                                        images: [NoteImage(location: 4, file: e.view.images[0].file)]))
+        f.event { f.view.moveImage(at: 4, to: 0) }
+        expect(f.text == "\(m)\nx\ny")
+    }
+
+    func dropSlotsAreBetweenParagraphs() throws {
+        let e = Editor()
+        e.view.setContent(NoteDocument.attributedString(text: "first\nsecond line\nthird", bold: [], italic: []))
+        let line2 = e.view.rect(forCharacterAt: 6), line3 = e.view.rect(forCharacterAt: 18)
+        let top = try require(e.view.dropSlot(at: NSPoint(x: 40, y: 0)))
+        expect(top.index == 0)
+        // Just above the middle of the second line is the gap above it.
+        let mid = try require(e.view.dropSlot(at: NSPoint(x: 40, y: line2.minY + 2)))
+        expect(mid.index == 6)
+        expect(mid.y < line2.minY + 1 && mid.y > e.view.rect(forCharacterAt: 0).midY)
+        expect(e.view.dropSlot(at: NSPoint(x: 40, y: line3.minY + 2))?.index == 18)
+        let end = try require(e.view.dropSlot(at: NSPoint(x: 40, y: line3.maxY + 40)))
+        expect(end.index == e.text.utf16.count && end.y > line3.midY)
+        // An empty note has one place to drop.
+        let f = Editor()
+        expect(f.view.dropSlot(at: NSPoint(x: 10, y: 50))?.index == 0)
+    }
+
     func layoutFillsOrCapsWidth() throws {
         let e = Editor()  // 320 wide, with 14 points of inset each side.
         paste(Self.png(width: 100, height: 50), into: e)
@@ -325,6 +382,8 @@ let imageChecks: [(String, () throws -> Void)] = [
     ("ImageTests.textOnClipboardWinsOverImage", { ImageTests().textOnClipboardWinsOverImage() }),
     ("ImageTests.imageFilesFromFinder", { try ImageTests().imageFilesFromFinder() }),
     ("ImageTests.droppingImages", { try ImageTests().droppingImages() }),
+    ("ImageTests.movingImages", { try ImageTests().movingImages() }),
+    ("ImageTests.dropSlotsAreBetweenParagraphs", { try ImageTests().dropSlotsAreBetweenParagraphs() }),
     ("ImageTests.layoutFillsOrCapsWidth", { try ImageTests().layoutFillsOrCapsWidth() }),
     ("ImageTests.changesAreUndoable", { try ImageTests().changesAreUndoable() }),
     ("ImageTests.widthPickerSetsMaximum", { try ImageTests().widthPickerSetsMaximum() }),
