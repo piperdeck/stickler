@@ -102,6 +102,10 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     var plainText: String { ownedStorage.string }
     var boldSpans: [Span] { NoteDocument.spans(of: .stBold, in: ownedStorage) }
     var italicSpans: [Span] { NoteDocument.spans(of: .stItalic, in: ownedStorage) }
+    var links: [NoteLink] { NoteDocument.links(in: ownedStorage) }
+
+    /// Called when a chip changes outside of an edit, e.g. when its page's title arrives.
+    var onChipChange: (() -> Void)?
 
     private var ns: NSString { ownedStorage.string as NSString }
 
@@ -187,7 +191,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
     static func withoutDerivedKeys(_ attrs: [NSAttributedString.Key: Any]) -> [NSAttributedString.Key: Any] {
         var attrs = attrs
-        for key in [NSAttributedString.Key.stMarker, .stCodeBlock, .stInlineCode, .stAutoCloser] { attrs[key] = nil }
+        for key in [NSAttributedString.Key.stMarker, .stCodeBlock, .stInlineCode, .stAutoCloser, .attachment] { attrs[key] = nil }
         return attrs
     }
 
@@ -592,6 +596,11 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             toggleCheckboxes(at: [prefix])
             return
         }
+        if !event.modifierFlags.contains(.control), event.clickCount == 1,
+           let (_, attachment) = chip(at: point) {
+            open(attachment.chip)
+            return
+        }
         super.mouseDown(with: event)
     }
 
@@ -656,11 +665,14 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     public override func mouseMoved(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         guard uncoveredRect.contains(point) else {
+            setHoveredChip(nil)
             if showingHandCursor { NSCursor.arrow.set() }
             showingHandCursor = false
             return
         }
-        let overCheckbox = isEditable && checkboxParagraph(at: point) != nil
+        let hoveredChip = chip(at: point)
+        setHoveredChip(hoveredChip?.0)
+        let overCheckbox = (isEditable && checkboxParagraph(at: point) != nil) || hoveredChip != nil
         if overCheckbox {
             NSCursor.pointingHand.set()
         } else if showingHandCursor {
@@ -671,6 +683,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
     public override func mouseExited(with event: NSEvent) {
         super.mouseExited(with: event)
+        setHoveredChip(nil)
         if showingHandCursor { NSCursor.arrow.set() }
         showingHandCursor = false
     }
@@ -977,6 +990,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             return isEditable
         case #selector(toggleChecked(_:)):
             return isEditable && selectedPrefixes.contains { $0.marker?.isCheckbox == true }
+        case #selector(insertLink(_:)):
+            return isEditable && !isSelectionInCode
         case #selector(toggleBulletList(_:)), #selector(toggleChecklist(_:)),
              #selector(indentLines(_:)), #selector(outdentLines(_:)):
             return isEditable
@@ -985,9 +1000,216 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         }
     }
 
+    // MARK: Link chips
+
+    typealias ChipEditorPresenter = (NoteTextView, LinkChip, Bool, NSRect, @escaping (LinkChipEditor.Result?) -> Void) -> Void
+
+    /// Shows the chip editor. Checks swap it out so no popover appears.
+    nonisolated(unsafe) static var presentChipEditor: ChipEditorPresenter = { view, chip, isNew, rect, finish in
+        view.chipPopover = LinkChipEditor.show(for: chip, isNew: isNew, relativeTo: rect, of: view, onFinish: finish)
+    }
+
+    /// Where ⌘K looks for an address to start the new chip with.
+    nonisolated(unsafe) static var linkPasteboard: NSPasteboard = .general
+
+    private var chipPopover: NSPopover?
+    private weak var hoveredChip: LinkChipAttachment?
+
+    /// Whether the caret, or any part of the selection, is code.
+    var isSelectionInCode: Bool {
+        let sel = selectedRange()
+        return sel.length == 0 ? isCaretInCode : !codeRanges(overlapping: sel).isEmpty
+    }
+
+    /// The chip drawn under `point` (in view coordinates), with its character index.
+    func chip(at point: NSPoint) -> (Int, LinkChipAttachment)? {
+        guard ownedStorage.length > 0, let container = textContainer else { return nil }
+        let p = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
+        let glyph = noteLayoutManager.glyphIndex(for: p, in: container, fractionOfDistanceThroughGlyph: nil)
+        guard glyph < noteLayoutManager.numberOfGlyphs else { return nil }
+        let index = noteLayoutManager.characterIndexForGlyph(at: glyph)
+        guard index < ownedStorage.length,
+              let attachment = ownedStorage.attribute(.attachment, at: index, effectiveRange: nil) as? LinkChipAttachment
+        else { return nil }
+        let rect = noteLayoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container)
+        return rect.contains(p) ? (index, attachment) : nil
+    }
+
+    /// Where the character at `index` is drawn, in view coordinates.
+    func rect(forCharacterAt index: Int) -> NSRect {
+        guard let container = textContainer else { return .zero }
+        let glyphs = noteLayoutManager.glyphRange(forCharacterRange: NSRange(location: index, length: 1), actualCharacterRange: nil)
+        return noteLayoutManager.boundingRect(forGlyphRange: glyphs, in: container)
+            .offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
+    }
+
+    /// The character index of `chip`, if it's still in the text.
+    func location(of chip: LinkChip) -> Int? {
+        var found: Int?
+        ownedStorage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: ownedStorage.length),
+                                        options: []) { value, range, stop in
+            if (value as? LinkChipAttachment)?.chip === chip { found = range.location; stop.pointee = true }
+        }
+        return found
+    }
+
+    private func redraw(_ chip: LinkChip, relayout: Bool) {
+        guard let index = location(of: chip) else { return }
+        let range = NSRange(location: index, length: 1)
+        if relayout { noteLayoutManager.invalidateLayout(forCharacterRange: range, actualCharacterRange: nil) }
+        noteLayoutManager.invalidateDisplay(forCharacterRange: range)
+    }
+
+    private func setHoveredChip(_ index: Int?) {
+        let attachment = index.flatMap { ownedStorage.attribute(.attachment, at: $0, effectiveRange: nil) as? LinkChipAttachment }
+        guard attachment !== hoveredChip else { return }
+        for (candidate, on) in [(hoveredChip, false), (attachment, true)] {
+            guard let candidate, let cell = candidate.attachmentCell as? LinkChipCell else { continue }
+            cell.isHovered = on
+            redraw(candidate.chip, relayout: false)
+        }
+        hoveredChip = attachment
+    }
+
+    private func open(_ chip: LinkChip) {
+        guard !chip.url.isEmpty, let url = URL(string: chip.url) else { NSSound.beep(); return }
+        NSWorkspace.shared.open(url)
+    }
+
+    /// ⌘K: makes a new chip at the caret and opens its editor, starting from the address on the
+    /// clipboard if there is one. Selected text becomes the title (or the address, if it is one).
+    /// With just a chip selected, edits that chip.
+    @objc public func insertLink(_ sender: Any?) {
+        guard isEditable, selectedRanges.count == 1, !isSelectionInCode else { NSSound.beep(); return }
+        let sel = selectedRange()
+        if sel.length == 1,
+           let attachment = ownedStorage.attribute(.attachment, at: sel.location, effectiveRange: nil) as? LinkChipAttachment {
+            editChip(attachment, at: sel.location, isNew: false)
+            return
+        }
+        var url = Self.linkPasteboard.string(forType: .string).flatMap(LinkChip.webURL(in:))?.absoluteString ?? ""
+        var title = ""
+        if sel.length > 0 {
+            let selected = ns.substring(with: sel).replacingOccurrences(of: "\u{FFFC}", with: "")
+            if let typed = LinkChip.webURL(in: selected) {
+                url = typed.absoluteString
+            } else if !selected.contains(where: \.isNewline) {
+                title = selected.trimmingCharacters(in: .whitespaces)
+            }
+        }
+        let chip = LinkChip(url: url, title: title)
+        let replacement = LinkChipAttachment.string(for: chip, attributes: attributesForInsertion(at: sel))
+        var inserted = false
+        asSeparateUndoStep {
+            guard shouldChangeText(in: sel, replacementString: replacement.string) else { return }
+            ownedStorage.replaceCharacters(in: sel, with: replacement)
+            didChangeText()
+            undoManager?.setActionName(Self.insertLinkActionName)
+            setSelectedRange(NSRange(location: sel.location + 1, length: 0))
+            inserted = true
+        }
+        guard inserted, let attachment = ownedStorage.attribute(.attachment, at: sel.location, effectiveRange: nil)
+                as? LinkChipAttachment else { return }
+        editChip(attachment, at: sel.location, isNew: true)
+    }
+
+    static let insertLinkActionName = "Insert Link"
+
+    func editChip(_ attachment: LinkChipAttachment, at index: Int, isNew: Bool) {
+        guard isEditable else { return }
+        // Right-clicking a chip in another note doesn't focus that note, so bring it forward
+        // first; otherwise the popover can open behind the note that was in front.
+        if let window, !window.isKeyWindow || window.firstResponder !== self {
+            if !NSApp.isActive { NSApp.activate() }
+            window.makeKeyAndOrderFront(nil)
+            window.makeFirstResponder(self)
+        }
+        scrollRangeToVisible(NSRange(location: index, length: 1))
+        Self.presentChipEditor(self, attachment.chip, isNew, rect(forCharacterAt: index)) { [weak self] result in
+            self?.chipPopover = nil
+            self?.finishEditing(attachment, isNew: isNew, result: result)
+        }
+    }
+
+    /// Applies what was done in the chip editor. A new chip is filled in place, so a single
+    /// undo removes it; changes to an existing chip are their own undoable step.
+    func finishEditing(_ attachment: LinkChipAttachment, isNew: Bool, result: LinkChipEditor.Result?) {
+        let old = attachment.chip
+        guard let index = location(of: old) else { return }
+        guard let result, !result.url.isEmpty else {
+            // Escape on a new chip, or an emptied address: the chip goes.
+            if isNew || result != nil { removeChip(at: index, undoingInsert: isNew) }
+            return
+        }
+        let urlChanged = result.url != old.url
+        var title = result.title
+        // A title that came from the old page is looked up again for the new one.
+        if urlChanged && !isNew && title == old.title { title = "" }
+        var icon = result.iconEdited ? result.icon.flatMap(LinkChip.thumbnail) : old.icon
+        if urlChanged && !result.iconEdited { icon = nil }
+        let lookUpTitle = title.isEmpty
+        let lookUpIcon = icon == nil && (urlChanged || result.iconEdited || isNew)
+
+        let target: LinkChip
+        if isNew {
+            old.url = result.url
+            old.title = title
+            old.icon = icon
+            target = old
+            redraw(old, relayout: true)
+            onChipChange?()
+        } else {
+            guard urlChanged || title != old.title || result.iconEdited else { return }
+            target = LinkChip(url: result.url, title: title, icon: icon)
+            let range = NSRange(location: index, length: 1)
+            let attrs = Self.withoutDerivedKeys(ownedStorage.attributes(at: index, effectiveRange: nil))
+            let replacement = LinkChipAttachment.string(for: target, attributes: attrs)
+            asSeparateUndoStep {
+                guard shouldChangeText(in: range, replacementString: replacement.string) else { return }
+                ownedStorage.replaceCharacters(in: range, with: replacement)
+                didChangeText()
+                undoManager?.setActionName("Edit Link")
+            }
+        }
+        if lookUpTitle || lookUpIcon { lookUp(target, title: lookUpTitle, icon: lookUpIcon) }
+    }
+
+    private func removeChip(at index: Int, undoingInsert: Bool) {
+        if undoingInsert, let undo = undoManager, undo.canUndo, undo.undoActionName == Self.insertLinkActionName {
+            undo.undo()
+            return
+        }
+        applyEdits([(NSRange(location: index, length: 1), "")], selection: NSRange(location: index, length: 0),
+                   actionName: "Remove Link")
+    }
+
+    /// Fills in a chip's missing title and icon from its page, when they arrive.
+    func lookUp(_ chip: LinkChip, title: Bool, icon: Bool) {
+        let requested = chip.url
+        guard let url = URL(string: requested), ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return }
+        LinkMetadata.fetch(url) { [weak self] result in
+            guard chip.url == requested else { return }
+            var changed = false
+            if title, chip.title.isEmpty,
+               let found = result.title?.trimmingCharacters(in: .whitespacesAndNewlines), !found.isEmpty {
+                chip.title = found
+                changed = true
+            }
+            if icon, chip.icon == nil, let found = result.icon.flatMap(LinkChip.thumbnail) {
+                chip.icon = found
+                changed = true
+            }
+            guard changed, let self, self.location(of: chip) != nil else { return }
+            self.redraw(chip, relayout: true)
+            self.onChipChange?()
+        }
+    }
+
     // MARK: Pasteboard
 
-    public override var writablePasteboardTypes: [NSPasteboard.PasteboardType] { [.rtf, .string] }
+    public override var writablePasteboardTypes: [NSPasteboard.PasteboardType] {
+        [NoteDocument.noteFragmentType, .rtf, .string]
+    }
 
     public override func writeSelection(to pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
         let ranges = selectedRanges.map(\.rangeValue).filter { $0.length > 0 }
@@ -997,11 +1219,15 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             if i > 0 { selection.append(NSAttributedString(string: "\n")) }
             selection.append(ownedStorage.attributedSubstring(from: range))
         }
-        let exported = NoteDocument.markdownExport(selection)
         switch type {
+        case NoteDocument.noteFragmentType:
+            guard let data = NoteDocument.fragmentData(for: selection) else { return false }
+            return pboard.setData(data, forType: type)
         case .string:
+            let exported = NoteDocument.markdownExport(NoteDocument.flatteningChips(selection))
             return pboard.setString(exported.string, forType: .string)
         case .rtf:
+            let exported = NoteDocument.markdownExport(NoteDocument.linkingChips(selection))
             guard let data = NoteDocument.rtfData(for: exported, fontSize: style.fontSize) else { return false }
             return pboard.setData(data, forType: .rtf)
         default:
@@ -1020,7 +1246,10 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
                 incoming.addAttribute(key, value: true, range: range)
             }
         }
+        // Web addresses become chips, except in code, where they're just text.
+        let chips = type == NoteDocument.noteFragmentType || isSelectionInCode ? [] : NoteDocument.makeChips(in: incoming)
         insertPasted(incoming)
+        for chip in chips { lookUp(chip, title: chip.title.isEmpty, icon: true) }
         return true
     }
 
@@ -1047,6 +1276,11 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     // MARK: Context menu
 
     public override func menu(for event: NSEvent) -> NSMenu? {
+        // Right-clicking a chip edits it instead.
+        if isEditable, let (index, attachment) = chip(at: convert(event.locationInWindow, from: nil)) {
+            DispatchQueue.main.async { [weak self] in self?.editChip(attachment, at: index, isNew: false) }
+            return nil
+        }
         guard let menu = super.menu(for: event) else { return nil }
         let unwanted: Set<Selector> = [
             #selector(NSFontManager.orderFrontFontPanel(_:)),

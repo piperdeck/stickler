@@ -74,6 +74,8 @@ public struct Note: Codable, Identifiable, Equatable {
     public var text: String
     public var bold: [Span]
     public var italic: [Span]
+    /// Link chips, each at a U+FFFC character in `text`.
+    public var links: [NoteLink]
     public var fontSize: Double
     /// The note's window frame in screen coordinates.
     public var frame: CGRect?
@@ -90,7 +92,7 @@ public struct Note: Codable, Identifiable, Equatable {
     /// Set when the note is closed. Archived notes live in the searchable archive.
     public var archivedAt: Date?
 
-    public init(id: UUID = UUID(), text: String = "", bold: [Span] = [], italic: [Span] = [],
+    public init(id: UUID = UUID(), text: String = "", bold: [Span] = [], italic: [Span] = [], links: [NoteLink] = [],
                 fontSize: Double = Note.defaultFontSize, frame: CGRect? = nil, pinned: Bool = false,
                 color: NoteColor = .yellow, font: NoteFont = .sans, customTitle: String = "", widgetSlot: Int? = nil,
                 createdAt: Date = Date(), modifiedAt: Date = Date(), archivedAt: Date? = nil) {
@@ -98,6 +100,7 @@ public struct Note: Codable, Identifiable, Equatable {
         self.text = text
         self.bold = bold
         self.italic = italic
+        self.links = links
         self.fontSize = fontSize
         self.frame = frame
         self.pinned = pinned
@@ -116,6 +119,7 @@ public struct Note: Codable, Identifiable, Equatable {
         text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
         bold = try c.decodeIfPresent([Span].self, forKey: .bold) ?? []
         italic = try c.decodeIfPresent([Span].self, forKey: .italic) ?? []
+        links = (try? c.decodeIfPresent([NoteLink].self, forKey: .links)) ?? []
         fontSize = try c.decodeIfPresent(Double.self, forKey: .fontSize) ?? Note.defaultFontSize
         frame = try c.decodeIfPresent(CGRect.self, forKey: .frame)
         // Pinning used to be called floating.
@@ -131,7 +135,7 @@ public struct Note: Codable, Identifiable, Equatable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, text, bold, italic, fontSize, frame, pinned, floating, color, font, customTitle, widgetSlot
+        case id, text, bold, italic, links, fontSize, frame, pinned, floating, color, font, customTitle, widgetSlot
         case createdAt, modifiedAt, archivedAt
     }
 
@@ -141,6 +145,7 @@ public struct Note: Codable, Identifiable, Equatable {
         try c.encode(text, forKey: .text)
         try c.encode(bold, forKey: .bold)
         try c.encode(italic, forKey: .italic)
+        if !links.isEmpty { try c.encode(links, forKey: .links) }
         try c.encode(fontSize, forKey: .fontSize)
         try c.encodeIfPresent(frame, forKey: .frame)
         try c.encode(pinned, forKey: .pinned)
@@ -155,8 +160,28 @@ public struct Note: Codable, Identifiable, Equatable {
 
     public var isArchived: Bool { archivedAt != nil }
 
+    /// The text with each link chip replaced by its title, for titles, previews and search.
+    public var displayText: String {
+        guard !links.isEmpty else { return text }
+        let ns = text as NSString
+        var out = ""
+        var loc = 0
+        for link in links.sorted(by: { $0.location < $1.location })
+        where link.location >= loc && link.location < ns.length && ns.character(at: link.location) == 0xFFFC {
+            out += ns.substring(with: NSRange(location: loc, length: link.location - loc)) + link.displayTitle
+            loc = link.location + 1
+        }
+        return out + ns.substring(from: loc)
+    }
+
+    /// Whether every word in `terms` appears in the note's text, link titles or link addresses.
+    public func matches(_ terms: [String]) -> Bool {
+        let haystack = ([displayText] + links.map(\.url)).joined(separator: "\n")
+        return terms.allSatisfy { haystack.range(of: $0, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+    }
+
     public var isBlank: Bool {
-        LineParser.contentLines(of: text).allSatisfy { $0.trimmingCharacters(in: .whitespaces).isEmpty }
+        LineParser.contentLines(of: displayText).allSatisfy { $0.trimmingCharacters(in: .whitespaces).isEmpty }
     }
 
     private var trimmedCustomTitle: String { customTitle.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -175,7 +200,7 @@ public struct Note: Codable, Identifiable, Equatable {
     }
 
     private var displayLines: [String] {
-        LineParser.contentLines(of: text)
+        LineParser.contentLines(of: displayText)
             .map { HeadingParser.stripped($0).trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
     }

@@ -280,10 +280,11 @@ public final class NoteStyle {
 
 /// Derives every display attribute from the text, the persisted bold/italic flags, and a `NoteStyle`.
 /// Anything else (pasted colors, fonts, links…) is stripped, which is what keeps notes plain.
+/// Link chips' attachments are kept: they are part of the text.
 enum NoteStyler {
     /// Attributes that survive a restyle. Underline is kept only so input-method marked text renders.
     static let preservedKeys: [NSAttributedString.Key] = [
-        .stBold, .stItalic, .stAutoCloser, .underlineStyle, .underlineColor, .markedClauseSegment, .textAlternatives,
+        .stBold, .stItalic, .stAutoCloser, .attachment, .underlineStyle, .underlineColor, .markedClauseSegment, .textAlternatives,
     ]
 
     static func restyleAll(_ storage: NSTextStorage, style: NoteStyle) {

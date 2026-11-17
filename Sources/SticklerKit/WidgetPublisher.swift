@@ -102,8 +102,9 @@ public final class WidgetPublisher: NSObject {
     }
 
     static func lines(of note: Note) -> [WidgetPayload.Line] {
-        let styled = NoteDocument.attributedString(text: note.text, bold: note.bold, italic: note.italic)
+        let styled = NoteDocument.attributedString(note)
         let ns = note.text as NSString
+        let chipTitles = Dictionary(note.links.map { ($0.location, $0.displayTitle) }, uniquingKeysWith: { a, _ in a })
         let blocks = CodeParser.fencedBlocks(ns)
         var lines: [WidgetPayload.Line] = []
         var loc = 0
@@ -122,7 +123,7 @@ public final class WidgetPublisher: NSObject {
             }
             if inBlock {
                 line.code = true
-                line.runs = [WidgetPayload.Run(text: ns.substring(with: prefix.contentRange), code: true)]
+                line.runs = [WidgetPayload.Run(text: text(prefix.contentRange, ns, chipTitles), code: true)]
                 lines.append(line)
                 continue
             }
@@ -131,22 +132,36 @@ public final class WidgetPublisher: NSObject {
             if line.heading > 0 {
                 content = NSRange(location: content.location + line.heading + 1, length: content.length - line.heading - 1)
             }
-            line.runs = runs(in: content, ns: ns, styled: styled)
+            line.runs = runs(in: content, ns: ns, styled: styled, chipTitles: chipTitles)
             lines.append(line)
         }
         return lines
     }
 
-    private static func runs(in content: NSRange, ns: NSString, styled: NSAttributedString) -> [WidgetPayload.Run] {
+    /// The characters of `range`, with each link chip spelled out as its title.
+    private static func text(_ range: NSRange, _ ns: NSString, _ chipTitles: [Int: String]) -> String {
+        guard !chipTitles.isEmpty else { return ns.substring(with: range) }
+        var out = ""
+        var loc = range.location
+        for i in range.location..<NSMaxRange(range) {
+            guard let title = chipTitles[i] else { continue }
+            out += ns.substring(with: NSRange(location: loc, length: i - loc)) + title
+            loc = i + 1
+        }
+        return out + ns.substring(with: NSRange(location: loc, length: NSMaxRange(range) - loc))
+    }
+
+    private static func runs(in content: NSRange, ns: NSString, styled: NSAttributedString,
+                             chipTitles: [Int: String]) -> [WidgetPayload.Run] {
         var runs: [WidgetPayload.Run] = []
         func add(_ range: NSRange, code: Bool) {
             guard range.length > 0 else { return }
             if code {
-                runs.append(WidgetPayload.Run(text: ns.substring(with: range), code: true))
+                runs.append(WidgetPayload.Run(text: text(range, ns, chipTitles), code: true))
                 return
             }
             styled.enumerateAttributes(in: range, options: []) { attrs, run, _ in
-                runs.append(WidgetPayload.Run(text: ns.substring(with: run), bold: attrs[.stBold] != nil,
+                runs.append(WidgetPayload.Run(text: text(run, ns, chipTitles), bold: attrs[.stBold] != nil,
                                               italic: attrs[.stItalic] != nil))
             }
         }
