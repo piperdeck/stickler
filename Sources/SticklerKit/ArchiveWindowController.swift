@@ -193,8 +193,8 @@ final class ArchiveWindowController: NSWindowController, NSWindowDelegate, NSToo
             showEmptyState(nil, nil)
             let when = note.archivedAt ?? note.modifiedAt
             metaLabel.stringValue = "Archived \(when.formatted(date: .long, time: .shortened))"
-            preview.style = NoteStyle(fontSize: CGFloat(note.fontSize))
-            preview.setContent(NoteDocument.attributedString(text: note.text, bold: note.bold, italic: note.italic))
+            preview.setContent(NoteDocument.attributedString(text: note.text, bold: note.bold, italic: note.italic),
+                               style: NoteStyle(fontSize: CGFloat(note.fontSize)))
             preview.setSelectedRange(NSRange(location: 0, length: 0))
             highlightMatches()
         } else if selection.count > 1 {

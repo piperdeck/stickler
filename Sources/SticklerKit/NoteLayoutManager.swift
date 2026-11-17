@@ -1,14 +1,31 @@
 import AppKit
 
-/// Draws list markers. The marker characters ("•", "[ ]", "[x]") stay in the text but are
-/// rendered transparent; this draws a crisp bullet or round checkbox in their place.
+/// Draws list markers. The marker characters ("•", "[ ]", "[x]") stay in the text but their
+/// glyphs are never drawn; this draws a crisp bullet or round checkbox in their place.
 final class NoteLayoutManager: NSLayoutManager {
     var style = NoteStyle(fontSize: Note.defaultFontSize)
 
     override func drawGlyphs(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
-        super.drawGlyphs(forGlyphRange: glyphsToShow, at: origin)
-        guard let storage = textStorage, storage.length > 0 else { return }
+        guard let storage = textStorage, storage.length > 0 else {
+            return super.drawGlyphs(forGlyphRange: glyphsToShow, at: origin)
+        }
         let charRange = characterRange(forGlyphRange: glyphsToShow, actualGlyphRange: nil)
+
+        // Draw everything except marker glyphs. Skipping them (rather than relying on a clear
+        // text color) keeps selection and find highlighting from revealing "[ ]" or "•".
+        var cursor = glyphsToShow.location
+        storage.enumerateAttribute(.stMarker, in: charRange, options: []) { value, range, _ in
+            guard value != nil else { return }
+            let glyphs = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            if glyphs.location > cursor {
+                super.drawGlyphs(forGlyphRange: NSRange(location: cursor, length: glyphs.location - cursor), at: origin)
+            }
+            cursor = max(cursor, NSMaxRange(glyphs))
+        }
+        if cursor < NSMaxRange(glyphsToShow) {
+            super.drawGlyphs(forGlyphRange: NSRange(location: cursor, length: NSMaxRange(glyphsToShow) - cursor), at: origin)
+        }
+
         var drawn = Set<Int>()
         storage.enumerateAttribute(.stMarker, in: charRange, options: []) { value, range, _ in
             guard let raw = value as? Int, let marker = Marker(rawValue: raw & 0xF) else { return }
@@ -19,6 +36,48 @@ final class NoteLayoutManager: NSLayoutManager {
                   let rect = markerRect(forCharacterAt: full.location) else { return }
             draw(marker, indent: raw >> 4, in: rect.offsetBy(dx: origin.x, dy: origin.y))
         }
+    }
+
+    /// Code backgrounds go down first, so the selection highlight is drawn over them.
+    override func drawBackground(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
+        if let storage = textStorage, storage.length > 0, let container = textContainers.first {
+            let charRange = characterRange(forGlyphRange: glyphsToShow, actualGlyphRange: nil)
+            let all = NSRange(location: 0, length: storage.length)
+            let lineSpacing = style.lineSpacing
+            Theme.codeBackground.setFill()
+
+            var blocksDrawn = Set<Int>()
+            storage.enumerateAttribute(.stCodeBlock, in: charRange, options: []) { value, range, _ in
+                guard value != nil else { return }
+                var block = NSRange()
+                _ = storage.attribute(.stCodeBlock, at: range.location, longestEffectiveRange: &block, in: all)
+                guard blocksDrawn.insert(block.location).inserted else { return }
+                let glyphs = glyphRange(forCharacterRange: block, actualCharacterRange: nil)
+                var rect = NSRect.null
+                enumerateLineFragments(forGlyphRange: glyphs) { line, _, _, _, _ in rect = rect.union(line) }
+                guard !rect.isNull else { return }
+                // The text view clips to the container, so the panel stays inside it and the
+                // code is padded in from its edges by the paragraph style instead.
+                rect.size.height -= lineSpacing / 2
+                let box = rect.insetBy(dx: 0, dy: -2).offsetBy(dx: origin.x, dy: origin.y)
+                NSBezierPath(roundedRect: box, xRadius: 6, yRadius: 6).fill()
+            }
+
+            storage.enumerateAttribute(.stInlineCode, in: charRange, options: []) { value, range, _ in
+                guard value != nil else { return }
+                var span = NSRange()
+                _ = storage.attribute(.stInlineCode, at: range.location, longestEffectiveRange: &span, in: all)
+                let glyphs = glyphRange(forCharacterRange: span, actualCharacterRange: nil)
+                enumerateEnclosingRects(forGlyphRange: glyphs, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
+                                        in: container) { rect, _ in
+                    var r = rect
+                    r.size.height -= lineSpacing
+                    let box = r.insetBy(dx: -2, dy: 0).offsetBy(dx: origin.x, dy: origin.y)
+                    NSBezierPath(roundedRect: box, xRadius: 3.5, yRadius: 3.5).fill()
+                }
+            }
+        }
+        super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
     }
 
     /// The marker's drawing box in text-container coordinates.

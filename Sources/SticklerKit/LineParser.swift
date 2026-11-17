@@ -7,6 +7,13 @@ extension NSAttributedString.Key {
     static let stItalic = NSAttributedString.Key("app.stickler.italic")
     /// Display-only: marks the glyphs of a list marker that the layout manager draws itself.
     static let stMarker = NSAttributedString.Key("app.stickler.marker")
+    /// Display-only: the paragraph is part of a fenced ``` code block (fence lines included).
+    static let stCodeBlock = NSAttributedString.Key("app.stickler.codeBlock")
+    /// Display-only: inline `code`, backticks included.
+    static let stInlineCode = NSAttributedString.Key("app.stickler.inlineCode")
+    /// Transient: a closing bracket or quote that was inserted automatically, so typing the
+    /// same character steps over it instead of adding another. Never saved.
+    static let stAutoCloser = NSAttributedString.Key("app.stickler.autoCloser")
 }
 
 /// A list marker at the start of a line (after any indentation tabs).

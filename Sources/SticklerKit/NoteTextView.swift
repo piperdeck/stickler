@@ -1,17 +1,22 @@
 import AppKit
 
 /// The note editor. Plain text plus bold/italic, with Markdown-ish list shortcuts:
-/// "* " starts a bullet, "-[" starts a checklist item, Tab/Shift-Tab indent and outdent.
+/// "* " or "- " starts a bullet, "-[" starts a checklist item, Tab/Shift-Tab indent and outdent.
+/// Brackets, quotes and backticks close themselves, and wrap the selection when there is one.
 public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     /// The text system is built by hand (TextKit 1), so the storage must be owned here.
     private let ownedStorage: NSTextStorage
     private var isRestyling = false
+    private var isReplacingContent = false
+    /// Whether typing an opening bracket, quote or backtick also inserts its closer.
+    public var autoPairsEnabled = true
 
     var noteLayoutManager: NoteLayoutManager { layoutManager as! NoteLayoutManager }
 
     public var style: NoteStyle {
         didSet {
             noteLayoutManager.style = style
+            guard !isReplacingContent else { return }
             restyleAll()
             refreshTypingAttributes()
         }
@@ -63,8 +68,15 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
     // MARK: Content
 
-    /// Replaces the whole document (used when loading a note). Not undoable.
-    func setContent(_ content: NSAttributedString) {
+    /// Replaces the whole document (used when loading a note), optionally switching style at
+    /// the same time. Not undoable. The old text is never laid out in the new style, and the
+    /// whole view is repainted, so no part of the previous note can linger on screen.
+    func setContent(_ content: NSAttributedString, style newStyle: NoteStyle? = nil) {
+        if let newStyle {
+            isReplacingContent = true
+            style = newStyle
+            isReplacingContent = false
+        }
         isRestyling = true
         ownedStorage.beginEditing()
         ownedStorage.setAttributedString(content)
@@ -75,6 +87,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         undoManager?.removeAllActions()
         setSelectedRange(NSRange(location: ownedStorage.length, length: 0))
         refreshTypingAttributes()
+        if let container = textContainer { layoutManager?.ensureLayout(for: container) }
+        needsDisplay = true
     }
 
     var plainText: String { ownedStorage.string }
@@ -116,10 +130,15 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         pendingRestyle = nil
         let start = min(pending.location, ownedStorage.length)
         // One extra character so a paragraph split off by a new newline is restyled too.
-        let range = NSRange(location: start, length: min(pending.length + 1, ownedStorage.length - start))
+        var range = NSRange(location: start, length: min(pending.length + 1, ownedStorage.length - start))
+        // Adding or removing a ``` line changes how every line after it is shown.
+        let blocks = CodeParser.fencedBlocks(ns)
+        if let changed = NoteStyler.codeBlockChanges(ownedStorage, blocks: blocks) {
+            range = NSUnionRange(range, changed)
+        }
         isRestyling = true
         ownedStorage.beginEditing()
-        NoteStyler.restyle(ownedStorage, range: range, style: style)
+        NoteStyler.restyle(ownedStorage, range: range, style: style, blocks: blocks)
         ownedStorage.endEditing()
         isRestyling = false
     }
@@ -130,6 +149,31 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     }
 
     // MARK: Typing attributes
+
+    /// Display-only attributes are derived from the text, so typed characters never inherit them.
+    /// The font is re-derived too: NSTextView copies it from the text beside the caret, and a
+    /// monospaced face left over from inline code would otherwise set the height of the caret
+    /// and of an empty line, even after the code itself is deleted.
+    public override var typingAttributes: [NSAttributedString.Key: Any] {
+        get { super.typingAttributes }
+        set {
+            var attrs = Self.withoutDerivedKeys(newValue)
+            let isBold = attrs[.stBold] != nil, isItalic = attrs[.stItalic] != nil
+            if newValue[.stCodeBlock] != nil {
+                attrs[.font] = style.monoFont(bold: isBold, italic: isItalic)
+            } else {
+                attrs[.font] = style.font(bold: isBold, italic: isItalic)
+                if newValue[.stInlineCode] != nil { attrs[.foregroundColor] = Theme.text }
+            }
+            super.typingAttributes = attrs
+        }
+    }
+
+    static func withoutDerivedKeys(_ attrs: [NSAttributedString.Key: Any]) -> [NSAttributedString.Key: Any] {
+        var attrs = attrs
+        for key in [NSAttributedString.Key.stMarker, .stCodeBlock, .stInlineCode, .stAutoCloser] { attrs[key] = nil }
+        return attrs
+    }
 
     private func refreshTypingAttributes() {
         let sel = selectedRange()
@@ -182,9 +226,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     private func attributesForInsertion(at range: NSRange) -> [NSAttributedString.Key: Any] {
         guard ownedStorage.length > 0 else { return typingAttributes }
         let index = range.length > 0 ? range.location : max(0, range.location - 1)
-        var attrs = ownedStorage.attributes(at: min(index, ownedStorage.length - 1), effectiveRange: nil)
-        attrs[.stMarker] = nil
-        return attrs
+        return Self.withoutDerivedKeys(ownedStorage.attributes(at: min(index, ownedStorage.length - 1), effectiveRange: nil))
     }
 
     static func map(_ position: Int, through edits: [(NSRange, String)]) -> Int {
@@ -216,26 +258,38 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
     // MARK: Typing shortcuts
 
+    /// Where a bullet made by typing "- " left the caret. A "[" typed right there turns it
+    /// into a checklist item, so "- [ ] " still works like Markdown.
+    private var dashBulletCaret: Int?
+
     public override func insertText(_ string: Any, replacementRange: NSRange) {
+        let typed = (string as? String) ?? (string as? NSAttributedString)?.string ?? ""
+        let dashBullet = dashBulletCaret
+        dashBulletCaret = nil
+        if replacementRange.location == NSNotFound, !hasMarkedText(), insertPair(typed, dashBullet: dashBullet) { return }
         super.insertText(string, replacementRange: replacementRange)
         guard !hasMarkedText() else { return }
-        let typed = (string as? String) ?? (string as? NSAttributedString)?.string ?? ""
         if typed == " " || typed == "[" || typed == "]" {
-            applyListShortcut(after: typed)
+            applyListShortcut(after: typed, dashBullet: dashBullet)
         }
     }
 
-    private func applyListShortcut(after typed: String) {
+    private func isInCodeBlock(_ prefix: LinePrefix) -> Bool {
+        prefix.paragraphRange.length > 0 && ownedStorage.attribute(.stCodeBlock, at: prefix.start, effectiveRange: nil) != nil
+    }
+
+    private func applyListShortcut(after typed: String, dashBullet: Int?) {
         let caret = selectedRange()
         guard caret.length == 0, selectedRanges.count == 1 else { return }
         let prefix = LineParser.parse(ns, paragraphContaining: caret.location)
-        guard caret.location >= prefix.contentStart else { return }
+        guard caret.location >= prefix.contentStart, !isInCodeBlock(prefix) else { return }
         let lead = ns.substring(with: NSRange(location: prefix.contentStart, length: caret.location - prefix.contentStart))
 
         var marker: Marker?
         switch lead {
-        case "* ": marker = .bullet
+        case "* ", "- ": marker = .bullet
         case "-[", "- [": marker = .unchecked
+        case "[" where prefix.marker == .bullet && dashBullet == prefix.contentStart: marker = .unchecked
         default: break
         }
         if let marker {
@@ -244,6 +298,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             asSeparateUndoStep {
                 applyEdits([(range, marker.text)], selection: NSRange(location: start + marker.length, length: 0))
             }
+            if lead == "- " { dashBulletCaret = start + marker.length }
             return
         }
 
@@ -261,10 +316,113 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         }
     }
 
+    // MARK: Brackets and quotes
+
+    static let pairs: [unichar: unichar] = Dictionary(uniqueKeysWithValues: [
+        ("(", ")"), ("[", "]"), ("{", "}"), ("\"", "\""), ("'", "'"), ("`", "`"), ("“", "”"), ("‘", "’"),
+    ].map { (($0.0 as NSString).character(at: 0), ($0.1 as NSString).character(at: 0)) })
+
+    private static func isQuote(_ c: unichar) -> Bool { pairs[c] == c }
+
+    private static func isWordCharacter(_ c: unichar) -> Bool {
+        guard let scalar = Unicode.Scalar(c) else { return true }  // half of a surrogate pair
+        return CharacterSet.alphanumerics.contains(scalar)
+    }
+
+    /// Handles a typed bracket, quote or backtick: wraps the selection, steps over a closer
+    /// that was inserted automatically, or inserts the pair. Returns false to type normally.
+    private func insertPair(_ typed: String, dashBullet: Int?) -> Bool {
+        guard autoPairsEnabled, isEditable, selectedRanges.count == 1 else { return false }
+        let typedNS = typed as NSString
+        guard typedNS.length == 1 else { return false }
+        let c = typedNS.character(at: 0)
+        let sel = selectedRange()
+
+        if sel.length == 0, sel.location < ns.length, ns.character(at: sel.location) == c,
+           ownedStorage.attribute(.stAutoCloser, at: sel.location, effectiveRange: nil) != nil {
+            setAutoCloser(false, at: sel.location)
+            setSelectedRange(NSRange(location: sel.location + 1, length: 0))
+            return true
+        }
+
+        guard let close = Self.pairs[c] else { return false }
+        let closeString = String(utf16CodeUnits: [close], count: 1)
+        if sel.length > 0 {
+            wrapSelection(sel, open: typed, close: closeString)
+            return true
+        }
+
+        let prefix = LineParser.parse(ns, paragraphContaining: sel.location)
+        if c == 0x5B, sel.location >= prefix.contentStart {  // "[" may be starting a checklist
+            let lead = ns.substring(with: NSRange(location: prefix.contentStart, length: sel.location - prefix.contentStart))
+            if lead == "-" || lead == "- " || (lead.isEmpty && prefix.marker == .bullet && dashBullet == sel.location) {
+                return false
+            }
+        }
+        if sel.location < ns.length {
+            let next = ns.character(at: sel.location)
+            let closers = Set(Self.pairs.values)
+            guard LineParser.isNewline(next) || next == 0x20 || next == 0x09 || closers.contains(next) else { return false }
+        }
+        if Self.isQuote(c), sel.location > 0 {
+            let previous = ns.character(at: sel.location - 1)
+            // An apostrophe (don't), inch marks (5"), or the third backtick of a fence.
+            if Self.isWordCharacter(previous) || previous == c { return false }
+        }
+        super.insertText(typed + closeString, replacementRange: sel)
+        setAutoCloser(true, at: sel.location + 1)
+        setSelectedRange(NSRange(location: sel.location + 1, length: 0))
+        return true
+    }
+
+    private func setAutoCloser(_ on: Bool, at location: Int) {
+        guard location < ownedStorage.length else { return }
+        let range = NSRange(location: location, length: 1)
+        isRestyling = true
+        if on {
+            ownedStorage.addAttribute(.stAutoCloser, value: true, range: range)
+        } else {
+            ownedStorage.removeAttribute(.stAutoCloser, range: range)
+        }
+        isRestyling = false
+    }
+
+    /// Surrounds the selection, keeping the surrounded text selected. A backtick around
+    /// whole lines makes a fenced code block instead.
+    private func wrapSelection(_ sel: NSRange, open: String, close: String) {
+        var start = sel.location
+        var end = NSMaxRange(sel)
+        var openText = open
+        var closeText = close
+        if open == "`", ns.substring(with: sel).contains(where: \.isNewline) {
+            start = ns.paragraphRange(for: NSRange(location: start, length: 0)).location
+            let last = LineParser.parse(ns, paragraphContaining: max(start, end - 1))
+            end = max(last.contentEnd, start)
+            openText = "```\n"
+            closeText = "\n```"
+        }
+        let openLength = (openText as NSString).length
+        asSeparateUndoStep {
+            applyEdits([(NSRange(location: start, length: 0), openText), (NSRange(location: end, length: 0), closeText)],
+                       selection: NSRange(location: start + openLength, length: end - start))
+        }
+    }
+
+    // MARK: Return, Tab, Delete
+
     public override func insertNewline(_ sender: Any?) {
         let sel = selectedRange()
         guard !hasMarkedText(), selectedRanges.count == 1 else { return super.insertNewline(sender) }
         let prefix = LineParser.parse(ns, paragraphContaining: sel.location)
+
+        // Return at the end of an opening ``` line adds the closing fence below.
+        if sel.length == 0, sel.location == prefix.contentEnd, CodeParser.isFence(ns, prefix),
+           !CodeParser.fencedBlocks(ns).contains(where: { NSLocationInRange(prefix.start, $0) }) {
+            let indent = String(repeating: "\t", count: prefix.indent)
+            super.insertText("\n" + indent + "\n" + indent + "```", replacementRange: sel)
+            setSelectedRange(NSRange(location: sel.location + 1 + prefix.indent, length: 0))
+            return
+        }
         guard prefix.length > 0, sel.location >= prefix.contentStart else { return super.insertNewline(sender) }
 
         if sel.length == 0 && prefix.isContentEmpty {
@@ -314,7 +472,15 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
     public override func deleteBackward(_ sender: Any?) {
         let sel = selectedRange()
+        dashBulletCaret = nil
         if sel.length == 0, selectedRanges.count == 1, !hasMarkedText() {
+            // Deleting the opener of an empty automatic pair deletes its closer too.
+            if sel.location > 0, sel.location < ns.length,
+               let close = Self.pairs[ns.character(at: sel.location - 1)], ns.character(at: sel.location) == close,
+               ownedStorage.attribute(.stAutoCloser, at: sel.location, effectiveRange: nil) != nil {
+                setSelectedRange(NSRange(location: sel.location - 1, length: 2))
+                return super.deleteBackward(sender)
+            }
             let prefix = LineParser.parse(ns, paragraphContaining: sel.location)
             if prefix.length > 0, sel.location == prefix.contentStart {
                 if let range = prefix.markerRange {
@@ -349,6 +515,9 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
     public override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool) {
         var adjusted = ranges
+        if let caret = dashBulletCaret, ranges.first?.rangeValue != NSRange(location: caret, length: 0) {
+            dashBulletCaret = nil
+        }
         if ranges.count == 1, let r = ranges.first?.rangeValue, r.length == 0, r.location <= ns.length {
             let prefix = LineParser.parse(ns, paragraphContaining: r.location)
             if prefix.length > 0, r.location >= prefix.start, r.location < prefix.contentStart {
@@ -411,16 +580,83 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     }
 
     private var showingHandCursor = false
+    private var checkboxHoverArea: NSTrackingArea?
+
+    /// Mouse-moved events come only from this view's own tracking area, so they stop at the
+    /// edge of the visible text. (Window-wide mouse-moved events made NSTextView keep setting
+    /// the I-beam even after the pointer left the note.)
+    public override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let area = checkboxHoverArea { removeTrackingArea(area) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                  owner: self, userInfo: nil)
+        addTrackingArea(area)
+        checkboxHoverArea = area
+    }
+
+    /// Height of the strip along the top of the visible text that something else (the hover
+    /// title bar) is covering. The pointer there is an arrow, not an I-beam.
+    var coveredTopHeight: CGFloat = 0 {
+        didSet {
+            guard coveredTopHeight != oldValue, let window else { return }
+            window.invalidateCursorRects(for: self)
+            // Cursor rects only act when the pointer crosses into one, so a pointer already
+            // inside the changed area (e.g. just below the bar as it hides) keeps the old
+            // cursor until it leaves the window. Set the right one now.
+            guard window.isKeyWindow else { return }
+            let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+            guard visibleRect.contains(point) else { return }
+            if !uncoveredRect.contains(point) {
+                NSCursor.arrow.set()
+            } else if !showingHandCursor {
+                NSCursor.iBeam.set()
+            }
+        }
+    }
+
+    /// The visible part of the text not covered from above. (The view is flipped.)
+    private var uncoveredRect: NSRect {
+        var rect = visibleRect
+        let cut = min(max(coveredTopHeight, 0), rect.height)
+        rect.origin.y += cut
+        rect.size.height -= cut
+        return rect
+    }
+
+    public override func resetCursorRects() {
+        guard coveredTopHeight > 0 else { return super.resetCursorRects() }
+        addCursorRect(uncoveredRect, cursor: .iBeam)
+    }
+
+    public override func cursorUpdate(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        if coveredTopHeight > 0, !uncoveredRect.contains(point) {
+            NSCursor.arrow.set()
+        } else {
+            super.cursorUpdate(with: event)
+        }
+    }
 
     public override func mouseMoved(with event: NSEvent) {
-        let overCheckbox = isEditable && checkboxParagraph(at: convert(event.locationInWindow, from: nil)) != nil
+        let point = convert(event.locationInWindow, from: nil)
+        guard uncoveredRect.contains(point) else {
+            if showingHandCursor { NSCursor.arrow.set() }
+            showingHandCursor = false
+            return
+        }
+        let overCheckbox = isEditable && checkboxParagraph(at: point) != nil
         if overCheckbox {
             NSCursor.pointingHand.set()
         } else if showingHandCursor {
             NSCursor.iBeam.set()
         }
         showingHandCursor = overCheckbox
-        if !overCheckbox { super.mouseMoved(with: event) }
+    }
+
+    public override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        if showingHandCursor { NSCursor.arrow.set() }
+        showingHandCursor = false
     }
 
     private func toggleCheckboxes(at prefixes: [LinePrefix]) {
@@ -566,11 +802,12 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             if i > 0 { selection.append(NSAttributedString(string: "\n")) }
             selection.append(ownedStorage.attributedSubstring(from: range))
         }
+        let exported = NoteDocument.markdownExport(selection)
         switch type {
         case .string:
-            return pboard.setString(selection.string, forType: .string)
+            return pboard.setString(exported.string, forType: .string)
         case .rtf:
-            guard let data = NoteDocument.rtfData(for: selection, fontSize: style.fontSize) else { return false }
+            guard let data = NoteDocument.rtfData(for: exported, fontSize: style.fontSize) else { return false }
             return pboard.setData(data, forType: .rtf)
         default:
             return false

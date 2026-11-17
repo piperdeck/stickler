@@ -177,7 +177,6 @@ enum MainMenu {
     private static func windowMenu() -> NSMenu {
         let menu = NSMenu(title: "Window")
         menu.addItem(item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"))
-        menu.addItem(item("Collapse Note", #selector(NoteWindowController.toggleCollapsed(_:)), "m", [.command, .option]))
         menu.addItem(item("Float on Top", #selector(NoteWindowController.toggleFloating(_:)), "f", [.command, .option]))
         menu.addItem(.separator())
         menu.addItem(item("Bring All to Front", #selector(NSApplication.arrangeInFront(_:))))

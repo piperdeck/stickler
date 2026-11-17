@@ -103,7 +103,6 @@ public final class NotesController {
         for id in ids {
             guard var note = store.note(id) else { continue }
             note.archivedAt = nil
-            note.collapsed = false
             store.save(note)
             show(note, makeKey: true)
         }

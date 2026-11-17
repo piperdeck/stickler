@@ -40,10 +40,9 @@ public struct Note: Codable, Identifiable, Equatable {
     public var bold: [Span]
     public var italic: [Span]
     public var fontSize: Double
-    /// The note's expanded window frame in screen coordinates.
+    /// The note's window frame in screen coordinates.
     public var frame: CGRect?
     public var floating: Bool
-    public var collapsed: Bool
     public var createdAt: Date
     public var modifiedAt: Date
     /// Set when the note is closed. Archived notes live in the searchable archive.
@@ -51,8 +50,7 @@ public struct Note: Codable, Identifiable, Equatable {
 
     public init(id: UUID = UUID(), text: String = "", bold: [Span] = [], italic: [Span] = [],
                 fontSize: Double = Note.defaultFontSize, frame: CGRect? = nil, floating: Bool = false,
-                collapsed: Bool = false, createdAt: Date = Date(), modifiedAt: Date = Date(),
-                archivedAt: Date? = nil) {
+                createdAt: Date = Date(), modifiedAt: Date = Date(), archivedAt: Date? = nil) {
         self.id = id
         self.text = text
         self.bold = bold
@@ -60,7 +58,6 @@ public struct Note: Codable, Identifiable, Equatable {
         self.fontSize = fontSize
         self.frame = frame
         self.floating = floating
-        self.collapsed = collapsed
         self.createdAt = createdAt
         self.modifiedAt = modifiedAt
         self.archivedAt = archivedAt
@@ -75,7 +72,6 @@ public struct Note: Codable, Identifiable, Equatable {
         fontSize = try c.decodeIfPresent(Double.self, forKey: .fontSize) ?? Note.defaultFontSize
         frame = try c.decodeIfPresent(CGRect.self, forKey: .frame)
         floating = try c.decodeIfPresent(Bool.self, forKey: .floating) ?? false
-        collapsed = try c.decodeIfPresent(Bool.self, forKey: .collapsed) ?? false
         createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
         modifiedAt = try c.decodeIfPresent(Date.self, forKey: .modifiedAt) ?? createdAt
         archivedAt = try c.decodeIfPresent(Date.self, forKey: .archivedAt)

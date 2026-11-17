@@ -1,24 +1,5 @@
 import AppKit
 
-/// A note window. Double-clicking its title bar collapses it, like a window shade.
-final class NoteWindow: NSWindow {
-    var onTitlebarDoubleClick: (() -> Void)?
-
-    override func sendEvent(_ event: NSEvent) {
-        if event.type == .leftMouseDown, event.clickCount == 2, let content = contentView,
-           event.locationInWindow.y > content.frame.maxY, !isOverCloseButton(event) {
-            onTitlebarDoubleClick?()
-            return
-        }
-        super.sendEvent(event)
-    }
-
-    private func isOverCloseButton(_ event: NSEvent) -> Bool {
-        guard let button = standardWindowButton(.closeButton), let parent = button.superview else { return false }
-        return button.frame.insetBy(dx: -4, dy: -4).contains(parent.convert(event.locationInWindow, from: nil))
-    }
-}
-
 public final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextViewDelegate {
     static let defaultSize = NSSize(width: 280, height: 250)
     static let minContentSize = NSSize(width: 150, height: 70)
@@ -29,18 +10,17 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
     weak var notes: NotesController?
 
     private var isDirty = false
-    private var isCollapsed = false
-    private var expandedHeight: CGFloat
-    private var hoverArea: NSTrackingArea?
+    private let chrome: NoteChromeView
+    /// Margin between the text and the note's edge, the same on all four sides.
+    static let margin: CGFloat = 14
 
     init(note: Note, store: NoteStore) {
         self.note = note
         self.store = store
         let frame = note.frame ?? NSRect(origin: .zero, size: Self.defaultSize)
-        expandedHeight = frame.height
 
-        let window = NoteWindow(contentRect: frame, styleMask: [.titled, .closable, .miniaturizable, .resizable],
-                                backing: .buffered, defer: true)
+        let window = NSWindow(contentRect: frame, styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                              backing: .buffered, defer: true)
         window.setFrame(frame, display: false)
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
@@ -50,10 +30,20 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         window.tabbingMode = .disallowed
         window.collectionBehavior = [.fullScreenAuxiliary]
         window.contentMinSize = Self.minContentSize
-        window.acceptsMouseMovedEvents = true
         window.animationBehavior = .documentWindow
 
-        let scroll = NSScrollView(frame: NSRect(origin: .zero, size: window.contentLayoutRect.size))
+        // The text runs under the (hidden) title bar, so the margin can be even all round.
+        let contentSize = window.contentRect(forFrameRect: window.frame).size
+        chrome = NoteChromeView(frame: NSRect(origin: .zero, size: contentSize))
+        chrome.barHeight = max(window.frame.height - window.contentLayoutRect.height, 22)
+        chrome.hotZoneHeight = Self.margin
+
+        let scroll = NSScrollView(frame: chrome.bounds)
+        scroll.autoresizingMask = [.width, .height]
+        scroll.automaticallyAdjustsContentInsets = false
+        scroll.contentInsets = NSEdgeInsetsZero
+        scroll.contentView.automaticallyAdjustsContentInsets = false
+        scroll.contentView.contentInsets = NSEdgeInsetsZero
         scroll.drawsBackground = false
         scroll.borderType = .noBorder
         scroll.hasVerticalScroller = true
@@ -62,20 +52,21 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         scroll.verticalScrollElasticity = .automatic
 
         textView = NoteTextView(frame: NSRect(origin: .zero, size: scroll.contentSize), fontSize: CGFloat(note.fontSize))
+        textView.textContainerInset = NSSize(width: Self.margin, height: Self.margin - 3)
         scroll.documentView = textView
-        window.contentView = scroll
+        chrome.addSubview(scroll)
+        chrome.installBar()
+        window.contentView = chrome
         window.initialFirstResponder = textView
 
         super.init(window: window)
         window.delegate = self
-        window.onTitlebarDoubleClick = { [weak self] in self?.toggleCollapsed(nil) }
         textView.delegate = self
         textView.setContent(NoteDocument.attributedString(text: note.text, bold: note.bold, italic: note.italic))
 
         configureTitlebar()
         updateTitle()
         window.level = note.floating ? .floating : .normal
-        if note.collapsed { setCollapsed(true, animate: false) }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -84,27 +75,29 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
 
     private var closeButton: NSButton? { window?.standardWindowButton(.closeButton) }
 
+    /// The title bar, close button included, stays hidden until the pointer reaches the top
+    /// edge of the note, and hides again once it leaves the bar.
     private func configureTitlebar() {
         guard let window else { return }
         window.standardWindowButton(.miniaturizeButton)?.isHidden = true
         window.standardWindowButton(.zoomButton)?.isHidden = true
         closeButton?.alphaValue = 0
-        // The close button only appears while the pointer is over the note.
-        if let frameView = window.contentView?.superview {
-            let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-                                      owner: self, userInfo: nil)
-            frameView.addTrackingArea(area)
-            hoverArea = area
-        }
+        chrome.onHoverChange = { [weak self] visible in self?.setTitleBarVisible(visible) }
     }
 
-    public override func mouseEntered(with event: NSEvent) { setCloseButtonVisible(true) }
-    public override func mouseExited(with event: NSEvent) { setCloseButtonVisible(false) }
+    public var isTitleBarVisible: Bool { chrome.isBarVisible }
 
-    private func setCloseButtonVisible(_ visible: Bool) {
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = visible ? 0.12 : 0.25
-            closeButton?.animator().alphaValue = visible ? 1 : 0
+    func setTitleBarVisible(_ visible: Bool, animated: Bool = true) {
+        chrome.setBarVisible(visible, animated: animated)
+        textView.coveredTopHeight = visible ? chrome.barHeight : 0
+        guard let closeButton else { return }
+        if animated {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = visible ? 0.12 : 0.25
+                closeButton.animator().alphaValue = visible ? 1 : 0
+            }
+        } else {
+            closeButton.alphaValue = visible ? 1 : 0
         }
     }
 
@@ -121,8 +114,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         note.bold = textView.boldSpans
         note.italic = textView.italicSpans
         note.fontSize = Double(textView.style.fontSize)
-        note.frame = expandedFrame
-        note.collapsed = isCollapsed
+        note.frame = window?.frame ?? note.frame
         note.floating = window?.level == .floating
     }
 
@@ -163,58 +155,15 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
 
     public func windowDidMove(_ notification: Notification) { scheduleSave() }
 
-    public func windowDidResize(_ notification: Notification) {
-        if !isCollapsed, let window { expandedHeight = window.frame.height }
-        scheduleSave()
-    }
+    public func windowDidResize(_ notification: Notification) { scheduleSave() }
 
     public func windowDidResignKey(_ notification: Notification) { saveNow() }
 
     public func windowDidBecomeKey(_ notification: Notification) {
-        // A note that opens under the pointer never gets a mouse-entered event.
-        if let window, window.frame.contains(NSEvent.mouseLocation) { setCloseButtonVisible(true) }
-    }
-
-    // MARK: Collapse
-
-    private var titlebarHeight: CGFloat {
-        guard let window else { return 28 }
-        return window.frameRect(forContentRect: .zero).height
-    }
-
-    private var expandedFrame: NSRect? {
-        guard let frame = window?.frame else { return note.frame }
-        guard isCollapsed else { return frame }
-        return NSRect(x: frame.minX, y: frame.maxY - expandedHeight, width: frame.width, height: expandedHeight)
-    }
-
-    @objc public func toggleCollapsed(_ sender: Any?) {
-        setCollapsed(!isCollapsed, animate: true)
-        scheduleSave()
-    }
-
-    private func setCollapsed(_ collapsed: Bool, animate: Bool) {
-        guard let window else { return }
-        let frame = window.frame
-        if collapsed {
-            if !isCollapsed { expandedHeight = frame.height }
-            isCollapsed = true
-            window.makeFirstResponder(nil)
-            window.contentMinSize = NSSize(width: Self.minContentSize.width, height: 0)
-            window.contentMaxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: 0)
-            let height = titlebarHeight
-            window.setFrame(NSRect(x: frame.minX, y: frame.maxY - height, width: frame.width, height: height),
-                            display: true, animate: animate)
-            window.titleVisibility = .visible
-        } else {
-            isCollapsed = false
-            window.titleVisibility = .hidden
-            window.contentMaxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-            let height = max(expandedHeight, titlebarHeight + Self.minContentSize.height)
-            window.setFrame(NSRect(x: frame.minX, y: frame.maxY - height, width: frame.width, height: height),
-                            display: true, animate: animate)
-            window.contentMinSize = Self.minContentSize
-            window.makeFirstResponder(textView)
+        // A note that opens with the pointer at its top edge never gets a mouse-entered event.
+        if let window {
+            let p = chrome.convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)
+            if chrome.hotZone.contains(p) { setTitleBarVisible(true) }
         }
     }
 
@@ -251,19 +200,95 @@ extension NoteWindowController: NSMenuItemValidation {
         let size = textView.style.fontSize
         switch item.action {
         case #selector(makeTextBigger(_:)):
-            return !isCollapsed && size < NoteStyle.sizes.last!
+            return size < NoteStyle.sizes.last!
         case #selector(makeTextSmaller(_:)):
-            return !isCollapsed && size > NoteStyle.sizes.first!
+            return size > NoteStyle.sizes.first!
         case #selector(makeTextStandardSize(_:)):
-            return !isCollapsed && size != CGFloat(Note.defaultFontSize)
+            return size != CGFloat(Note.defaultFontSize)
         case #selector(toggleFloating(_:)):
             item.state = window?.level == .floating ? .on : .off
-            return true
-        case #selector(toggleCollapsed(_:)):
-            item.title = isCollapsed ? "Expand Note" : "Collapse Note"
             return true
         default:
             return true
         }
+    }
+}
+
+/// The note's content view: the scrolling text, with the title bar laid over its top edge.
+final class NoteChromeView: NSView {
+    /// Height of the strip along the top edge that brings up the title bar.
+    var hotZoneHeight: CGFloat = 14
+    var barHeight: CGFloat = 28 { didSet { bar.frame = barFrame } }
+    var onHoverChange: ((Bool) -> Void)?
+    private(set) var isBarVisible = false
+    private let bar = NoteTitleBar()
+    private var areas: [NSTrackingArea] = []
+
+    var hotZone: NSRect { NSRect(x: 0, y: bounds.maxY - hotZoneHeight, width: bounds.width, height: hotZoneHeight) }
+    private var barFrame: NSRect { NSRect(x: 0, y: bounds.maxY - barHeight, width: bounds.width, height: barHeight) }
+
+    /// Adds the bar above everything else; call after adding the scroll view.
+    func installBar() {
+        bar.frame = barFrame
+        bar.autoresizingMask = [.width, .minYMargin]
+        bar.alphaValue = 0
+        bar.isHidden = true
+        addSubview(bar)
+    }
+
+    func setBarVisible(_ visible: Bool, animated: Bool) {
+        guard visible != isBarVisible else { return }
+        isBarVisible = visible
+        if visible { bar.isHidden = false }
+        let finish = { [weak self] in
+            guard let self, !self.isBarVisible else { return }
+            self.bar.isHidden = true
+        }
+        guard animated else {
+            bar.alphaValue = visible ? 1 : 0
+            finish()
+            return
+        }
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = visible ? 0.12 : 0.25
+            bar.animator().alphaValue = visible ? 1 : 0
+        }, completionHandler: finish)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        areas.forEach(removeTrackingArea)
+        areas = [("hot", hotZone), ("bar", barFrame)].map { name, rect in
+            let area = NSTrackingArea(rect: rect, options: [.mouseEnteredAndExited, .activeAlways],
+                                      owner: self, userInfo: ["zone": name])
+            addTrackingArea(area)
+            return area
+        }
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        if event.trackingArea?.userInfo?["zone"] as? String == "hot" { onHoverChange?(true) }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        if event.trackingArea?.userInfo?["zone"] as? String == "bar" { onHoverChange?(false) }
+    }
+}
+
+/// The bar behind the close button. Dragging it moves the note.
+final class NoteTitleBar: NSView {
+    override var mouseDownCanMoveWindow: Bool { true }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .arrow)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        Theme.titleBar.setFill()
+        bounds.fill()
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        window?.performDrag(with: event)
     }
 }

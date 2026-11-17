@@ -84,7 +84,7 @@ struct ListShortcutTests {
     func shortcutsOnlyApplyAtLineStart() {
         let e = Editor()
         e.type("a * b -[c")
-        expect(e.text == "a * b -[c")
+        expect(e.text == "a * b -[c]")  // the "[" closes itself, but no checklist
     }
 
     func undoRestoresTypedShortcut() {
@@ -297,6 +297,22 @@ struct FormattingTests {
         expect(plain.pointSize == 24 && !plain.fontDescriptor.symbolicTraits.contains(.bold))
     }
 
+    /// The archive preview swaps notes of different sizes in one view. The view must end up
+    /// sized to the new note in the new style, or the old note's last line can linger.
+    func replacingContentWithNewStyleResizesAndRepaints() {
+        let e = Editor()
+        let long = (1...30).map { "• long line \($0)" }.joined(separator: "\n")
+        e.view.setContent(NoteDocument.attributedString(text: long, bold: [], italic: []), style: NoteStyle(fontSize: 14))
+        let tallHeight = e.view.frame.height
+        e.view.display()
+        e.view.setContent(NoteDocument.attributedString(text: "short\nnote", bold: [], italic: []), style: NoteStyle(fontSize: 16))
+        let lm = e.view.layoutManager!, tc = e.view.textContainer!
+        let used = lm.usedRect(for: tc).height + e.view.textContainerInset.height * 2
+        expect(e.view.frame.height < tallHeight)
+        expect(abs(e.view.frame.height - used) < 1)
+        expect((e.attribute(.font, at: 0) as! NSFont).pointSize == 16)
+    }
+
     func checkedItemsAreDimmedAndMarkersHidden() {
         let e = Editor()
         e.type("-[x] done")
@@ -401,6 +417,28 @@ struct PasteTests {
         expect(attrs[.font] == nil)
     }
 
+    func copyIsMarkdown() throws {
+        let e = Editor()
+        e.type("Trip\n-[x] book cabin\n-[call sam\n")
+        e.tab()
+        e.type("* bring map")
+        e.select(0, e.text.utf16.count)
+        let pb = NSPasteboard(name: NSPasteboard.Name("stickler-test-\(UUID().uuidString)"))
+        defer { pb.releaseGlobally() }
+        pb.declareTypes([.rtf, .string], owner: nil)
+        expect(e.view.writeSelection(to: pb, type: .string))
+        expect(e.view.writeSelection(to: pb, type: .rtf))
+        expect(pb.string(forType: .string) == "Trip\n- [x] book cabin\n- [ ] call sam\n\t- bring map")
+        // Pasting the Markdown back gives the same note.
+        let f = Editor()
+        f.event { f.view.insertPasted(try! require(NoteDocument.read(from: pb, type: .rtf))) }
+        expect(f.text == e.text)
+        // A selection inside a line has no marker to rewrite.
+        e.select(9, 4)
+        expect(e.view.writeSelection(to: pb, type: .string))
+        expect(pb.string(forType: .string) == "book")
+    }
+
     func copyRoundTripsBold() throws {
         let e = Editor()
         e.type("hello")
@@ -463,10 +501,217 @@ struct ModelTests {
     }
 }
 
+@MainActor
+struct DashBulletTests {
+    func dashSpaceStartsBullet() {
+        let e = Editor()
+        e.type("- milk\neggs")
+        expect(e.text == "• milk\n• eggs")
+    }
+
+    func dashSpaceBracketStillStartsChecklist() {
+        let e = Editor()
+        e.type("- [ ] task")
+        expect(e.text == "[ ] task")
+        let f = Editor()
+        f.type("- [x] done")
+        expect(f.text == "[x] done")
+    }
+
+    func bracketLaterInDashBulletIsLiteral() {
+        let e = Editor()
+        e.type("- ")
+        e.type("a")
+        e.backspace()
+        e.type("[")
+        expect(e.text == "• []")
+    }
+
+    func undoRestoresDash() {
+        let e = Editor()
+        e.type("- ")
+        e.undo.undo()
+        expect(e.text == "- ")
+    }
+}
+
+@MainActor
+struct PairTests {
+    func bracketsAndQuotesClose() {
+        let e = Editor()
+        e.type("f(")
+        expect(e.text == "f()")
+        expect(e.caret == 2)
+        e.type("x")
+        expect(e.text == "f(x)")
+    }
+
+    func typingCloserStepsOver() {
+        let e = Editor()
+        e.type("(a)")
+        expect(e.text == "(a)")
+        expect(e.caret == 3)
+        e.type(")")
+        expect(e.text == "(a))")  // a closer that wasn't auto-inserted is typed normally
+    }
+
+    func quotesDontPairAfterLetters() {
+        let e = Editor()
+        e.type("don't say \"hi\"")
+        expect(e.text == "don't say \"hi\"")
+    }
+
+    func noPairBeforeText() {
+        let e = Editor()
+        e.type("word")
+        e.select(0)
+        e.type("(")
+        expect(e.text == "(word")
+    }
+
+    func selectionIsWrapped() {
+        let e = Editor()
+        e.type("hello world")
+        e.select(6, 5)
+        e.type("\"")
+        expect(e.text == "hello \"world\"")
+        expect(e.view.selectedRange() == NSRange(location: 7, length: 5))
+        e.type("(")
+        expect(e.text == "hello \"(world)\"")
+    }
+
+    func backspaceDeletesEmptyPair() {
+        let e = Editor()
+        e.type("a{")
+        e.backspace()
+        expect(e.text == "a")
+    }
+
+    func undoRemovesPair() {
+        let e = Editor()
+        e.type("x ")
+        e.type("[")
+        e.undo.undo()
+        expect(e.text == "x ")
+    }
+
+    func canBeTurnedOff() {
+        let e = Editor()
+        e.view.autoPairsEnabled = false
+        e.type("(\"")
+        expect(e.text == "(\"")
+    }
+}
+
+@MainActor
+struct CodeTests {
+    func backticksPairAndStepOver() {
+        let e = Editor()
+        e.type("run `ls`")
+        expect(e.text == "run `ls`")
+        expect(e.caret == 8)
+    }
+
+    func inlineCodeIsMonospaced() throws {
+        let e = Editor()
+        e.type("run `ls -la` now")
+        let font = try require(e.attribute(.font, at: 6) as? NSFont)
+        expect(font.isFixedPitch)
+        expect(e.attribute(.stInlineCode, at: 4) != nil)
+        expect(e.attribute(.stInlineCode, at: 13) == nil)
+        let plain = try require(e.attribute(.font, at: 14) as? NSFont)
+        expect(!plain.isFixedPitch)
+    }
+
+    func typingFenceAndReturnClosesBlock() {
+        let e = Editor()
+        e.type("```")
+        expect(e.text == "```")
+        e.returnKey()
+        expect(e.text == "```\n\n```")
+        expect(e.caret == 4)
+        e.type("* not a bullet\nx")
+        expect(e.text == "```\n* not a bullet\nx\n```")
+        expect(e.attribute(.stCodeBlock, at: 5) != nil)
+        expect((e.attribute(.font, at: 5) as? NSFont)?.isFixedPitch == true)
+    }
+
+    func unterminatedFenceIsPlainText() {
+        let e = Editor()
+        e.view.autoPairsEnabled = false
+        e.event { e.view.insertText("```\nhello", replacementRange: NSRange(location: NSNotFound, length: 0)) }
+        expect(e.attribute(.stCodeBlock, at: 5) == nil)
+        e.type("\n```")
+        expect(e.attribute(.stCodeBlock, at: 5) != nil)
+        // Deleting the closing fence turns the block back into text.
+        e.backspace(); e.backspace(); e.backspace()
+        expect(e.attribute(.stCodeBlock, at: 5) == nil)
+    }
+
+    func backtickAroundLinesMakesBlock() {
+        let e = Editor()
+        e.view.autoPairsEnabled = false
+        e.type("a\nb")
+        e.view.autoPairsEnabled = true
+        e.select(0, 3)
+        e.type("`")
+        expect(e.text == "```\na\nb\n```")
+        expect(e.view.selectedRange() == NSRange(location: 4, length: 3))
+    }
+
+    /// The caret beside inline code mustn't pick up its monospaced font: deleting the code
+    /// would leave an empty line (and caret) shorter than a normal one.
+    func inlineCodeLeavesNoTrace() {
+        let e = Editor()
+        e.type("`x")
+        e.press(#selector(NSResponder.moveToEndOfParagraph(_:)))
+        expect((e.view.typingAttributes[.font] as? NSFont) == e.view.style.regular)
+        e.view.selectAll(nil)
+        e.backspace()
+        expect(e.text.isEmpty)
+        expect((e.view.typingAttributes[.font] as? NSFont) == e.view.style.regular)
+        let lm = e.view.layoutManager!
+        lm.ensureLayout(for: e.view.textContainer!)
+        expect(lm.extraLineFragmentRect.height == lm.defaultLineHeight(for: e.view.style.regular))
+    }
+
+    func lineOfOnlyInlineCodeIsFullHeight() {
+        let e = Editor()
+        e.type("plain\n`code")
+        let lm = e.view.layoutManager!
+        lm.ensureLayout(for: e.view.textContainer!)
+        var heights: [CGFloat] = []
+        lm.enumerateLineFragments(forGlyphRange: NSRange(location: 0, length: lm.numberOfGlyphs)) { _, used, _, _, _ in
+            heights.append(used.height)
+        }
+        expect(heights.count == 2)
+        expect(heights.last == heights.first.map { $0 - e.view.style.lineSpacing })
+    }
+}
+
 // MARK: - Registry (generated)
 
 @MainActor
 let allChecks: [(String, () throws -> Void)] = [
+    ("DashBulletTests.dashSpaceStartsBullet", { DashBulletTests().dashSpaceStartsBullet() }),
+    ("DashBulletTests.dashSpaceBracketStillStartsChecklist", { DashBulletTests().dashSpaceBracketStillStartsChecklist() }),
+    ("DashBulletTests.bracketLaterInDashBulletIsLiteral", { DashBulletTests().bracketLaterInDashBulletIsLiteral() }),
+    ("DashBulletTests.undoRestoresDash", { DashBulletTests().undoRestoresDash() }),
+    ("PairTests.bracketsAndQuotesClose", { PairTests().bracketsAndQuotesClose() }),
+    ("PairTests.typingCloserStepsOver", { PairTests().typingCloserStepsOver() }),
+    ("PairTests.quotesDontPairAfterLetters", { PairTests().quotesDontPairAfterLetters() }),
+    ("PairTests.noPairBeforeText", { PairTests().noPairBeforeText() }),
+    ("PairTests.selectionIsWrapped", { PairTests().selectionIsWrapped() }),
+    ("PairTests.backspaceDeletesEmptyPair", { PairTests().backspaceDeletesEmptyPair() }),
+    ("PairTests.undoRemovesPair", { PairTests().undoRemovesPair() }),
+    ("PairTests.canBeTurnedOff", { PairTests().canBeTurnedOff() }),
+    ("CodeTests.backticksPairAndStepOver", { CodeTests().backticksPairAndStepOver() }),
+    ("CodeTests.inlineCodeIsMonospaced", { try CodeTests().inlineCodeIsMonospaced() }),
+    ("CodeTests.typingFenceAndReturnClosesBlock", { CodeTests().typingFenceAndReturnClosesBlock() }),
+    ("CodeTests.unterminatedFenceIsPlainText", { CodeTests().unterminatedFenceIsPlainText() }),
+    ("CodeTests.backtickAroundLinesMakesBlock", { CodeTests().backtickAroundLinesMakesBlock() }),
+    ("CodeTests.inlineCodeLeavesNoTrace", { CodeTests().inlineCodeLeavesNoTrace() }),
+    ("CodeTests.lineOfOnlyInlineCodeIsFullHeight", { CodeTests().lineOfOnlyInlineCodeIsFullHeight() }),
     ("ListShortcutTests.asteriskSpaceStartsBullet", { ListShortcutTests().asteriskSpaceStartsBullet() }),
     ("ListShortcutTests.dashBracketStartsChecklist", { ListShortcutTests().dashBracketStartsChecklist() }),
     ("ListShortcutTests.dashSpaceBracketStartsChecklist", { ListShortcutTests().dashSpaceBracketStartsChecklist() }),
@@ -503,6 +748,8 @@ let allChecks: [(String, () throws -> Void)] = [
     ("PasteTests.pasteIntoListItemStripsDuplicateMarker", { PasteTests().pasteIntoListItemStripsDuplicateMarker() }),
     ("PasteTests.pasteMidLineKeepsFirstLineLiteral", { PasteTests().pasteMidLineKeepsFirstLineLiteral() }),
     ("PasteTests.richTextIsReducedToBoldAndItalic", { PasteTests().richTextIsReducedToBoldAndItalic() }),
+    ("FormattingTests.replacingContentWithNewStyleResizesAndRepaints", { FormattingTests().replacingContentWithNewStyleResizesAndRepaints() }),
+    ("PasteTests.copyIsMarkdown", { try PasteTests().copyIsMarkdown() }),
     ("PasteTests.copyRoundTripsBold", { try PasteTests().copyRoundTripsBold() }),
     ("ModelTests.paragraphStarts", { ModelTests().paragraphStarts() }),
     ("ModelTests.titlesSkipMarkersAndBlankLines", { ModelTests().titlesSkipMarkersAndBlankLines() }),

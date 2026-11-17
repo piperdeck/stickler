@@ -25,6 +25,21 @@ enum Snapshots {
         return note
     }
 
+    /// Inline and fenced code, shown with the title bar up.
+    static func codeNote() -> Note {
+        var note = Note(text: """
+        Deploy notes
+        Run `make release` from the repo root, then:
+        ```
+        git tag v1.2
+        git push --tags
+        ```
+        • Check the "status" page
+        """)
+        note.frame = NSRect(x: 200, y: 300, width: 300, height: 230)
+        return note
+    }
+
     static func run(directory: String) throws {
         let out = URL(fileURLWithPath: directory, isDirectory: true)
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
@@ -43,6 +58,11 @@ enum Snapshots {
             let bigController = NoteWindowController(note: big, store: store)
             bigController.window?.appearance = NSAppearance(named: appearance)
             try capture(bigController.window!, to: out.appendingPathComponent("note-large-\(name).png"))
+
+            let code = NoteWindowController(note: codeNote(), store: store)
+            code.window?.appearance = NSAppearance(named: appearance)
+            code.setTitleBarVisible(true, animated: false)
+            try capture(code.window!, to: out.appendingPathComponent("note-code-\(name).png"))
         }
 
         // Archive with a few notes and an active search.
@@ -84,13 +104,7 @@ enum Snapshots {
 
         let hovered = NoteWindowController(note: sampleNote(), store: store)
         hovered.window?.orderFront(nil)
-        hovered.mouseEntered(with: NSEvent())
-
-        var collapsedNote = sampleNote()
-        collapsedNote.frame = NSRect(x: 560, y: 300, width: 300, height: 290)
-        let collapsed = NoteWindowController(note: collapsedNote, store: store)
-        collapsed.window?.orderFront(nil)
-        collapsed.toggleCollapsed(nil)
+        hovered.setTitleBarVisible(true, animated: false)
 
         RunLoop.main.run(until: Date().addingTimeInterval(1.5))
         let searching = ArchiveWindowController(store: store, notes: notes)
@@ -101,7 +115,7 @@ enum Snapshots {
         RunLoop.main.run(until: Date().addingTimeInterval(1.0))
 
         for (name, window) in [("live-archive", archive.window), ("live-archive-search", searching.window),
-                               ("live-note-hover", hovered.window), ("live-note-collapsed", collapsed.window)] {
+                               ("live-note-hover", hovered.window)] {
             guard let window else { continue }
             let task = Process()
             task.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")

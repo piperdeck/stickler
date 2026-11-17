@@ -10,10 +10,25 @@ echo "▸ Compiling"
 swift build -c release --product Stickler
 BIN="$(swift build -c release --show-bin-path)/Stickler"
 
-if [ ! -f Resources/AppIcon.icns ]; then
-    echo "▸ Drawing icon"
-    swift scripts/make-icon.swift build/AppIcon.iconset >/dev/null
-    iconutil -c icns build/AppIcon.iconset -o Resources/AppIcon.icns
+# The icon is designed in Resources/Stickler.icon (Icon Composer). Compiling it the usual way
+# needs Xcode's actool, so instead Icon Composer's ictool renders it, and the result is
+# committed as Resources/AppIcon.icns. It's regenerated whenever the .icon changes.
+ICTOOL="/Applications/Icon Composer.app/Contents/Executables/ictool"
+ICON_SRC="Resources/Stickler.icon"
+if [ ! -f Resources/AppIcon.icns ] || [ -n "$(find "$ICON_SRC" -newer Resources/AppIcon.icns -print -quit)" ]; then
+    if [ -x "$ICTOOL" ]; then
+        echo "▸ Rendering icon from $ICON_SRC"
+        rm -rf build/AppIcon.iconset && mkdir -p build
+        "$ICTOOL" "$ICON_SRC" --export-image --output-file build/AppIcon-render.png \
+            --platform macOS --rendition Default --width 1024 --height 1024 --scale 1 >/dev/null
+        swift scripts/make-icon.swift build/AppIcon-render.png build/AppIcon.iconset
+        iconutil -c icns build/AppIcon.iconset -o Resources/AppIcon.icns
+    elif [ ! -f Resources/AppIcon.icns ]; then
+        echo "✗ Resources/AppIcon.icns is missing and Icon Composer isn't installed to render it" >&2
+        exit 1
+    else
+        echo "▸ Icon Composer not found; using the existing Resources/AppIcon.icns"
+    fi
 fi
 
 echo "▸ Assembling $APP"

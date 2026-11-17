@@ -37,6 +37,34 @@ enum NoteDocument {
     static let readableTypes: [NSPasteboard.PasteboardType] = [.rtf, .rtfd, .string]
 
     /// Plain-text-plus-bold/italic RTF for other apps, at the note's size, with no colors.
+    /// Rewrites list markers as Markdown for other apps: "• " → "- ", "[ ] " → "- [ ] ",
+    /// "[x] " → "- [x] ". Pasting back into a note turns them into markers again.
+    static func markdownExport(_ s: NSAttributedString) -> NSAttributedString {
+        let out = NSMutableAttributedString(attributedString: s)
+        let ns = s.string as NSString
+        var edits: [(NSRange, String)] = []
+        var loc = 0
+        while loc < ns.length {
+            let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
+            let prefix = LineParser.parse(ns, paragraphRange: para)
+            if let marker = prefix.marker, let range = prefix.markerRange {
+                let markdown: String
+                switch marker {
+                case .bullet: markdown = "- "
+                case .unchecked: markdown = "- [ ] "
+                case .checked: markdown = "- [x] "
+                }
+                edits.append((range, markdown))
+            }
+            loc = NSMaxRange(para)
+        }
+        for (range, text) in edits.reversed() {
+            let attrs = out.attributes(at: range.location, effectiveRange: nil)
+            out.replaceCharacters(in: range, with: NSAttributedString(string: text, attributes: attrs))
+        }
+        return out
+    }
+
     static func rtfData(for s: NSAttributedString, fontSize: CGFloat) -> Data? {
         let style = NoteStyle(fontSize: fontSize)
         let out = NSMutableAttributedString(string: s.string)

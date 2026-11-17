@@ -162,26 +162,6 @@ struct AppTests {
         expect(saved.first?.text == "remember me")
     }
 
-    func collapseKeepsExpandedSize() {
-        defer { cleanUp() }
-        let notes = makeNotes()
-        notes.store.load()
-        let controller = notes.newNote()
-        type("x", into: controller.textView)
-        let window = controller.window!
-        let expanded = window.frame
-        controller.toggleCollapsed(nil)
-        wait(0.5)
-        expect(window.frame.height < 60)
-        expect(window.frame.maxY == expanded.maxY)
-        notes.saveAll()
-        expect(savedNote(controller.note.id)?.collapsed == true)
-        expect(savedNote(controller.note.id)?.frame == expanded)
-        controller.toggleCollapsed(nil)
-        wait(0.5)
-        expect(window.frame == expanded)
-    }
-
     func shortcutsReachTheRightActions() {
         let menu = MainMenu.build()
         let recorder = ShortcutRecorder()
@@ -300,6 +280,72 @@ struct AppTests {
         expect(emojiFont.pointSize == 15)
     }
 
+    func pointerOutsideNoteIsLeftAlone() {
+        defer { cleanUp() }
+        let notes = makeNotes()
+        notes.store.load()
+        let controller = notes.newNote()
+        let window = controller.window!
+        let view = controller.textView
+        type("-[task", into: view)
+        view.layoutManager!.ensureLayout(for: view.textContainer!)
+        expect(!window.acceptsMouseMovedEvents)
+        func move(_ p: NSPoint) {
+            view.mouseMoved(with: NSEvent.mouseEvent(with: .mouseMoved, location: p, modifierFlags: [],
+                                                     timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                                     eventNumber: 0, clickCount: 0, pressure: 0)!)
+        }
+        let box = view.noteLayoutManager.markerRect(forCharacterAt: 0)!
+        let center = view.convert(NSPoint(x: box.midX + view.textContainerOrigin.x, y: box.midY + view.textContainerOrigin.y), to: nil)
+        NSCursor.arrow.set()
+        move(center)
+        expect(NSCursor.current == NSCursor.pointingHand)
+        move(NSPoint(x: -150, y: center.y))   // straight out of the window
+        expect(NSCursor.current == NSCursor.arrow)
+        move(NSPoint(x: -150, y: 40))
+        expect(NSCursor.current == NSCursor.arrow)
+    }
+
+    func titleBarShowsOnlyWhenPointerIsAtTheTop() {
+        defer { cleanUp() }
+        let notes = makeNotes()
+        notes.store.load()
+        let controller = notes.newNote()
+        let window = controller.window!
+        let view = controller.textView
+        type("First line of the note", into: view)
+        let frameView = window.contentView!.superview!
+        // Just below the top edge, over the first line of text.
+        let top = NSPoint(x: window.frame.width / 2, y: window.frame.height - NoteWindowController.margin - 4)
+        func hit() -> NSView? { frameView.hitTest(frameView.convert(top, from: nil)) }
+        expect(!controller.isTitleBarVisible)
+        expect(hit()?.isDescendant(of: view) == true)
+        // NSTextView doesn't let a click move the window, so the frame passes it to the text.
+        expect(view.mouseDownCanMoveWindow == false)
+        expect(window.standardWindowButton(.closeButton)?.alphaValue == 0)
+
+        controller.setTitleBarVisible(true, animated: false)
+        expect(hit() is NoteTitleBar)
+        expect(window.standardWindowButton(.closeButton)?.alphaValue == 1)
+        // The text's I-beam must stop where the bar begins.
+        expect(view.coveredTopHeight > 0)
+
+        controller.setTitleBarVisible(false, animated: false)
+        expect(hit()?.isDescendant(of: view) == true)
+        expect(view.coveredTopHeight == 0)
+
+        // The text area reaches the top of the window, under where the title bar was, and
+        // nothing pushes the first line down from its margin.
+        window.layoutIfNeeded()
+        let scroll = view.enclosingScrollView!
+        expect(scroll.frame == window.contentView!.bounds)
+        expect(window.contentView!.bounds.height == window.frame.height)
+        expect(scroll.contentView.bounds.origin == .zero)
+        let firstLine = view.convert(NSPoint(x: view.textContainerOrigin.x, y: view.textContainerOrigin.y), to: nil)
+        expect(firstLine.x == NoteWindowController.margin)
+        expect(window.frame.height - firstLine.y == view.textContainerInset.height)
+    }
+
     func archiveSearchFiltersNotes() {
         defer { cleanUp() }
         let notes = makeNotes()
@@ -330,10 +376,11 @@ let appChecks: [(String, () throws -> Void)] = [
     ("AppTests.closingBlankNoteDiscardsIt", { AppTests().closingBlankNoteDiscardsIt() }),
     ("AppTests.fontSizeIsPerNoteAndPersists", { AppTests().fontSizeIsPerNoteAndPersists() }),
     ("AppTests.notesReopenWhereTheyWere", { AppTests().notesReopenWhereTheyWere() }),
-    ("AppTests.collapseKeepsExpandedSize", { AppTests().collapseKeepsExpandedSize() }),
     ("AppTests.shortcutsReachTheRightActions", { AppTests().shortcutsReachTheRightActions() }),
     ("AppTests.clickingCircleTogglesCheckbox", { AppTests().clickingCircleTogglesCheckbox() }),
     ("AppTests.undoStepsThroughRealEventGroups", { AppTests().undoStepsThroughRealEventGroups() }),
     ("AppTests.emojiAndOtherScriptsKeepTheirFonts", { AppTests().emojiAndOtherScriptsKeepTheirFonts() }),
+    ("AppTests.pointerOutsideNoteIsLeftAlone", { AppTests().pointerOutsideNoteIsLeftAlone() }),
+    ("AppTests.titleBarShowsOnlyWhenPointerIsAtTheTop", { AppTests().titleBarShowsOnlyWhenPointerIsAtTheTop() }),
     ("AppTests.archiveSearchFiltersNotes", { AppTests().archiveSearchFiltersNotes() }),
 ]
