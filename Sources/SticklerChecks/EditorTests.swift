@@ -675,6 +675,15 @@ struct CodeTests {
         expect(lm.extraLineFragmentRect.height == lm.defaultLineHeight(for: e.view.style.regular))
     }
 
+    func emptyLineAfterHeadingHasNoHeadingSpacing() {
+        let e = Editor()
+        e.type("# Head\n")
+        // NSTextView copies typing attributes from the character before the caret: here the heading's newline.
+        e.view.typingAttributes = e.view.textStorage!.attributes(at: e.caret - 1, effectiveRange: nil)
+        let style = e.view.typingAttributes[.paragraphStyle] as? NSParagraphStyle
+        expect(style?.paragraphSpacingBefore == 0)
+    }
+
     func lineOfOnlyInlineCodeIsFullHeight() {
         let e = Editor()
         e.type("plain\n`code")
@@ -711,6 +720,7 @@ let allChecks: [(String, () throws -> Void)] = [
     ("CodeTests.unterminatedFenceIsPlainText", { CodeTests().unterminatedFenceIsPlainText() }),
     ("CodeTests.backtickAroundLinesMakesBlock", { CodeTests().backtickAroundLinesMakesBlock() }),
     ("CodeTests.inlineCodeLeavesNoTrace", { CodeTests().inlineCodeLeavesNoTrace() }),
+    ("CodeTests.emptyLineAfterHeadingHasNoHeadingSpacing", { CodeTests().emptyLineAfterHeadingHasNoHeadingSpacing() }),
     ("CodeTests.lineOfOnlyInlineCodeIsFullHeight", { CodeTests().lineOfOnlyInlineCodeIsFullHeight() }),
     ("ListShortcutTests.asteriskSpaceStartsBullet", { ListShortcutTests().asteriskSpaceStartsBullet() }),
     ("ListShortcutTests.dashBracketStartsChecklist", { ListShortcutTests().dashBracketStartsChecklist() }),

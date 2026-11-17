@@ -130,6 +130,15 @@ public final class NoteStyle {
     let checkboxDiameter: CGFloat
     let bulletDiameter: CGFloat
     let lineSpacing: CGFloat
+    /// Extra space below each paragraph, and below a code block. List items get a little less,
+    /// so lists stay together, and the lines inside a code block get none.
+    let paragraphSpacing: CGFloat
+    var listItemSpacing: CGFloat { (paragraphSpacing / 3).rounded() }
+    /// Extra space above a heading, on top of the previous paragraph's: most for a title, least for a subheading.
+    func headingSpacing(level: Int) -> CGFloat {
+        let scale: [Int: CGFloat] = [1: 1.0, 2: 0.7, 3: 0.4]
+        return (fontSize * (scale[level] ?? 0)).rounded()
+    }
     /// Height of one line of regular text, before line spacing.
     let textLineHeight: CGFloat
     private var paragraphStyles: [Int: NSParagraphStyle] = [:]
@@ -154,6 +163,7 @@ public final class NoteStyle {
         bulletDiameter = max(4, (regular.capHeight * 0.42).rounded())
         markerWidth = (checkboxDiameter + size * 0.5).rounded()
         lineSpacing = (size * 0.22).rounded()
+        paragraphSpacing = (size * 0.35).rounded()
         textLineHeight = NSLayoutManager().defaultLineHeight(for: regular)
     }
 
@@ -202,11 +212,15 @@ public final class NoteStyle {
     /// Inset of code from the edges of its block's background.
     var codePadding: CGFloat { (fontSize * 0.6).rounded() }
 
-    func paragraphStyle(indent: Int, hasMarker: Bool, inCodeBlock: Bool = false, heading: Int = 0) -> NSParagraphStyle {
-        let key = (indent * 4 + (hasMarker ? 1 : 0) + (inCodeBlock ? 2 : 0)) * 8 + heading
+    func paragraphStyle(indent: Int, hasMarker: Bool, inCodeBlock: Bool = false, heading: Int = 0,
+                        endsCodeBlock: Bool = false) -> NSParagraphStyle {
+        let key = ((indent * 4 + (hasMarker ? 1 : 0) + (inCodeBlock ? 2 : 0)) * 8 + heading) * 2 + (endsCodeBlock ? 1 : 0)
         if let cached = paragraphStyles[key] { return cached }
         let style = NSMutableParagraphStyle()
         style.lineSpacing = lineSpacing
+        style.paragraphSpacing = inCodeBlock ? (endsCodeBlock ? paragraphSpacing : 0)
+            : hasMarker ? listItemSpacing : paragraphSpacing
+        style.paragraphSpacingBefore = inCodeBlock ? 0 : headingSpacing(level: heading)
         style.tabStops = (1...24).map { NSTextTab(textAlignment: .left, location: CGFloat($0) * indentWidth) }
         style.defaultTabInterval = indentWidth
         let pad = inCodeBlock ? codePadding : 0
@@ -276,18 +290,20 @@ enum NoteStyler {
         while loc < NSMaxRange(full) {
             let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
             guard para.length > 0 else { break }
-            let inBlock = blocks.contains { NSLocationInRange(para.location, $0) }
-            styleParagraph(storage, ns: ns, paragraph: para, style: style, inCodeBlock: inBlock)
+            let block = blocks.first { NSLocationInRange(para.location, $0) }
+            styleParagraph(storage, ns: ns, paragraph: para, style: style, inCodeBlock: block != nil,
+                           endsCodeBlock: block.map { NSMaxRange(para) >= NSMaxRange($0) } ?? false)
             loc = NSMaxRange(para)
         }
     }
 
     private static func styleParagraph(_ storage: NSTextStorage, ns: NSString, paragraph para: NSRange,
-                                       style: NoteStyle, inCodeBlock: Bool) {
+                                       style: NoteStyle, inCodeBlock: Bool, endsCodeBlock: Bool) {
         let prefix = LineParser.parse(ns, paragraphRange: para)
         let heading = inCodeBlock ? 0 : HeadingParser.level(ns, prefix)
         let paragraphStyle = style.paragraphStyle(indent: prefix.indent, hasMarker: prefix.marker != nil,
-                                                  inCodeBlock: inCodeBlock, heading: heading)
+                                                  inCodeBlock: inCodeBlock, heading: heading,
+                                                  endsCodeBlock: endsCodeBlock)
         let isFence = inCodeBlock && CodeParser.isFence(ns, prefix)
         let color = isFence ? Theme.codeDelimiter : prefix.marker == .checked ? Theme.checkedText : Theme.text
 

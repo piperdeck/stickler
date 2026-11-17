@@ -161,11 +161,14 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     /// Display-only attributes are derived from the text, so typed characters never inherit them.
     /// The font is re-derived too: NSTextView copies it from the text beside the caret, and a
     /// monospaced face left over from inline code would otherwise set the height of the caret
-    /// and of an empty line, even after the code itself is deleted.
+    /// and of an empty line, even after the code itself is deleted. So is the paragraph style:
+    /// it's copied from the newline before the caret, and after a heading that would give the
+    /// empty line below it the heading's space above until something is typed there.
     public override var typingAttributes: [NSAttributedString.Key: Any] {
         get { super.typingAttributes }
         set {
             var attrs = Self.withoutDerivedKeys(newValue)
+            attrs[.paragraphStyle] = style.paragraphStyle(indent: 0, hasMarker: false)
             if newValue[.stCodeBlock] != nil || newValue[.stInlineCode] != nil {
                 // Code is never bold or italic.
                 attrs[.stBold] = nil

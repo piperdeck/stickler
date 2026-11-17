@@ -34,7 +34,8 @@ enum Snapshots {
         git tag v1.2
         git push --tags
         ```
-        • Check the "status" page
+        • Check the `status` page
+        Then post in #releases
         """)
         note.frame = NSRect(x: 200, y: 300, width: 300, height: 230)
         return note
@@ -47,7 +48,7 @@ enum Snapshots {
         ## Packing
         • Tent and `stakes`
         [ ] Stove
-        ### Later
+        ### Later, `maybe`
         Call the ranger station
         """
         let ns = text as NSString

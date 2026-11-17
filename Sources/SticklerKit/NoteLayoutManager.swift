@@ -59,7 +59,7 @@ final class NoteLayoutManager: NSLayoutManager {
                 guard !rect.isNull else { return }
                 // The text view clips to the container, so the panel stays inside it and the
                 // code is padded in from its edges by the paragraph style instead.
-                rect.size.height -= lineSpacing / 2
+                rect.size.height -= lineSpacing / 2 + style.paragraphSpacing
                 let box = rect.insetBy(dx: 0, dy: -2).offsetBy(dx: origin.x, dy: origin.y)
                 NSBezierPath(roundedRect: box, xRadius: 6, yRadius: 6).fill()
             }
@@ -69,10 +69,24 @@ final class NoteLayoutManager: NSLayoutManager {
                 var span = NSRange()
                 _ = storage.attribute(.stInlineCode, at: range.location, longestEffectiveRange: &span, in: all)
                 let glyphs = glyphRange(forCharacterRange: span, actualCharacterRange: nil)
+                // The paragraph's last line also carries the space below the paragraph…
+                let paragraph = (storage.string as NSString).paragraphRange(for: span)
+                let lastLine = lineFragmentRect(forGlyphAt: glyphIndexForCharacter(at: NSMaxRange(paragraph) - 1),
+                                                effectiveRange: nil)
+                let firstLine = lineFragmentRect(forGlyphAt: glyphIndexForCharacter(at: paragraph.location), effectiveRange: nil)
+                let paragraphStyle = storage.attribute(.paragraphStyle, at: span.location, effectiveRange: nil) as? NSParagraphStyle
+                let after = paragraphStyle?.paragraphSpacing ?? 0
+                // And its first line, the space above it (headings).
+                let before = paragraphStyle?.paragraphSpacingBefore ?? 0
                 enumerateEnclosingRects(forGlyphRange: glyphs, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
                                         in: container) { rect, _ in
                     var r = rect
                     r.size.height -= lineSpacing
+                    if rect.maxY >= lastLine.maxY - 0.5 { r.size.height -= after }
+                    if before > 0, rect.minY <= firstLine.minY + 0.5 {
+                        r.origin.y += before
+                        r.size.height -= before
+                    }
                     let box = r.insetBy(dx: -2, dy: 0).offsetBy(dx: origin.x, dy: origin.y)
                     NSBezierPath(roundedRect: box, xRadius: 3.5, yRadius: 3.5).fill()
                 }

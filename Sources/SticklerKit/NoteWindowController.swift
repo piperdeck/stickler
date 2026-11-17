@@ -811,9 +811,49 @@ final class BarButton: NSButton {
             .withSymbolConfiguration(.init(pointSize: 12, weight: .medium))
     }
 
+    /// Whether the pointer is over the button. Like a toolbar button, it then gets a faint
+    /// rounded background, a little stronger when the button is also on.
+    private(set) var isHovered = false {
+        didSet { if isHovered != oldValue { needsDisplay = true } }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.filter { $0.owner === self }.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                       owner: self, userInfo: nil))
+        refreshHover()
+    }
+
+    override func mouseEntered(with event: NSEvent) { isHovered = isEnabled }
+    override func mouseExited(with event: NSEvent) { isHovered = false }
+
+    override func mouseDown(with event: NSEvent) {
+        super.mouseDown(with: event)
+        // A click can open a menu or move the button, so the pointer may have left meanwhile.
+        refreshHover()
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        isHovered = false
+    }
+
+    override var isEnabled: Bool {
+        didSet { if !isEnabled { isHovered = false } }
+    }
+
+    /// Re-reads the pointer position, for when it may have moved without an exit event.
+    func refreshHover() {
+        guard let window, !isHiddenOrHasHiddenAncestor, isEnabled else { isHovered = false; return }
+        let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        isHovered = bounds.contains(point)
+    }
+
     override func draw(_ dirtyRect: NSRect) {
-        if isActive || isHighlighted {
-            NSColor.labelColor.withAlphaComponent(isHighlighted ? 0.14 : 0.09).setFill()
+        let alpha: CGFloat = isHighlighted ? 0.16 : isActive && isHovered ? 0.13 : isActive ? 0.09 : isHovered ? 0.07 : 0
+        if alpha > 0 {
+            NSColor.labelColor.withAlphaComponent(alpha).setFill()
             NSBezierPath(roundedRect: bounds, xRadius: 5, yRadius: 5).fill()
         }
         super.draw(dirtyRect)

@@ -17,7 +17,7 @@ scripts/build.sh install    # also copies it to /Applications
 | --- | --- |
 | New note | ⌘N |
 | Bold, italic, code | ⌘B, ⌘I, ⌥⌘C |
-| Title, heading, subheading, body text | ⌥⌘1, ⌥⌘2, ⌥⌘3, ⌥⌘0 (or type `#`, `##` or `###` and a space) |
+| H1, H2, H3, body text | ⌥⌘1, ⌥⌘2, ⌥⌘3, ⌥⌘0 (or type `#`, `##` or `###` and a space) |
 | Bigger or smaller text (whole note) | ⌘+ / ⌘− (⌘0 resets) |
 | Start a bullet list | Type `*` or `-`, then a space, at the start of a line |
 | Start a checklist | Type `-[` (or `- [`) at the start of a line |

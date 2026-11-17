@@ -192,7 +192,7 @@ enum MainMenu {
     }
 
     /// Heading levels as shown in menus, with 0 for body text.
-    static let headingLevels: [(String, Int)] = [("Title", 1), ("Heading", 2), ("Subheading", 3), ("Body", 0)]
+    static let headingLevels: [(String, Int)] = [("H1", 1), ("H2", 2), ("H3", 3), ("Body", 0)]
 
     static func fontMenu() -> NSMenu {
         let menu = NSMenu(title: "Font")
