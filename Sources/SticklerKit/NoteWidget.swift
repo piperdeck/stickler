@@ -1,0 +1,327 @@
+import AppKit
+
+/// A widget saved in a note: an object on a line of its own that works on the text above or
+/// below it. In the text it is a single attachment character (U+FFFC) at `location`.
+/// (Not to be confused with the desktop "Sticky Note" widgets.)
+public struct NoteWidget: Codable, Equatable {
+    public enum Kind: String, Codable, CaseIterable {
+        /// Adds up the numbers it can see.
+        case sum
+        /// Counts the words it can see.
+        case wc
+        /// Works out `3 + 4 =` and `carrots = 4` in the lines it can see.
+        case math
+        /// Stops the sightline of every other widget.
+        case end
+
+        /// What the widget is typed as, after the colon.
+        public var name: String { rawValue }
+
+        /// Shown beside the name in the list of widgets.
+        public var summary: String {
+            switch self {
+            case .sum: return "Adds up the numbers"
+            case .wc: return "Counts the words"
+            case .math: return "Works out sums like 3 + 4 ="
+            case .end: return "Stops other widgets looking further"
+            }
+        }
+
+        /// Whether it looks up or down the note.
+        public var hasDirection: Bool { self != .end }
+    }
+
+    public enum Direction: String, Codable {
+        case down, up
+
+        public var flipped: Direction { self == .down ? .up : .down }
+    }
+
+    public var location: Int
+    public var kind: Kind
+    public var direction: Direction
+    /// Which of `WidgetColors` a sum is drawn in, so every sum in a note gets its own.
+    public var color: Int?
+
+    public init(location: Int, kind: Kind, direction: Direction = .down, color: Int? = nil) {
+        self.location = location
+        self.kind = kind
+        self.direction = direction
+        self.color = color
+    }
+
+    /// The widget as text, for other apps: `:sum`, or `:sum ↑` when it looks up.
+    public var text: String { ":" + kind.name + (kind.hasDirection && direction == .up ? " ↑" : "") }
+
+    /// Reads a line like `:sum`, `:sum ↑` or `:wc up` back into a widget.
+    public static func parse(_ line: String) -> (Kind, Direction)? {
+        let parts = line.trimmingCharacters(in: .whitespaces).split(separator: " ", omittingEmptySubsequences: true)
+        guard (1...2).contains(parts.count), parts[0].hasPrefix(":"),
+              let kind = Kind(rawValue: String(parts[0].dropFirst()).lowercased()) else { return nil }
+        guard parts.count == 2 else { return (kind, .down) }
+        switch parts[1].lowercased() {
+        case "↑", "up": return kind.hasDirection ? (kind, .up) : nil
+        case "↓", "down": return (kind, .down)
+        default: return nil
+        }
+    }
+}
+
+/// The colors sums are drawn in. A number seen by a sum is highlighted in the sum's color.
+enum WidgetColors {
+    static let hues: [(CGFloat, CGFloat, CGFloat)] = [
+        (1.00, 0.58, 0.00),  // orange
+        (0.10, 0.52, 1.00),  // blue
+        (0.20, 0.74, 0.32),  // green
+        (0.72, 0.36, 0.92),  // purple
+        (1.00, 0.26, 0.42),  // pink
+        (0.12, 0.70, 0.76),  // teal
+    ]
+
+    static var count: Int { hues.count }
+
+    static func base(_ index: Int) -> NSColor {
+        let (r, g, b) = hues[((index % count) + count) % count]
+        return NSColor(srgbRed: r, green: g, blue: b, alpha: 1)
+    }
+
+    private static var highlights: [Int: NSColor] = [:]
+
+    /// Behind a number a sum has seen.
+    static func highlight(_ index: Int) -> NSColor {
+        let i = ((index % count) + count) % count
+        if let cached = highlights[i] { return cached }
+        let base = base(i)
+        let color = NSColor(name: nil) { Theme.isDark($0) ? base.withAlphaComponent(0.42) : base.withAlphaComponent(0.30) }
+        highlights[i] = color
+        return color
+    }
+
+    /// The fill of a sum's chip.
+    static func chipFill(_ index: Int) -> NSColor { highlight(index) }
+
+    static func chipStroke(_ index: Int) -> NSColor { base(index).withAlphaComponent(0.65) }
+}
+
+/// The live state of one widget in the editor. What it shows is worked out after every edit.
+final class WidgetBlock: NSObject {
+    let kind: NoteWidget.Kind
+    var direction: NoteWidget.Direction
+    var color: Int?
+    /// What the chip shows: a sum or a word count.
+    var value: String = ""
+
+    init(kind: NoteWidget.Kind, direction: NoteWidget.Direction = .down, color: Int? = nil) {
+        self.kind = kind
+        self.direction = direction
+        self.color = color
+    }
+
+    convenience init(_ widget: NoteWidget) {
+        self.init(kind: widget.kind, direction: widget.direction, color: widget.color)
+    }
+
+    func noteWidget(at location: Int) -> NoteWidget {
+        NoteWidget(location: location, kind: kind, direction: direction, color: kind == .sum ? color : nil)
+    }
+
+    func duplicate() -> WidgetBlock {
+        let copy = WidgetBlock(kind: kind, direction: direction, color: color)
+        copy.value = value
+        return copy
+    }
+}
+
+// MARK: - Attachment and drawing
+
+/// The attachment behind each widget character. Its cell draws the widget.
+final class WidgetAttachment: NSTextAttachment {
+    let block: WidgetBlock
+
+    init(_ block: WidgetBlock) {
+        self.block = block
+        super.init(data: nil, ofType: nil)
+        attachmentCell = WidgetCell(block: block)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    static func string(for block: WidgetBlock, attributes: [NSAttributedString.Key: Any] = [:]) -> NSMutableAttributedString {
+        let s = NSMutableAttributedString(attachment: WidgetAttachment(block))
+        if !attributes.isEmpty {
+            var attrs = attributes
+            attrs[.attachment] = s.attribute(.attachment, at: 0, effectiveRange: nil)
+            s.setAttributes(attrs, range: NSRange(location: 0, length: s.length))
+        }
+        return s
+    }
+}
+
+/// Draws a widget: a chip holding its label, what it has worked out, and an arrow showing
+/// which way it looks. An `:end` is a rule across the line instead.
+final class WidgetCell: NSTextAttachmentCell {
+    let block: WidgetBlock
+
+    init(block: WidgetBlock) {
+        self.block = block
+        super.init(textCell: "")
+    }
+
+    required init(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    struct Metrics {
+        var font: NSFont
+        var padX: CGFloat
+        var padY: CGFloat
+        var gap: CGFloat
+        var arrowSide: CGFloat
+    }
+
+    static func metrics(for font: NSFont) -> Metrics {
+        let size = font.pointSize
+        return Metrics(font: font, padX: (size * 0.5).rounded(), padY: max(1, (size * 0.12).rounded()),
+                       gap: (size * 0.35).rounded(), arrowSide: (size * 0.85).rounded())
+    }
+
+    static func font(at index: Int, in layoutManager: NSLayoutManager?) -> NSFont {
+        guard let storage = layoutManager?.textStorage, index < storage.length,
+              let font = storage.attribute(.font, at: index, effectiveRange: nil) as? NSFont else {
+            return .systemFont(ofSize: NSFont.systemFontSize)
+        }
+        return font
+    }
+
+    /// The chip's label and value, as drawn.
+    func label(_ font: NSFont) -> NSAttributedString {
+        let dim: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.secondaryLabelColor]
+        let strong: [NSAttributedString.Key: Any] = [
+            .font: NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask), .foregroundColor: NSColor.labelColor,
+        ]
+        let s = NSMutableAttributedString()
+        switch block.kind {
+        case .sum:
+            s.append(NSAttributedString(string: "Σ  ", attributes: dim))
+            s.append(NSAttributedString(string: block.value.isEmpty ? "0" : block.value, attributes: strong))
+        case .wc:
+            let count = block.value.isEmpty ? "0" : block.value
+            s.append(NSAttributedString(string: count, attributes: strong))
+            s.append(NSAttributedString(string: count == "1" ? " word" : " words", attributes: dim))
+        case .math:
+            s.append(NSAttributedString(string: "Math", attributes: dim))
+        case .end:
+            s.append(NSAttributedString(string: "end", attributes: [
+                .font: NSFont.systemFont(ofSize: (font.pointSize * 0.75).rounded()), .foregroundColor: NSColor.tertiaryLabelColor,
+            ]))
+        }
+        return s
+    }
+
+    func frame(for font: NSFont, lineWidth: CGFloat) -> NSRect {
+        let m = Self.metrics(for: font)
+        let height = ceil(font.ascender - font.descender) + m.padY * 2
+        let y = (font.descender - m.padY).rounded()
+        if block.kind == .end { return NSRect(x: 0, y: y, width: max(40, lineWidth - 1), height: height) }
+        let labelWidth = ceil(label(font).size().width)
+        let width = m.padX + labelWidth + m.gap + m.arrowSide + m.padX
+        return NSRect(x: 0, y: y, width: min(width, max(40, lineWidth - 1)), height: height)
+    }
+
+    /// Where the direction arrow is, in a cell drawn at `cellFrame`.
+    func arrowRect(inCell cellFrame: NSRect, font: NSFont) -> NSRect? {
+        guard block.kind.hasDirection else { return nil }
+        let m = Self.metrics(for: font)
+        return NSRect(x: cellFrame.maxX - m.padX - m.arrowSide, y: cellFrame.midY - m.arrowSide / 2,
+                      width: m.arrowSide, height: m.arrowSide)
+    }
+
+    override func cellFrame(for textContainer: NSTextContainer, proposedLineFragment lineFrag: NSRect,
+                            glyphPosition position: NSPoint, characterIndex charIndex: Int) -> NSRect {
+        let font = Self.font(at: charIndex, in: textContainer.layoutManager)
+        var available = lineFrag.width
+        if let storage = textContainer.layoutManager?.textStorage, charIndex < storage.length,
+           let paragraph = storage.attribute(.paragraphStyle, at: charIndex, effectiveRange: nil) as? NSParagraphStyle {
+            available -= max(paragraph.headIndent, paragraph.firstLineHeadIndent)
+            if paragraph.tailIndent < 0 { available += paragraph.tailIndent }
+        }
+        return frame(for: font, lineWidth: available)
+    }
+
+    override func cellSize() -> NSSize { frame(for: .systemFont(ofSize: NSFont.systemFontSize), lineWidth: 300).size }
+
+    override func cellBaselineOffset() -> NSPoint {
+        NSPoint(x: 0, y: frame(for: .systemFont(ofSize: NSFont.systemFontSize), lineWidth: 300).minY)
+    }
+
+    override func wantsToTrackMouse() -> Bool { false }
+
+    override func draw(withFrame cellFrame: NSRect, in controlView: NSView?) {
+        draw(cellFrame, font: .systemFont(ofSize: NSFont.systemFontSize))
+    }
+
+    override func draw(withFrame cellFrame: NSRect, in controlView: NSView?, characterIndex charIndex: Int,
+                       layoutManager: NSLayoutManager) {
+        draw(cellFrame, font: Self.font(at: charIndex, in: layoutManager))
+    }
+
+    private func draw(_ rect: NSRect, font: NSFont) {
+        let m = Self.metrics(for: font)
+        let text = label(font)
+        let textSize = text.size()
+
+        if block.kind == .end {
+            let y = rect.midY.rounded() + 0.5
+            let gapHalf = textSize.width / 2 + m.gap
+            NSColor.tertiaryLabelColor.setStroke()
+            for (from, to) in [(rect.minX, rect.midX - gapHalf), (rect.midX + gapHalf, rect.maxX)] where to > from {
+                let line = NSBezierPath()
+                line.move(to: NSPoint(x: from, y: y))
+                line.line(to: NSPoint(x: to, y: y))
+                line.lineWidth = 1
+                line.setLineDash([3, 3], count: 2, phase: 0)
+                line.stroke()
+            }
+            text.draw(at: NSPoint(x: rect.midX - textSize.width / 2, y: rect.midY - textSize.height / 2))
+            return
+        }
+
+        let box = rect.insetBy(dx: 0.5, dy: 0.5)
+        let radius = min(box.height / 2, font.pointSize * 0.45)
+        let shape = NSBezierPath(roundedRect: box, xRadius: radius, yRadius: radius)
+        if block.kind == .sum, let color = block.color {
+            WidgetColors.chipFill(color).setFill()
+            shape.fill()
+            WidgetColors.chipStroke(color).setStroke()
+        } else {
+            NSColor.labelColor.withAlphaComponent(0.07).setFill()
+            shape.fill()
+            NSColor.labelColor.withAlphaComponent(0.16).setStroke()
+        }
+        shape.lineWidth = 1
+        shape.stroke()
+
+        let lineHeight = ceil(font.ascender - font.descender)
+        let textRect = NSRect(x: rect.minX + m.padX, y: rect.minY + (rect.height - lineHeight) / 2,
+                              width: max(0, rect.width - m.padX * 2 - m.gap - m.arrowSide), height: lineHeight)
+        text.draw(with: textRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+
+        if let arrowRect = arrowRect(inCell: rect, font: font) {
+            Self.drawArrow(block.direction, in: arrowRect)
+        }
+    }
+
+    static func drawArrow(_ direction: NoteWidget.Direction, in rect: NSRect) {
+        let name = direction == .down ? "arrow.down" : "arrow.up"
+        guard let symbol = NSImage(systemSymbolName: name, accessibilityDescription: direction == .down ? "Down" : "Up")?
+            .withSymbolConfiguration(.init(pointSize: rect.height * 0.8, weight: .semibold)) else { return }
+        let tinted = NSImage(size: rect.size, flipped: false) { r in
+            let s = symbol.size
+            let fit = min(r.width / max(s.width, 1), r.height / max(s.height, 1), 1)
+            symbol.draw(in: NSRect(x: (r.width - s.width * fit) / 2, y: (r.height - s.height * fit) / 2,
+                                   width: s.width * fit, height: s.height * fit))
+            NSColor.secondaryLabelColor.set()
+            r.fill(using: .sourceAtop)
+            return true
+        }
+        tinted.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+    }
+}

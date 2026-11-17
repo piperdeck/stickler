@@ -124,6 +124,30 @@ enum Snapshots {
         return note
     }
 
+    /// Widgets: two sums that both see one list, a word count, math and an end.
+    static func widgetsNote() -> Note {
+        let text = """
+        # Groceries
+        :sum
+        Apples 3.20
+        Bread 2.50
+        Cheese 6.75
+        :sum ↑
+        :end
+        :math
+        people = 4
+        per head = 14.45 / people =
+        tip = 15% * 14.45 =
+        (3 + 4) × 2 =
+        :wc ↑
+        """
+        let s = NSMutableAttributedString(string: text)
+        NoteDocument.makeWidgets(in: s)
+        var note = Note(text: s.string, widgets: NoteDocument.widgets(in: s))
+        note.frame = NSRect(x: 200, y: 300, width: 300, height: 400)
+        return note
+    }
+
     static func run(directory: String) throws {
         let out = URL(fileURLWithPath: directory, isDirectory: true)
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
@@ -150,6 +174,17 @@ enum Snapshots {
             let pictured = NoteWindowController(note: imagesNote(), store: store)
             pictured.window?.appearance = NSAppearance(named: appearance)
             try capture(pictured.window!, to: out.appendingPathComponent("note-images-\(name).png"))
+
+            let widgets = NoteWindowController(note: widgetsNote(), store: store)
+            widgets.window?.appearance = NSAppearance(named: appearance)
+            try capture(widgets.window!, to: out.appendingPathComponent("note-widgets-\(name).png"))
+
+            let rows = NoteWidget.Kind.allCases.map { CompletionMenu.Row(title: ":" + $0.name, detail: $0.summary) }
+            let menu = CompletionMenu(content: CompletionMenu.Content(rows: rows, selected: 1, anchor: 0),
+                                      textView: NoteTextView(frame: .zero))
+            let menuWindow = NSWindow(contentViewController: menu)
+            menuWindow.appearance = NSAppearance(named: appearance)
+            try capture(menuWindow, to: out.appendingPathComponent("widget-menu-\(name).png"))
 
             let chip = LinkChip(url: "https://swift.org", title: "Swift")
             let editor = LinkChipEditor(chip: chip, isNew: false) { _ in }

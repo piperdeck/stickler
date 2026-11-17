@@ -26,6 +26,7 @@ final class NoteLayoutManager: NSLayoutManager {
         if cursor < NSMaxRange(glyphsToShow) {
             super.drawGlyphs(forGlyphRange: NSRange(location: cursor, length: NSMaxRange(glyphsToShow) - cursor), at: origin)
         }
+        drawMathAnswers(in: charRange, at: origin)
 
         var drawn = Set<Int>()
         storage.enumerateAttribute(.stMarker, in: charRange, options: []) { value, range, _ in
@@ -64,6 +65,8 @@ final class NoteLayoutManager: NSLayoutManager {
                 NSBezierPath(roundedRect: box, xRadius: 6, yRadius: 6).fill()
             }
 
+            drawNumberHighlights(in: charRange, container: container, at: origin)
+
             storage.enumerateAttribute(.stInlineCode, in: charRange, options: []) { value, range, _ in
                 guard value != nil else { return }
                 var span = NSRange()
@@ -93,6 +96,72 @@ final class NoteLayoutManager: NSLayoutManager {
             }
         }
         super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
+    }
+
+    /// Numbers seen by sums: a rounded patch in the sum's color, or a left-to-right blend of
+    /// the colors of every sum that saw it.
+    private func drawNumberHighlights(in charRange: NSRange, container: NSTextContainer, at origin: NSPoint) {
+        guard let storage = textStorage else { return }
+        storage.enumerateAttribute(.stNumberHighlight, in: charRange, options: []) { value, range, _ in
+            guard let colors = value as? [Int], !colors.isEmpty else { return }
+            let glyphs = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            enumerateEnclosingRects(forGlyphRange: glyphs, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
+                                    in: container) { rect, _ in
+                // Only around the text itself, not the space below the line.
+                let font = storage.attribute(.font, at: range.location, effectiveRange: nil) as? NSFont ?? self.style.regular
+                let top = self.lineFragmentRect(forGlyphAt: glyphs.location, effectiveRange: nil).minY
+                    + self.location(forGlyphAt: glyphs.location).y - font.ascender
+                let box = NSRect(x: rect.minX - 2, y: top - 1, width: rect.width + 4, height: font.ascender - font.descender + 2)
+                    .offsetBy(dx: origin.x, dy: origin.y)
+                let path = NSBezierPath(roundedRect: box, xRadius: 3.5, yRadius: 3.5)
+                if colors.count == 1 {
+                    WidgetColors.highlight(colors[0]).setFill()
+                    path.fill()
+                } else {
+                    NSGradient(colors: colors.map(WidgetColors.highlight))?.draw(in: path, angle: 0)
+                }
+            }
+        }
+    }
+
+    /// The math answer the note has selected, if any.
+    var selectedAnswer: Int?
+
+    /// How the answer drawn after the character at `location` is laid out, in container coordinates.
+    func mathAnswerLayout(at location: Int) -> (rect: NSRect, text: String, attributes: [NSAttributedString.Key: Any])? {
+        guard let storage = textStorage, location < storage.length, let container = textContainers.first,
+              let answer = storage.attribute(.stMathAnswer, at: location, effectiveRange: nil) as? String else { return nil }
+        let glyph = glyphIndexForCharacter(at: location)
+        guard glyph < numberOfGlyphs else { return nil }
+        let line = lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+        let glyphRect = boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container)
+        let font = storage.attribute(.font, at: location, effectiveRange: nil) as? NSFont ?? style.regular
+        let baseline = line.minY + self.location(forGlyphAt: glyph).y
+        let ns = storage.string as NSString
+        let gap = ns.character(at: location) == 0x20 ? 0 : (" " as NSString).size(withAttributes: [.font: font]).width
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask), .foregroundColor: Theme.mathAnswer,
+        ]
+        let size = (answer as NSString).size(withAttributes: attrs)
+        let rect = NSRect(x: glyphRect.maxX + gap, y: baseline - font.ascender, width: ceil(size.width), height: ceil(size.height))
+        return (rect, answer, attrs)
+    }
+
+    /// Answers to math lines, drawn just after the line's last character. A selected answer
+    /// sits on the selection color.
+    private func drawMathAnswers(in charRange: NSRange, at origin: NSPoint) {
+        guard let storage = textStorage else { return }
+        storage.enumerateAttribute(.stMathAnswer, in: charRange, options: []) { value, range, _ in
+            guard value != nil, let layout = mathAnswerLayout(at: range.location) else { return }
+            let rect = layout.rect.offsetBy(dx: origin.x, dy: origin.y)
+            if range.location == selectedAnswer {
+                let view = firstTextView
+                let focused = view?.window?.isKeyWindow == true && view?.window?.firstResponder === view
+                (focused ? NSColor.selectedTextBackgroundColor : NSColor.unemphasizedSelectedTextBackgroundColor).setFill()
+                NSBezierPath(roundedRect: rect.insetBy(dx: -3, dy: -1), xRadius: 4, yRadius: 4).fill()
+            }
+            (layout.text as NSString).draw(with: rect, options: [.usesLineFragmentOrigin], attributes: layout.attributes)
+        }
     }
 
     /// An image selected on its own is outlined by its cell instead of highlighted.

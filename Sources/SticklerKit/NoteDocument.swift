@@ -5,11 +5,12 @@ enum NoteDocument {
     // MARK: Note <-> attributed string
 
     static func attributedString(_ note: Note) -> NSMutableAttributedString {
-        attributedString(text: note.text, bold: note.bold, italic: note.italic, links: note.links, images: note.images)
+        attributedString(text: note.text, bold: note.bold, italic: note.italic, links: note.links, images: note.images,
+                         widgets: note.widgets)
     }
 
     static func attributedString(text: String, bold: [Span], italic: [Span], links: [NoteLink] = [],
-                                 images: [NoteImage] = []) -> NSMutableAttributedString {
+                                 images: [NoteImage] = [], widgets: [NoteWidget] = []) -> NSMutableAttributedString {
         let s = NSMutableAttributedString(string: text)
         apply(.stBold, spans: bold, to: s)
         apply(.stItalic, spans: italic, to: s)
@@ -20,7 +21,54 @@ enum NoteDocument {
         for image in images where image.location >= 0 && image.location < ns.length && ns.character(at: image.location) == 0xFFFC {
             s.addAttribute(.attachment, value: ImageAttachment(ImageBlock(image)), range: NSRange(location: image.location, length: 1))
         }
+        for widget in widgets where widget.location >= 0 && widget.location < ns.length && ns.character(at: widget.location) == 0xFFFC {
+            s.addAttribute(.attachment, value: WidgetAttachment(WidgetBlock(widget)), range: NSRange(location: widget.location, length: 1))
+        }
         return s
+    }
+
+    /// The widgets in `s`, with their locations.
+    static func widgets(in s: NSAttributedString) -> [NoteWidget] {
+        var widgets: [NoteWidget] = []
+        s.enumerateAttribute(.attachment, in: NSRange(location: 0, length: s.length), options: []) { value, range, _ in
+            guard let block = (value as? WidgetAttachment)?.block else { return }
+            for i in 0..<range.length { widgets.append(block.noteWidget(at: range.location + i)) }
+        }
+        return widgets
+    }
+
+    /// Each widget spelled out as text (`:sum`), for other apps.
+    static func flatteningWidgets(_ s: NSAttributedString) -> NSAttributedString {
+        let widgets = widgets(in: s)
+        guard !widgets.isEmpty else { return s }
+        let out = NSMutableAttributedString(attributedString: s)
+        for widget in widgets.reversed() {
+            var attrs = out.attributes(at: widget.location, effectiveRange: nil)
+            attrs[.attachment] = nil
+            out.replaceCharacters(in: NSRange(location: widget.location, length: 1),
+                                  with: NSAttributedString(string: widget.text, attributes: attrs))
+        }
+        return out
+    }
+
+    /// Turns lines that spell a widget (`:sum`, `:wc ↑`…) back into widgets, e.g. in pasted text.
+    static func makeWidgets(in s: NSMutableAttributedString) {
+        let ns = s.string as NSString
+        var found: [(NSRange, NoteWidget.Kind, NoteWidget.Direction)] = []
+        var loc = 0
+        while loc < ns.length {
+            let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
+            let prefix = LineParser.parse(ns, paragraphRange: para)
+            if prefix.marker == nil, let (kind, direction) = NoteWidget.parse(ns.substring(with: prefix.contentRange)) {
+                found.append((NSRange(location: para.location, length: prefix.contentEnd - para.location), kind, direction))
+            }
+            loc = NSMaxRange(para)
+        }
+        for (range, kind, direction) in found.reversed() {
+            let attrs = s.attributes(at: range.location, effectiveRange: nil)
+            s.replaceCharacters(in: range, with: WidgetAttachment.string(for: WidgetBlock(kind: kind, direction: direction),
+                                                                         attributes: attrs))
+        }
     }
 
     /// The images in `s`, with their locations.
@@ -51,6 +99,11 @@ enum NoteDocument {
         return out
     }
 
+    /// `s` as other apps should get it: without images, and with widgets spelled out.
+    static func forOtherApps(_ s: NSAttributedString) -> NSAttributedString {
+        flatteningWidgets(removingImages(s))
+    }
+
     /// The link chips in `s`, with their locations.
     static func links(in s: NSAttributedString) -> [NoteLink] {
         var links: [NoteLink] = []
@@ -69,6 +122,8 @@ enum NoteDocument {
                 out.addAttribute(.attachment, value: LinkChipAttachment(attachment.copyOfChip()), range: range)
             } else if let attachment = value as? ImageAttachment {
                 out.addAttribute(.attachment, value: ImageAttachment(attachment.block.duplicate()), range: range)
+            } else if let attachment = value as? WidgetAttachment {
+                out.addAttribute(.attachment, value: WidgetAttachment(attachment.block.duplicate()), range: range)
             }
         }
         return out
@@ -103,7 +158,7 @@ enum NoteDocument {
 
     static func fragmentData(for s: NSAttributedString) -> Data? {
         let note = Note(text: s.string, bold: spans(of: .stBold, in: s), italic: spans(of: .stItalic, in: s),
-                        links: links(in: s), images: images(in: s))
+                        links: links(in: s), images: images(in: s), widgets: widgets(in: s))
         return try? JSONEncoder().encode(note)
     }
 

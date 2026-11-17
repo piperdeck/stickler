@@ -78,6 +78,8 @@ public struct Note: Codable, Identifiable, Equatable {
     public var links: [NoteLink]
     /// Images, each at a U+FFFC character in `text`.
     public var images: [NoteImage]
+    /// Widgets (`:sum`, `:wc`, `:math`, `:end`), each at a U+FFFC character in `text`.
+    public var widgets: [NoteWidget]
     public var fontSize: Double
     /// The note's window frame in screen coordinates.
     public var frame: CGRect?
@@ -95,7 +97,7 @@ public struct Note: Codable, Identifiable, Equatable {
     public var archivedAt: Date?
 
     public init(id: UUID = UUID(), text: String = "", bold: [Span] = [], italic: [Span] = [], links: [NoteLink] = [],
-                images: [NoteImage] = [], fontSize: Double = Note.defaultFontSize, frame: CGRect? = nil, pinned: Bool = false,
+                images: [NoteImage] = [], widgets: [NoteWidget] = [], fontSize: Double = Note.defaultFontSize, frame: CGRect? = nil, pinned: Bool = false,
                 color: NoteColor = .yellow, font: NoteFont = .sans, customTitle: String = "", widgetSlot: Int? = nil,
                 createdAt: Date = Date(), modifiedAt: Date = Date(), archivedAt: Date? = nil) {
         self.id = id
@@ -104,6 +106,7 @@ public struct Note: Codable, Identifiable, Equatable {
         self.italic = italic
         self.links = links
         self.images = images
+        self.widgets = widgets
         self.fontSize = fontSize
         self.frame = frame
         self.pinned = pinned
@@ -124,6 +127,7 @@ public struct Note: Codable, Identifiable, Equatable {
         italic = try c.decodeIfPresent([Span].self, forKey: .italic) ?? []
         links = (try? c.decodeIfPresent([NoteLink].self, forKey: .links)) ?? []
         images = (try? c.decodeIfPresent([NoteImage].self, forKey: .images)) ?? []
+        widgets = (try? c.decodeIfPresent([NoteWidget].self, forKey: .widgets)) ?? []
         fontSize = try c.decodeIfPresent(Double.self, forKey: .fontSize) ?? Note.defaultFontSize
         frame = try c.decodeIfPresent(CGRect.self, forKey: .frame)
         // Pinning used to be called floating.
@@ -139,7 +143,7 @@ public struct Note: Codable, Identifiable, Equatable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, text, bold, italic, links, images, fontSize, frame, pinned, floating, color, font, customTitle, widgetSlot
+        case id, text, bold, italic, links, images, widgets, fontSize, frame, pinned, floating, color, font, customTitle, widgetSlot
         case createdAt, modifiedAt, archivedAt
     }
 
@@ -151,6 +155,7 @@ public struct Note: Codable, Identifiable, Equatable {
         try c.encode(italic, forKey: .italic)
         if !links.isEmpty { try c.encode(links, forKey: .links) }
         if !images.isEmpty { try c.encode(images, forKey: .images) }
+        if !widgets.isEmpty { try c.encode(widgets, forKey: .widgets) }
         try c.encode(fontSize, forKey: .fontSize)
         try c.encodeIfPresent(frame, forKey: .frame)
         try c.encode(pinned, forKey: .pinned)
@@ -165,12 +170,13 @@ public struct Note: Codable, Identifiable, Equatable {
 
     public var isArchived: Bool { archivedAt != nil }
 
-    /// The text with each link chip replaced by its title, and images left out, for titles,
-    /// previews and search.
+    /// The text with each link chip replaced by its title, and images and widgets left out,
+    /// for titles, previews and search.
     public var displayText: String {
-        guard !links.isEmpty || !images.isEmpty else { return text }
+        guard !links.isEmpty || !images.isEmpty || !widgets.isEmpty else { return text }
         let ns = text as NSString
-        let replacements = (links.map { ($0.location, $0.displayTitle) } + images.map { ($0.location, "") })
+        let replacements = (links.map { ($0.location, $0.displayTitle) } + images.map { ($0.location, "") }
+                            + widgets.map { ($0.location, "") })
             .sorted { $0.0 < $1.0 }
         var out = ""
         var loc = 0
@@ -189,7 +195,7 @@ public struct Note: Codable, Identifiable, Equatable {
     }
 
     public var isBlank: Bool {
-        images.isEmpty && LineParser.contentLines(of: displayText).allSatisfy { $0.trimmingCharacters(in: .whitespaces).isEmpty }
+        images.isEmpty && widgets.isEmpty && LineParser.contentLines(of: displayText).allSatisfy { $0.trimmingCharacters(in: .whitespaces).isEmpty }
     }
 
     private var trimmedCustomTitle: String { customTitle.trimmingCharacters(in: .whitespacesAndNewlines) }

@@ -1,0 +1,361 @@
+import AppKit
+@testable import SticklerKit
+
+extension Editor {
+    /// Loads `text` with a widget in place of each `:sum`, `:wc`, `:math` or `:end` line.
+    func loadWithWidgets(_ text: String) {
+        let s = NoteDocument.attributedString(text: text, bold: [], italic: [])
+        NoteDocument.makeWidgets(in: s)
+        view.setContent(s)
+    }
+
+    func widget(at index: Int) -> WidgetBlock? {
+        (attribute(.attachment, at: index) as? WidgetAttachment)?.block
+    }
+
+    var widgetValues: [String] { view.widgetAttachments.map(\.1.block.value) }
+}
+
+/// The widget engine on its own: sightlines, sums, word counts and math.
+@MainActor
+struct WidgetEngineTests {
+    private func widgets(_ text: String) -> (NSString, [WidgetEngine.Widget]) {
+        let s = NSMutableAttributedString(string: text)
+        NoteDocument.makeWidgets(in: s)
+        let found = NoteDocument.widgets(in: s).map {
+            WidgetEngine.Widget(location: $0.location, kind: $0.kind, direction: $0.direction, color: $0.color)
+        }
+        return (s.string as NSString, found)
+    }
+
+    func findsStandaloneNumbers() {
+        let s = "rent 1,200.50 and 10-5, H2O v2 -3 .5 3kg" as NSString
+        let values = Numbers.find(in: s, range: NSRange(location: 0, length: s.length)).map(\.value)
+        expect(values == [1200.5, 10, 5, -3, 0.5, 3])
+    }
+
+    func sumLooksDownToEnd() {
+        let (s, found) = widgets("above 100\n:sum\n1\n2.5\n:end\n1000")
+        let results = WidgetEngine.evaluate(s, widgets: found)
+        expect(results.values[found[0].location] == "3.5")
+        expect(results.highlights.count == 2)
+    }
+
+    func sumLooksUp() {
+        let (s, found) = widgets("4\n:end\n1\n2\n:sum ↑\n100")
+        let results = WidgetEngine.evaluate(s, widgets: found)
+        expect(found[1].direction == .up)
+        expect(results.values[found[1].location] == "3")
+    }
+
+    func sumsGetTheirOwnColorsAndShareHighlights() {
+        let (s, found) = widgets("5\n:sum ↑\n:sum\n7\n:sum ↑")
+        let results = WidgetEngine.evaluate(s, widgets: found)
+        let colors = found.map { results.colors[$0.location]! }
+        expect(Set(colors).count == 3)
+        expect(results.values[found[2].location] == "12")
+        let seven = results.highlights.first { s.substring(with: $0.range) == "7" }
+        expect(seven?.colors == [colors[1], colors[2]])
+        let five = results.highlights.first { s.substring(with: $0.range) == "5" }
+        expect(five?.colors == [colors[0], colors[2]])
+    }
+
+    func keepsChosenColorsWhereItCan() {
+        let assigned = WidgetEngine.assignColors([
+            WidgetEngine.Widget(location: 0, kind: .sum, direction: .down, color: 3),
+            WidgetEngine.Widget(location: 5, kind: .sum, direction: .down, color: 3),
+            WidgetEngine.Widget(location: 9, kind: .sum, direction: .down, color: nil),
+        ])
+        expect(assigned[0] == 3)
+        expect(assigned[5] == 0)
+        expect(assigned[9] == 1)
+    }
+
+    func countsWords() {
+        let (s, found) = widgets(":wc\nThe quick brown fox.\n# jumps over\n:end\nnot these")
+        let results = WidgetEngine.evaluate(s, widgets: found)
+        expect(results.values[found[0].location] == "6")
+    }
+
+    func evaluatesExpressions() {
+        expect(MathExpression.evaluate("3+4") == 7)
+        expect(MathExpression.evaluate("2 + 3 × 4") == 14)
+        expect(MathExpression.evaluate("(2 + 3) * 4") == 20)
+        expect(MathExpression.evaluate("-2^2") == -4)
+        expect(MathExpression.evaluate("2^3^2") == 512)
+        expect(MathExpression.evaluate("200 * 15%") == 30)
+        expect(MathExpression.evaluate("$1,200 / 4") == 300)
+        expect(MathExpression.evaluate("sqrt(16) + abs(-2)") == 6)
+        expect(MathExpression.evaluate("1/0") == nil)
+        expect(MathExpression.evaluate("3 +") == nil)
+        expect(MathExpression.evaluate("carrots", variables: ["carrots": 4]) == 4)
+        expect(MathExpression.evaluate("carrot price * 2", variables: ["carrot price": 1.5]) == 3)
+    }
+
+    func mathAreaAnswersAndAssigns() {
+        let (s, found) = widgets(":math\ncarrots = 4\nCarrots * 3 =\n3+4=\ntotal = carrots + 1 =\noops + 1 =\n5 / 0 =\nsqrt(-1) =\n3 + =\njust text\n:end\n1+1=")
+        let results = WidgetEngine.evaluate(s, widgets: found)
+        let texts = results.answers.map(\.text)
+        expect(texts == ["12", "7", "5", "err", "err", "err", "err"])
+        // Each is drawn after the line's last character.
+        let first = results.answers[0]
+        expect(s.substring(with: NSRange(location: first.location, length: 1)) == "=")
+    }
+
+    func formatsNumbers() {
+        expect(Numbers.format(1234567) == "1,234,567")
+        expect(Numbers.format(0.1 + 0.2) == "0.3")
+        expect(Numbers.format(2.5, decimals: 2) == "2.50")
+        expect(Numbers.format(-0.0001, decimals: 2) == "0.00")
+    }
+}
+
+/// Widgets in the editor: making them, what they show, and how they behave as text.
+@MainActor
+struct WidgetEditorTests {
+    func typingColonOffersWidgets() {
+        let e = Editor()
+        e.type(":")
+        expect(e.view.widgetCompletion?.matches == NoteWidget.Kind.allCases)
+        e.type("s")
+        expect(e.view.widgetCompletion?.matches == [.sum])
+        e.type("x")
+        expect(e.view.widgetCompletion == nil)
+    }
+
+    func noOfferMidLineOrInCode() {
+        let e = Editor()
+        e.type("time :s")
+        expect(e.view.widgetCompletion == nil)
+        let f = Editor()
+        f.load("```\n\n```")
+        f.select(4)
+        f.type(":s")
+        expect(f.view.widgetCompletion == nil)
+    }
+
+    func returnChoosesHighlightedWidget() {
+        let e = Editor()
+        e.type(":")
+        e.press(#selector(NSResponder.moveDown(_:)))
+        expect(e.view.widgetCompletion?.selectedKind == .wc)
+        e.returnKey()
+        expect(e.widget(at: 0)?.kind == .wc)
+        expect(e.text == "\u{FFFC}\n")
+        expect(e.caret == 2)
+        expect(e.view.widgetCompletion == nil)
+        // One undo brings back what was typed.
+        e.undo.undo()
+        expect(e.text == ":")
+    }
+
+    func typingNameAndSpaceMakesWidget() {
+        let e = Editor()
+        e.load("first\n\nlast")
+        e.select(6)
+        e.type(":sum 4")
+        expect(e.widget(at: 6)?.kind == .sum)
+        expect(e.text == "first\n\u{FFFC}\n4\nlast")
+        expect(e.widget(at: 6)?.value == "4")
+    }
+
+    func escapeDismissesUntilLineChanges() {
+        let e = Editor()
+        e.type(":su")
+        e.press(#selector(NSResponder.cancelOperation(_:)))
+        expect(e.view.widgetCompletion == nil)
+        e.returnKey()
+        expect(e.text == ":su\n")
+        e.backspace()
+        e.backspace()
+        expect(e.view.widgetCompletion?.matches == [.sum])
+    }
+
+    func sumUpdatesAsYouType() {
+        let e = Editor()
+        e.type(":sum ")
+        e.type("12 apples\n30 pears")
+        expect(e.widgetValues == ["42"])
+        let numberIndex = (e.text as NSString).range(of: "30").location
+        expect(e.attribute(.stNumberHighlight, at: numberIndex) as? [Int] == [e.widget(at: 0)!.color!])
+        // Deleting the widget clears the highlights.
+        e.select(0, 1)
+        e.backspace()
+        expect(e.attribute(.stNumberHighlight, at: numberIndex - 1) == nil)
+    }
+
+    func secondSumGetsAnotherColor() {
+        let e = Editor()
+        e.loadWithWidgets(":sum\n1\n:sum\n2")
+        let colors = e.view.widgetAttachments.map(\.1.block.color)
+        expect(colors.count == 2 && colors[0] != nil && colors[0] != colors[1])
+        expect(e.widgetValues == ["3", "2"])
+    }
+
+    func arrowFlipsDirection() {
+        let e = Editor()
+        e.loadWithWidgets("5\n:sum\n7")
+        expect(e.widgetValues == ["7"])
+        e.event { e.view.toggleWidgetDirection(at: 2) }
+        expect(e.widget(at: 2)?.direction == .up)
+        expect(e.widgetValues == ["5"])
+        e.undo.undo()
+        expect(e.widget(at: 2)?.direction == .down)
+        expect(e.widgetValues == ["7"])
+    }
+
+    func mathAnswersAreMarked() {
+        let e = Editor()
+        e.loadWithWidgets(":math\nx = 6\nx * 7 =")
+        let end = (e.text as NSString).length - 1
+        expect(e.attribute(.stMathAnswer, at: end) as? String == "42")
+    }
+
+    func typingBesideWidgetStartsNewLine() {
+        let e = Editor()
+        e.loadWithWidgets(":wc")
+        e.select(1)
+        e.type("hi")
+        expect(e.text == "\u{FFFC}\nhi")
+        e.select(0)
+        e.type("a")
+        expect(e.text == "a\n\u{FFFC}\nhi")
+        expect(e.caret == 1)
+    }
+
+    func backspaceAfterWidgetSelectsIt() {
+        let e = Editor()
+        e.loadWithWidgets(":wc\nhello")
+        e.select(2)
+        e.backspace()
+        expect(e.view.selectedRange() == NSRange(location: 0, length: 1))
+        expect(e.text == "\u{FFFC}\nhello")
+    }
+
+    func widgetsSaveAndCopy() throws {
+        let e = Editor()
+        e.loadWithWidgets("1\n:sum ↑\n:end")
+        let saved = e.view.widgets
+        expect(saved.map(\.kind) == [.sum, .end])
+        expect(saved[0].direction == .up && saved[0].color != nil)
+        let note = Note(text: e.view.plainText, widgets: saved)
+        let decoded = try JSONDecoder().decode(Note.self, from: JSONEncoder().encode(note))
+        expect(decoded.widgets == saved)
+        expect(decoded.title == "1")
+
+        let pb = NSPasteboard(name: NSPasteboard.Name("stickler-test-\(UUID().uuidString)"))
+        pb.clearContents()
+        e.select(0, (e.text as NSString).length)
+        expect(e.view.writeSelection(to: pb, type: .string))
+        expect(pb.string(forType: .string) == "1\n:sum ↑\n:end")
+
+        // Pasting that text elsewhere makes widgets again.
+        let f = Editor()
+        var pasted = false
+        f.event { pasted = f.view.readSelection(from: pb, type: .string) }
+        expect(pasted)
+        expect(f.view.widgets.map(\.kind) == [.sum, .end])
+        expect(f.widgetValues == ["1", ""])
+    }
+
+    func offersVariablesInMathArea() {
+        let e = Editor()
+        e.loadWithWidgets(":math\ncarrots = 4\nCarrot price = 2.5\n")
+        e.select((e.text as NSString).length)
+        e.type("car")
+        expect(e.view.variableCompletion?.matches.map(\.name) == ["carrots", "Carrot price"])
+        e.type("rot p")
+        expect(e.view.variableCompletion?.matches.map(\.name) == ["Carrot price"])
+        expect(e.view.completionMenuContent?.rows.first?.detail == "= 2.5")
+        e.returnKey()
+        expect(e.text.hasSuffix("\nCarrot price"))
+        expect(e.view.variableCompletion == nil)
+        e.type(" * 2 =")
+        let end = (e.text as NSString).length - 1
+        expect(e.attribute(.stMathAnswer, at: end) as? String == "5")
+    }
+
+    func variablesOnlyFromEarlierLinesOfTheArea() {
+        let e = Editor()
+        e.loadWithWidgets("total = 3\n:math\nx = 1\n")
+        e.select((e.text as NSString).length)
+        e.type("to")
+        expect(e.view.variableCompletion == nil)
+        // An exact name needs no completing.
+        e.type("\nx")
+        expect(e.view.variableCompletion == nil)
+        e.type("\nxylophone = 2\nx")
+        expect(e.view.variableCompletion?.matches.map(\.name) == ["xylophone"])
+        // Escape puts it away for this name.
+        e.press(#selector(NSResponder.cancelOperation(_:)))
+        expect(e.view.variableCompletion == nil)
+        e.type("y")
+        expect(e.view.variableCompletion == nil)
+        e.backspace()
+        e.backspace()
+        e.type("xy")
+        expect(e.view.variableCompletion?.matches.map(\.name) == ["xylophone"])
+    }
+
+    func movingTheCaretDoesNotOfferVariables() {
+        let e = Editor()
+        e.loadWithWidgets(":math\nxylophone = 2\nx + 1")
+        e.select((e.text as NSString).length - 4)
+        expect(e.view.variableCompletion == nil)
+    }
+
+    func answersSelectAndCopy() throws {
+        let e = Editor()
+        e.loadWithWidgets(":math\n6 * 7 =\nmore")
+        let equals = (e.text as NSString).range(of: "=").location
+        let rect = try require(e.view.answerRect(at: equals))
+        expect(e.view.mathAnswer(at: NSPoint(x: rect.midX, y: rect.midY)) == equals)
+        expect(e.view.mathAnswer(at: NSPoint(x: rect.minX - 20, y: rect.midY)) == nil)
+        e.view.selectAnswer(at: equals)
+        expect(e.view.selectedAnswer == equals)
+        expect(e.view.selectedRange() == NSRange(location: equals + 1, length: 0))
+
+        let pb = NSPasteboard(name: NSPasteboard.Name("stickler-test-\(UUID().uuidString)"))
+        let saved = NoteTextView.answerPasteboard
+        NoteTextView.answerPasteboard = pb
+        defer { NoteTextView.answerPasteboard = saved }
+        e.view.copy(nil)
+        expect(pb.string(forType: .string) == "42")
+
+        // Delete lets go of it rather than deleting text; moving the caret does too.
+        e.backspace()
+        expect(e.view.selectedAnswer == nil && e.text.contains("6 * 7 ="))
+        e.view.selectAnswer(at: equals)
+        e.select(0)
+        expect(e.view.selectedAnswer == nil)
+    }
+}
+
+@MainActor
+let widgetChecks: [(String, () throws -> Void)] = [
+    ("WidgetEngineTests.findsStandaloneNumbers", { WidgetEngineTests().findsStandaloneNumbers() }),
+    ("WidgetEngineTests.sumLooksDownToEnd", { WidgetEngineTests().sumLooksDownToEnd() }),
+    ("WidgetEngineTests.sumLooksUp", { WidgetEngineTests().sumLooksUp() }),
+    ("WidgetEngineTests.sumsGetTheirOwnColorsAndShareHighlights", { WidgetEngineTests().sumsGetTheirOwnColorsAndShareHighlights() }),
+    ("WidgetEngineTests.keepsChosenColorsWhereItCan", { WidgetEngineTests().keepsChosenColorsWhereItCan() }),
+    ("WidgetEngineTests.countsWords", { WidgetEngineTests().countsWords() }),
+    ("WidgetEngineTests.evaluatesExpressions", { WidgetEngineTests().evaluatesExpressions() }),
+    ("WidgetEngineTests.mathAreaAnswersAndAssigns", { WidgetEngineTests().mathAreaAnswersAndAssigns() }),
+    ("WidgetEngineTests.formatsNumbers", { WidgetEngineTests().formatsNumbers() }),
+    ("WidgetEditorTests.typingColonOffersWidgets", { WidgetEditorTests().typingColonOffersWidgets() }),
+    ("WidgetEditorTests.noOfferMidLineOrInCode", { WidgetEditorTests().noOfferMidLineOrInCode() }),
+    ("WidgetEditorTests.returnChoosesHighlightedWidget", { WidgetEditorTests().returnChoosesHighlightedWidget() }),
+    ("WidgetEditorTests.typingNameAndSpaceMakesWidget", { WidgetEditorTests().typingNameAndSpaceMakesWidget() }),
+    ("WidgetEditorTests.escapeDismissesUntilLineChanges", { WidgetEditorTests().escapeDismissesUntilLineChanges() }),
+    ("WidgetEditorTests.sumUpdatesAsYouType", { WidgetEditorTests().sumUpdatesAsYouType() }),
+    ("WidgetEditorTests.secondSumGetsAnotherColor", { WidgetEditorTests().secondSumGetsAnotherColor() }),
+    ("WidgetEditorTests.arrowFlipsDirection", { WidgetEditorTests().arrowFlipsDirection() }),
+    ("WidgetEditorTests.mathAnswersAreMarked", { WidgetEditorTests().mathAnswersAreMarked() }),
+    ("WidgetEditorTests.typingBesideWidgetStartsNewLine", { WidgetEditorTests().typingBesideWidgetStartsNewLine() }),
+    ("WidgetEditorTests.backspaceAfterWidgetSelectsIt", { WidgetEditorTests().backspaceAfterWidgetSelectsIt() }),
+    ("WidgetEditorTests.offersVariablesInMathArea", { WidgetEditorTests().offersVariablesInMathArea() }),
+    ("WidgetEditorTests.variablesOnlyFromEarlierLinesOfTheArea", { WidgetEditorTests().variablesOnlyFromEarlierLinesOfTheArea() }),
+    ("WidgetEditorTests.movingTheCaretDoesNotOfferVariables", { WidgetEditorTests().movingTheCaretDoesNotOfferVariables() }),
+    ("WidgetEditorTests.answersSelectAndCopy", { try WidgetEditorTests().answersSelectAndCopy() }),
+    ("WidgetEditorTests.widgetsSaveAndCopy", { try WidgetEditorTests().widgetsSaveAndCopy() }),
+]
