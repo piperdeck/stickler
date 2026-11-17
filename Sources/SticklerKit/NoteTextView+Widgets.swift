@@ -278,7 +278,8 @@ final class WidgetMenu: NSViewController {
             return
         }
         let anchor = view.rect(forCharacterAt: max(completion.range.location, NSMaxRange(completion.range) - 1))
-        if let shown, shown.view === view {
+        // Moving the highlight redraws the list in place; a different list gets a popover of its own size.
+        if let shown, shown.view === view, shown.menu.completion.matches == completion.matches {
             shown.menu.completion = completion
             shown.menu.reload()
             shown.popover.positioningRect = anchor
@@ -305,13 +306,21 @@ final class WidgetMenu: NSViewController {
 
     func reload() {
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        for (i, kind) in completion.matches.enumerated() {
-            let row = WidgetMenuRow(kind: kind, selected: i == completion.selected) { [weak self] in self?.choose(kind) }
-            stack.addArrangedSubview(row)
-            row.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -12).isActive = true
+        let rows = completion.matches.enumerated().map { i, kind in
+            WidgetMenuRow(kind: kind, selected: i == completion.selected) { [weak self] in self?.choose(kind) }
         }
-        view.layoutSubtreeIfNeeded()
-        preferredContentSize = stack.fittingSize
+        // Sized from the rows: the popover pins its view's frame, so the stack can't report a
+        // smaller size by itself when the list gets shorter.
+        let width = ceil(rows.map(\.fittingSize.width).max() ?? 0)
+        var height = stack.edgeInsets.top + stack.edgeInsets.bottom + stack.spacing * CGFloat(max(0, rows.count - 1))
+        for row in rows {
+            height += row.fittingSize.height
+            stack.addArrangedSubview(row)
+            row.widthAnchor.constraint(equalToConstant: width).isActive = true
+        }
+        let size = NSSize(width: width + stack.edgeInsets.left + stack.edgeInsets.right, height: ceil(height))
+        preferredContentSize = size
+        view.setFrameSize(size)
     }
 
     private func choose(_ kind: NoteWidget.Kind) {
