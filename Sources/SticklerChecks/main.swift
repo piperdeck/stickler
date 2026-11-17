@@ -23,6 +23,9 @@ func require<T>(_ value: T?, file: StaticString = #fileID, line: UInt = #line) t
 
 MainActor.assumeIsolated {
     _ = NSApplication.shared
+    // Images made by checks and snapshots go to a scratch folder, never the real one.
+    let imageDir = FileManager.default.temporaryDirectory.appendingPathComponent("stickler-checks-images-\(UUID().uuidString)")
+    ImageStore.shared = ImageStore(directory: imageDir)
     if CommandLine.arguments.dropFirst().first == "snapshot" {
         do {
             try Snapshots.run(directory: CommandLine.arguments.count > 2 ? CommandLine.arguments[2] : "snapshots")
@@ -45,9 +48,6 @@ MainActor.assumeIsolated {
     let filter = CommandLine.arguments.dropFirst().first
     var ran = 0
     LinkChipTests.stubLookups()  // Checks never look pages up on the network.
-    // Images pasted in checks go to a scratch folder, never the real one.
-    let imageDir = FileManager.default.temporaryDirectory.appendingPathComponent("stickler-checks-images-\(UUID().uuidString)")
-    ImageStore.shared = ImageStore(directory: imageDir)
     for (name, body) in allChecks + appChecks + featureChecks + linkChecks + imageChecks where filter.map({ name.contains($0) }) ?? true {
         currentCheck = name
         ran += 1

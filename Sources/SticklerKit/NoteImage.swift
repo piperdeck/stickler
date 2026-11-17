@@ -218,7 +218,8 @@ final class ImageBlock: NSObject {
 
     // MARK: Geometry
 
-    /// Room around the image for its shadow.
+    /// Room around the image for its shadow. (Text views clip drawing to their text container,
+    /// so the shadow can't fall in the note's margin.)
     static let padX: CGFloat = 4
     static let padTop: CGFloat = 4
     static let padBottom: CGFloat = 8
