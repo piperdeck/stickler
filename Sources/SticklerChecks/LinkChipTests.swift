@@ -212,6 +212,28 @@ struct LinkChipTests {
         }
     }
 
+    func editingChipFocusesItsNote() throws {
+        Self.stubLookups()
+        try withEditor { shown in
+            let windows = (0..<2).map { _ in
+                NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+            }
+            defer { windows.forEach { $0.orderOut(nil) } }
+            let (front, back) = (Editor(), Editor())
+            windows[0].contentView = front.view
+            windows[1].contentView = back.view
+            paste("https://example.com", into: back)
+            windows[1].orderFront(nil)
+            windows[0].makeKeyAndOrderFront(nil)
+            windows[0].makeFirstResponder(front.view)
+            let attachment = try require(back.attribute(.attachment, at: 0) as? LinkChipAttachment)
+            back.view.editChip(attachment, at: 0, isNew: false)
+            expect(shown() != nil)
+            expect(windows[1].firstResponder === back.view)
+            expect(windows[1].orderedIndex < windows[0].orderedIndex)
+        }
+    }
+
     func chipsShowAsTitlesInWidgets() {
         let note = Note(text: "go \(Self.chip)!", links: [NoteLink(location: 3, url: "https://w.dev", title: "")])
         let lines = WidgetPublisher.lines(of: note)
@@ -243,6 +265,7 @@ let linkChecks: [(String, () throws -> Void)] = [
     ("LinkChipTests.commandKCancelledLeavesNothing", { try LinkChipTests().commandKCancelledLeavesNothing() }),
     ("LinkChipTests.commandKUsesSelectionAsTitle", { try LinkChipTests().commandKUsesSelectionAsTitle() }),
     ("LinkChipTests.editingExistingChipIsUndoable", { try LinkChipTests().editingExistingChipIsUndoable() }),
+    ("LinkChipTests.editingChipFocusesItsNote", { try LinkChipTests().editingChipFocusesItsNote() }),
     ("LinkChipTests.chipsShowAsTitlesInWidgets", { LinkChipTests().chipsShowAsTitlesInWidgets() }),
     ("LinkChipTests.chipSizesFollowText", { try LinkChipTests().chipSizesFollowText() }),
 ]

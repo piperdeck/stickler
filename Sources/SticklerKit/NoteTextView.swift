@@ -1117,6 +1117,13 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
     func editChip(_ attachment: LinkChipAttachment, at index: Int, isNew: Bool) {
         guard isEditable else { return }
+        // Right-clicking a chip in another note doesn't focus that note, so bring it forward
+        // first; otherwise the popover can open behind the note that was in front.
+        if let window, !window.isKeyWindow || window.firstResponder !== self {
+            if !NSApp.isActive { NSApp.activate() }
+            window.makeKeyAndOrderFront(nil)
+            window.makeFirstResponder(self)
+        }
         scrollRangeToVisible(NSRange(location: index, length: 1))
         Self.presentChipEditor(self, attachment.chip, isNew, rect(forCharacterAt: index)) { [weak self] result in
             self?.chipPopover = nil
