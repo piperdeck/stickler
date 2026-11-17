@@ -104,7 +104,10 @@ public final class WidgetPublisher: NSObject {
     static func lines(of note: Note) -> [WidgetPayload.Line] {
         let styled = NoteDocument.attributedString(note)
         let ns = note.text as NSString
-        let chipTitles = Dictionary(note.links.map { ($0.location, $0.displayTitle) }, uniquingKeysWith: { a, _ in a })
+        // Images aren't shown in widgets: each is spelled as nothing, and a line holding only images is skipped.
+        let chipTitles = Dictionary(note.links.map { ($0.location, $0.displayTitle) } + note.images.map { ($0.location, "") },
+                                    uniquingKeysWith: { a, _ in a })
+        let imageLocations = Set(note.images.map(\.location))
         let blocks = CodeParser.fencedBlocks(ns)
         var lines: [WidgetPayload.Line] = []
         var loc = 0
@@ -114,6 +117,8 @@ public final class WidgetPublisher: NSObject {
             let prefix = LineParser.parse(ns, paragraphRange: para)
             let inBlock = blocks.contains { NSLocationInRange(para.location, $0) }
             if inBlock && CodeParser.isFence(ns, prefix) { continue }
+            let body = prefix.contentRange
+            if body.length > 0, (body.location..<NSMaxRange(body)).allSatisfy({ imageLocations.contains($0) }) { continue }
             var line = WidgetPayload.Line(indent: prefix.indent)
             switch prefix.marker {
             case .bullet: line.marker = "bullet"

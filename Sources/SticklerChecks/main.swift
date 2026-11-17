@@ -1,4 +1,5 @@
 import AppKit
+@testable import SticklerKit
 
 /// A tiny test runner: `swift run SticklerChecks`. (The Command Line Tools' Swift Testing
 /// doesn't discover tests, so the suite runs as a plain executable.)
@@ -44,7 +45,10 @@ MainActor.assumeIsolated {
     let filter = CommandLine.arguments.dropFirst().first
     var ran = 0
     LinkChipTests.stubLookups()  // Checks never look pages up on the network.
-    for (name, body) in allChecks + appChecks + featureChecks + linkChecks where filter.map({ name.contains($0) }) ?? true {
+    // Images pasted in checks go to a scratch folder, never the real one.
+    let imageDir = FileManager.default.temporaryDirectory.appendingPathComponent("stickler-checks-images-\(UUID().uuidString)")
+    ImageStore.shared = ImageStore(directory: imageDir)
+    for (name, body) in allChecks + appChecks + featureChecks + linkChecks + imageChecks where filter.map({ name.contains($0) }) ?? true {
         currentCheck = name
         ran += 1
         do { try body() } catch { if !(error is RequireError) { failures.append("\(name) threw \(error)") } }

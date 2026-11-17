@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 
 /// The note editor. Plain text plus bold/italic, with Markdown-ish list shortcuts:
 /// "* " or "- " starts a bullet, "-[" starts a checklist item, Tab/Shift-Tab indent and outdent.
@@ -103,6 +104,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     var boldSpans: [Span] { NoteDocument.spans(of: .stBold, in: ownedStorage) }
     var italicSpans: [Span] { NoteDocument.spans(of: .stItalic, in: ownedStorage) }
     var links: [NoteLink] { NoteDocument.links(in: ownedStorage) }
+    var images: [NoteImage] { NoteDocument.images(in: ownedStorage) }
 
     /// Called when a chip changes outside of an edit, e.g. when its page's title arrives.
     var onChipChange: (() -> Void)?
@@ -646,6 +648,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
     public override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
+        if !event.modifierFlags.contains(.control), handleImageMouseDown(event, at: point) { return }
         if isEditable, event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty,
            let prefix = checkboxParagraph(at: point) {
             toggleCheckboxes(at: [prefix])
@@ -728,12 +731,16 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         let hoveredChip = chip(at: point)
         setHoveredChip(hoveredChip?.0)
         let overCheckbox = (isEditable && checkboxParagraph(at: point) != nil) || hoveredChip != nil
-        if overCheckbox {
-            NSCursor.pointingHand.set()
+        var cursor: NSCursor? = overCheckbox ? .pointingHand : nil
+        if let hit = image(at: point) {
+            cursor = isEditable ? hit.edge?.cursor ?? .arrow : .arrow
+        }
+        if let cursor {
+            cursor.set()
         } else if showingHandCursor {
             NSCursor.iBeam.set()
         }
-        showingHandCursor = overCheckbox
+        showingHandCursor = cursor != nil
     }
 
     public override func mouseExited(with event: NSEvent) {
@@ -1047,6 +1054,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             return isEditable && selectedPrefixes.contains { $0.marker?.isCheckbox == true }
         case #selector(insertLink(_:)):
             return isEditable && !isSelectionInCode
+        case #selector(paste(_:)) where isEditable && ImagePasteboard.hasImages(Self.imagePasteboard):
+            return true
         case #selector(toggleBulletList(_:)), #selector(toggleChecklist(_:)),
              #selector(indentLines(_:)), #selector(outdentLines(_:)),
              #selector(moveLinesUp(_:)), #selector(moveLinesDown(_:)):
@@ -1261,6 +1270,306 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         }
     }
 
+    // MARK: Images
+
+    /// Where pasting and Copy Image read and write images. Checks swap in a private pasteboard.
+    nonisolated(unsafe) static var imagePasteboard: NSPasteboard = .general
+
+    typealias WidthPickerPresenter = (NoteTextView, CGFloat, ClosedRange<Int>, NSRect, @escaping (CGFloat?) -> Void) -> Void
+
+    /// Shows the maximum-width picker. Checks swap it out so no popover appears.
+    nonisolated(unsafe) static var presentWidthPicker: WidthPickerPresenter = { view, width, range, rect, finish in
+        view.widthPopover = ImageWidthPicker.show(width: width, range: range, relativeTo: rect, of: view, onFinish: finish)
+    }
+
+    private var widthPopover: NSPopover?
+
+    struct ImageHit {
+        var index: Int
+        var attachment: ImageAttachment
+        /// The image, in view coordinates.
+        var rect: NSRect
+        /// The line the image sits on.
+        var cell: NSRect
+        /// The edge under the pointer, when it's on one.
+        var edge: ImageEdge?
+    }
+
+    /// The image (or the edge of one) under `point`, in view coordinates.
+    func image(at point: NSPoint) -> ImageHit? {
+        guard ownedStorage.length > 0, let container = textContainer else { return nil }
+        let p = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
+        let glyph = noteLayoutManager.glyphIndex(for: p, in: container, fractionOfDistanceThroughGlyph: nil)
+        guard glyph < noteLayoutManager.numberOfGlyphs else { return nil }
+        let index = noteLayoutManager.characterIndexForGlyph(at: glyph)
+        guard index < ownedStorage.length,
+              let attachment = ownedStorage.attribute(.attachment, at: index, effectiveRange: nil) as? ImageAttachment
+        else { return nil }
+        let cell = rect(forCharacterAt: index)
+        let rect = attachment.block.imageRect(inCell: cell)
+        let edge = ImageEdge.at(point, of: rect)
+        guard edge != nil || rect.contains(point) else { return nil }
+        return ImageHit(index: index, attachment: attachment, rect: rect, cell: cell, edge: edge)
+    }
+
+    /// The image that is the whole selection, if one is.
+    var selectedImage: (Int, ImageAttachment)? {
+        let sel = selectedRange()
+        guard selectedRanges.count == 1, sel.length == 1,
+              let attachment = ownedStorage.attribute(.attachment, at: sel.location, effectiveRange: nil) as? ImageAttachment
+        else { return nil }
+        return (sel.location, attachment)
+    }
+
+    func location(of attachment: ImageAttachment) -> Int? {
+        var found: Int?
+        ownedStorage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: ownedStorage.length),
+                                        options: []) { value, range, stop in
+            if value as? ImageAttachment === attachment { found = range.location; stop.pointee = true }
+        }
+        return found
+    }
+
+    /// A click on an image selects it, a double-click makes it fill the note's width, and
+    /// dragging an edge or corner sets its maximum width.
+    private func handleImageMouseDown(_ event: NSEvent, at point: NSPoint) -> Bool {
+        guard isEditable, !event.modifierFlags.contains(.shift), let hit = image(at: point) else { return false }
+        window?.makeFirstResponder(self)
+        if let edge = hit.edge, event.clickCount == 1 {
+            trackResize(hit, edge: edge, from: event)
+            return true
+        }
+        setSelectedRange(NSRange(location: hit.index, length: 1))
+        if event.clickCount == 2 { updateImage(at: hit.index, actionName: "Fill Width") { $0.maxWidth = nil } }
+        return true
+    }
+
+    private func trackResize(_ hit: ImageHit, edge: ImageEdge, from event: NSEvent) {
+        guard let window else { return }
+        let block = hit.attachment.block
+        let original = block.maxWidth
+        let origin = convert(event.locationInWindow, from: nil)
+        let room = ImageBlock.contentWidth(inCellWidth: hit.cell.width)
+        var moved = false
+        edge.cursor.set()
+        while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]), next.type == .leftMouseDragged {
+            let p = convert(next.locationInWindow, from: nil)
+            let delta = NSPoint(x: p.x - origin.x, y: p.y - origin.y)
+            guard moved || abs(delta.x) > 1 || abs(delta.y) > 1 else { continue }
+            moved = true
+            let width = edge.width(from: hit.rect.size, delta: delta, alignment: block.alignment)
+            block.maxWidth = min(max(width, ImageBlock.minWidth), room).rounded()
+            relayoutImage(at: hit.index)
+            autoscroll(with: next)
+            displayIfNeeded()
+        }
+        guard moved else {
+            setSelectedRange(NSRange(location: hit.index, length: 1))
+            return
+        }
+        let final = block.maxWidth
+        block.maxWidth = original
+        updateImage(at: hit.index, actionName: "Resize Image") { $0.maxWidth = final }
+    }
+
+    private func relayoutImage(at index: Int) {
+        let range = NSRange(location: index, length: 1)
+        noteLayoutManager.invalidateLayout(forCharacterRange: range, actualCharacterRange: nil)
+        if let container = textContainer { noteLayoutManager.ensureLayout(for: container) }
+        needsDisplay = true
+    }
+
+    /// Changes an image's settings as one undoable step, leaving it selected.
+    func updateImage(at index: Int, actionName: String, _ change: (ImageBlock) -> Void) {
+        guard isEditable, index < ownedStorage.length,
+              let old = ownedStorage.attribute(.attachment, at: index, effectiveRange: nil) as? ImageAttachment else { return }
+        let block = old.block.duplicate()
+        change(block)
+        let range = NSRange(location: index, length: 1)
+        defer { setSelectedRange(range) }
+        guard block.maxWidth != old.block.maxWidth || block.alignment != old.block.alignment
+                || block.background != old.block.background else { return }
+        let attrs = Self.withoutDerivedKeys(ownedStorage.attributes(at: index, effectiveRange: nil))
+        let replacement = ImageAttachment.string(for: block, attributes: attrs)
+        breakUndoCoalescing()
+        guard shouldChangeText(in: range, replacementString: replacement.string) else { return }
+        ownedStorage.replaceCharacters(in: range, with: replacement)
+        didChangeText()
+        undoManager?.setActionName(actionName)
+        breakUndoCoalescing()
+    }
+
+    /// Pastes the images on `pboard`, if it holds images rather than text.
+    @discardableResult
+    func pasteImages(from pboard: NSPasteboard) -> Bool {
+        guard isEditable else { return false }
+        let items = ImagePasteboard.images(from: pboard)
+        guard !items.isEmpty else { return false }
+        let blocks = items.compactMap { item -> ImageBlock? in
+            guard let file = ImageStore.shared.add(item.data, type: item.type) else { return nil }
+            let block = ImageBlock(file: file)
+            // Shown at its own size, or narrower to fit the note.
+            if block.image != nil { block.maxWidth = block.naturalSize.width.rounded() }
+            return block
+        }
+        guard !blocks.isEmpty else { NSSound.beep(); return true }
+        insertImages(blocks)
+        return true
+    }
+
+    /// Inserts images at the caret, each on a line of its own.
+    func insertImages(_ blocks: [ImageBlock]) {
+        let range = rangeForUserTextChange
+        guard range.location != NSNotFound else { return }
+        var attrs = attributesForInsertion(at: range)
+        attrs[.stBold] = nil
+        attrs[.stItalic] = nil
+        let prefix = LineParser.parse(ns, paragraphContaining: range.location)
+        let out = NSMutableAttributedString()
+        if range.location > prefix.contentStart { out.append(NSAttributedString(string: "\n", attributes: attrs)) }
+        for block in blocks {
+            out.append(ImageAttachment.string(for: block, attributes: attrs))
+            out.append(NSAttributedString(string: "\n", attributes: attrs))
+        }
+        guard shouldChangeText(in: range, replacementString: out.string) else { return }
+        ownedStorage.replaceCharacters(in: range, with: out)
+        didChangeText()
+        undoManager?.setActionName(blocks.count == 1 ? "Paste Image" : "Paste Images")
+        setSelectedRange(NSRange(location: range.location + out.length, length: 0))
+        scrollRangeToVisible(selectedRange())
+    }
+
+    /// Puts the image's file on `pboard` in its own format, plus TIFF when that format is one
+    /// few apps read.
+    @discardableResult
+    func writeImage(_ block: ImageBlock, to pboard: NSPasteboard, clearing: Bool) -> Bool {
+        let store = ImageStore.shared
+        guard let data = store.data(for: block.file), let type = store.type(of: block.file) else { return false }
+        let pbType = NSPasteboard.PasteboardType(type.identifier)
+        var types = [pbType]
+        let widelyRead: [UTType] = [.png, .jpeg, .tiff, .pdf, .gif]
+        let tiff = widelyRead.contains(type) ? nil : block.image?.tiffRepresentation
+        if tiff != nil { types.append(.tiff) }
+        if clearing { pboard.declareTypes(types, owner: nil) } else { pboard.addTypes(types, owner: nil) }
+        pboard.setData(data, forType: pbType)
+        if let tiff { pboard.setData(tiff, forType: .tiff) }
+        return true
+    }
+
+    private func imageMenu(for event: NSEvent) -> NSMenu? {
+        guard isEditable, let hit = image(at: convert(event.locationInWindow, from: nil)) else { return nil }
+        window?.makeFirstResponder(self)
+        setSelectedRange(NSRange(location: hit.index, length: 1))
+        let block = hit.attachment.block
+        let menu = NSMenu()
+        func add(_ title: String, _ action: Selector, tag: Int = 0, on: Bool = false, to menu: NSMenu = menu) -> NSMenuItem {
+            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+            item.target = self
+            item.tag = tag
+            item.state = on ? .on : .off
+            item.representedObject = hit.attachment
+            return item
+        }
+        _ = add("Maximum Width…", #selector(chooseImageMaxWidth(_:)))
+        _ = add("Fill Width", #selector(toggleImageFillsWidth(_:)), on: block.maxWidth == nil)
+        menu.addItem(.separator())
+        for (i, alignment) in NoteImage.Alignment.allCases.enumerated() {
+            _ = add("Align \(alignment.rawValue.capitalized)", #selector(alignImage(_:)), tag: i, on: block.alignment == alignment)
+        }
+        menu.addItem(.separator())
+        let backgrounds = NSMenu()
+        _ = add("None", #selector(setImageBackground(_:)), tag: -1, on: block.background == nil, to: backgrounds)
+        backgrounds.addItem(.separator())
+        for (i, background) in NoteImage.Background.allCases.enumerated() {
+            let item = add(background.displayName, #selector(setImageBackground(_:)), tag: i, on: block.background == background,
+                           to: backgrounds)
+            item.image = Self.swatch(background.color)
+        }
+        menu.addItem(withTitle: "Background", action: nil, keyEquivalent: "").submenu = backgrounds
+        menu.addItem(.separator())
+        _ = add("Copy Image", #selector(copyImage(_:)))
+        _ = add("Save Image…", #selector(saveImage(_:)))
+        return menu
+    }
+
+    private static func swatch(_ color: NSColor) -> NSImage {
+        NSImage(size: NSSize(width: 14, height: 14), flipped: false) { rect in
+            let square = NSBezierPath(rect: rect.insetBy(dx: 1, dy: 1))
+            color.setFill()
+            square.fill()
+            NSColor.tertiaryLabelColor.setStroke()
+            square.lineWidth = 1
+            square.stroke()
+            return true
+        }
+    }
+
+    private func imageIndex(_ sender: Any?) -> (Int, ImageAttachment)? {
+        if let attachment = (sender as? NSMenuItem)?.representedObject as? ImageAttachment,
+           let index = location(of: attachment) {
+            return (index, attachment)
+        }
+        return selectedImage
+    }
+
+    @objc func chooseImageMaxWidth(_ sender: Any?) {
+        guard let (index, attachment) = imageIndex(sender) else { return }
+        let cell = rect(forCharacterAt: index)
+        let shown = attachment.block.imageRect(inCell: cell)
+        Self.presentWidthPicker(self, shown.width, Int(ImageBlock.minWidth)...4000, shown) { [weak self] width in
+            guard let self else { return }
+            self.widthPopover = nil
+            guard let width, let index = self.location(of: attachment) else { return }
+            self.updateImage(at: index, actionName: "Maximum Width") { $0.maxWidth = width }
+        }
+    }
+
+    @objc func toggleImageFillsWidth(_ sender: Any?) {
+        guard let (index, attachment) = imageIndex(sender) else { return }
+        let fills = attachment.block.maxWidth == nil
+        updateImage(at: index, actionName: "Fill Width") { block in
+            block.maxWidth = fills ? (block.image != nil ? block.naturalSize.width.rounded() : 320) : nil
+        }
+    }
+
+    @objc func alignImage(_ sender: Any?) {
+        guard let (index, _) = imageIndex(sender), let tag = (sender as? NSMenuItem)?.tag,
+              NoteImage.Alignment.allCases.indices.contains(tag) else { return }
+        updateImage(at: index, actionName: "Align Image") { $0.alignment = NoteImage.Alignment.allCases[tag] }
+    }
+
+    @objc func setImageBackground(_ sender: Any?) {
+        guard let (index, _) = imageIndex(sender), let tag = (sender as? NSMenuItem)?.tag else { return }
+        let all = NoteImage.Background.allCases
+        updateImage(at: index, actionName: "Image Background") { $0.background = all.indices.contains(tag) ? all[tag] : nil }
+    }
+
+    @objc func copyImage(_ sender: Any?) {
+        guard let (_, attachment) = imageIndex(sender) else { return }
+        guard writeImage(attachment.block, to: Self.imagePasteboard, clearing: true) else { NSSound.beep(); return }
+        Toast.show("Image Copied", in: window)
+    }
+
+    /// Saves a copy of the image's file, exactly as it was pasted.
+    @objc func saveImage(_ sender: Any?) {
+        guard let (_, attachment) = imageIndex(sender), let window else { return }
+        let store = ImageStore.shared
+        let source = store.url(for: attachment.block.file)
+        guard FileManager.default.fileExists(atPath: source.path) else { NSSound.beep(); return }
+        let panel = NSSavePanel()
+        if let type = store.type(of: attachment.block.file) { panel.allowedContentTypes = [type] }
+        panel.nameFieldStringValue = "Image." + source.pathExtension
+        panel.beginSheetModal(for: window) { response in
+            guard response == .OK, let url = panel.url else { return }
+            do {
+                if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+                try FileManager.default.copyItem(at: source, to: url)
+            } catch {
+                NSAlert(error: error).beginSheetModal(for: window)
+            }
+        }
+    }
+
     // MARK: Pasteboard
 
     public override var writablePasteboardTypes: [NSPasteboard.PasteboardType] {
@@ -1280,15 +1589,26 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             guard let data = NoteDocument.fragmentData(for: selection) else { return false }
             return pboard.setData(data, forType: type)
         case .string:
-            let exported = NoteDocument.markdownExport(NoteDocument.flatteningChips(selection))
+            let exported = NoteDocument.markdownExport(NoteDocument.flatteningChips(NoteDocument.removingImages(selection)))
             return pboard.setString(exported.string, forType: .string)
         case .rtf:
-            let exported = NoteDocument.markdownExport(NoteDocument.linkingChips(selection))
+            let exported = NoteDocument.markdownExport(NoteDocument.linkingChips(NoteDocument.removingImages(selection)))
             guard let data = NoteDocument.rtfData(for: exported, fontSize: style.fontSize) else { return false }
             return pboard.setData(data, forType: .rtf)
         default:
             return false
         }
+    }
+
+    /// A lone image copied as part of the text is also put on the pasteboard as itself.
+    public override func writeSelection(to pboard: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
+        guard super.writeSelection(to: pboard, types: types) else { return false }
+        if let (_, attachment) = selectedImage { writeImage(attachment.block, to: pboard, clearing: false) }
+        return true
+    }
+
+    public override func paste(_ sender: Any?) {
+        if !pasteImages(from: Self.imagePasteboard) { super.paste(sender) }
     }
 
     public override var readablePasteboardTypes: [NSPasteboard.PasteboardType] { NoteDocument.readableTypes }
@@ -1332,6 +1652,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     // MARK: Context menu
 
     public override func menu(for event: NSEvent) -> NSMenu? {
+        if let menu = imageMenu(for: event) { return menu }
         // Right-clicking a chip edits it instead.
         if isEditable, let (index, attachment) = chip(at: convert(event.locationInWindow, from: nil)) {
             DispatchQueue.main.async { [weak self] in self?.editChip(attachment, at: index, isNew: false) }

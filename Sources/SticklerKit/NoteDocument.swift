@@ -5,10 +5,11 @@ enum NoteDocument {
     // MARK: Note <-> attributed string
 
     static func attributedString(_ note: Note) -> NSMutableAttributedString {
-        attributedString(text: note.text, bold: note.bold, italic: note.italic, links: note.links)
+        attributedString(text: note.text, bold: note.bold, italic: note.italic, links: note.links, images: note.images)
     }
 
-    static func attributedString(text: String, bold: [Span], italic: [Span], links: [NoteLink] = []) -> NSMutableAttributedString {
+    static func attributedString(text: String, bold: [Span], italic: [Span], links: [NoteLink] = [],
+                                 images: [NoteImage] = []) -> NSMutableAttributedString {
         let s = NSMutableAttributedString(string: text)
         apply(.stBold, spans: bold, to: s)
         apply(.stItalic, spans: italic, to: s)
@@ -16,7 +17,38 @@ enum NoteDocument {
         for link in links where link.location >= 0 && link.location < ns.length && ns.character(at: link.location) == 0xFFFC {
             s.addAttribute(.attachment, value: LinkChipAttachment(LinkChip(link)), range: NSRange(location: link.location, length: 1))
         }
+        for image in images where image.location >= 0 && image.location < ns.length && ns.character(at: image.location) == 0xFFFC {
+            s.addAttribute(.attachment, value: ImageAttachment(ImageBlock(image)), range: NSRange(location: image.location, length: 1))
+        }
         return s
+    }
+
+    /// The images in `s`, with their locations.
+    static func images(in s: NSAttributedString) -> [NoteImage] {
+        var images: [NoteImage] = []
+        s.enumerateAttribute(.attachment, in: NSRange(location: 0, length: s.length), options: []) { value, range, _ in
+            guard let block = (value as? ImageAttachment)?.block else { return }
+            for i in 0..<range.length { images.append(block.noteImage(at: range.location + i)) }
+        }
+        return images
+    }
+
+    /// `s` without its images, for other apps.
+    static func removingImages(_ s: NSAttributedString) -> NSAttributedString {
+        let images = images(in: s)
+        guard !images.isEmpty else { return s }
+        let out = NSMutableAttributedString(attributedString: s)
+        for image in images.reversed() {
+            // An image's line goes with it.
+            var range = NSRange(location: image.location, length: 1)
+            let ns = out.string as NSString
+            if NSMaxRange(range) < ns.length, ns.character(at: NSMaxRange(range)) == 0x0A,
+               range.location == 0 || ns.character(at: range.location - 1) == 0x0A {
+                range.length += 1
+            }
+            out.deleteCharacters(in: range)
+        }
+        return out
     }
 
     /// The link chips in `s`, with their locations.
@@ -35,6 +67,8 @@ enum NoteDocument {
         s.enumerateAttribute(.attachment, in: NSRange(location: 0, length: s.length), options: []) { value, range, _ in
             if let attachment = value as? LinkChipAttachment {
                 out.addAttribute(.attachment, value: LinkChipAttachment(attachment.copyOfChip()), range: range)
+            } else if let attachment = value as? ImageAttachment {
+                out.addAttribute(.attachment, value: ImageAttachment(attachment.block.duplicate()), range: range)
             }
         }
         return out
@@ -63,13 +97,13 @@ enum NoteDocument {
 
     // MARK: Pasteboard
 
-    /// Stickler's own format: text, bold, italic and link chips, so chips survive copy and paste.
+    /// Stickler's own format: text, bold, italic, link chips and images, so they survive copy and paste.
     static let noteFragmentType = NSPasteboard.PasteboardType("app.stickler.note-fragment")
     static let readableTypes: [NSPasteboard.PasteboardType] = [noteFragmentType, .rtf, .rtfd, .string]
 
     static func fragmentData(for s: NSAttributedString) -> Data? {
         let note = Note(text: s.string, bold: spans(of: .stBold, in: s), italic: spans(of: .stItalic, in: s),
-                        links: links(in: s))
+                        links: links(in: s), images: images(in: s))
         return try? JSONEncoder().encode(note)
     }
 

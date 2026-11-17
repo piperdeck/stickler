@@ -95,6 +95,16 @@ final class NoteLayoutManager: NSLayoutManager {
         super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
     }
 
+    /// An image selected on its own is outlined by its cell instead of highlighted.
+    override func fillBackgroundRectArray(_ rectArray: UnsafePointer<NSRect>, count rectCount: Int,
+                                          forCharacterRange charRange: NSRange, color: NSColor) {
+        if charRange.length == 1, let storage = textStorage, charRange.location < storage.length,
+           storage.attribute(.attachment, at: charRange.location, effectiveRange: nil) is ImageAttachment {
+            return
+        }
+        super.fillBackgroundRectArray(rectArray, count: rectCount, forCharacterRange: charRange, color: color)
+    }
+
     /// The marker's drawing box in text-container coordinates.
     func markerRect(forCharacterAt charIndex: Int) -> NSRect? {
         let glyphIndex = glyphIndexForCharacter(at: charIndex)
