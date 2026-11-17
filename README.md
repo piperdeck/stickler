@@ -29,6 +29,8 @@ scripts/build.sh install    # also copies it to /Applications
 | Move text or images | Drag a selection (text, images or both), or an image on its own, to another place in the note or into another note. Hold ⌥ to copy instead. Bold, italic, links and image settings come along. Images go between paragraphs, shown by a line; text goes where the caret shows. Dropped into another app, it's always a copy |
 | Resize an image | Drag its edge or corner to set its maximum width. Double-click it to make it fill the note's width |
 | Change an image | Right-click it: maximum width, fill width, alignment, a background color behind transparent images, Copy Image, Save Image… |
+| Add a widget (sum, word count, math, end) | Type `:` at the start of an empty line and pick one from the list (↑/↓ and Return, or click), or type its whole name and a space, like `:sum ` |
+| Make a widget look the other way | Click the arrow on its right |
 | Code block | Type ```` ``` ```` on its own line and press Return, or select whole lines and type `` ` `` |
 | Wrap a selection in brackets or quotes | Select it and type `(`, `[`, `{`, `"`, `'` or `` ` `` |
 | Check an item off | Click its circle, or ⇧⌘U |
@@ -71,13 +73,24 @@ There is no Save command. Notes are written to disk a moment after you stop typi
 
 In the archive, double-click a note (or press Return) to put it back on the desktop, or press Delete to remove it for good.
 
-## Widgets
+## Note widgets
+
+A widget sits on a line of its own and works on the text below it (or above it, once its arrow is flipped), all the way to the end of the note or the nearest `:end`.
+
+- **`:sum`** adds up every number it can see, and highlights them in its own color. Each sum in a note gets a different color; a number seen by more than one sum is shaded through all of their colors. Numbers can have decimals, a minus sign and thousands commas (`-1,200.50`); numbers inside words (`H2O`, `v2`) don't count.
+- **`:wc`** counts the words it can see.
+- **`:math`** works things out in the lines it can see. A line ending in `=` gets its answer shown after it (`3 + 4 =`), and `carrots = 4` sets a variable for the lines after it (`carrots × 2 =`); `total = carrots + 1 =` does both. It knows `+ − × ÷ * / ^ %`, parentheses, `pi`, and `sqrt abs round floor ceil ln log exp sin cos tan`. Variable names can be more than one word and ignore case. An answer it can't work out shows as `?`.
+- **`:end`** blocks the view of every widget that can see it.
+
+Answers and highlights are only shown, never written into the text. Copied to another app, a widget becomes its name (`:sum`, or `:sum ↑` when it looks up), and pasting a line like that into a note makes the widget again.
+
+## Desktop widgets
 
 Stickler comes with four "Sticky Note" widgets for the desktop and Notification Center. Assign a note to one from its ⋯ menu (Show as Widget ▸ Sticky Note 1–4), then add that widget from Edit Widgets. Each slot holds one note at a time, and clicking the widget opens the note. A widget with a built-in "choose a note" setting needs App Intents metadata that only Xcode can generate, so with the Command Line Tools alone the slots are chosen in the app.
 
 ## Where notes live
 
-Each note is one JSON file in `~/Library/Application Support/Stickler/Notes/`. The text is stored as-is: leading tabs are indentation, a line starting with `• `, `[ ] ` or `[x] ` is a bullet or checklist item, and one starting with `# `, `## ` or `### ` is a heading. Pasted images are kept, unchanged, in `Images/` inside that folder, named by a hash of their contents; an image no note uses any more is deleted the next time Stickler starts. Widgets leave images out. What the widgets show is written to `~/Library/Application Support/Stickler/Widgets.json`, which the sandboxed widget extension is allowed to read.
+Each note is one JSON file in `~/Library/Application Support/Stickler/Notes/`. The text is stored as-is: leading tabs are indentation, a line starting with `• `, `[ ] ` or `[x] ` is a bullet or checklist item, and one starting with `# `, `## ` or `### ` is a heading. Link chips, images and note widgets are each one U+FFFC character in the text, described in the note's `links`, `images` and `widgets` lists by position. Pasted images are kept, unchanged, in `Images/` inside that folder, named by a hash of their contents; an image no note uses any more is deleted the next time Stickler starts. Widgets leave images out. What the widgets show is written to `~/Library/Application Support/Stickler/Widgets.json`, which the sandboxed widget extension is allowed to read.
 
 ## Development
 
