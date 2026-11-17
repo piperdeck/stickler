@@ -12,7 +12,7 @@ enum Theme {
     static let text = NSColor.labelColor
     /// Text of checked items: strongly faded.
     static let checkedText = NSColor(name: "SticklerCheckedText") { appearance in
-        isDark(appearance) ? NSColor(white: 1, alpha: 0.20) : NSColor(white: 0, alpha: 0.20)
+        isDark(appearance) ? NSColor(white: 1, alpha: 0.30) : NSColor(white: 0, alpha: 0.30)
     }
     static let bullet = NSColor.labelColor
     static let checkboxStroke = NSColor.secondaryLabelColor
@@ -25,7 +25,7 @@ enum Theme {
     static let codeDelimiter = NSColor.tertiaryLabelColor
     /// The `#` marks of headings: strongly faded.
     static let headingMark = NSColor(name: "SticklerHeadingMark") { appearance in
-        isDark(appearance) ? NSColor(white: 1, alpha: 0.20) : NSColor(white: 0, alpha: 0.20)
+        isDark(appearance) ? NSColor(white: 1, alpha: 0.10) : NSColor(white: 0, alpha: 0.10)
     }
     static let codeBackground = NSColor(name: "SticklerCodeBackground") { appearance in
         appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
