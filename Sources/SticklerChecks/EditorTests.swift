@@ -406,6 +406,21 @@ struct FormattingTests {
         expect(e.text == "[ ] a\n[ ] b")
     }
 
+    func toggleCheckedWithChildrenSetsNestedBoxes() {
+        let e = Editor()
+        let start = "[ ] a\n\t[ ] b\n\t\t[x] c\n\t• d\n\t\t[ ] e\n[ ] f\n\t[ ] g"
+        e.event { e.view.insertText(start, replacementRange: NSRange(location: 0, length: 0)) }
+        e.select(0)
+        e.event { e.view.toggleCheckedWithChildren(nil) }
+        expect(e.text == "[x] a\n\t[x] b\n\t\t[x] c\n\t• d\n\t\t[x] e\n[ ] f\n\t[ ] g")
+        // From a nested item: only its own subtree changes.
+        e.select(7)
+        e.event { e.view.toggleCheckedWithChildren(nil) }
+        expect(e.text == "[x] a\n\t[ ] b\n\t\t[ ] c\n\t• d\n\t\t[x] e\n[ ] f\n\t[ ] g")
+        e.undo.undo()
+        expect(e.text == "[x] a\n\t[x] b\n\t\t[x] c\n\t• d\n\t\t[x] e\n[ ] f\n\t[ ] g")
+    }
+
     func checklistMenuToggles() {
         let e = Editor()
         e.type("a\nb")
@@ -793,6 +808,7 @@ let allChecks: [(String, () throws -> Void)] = [
     ("FormattingTests.undoRestoresStyling", { FormattingTests().undoRestoresStyling() }),
     ("FormattingTests.nestedItemsHangIndent", { FormattingTests().nestedItemsHangIndent() }),
     ("FormattingTests.toggleCheckedFromMenu", { FormattingTests().toggleCheckedFromMenu() }),
+    ("FormattingTests.toggleCheckedWithChildrenSetsNestedBoxes", { FormattingTests().toggleCheckedWithChildrenSetsNestedBoxes() }),
     ("FormattingTests.checklistMenuToggles", { FormattingTests().checklistMenuToggles() }),
     ("PasteTests.markdownListsBecomeMarkers", { PasteTests().markdownListsBecomeMarkers() }),
     ("PasteTests.pasteIntoListItemStripsDuplicateMarker", { PasteTests().pasteIntoListItemStripsDuplicateMarker() }),
