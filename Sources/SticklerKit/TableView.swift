@@ -514,6 +514,31 @@ final class TableView: NSView {
             update("Row Height") { $0.rowHeights[cell.row] = Double(clamped) }
         }
         activate(cell, selectAll: false)
+        // The new maximum shows briefly, since a column or row that fits its text doesn't change size.
+        switch direction {
+        case .left, .right: flashGuide(column: cell.column, row: nil)
+        case .up, .down: flashGuide(column: nil, row: cell.row)
+        }
+    }
+
+    private var guideGeneration = 0
+
+    private func flashGuide(column: Int?, row: Int?) {
+        if let column, let width = content.columnWidths[column] {
+            resizeGuide = (column, nil, CGFloat(width))
+        } else if let row, let height = content.rowHeights[row] {
+            resizeGuide = (nil, row, CGFloat(height))
+        } else {
+            return
+        }
+        needsDisplay = true
+        guideGeneration += 1
+        let generation = guideGeneration
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+            guard let self, self.guideGeneration == generation else { return }
+            self.resizeGuide = nil
+            self.needsDisplay = true
+        }
     }
 
     /// The keys a cell handles before its text does. Returns false for anything else.
@@ -1022,6 +1047,8 @@ final class TableCellEditor: NSTextView {
         case #selector(TableCellEditor.redo(_:)):
             (item as? NSMenuItem)?.title = noteUndoManager?.redoMenuItemTitle ?? "Redo"
             return noteUndoManager?.canRedo == true
+        case #selector(moveLinesUp(_:)), #selector(moveLinesDown(_:)):
+            return table != nil
         default:
             return super.validateUserInterfaceItem(item)
         }

@@ -31,6 +31,12 @@ scripts/build.sh install    # also copies it to /Applications
 | Change an image | Right-click it: maximum width, fill width, alignment, a background color behind transparent images, Copy Image, Save Image… |
 | Add a widget (sum, word count, math, end) | Type `:` at the start of an empty line and pick one from the list (↑/↓ and Return, or click), or type its whole name and a space, like `:sum ` |
 | Make a widget look the other way | Click the arrow on its right |
+| Add a table | Type `:table` and a space at the start of an empty line (or pick it from the `:` list) |
+| Move between a table's cells | Tab / ⇧Tab (right, left), Return / ⇧Return (down, up), or ⌘ and an arrow |
+| Leave a table | ⌘Return (to the line after it), ⇧Return or ⌘↑ from the top row (to the line before it), Escape (selects the whole table) |
+| Move a row or column | ⌥ and an arrow, or drag its grab handle |
+| Resize a column or row | Drag the right edge of a column's handle or the lower edge of a row's, or ⌃⌘ and an arrow |
+| Freeze rows or columns, insert or delete them, set a maximum size | Right-click a grab handle |
 | Code block | Type ```` ``` ```` on its own line and press Return, or select whole lines and type `` ` `` |
 | Wrap a selection in brackets or quotes | Select it and type `(`, `[`, `{`, `"`, `'` or `` ` `` |
 | Check an item off | Click its circle, or ⇧⌘U. Hold ⌥ (⌥-click, or ⌥⇧⌘U) to set the items nested under it the same way |
@@ -83,9 +89,17 @@ A widget sits on a line of its own and works on the text below it (or above it, 
 
 Answers and highlights are only shown, never written into the text. Copied to another app, a widget becomes its name (`:sum`, or `:sum ↑` when it looks up), and pasting a line like that into a note makes the widget again.
 
+## Tables
+
+A table starts as a single cell, like a tiny spreadsheet in the note. Going into a cell, by clicking it or with the keyboard, selects its text, so typing replaces it. Tab from the last column adds a column and Return from the last row adds a row; ⌘↓ from the last row leaves the table instead. The arrow keys move into a table from the line above or below it.
+
+Each column is only as wide as its widest cell, up to a maximum (about 16 characters, until you set another), past which its text wraps; each row is as tall as its tallest cell, or a maximum you set. A slim grab handle sits above each column and beside each row: drag one to move its column or row, drag its outer edge to set the maximum size, or right-click it to insert or delete, freeze, or type in an exact maximum. ⌃⌘ and an arrow does the same for the cell you're in, 10 points at a time.
+
+A table wider than the note runs on under the note's edge; scroll sideways over it to see the rest. Up to three rows and three columns can be frozen. Frozen columns stay put while the rest of the table scrolls under them, and frozen rows stick to the top of the note while the table scrolls up past them, just like the grab handles do. Undo takes back a cell's whole edit at once. Copied to another app, a table becomes a Markdown table, and pasting a Markdown table into a note makes it a table again. Archive search finds text in tables.
+
 ## Where notes live
 
-Each note is one JSON file in `~/Library/Application Support/Stickler/Notes/`. The text is stored as-is: leading tabs are indentation, a line starting with `• `, `[ ] ` or `[x] ` is a bullet or checklist item, and one starting with `# `, `## ` or `### ` is a heading. Link chips, images and note widgets are each one U+FFFC character in the text, described in the note's `links`, `images` and `widgets` lists by position. Pasted images are kept, unchanged, in `Images/` inside that folder, named by a hash of their contents; an image no note uses any more is deleted the next time Stickler starts.
+Each note is one JSON file in `~/Library/Application Support/Stickler/Notes/`. The text is stored as-is: leading tabs are indentation, a line starting with `• `, `[ ] ` or `[x] ` is a bullet or checklist item, and one starting with `# `, `## ` or `### ` is a heading. Link chips, images, note widgets and tables are each one U+FFFC character in the text, described in the note's `links`, `images`, `widgets` and `tables` lists by position. Pasted images are kept, unchanged, in `Images/` inside that folder, named by a hash of their contents; an image no note uses any more is deleted the next time Stickler starts.
 
 ## Development
 

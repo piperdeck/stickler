@@ -177,6 +177,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         isRestyling = false
         refreshFolds()
         refreshWidgets()
+        positionTables()
     }
 
     // MARK: NSTextStorageDelegate
