@@ -2,9 +2,56 @@ import AppKit
 
 /// Draws list markers. The marker characters ("•", "[ ]", "[x]") stay in the text but their
 /// glyphs are never drawn; this draws a crisp bullet or round checkbox in their place.
-final class NoteLayoutManager: NSLayoutManager {
+final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
     var style = NoteStyle(fontSize: Note.defaultFontSize)
     var palette = NotePalette.of(.yellow)
+
+    override init() {
+        super.init()
+        delegate = self
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    // MARK: Collapsed sections
+
+    func isFolded(_ charIndex: Int) -> Bool {
+        guard let storage = textStorage, charIndex >= 0, charIndex < storage.length else { return false }
+        return storage.attribute(.stFolded, at: charIndex, effectiveRange: nil) != nil
+    }
+
+    /// Text inside a collapsed section gets no visible glyphs…
+    func layoutManager(_ layoutManager: NSLayoutManager, shouldGenerateGlyphs glyphs: UnsafePointer<CGGlyph>,
+                       properties props: UnsafePointer<NSLayoutManager.GlyphProperty>,
+                       characterIndexes charIndexes: UnsafePointer<Int>, font aFont: NSFont,
+                       forGlyphRange glyphRange: NSRange) -> Int {
+        guard let storage = textStorage, glyphRange.length > 0 else { return 0 }
+        let first = charIndexes[0], last = charIndexes[glyphRange.length - 1]
+        var any = false
+        storage.enumerateAttribute(.stFolded, in: NSRange(location: first, length: last - first + 1), options: []) { value, _, stop in
+            if value != nil { any = true; stop.pointee = true }
+        }
+        guard any else { return 0 }
+        var properties = Array(UnsafeBufferPointer(start: props, count: glyphRange.length))
+        for i in 0..<glyphRange.length where isFolded(charIndexes[i]) && !properties[i].contains(.controlCharacter) {
+            properties[i] = .null
+        }
+        properties.withUnsafeBufferPointer { buffer in
+            setGlyphs(glyphs, properties: buffer.baseAddress!, characterIndexes: charIndexes, font: aFont, forGlyphRange: glyphRange)
+        }
+        return glyphRange.length
+    }
+
+    /// …and its lines take up no room.
+    func layoutManager(_ layoutManager: NSLayoutManager, shouldSetLineFragmentRect lineFragmentRect: UnsafeMutablePointer<NSRect>,
+                       lineFragmentUsedRect: UnsafeMutablePointer<NSRect>, baselineOffset: UnsafeMutablePointer<CGFloat>,
+                       in textContainer: NSTextContainer, forGlyphRange glyphRange: NSRange) -> Bool {
+        guard glyphRange.length > 0, isFolded(characterIndexForGlyph(at: glyphRange.location)) else { return false }
+        lineFragmentRect.pointee.size.height = 0
+        lineFragmentUsedRect.pointee.size.height = 0
+        baselineOffset.pointee = 0
+        return true
+    }
 
     override func drawGlyphs(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
         guard let storage = textStorage, storage.length > 0 else {
@@ -15,8 +62,8 @@ final class NoteLayoutManager: NSLayoutManager {
         // Draw everything except marker glyphs. Skipping them (rather than relying on a clear
         // text color) keeps selection and find highlighting from revealing "[ ]" or "•".
         var cursor = glyphsToShow.location
-        storage.enumerateAttribute(.stMarker, in: charRange, options: []) { value, range, _ in
-            guard value != nil else { return }
+        storage.enumerateAttributes(in: charRange, options: []) { attrs, range, _ in
+            guard attrs[.stMarker] != nil || attrs[.stFolded] != nil else { return }
             let glyphs = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
             if glyphs.location > cursor {
                 super.drawGlyphs(forGlyphRange: NSRange(location: cursor, length: glyphs.location - cursor), at: origin)
@@ -30,7 +77,7 @@ final class NoteLayoutManager: NSLayoutManager {
 
         var drawn = Set<Int>()
         storage.enumerateAttribute(.stMarker, in: charRange, options: []) { value, range, _ in
-            guard let raw = value as? Int, let marker = Marker(rawValue: raw & 0xF) else { return }
+            guard let raw = value as? Int, let marker = Marker(rawValue: raw & 0xF), !isFolded(range.location) else { return }
             var full = NSRange()
             _ = storage.attribute(.stMarker, at: range.location, longestEffectiveRange: &full,
                                   in: NSRange(location: 0, length: storage.length))
@@ -56,7 +103,9 @@ final class NoteLayoutManager: NSLayoutManager {
                 guard blocksDrawn.insert(block.location).inserted else { return }
                 let glyphs = glyphRange(forCharacterRange: block, actualCharacterRange: nil)
                 var rect = NSRect.null
-                enumerateLineFragments(forGlyphRange: glyphs) { line, _, _, _, _ in rect = rect.union(line) }
+                enumerateLineFragments(forGlyphRange: glyphs) { line, _, _, _, _ in
+                    if line.height > 0 { rect = rect.union(line) }
+                }
                 guard !rect.isNull else { return }
                 // The text view clips to the container, so the panel stays inside it and the
                 // code is padded in from its edges by the paragraph style instead.
@@ -69,7 +118,7 @@ final class NoteLayoutManager: NSLayoutManager {
             drawThreadLines(in: charRange, container: container, at: origin)
 
             storage.enumerateAttribute(.stInlineCode, in: charRange, options: []) { value, range, _ in
-                guard value != nil else { return }
+                guard value != nil, !self.isFolded(range.location) else { return }
                 var span = NSRange()
                 _ = storage.attribute(.stInlineCode, at: range.location, longestEffectiveRange: &span, in: all)
                 let glyphs = glyphRange(forCharacterRange: span, actualCharacterRange: nil)
@@ -103,7 +152,7 @@ final class NoteLayoutManager: NSLayoutManager {
     /// indented plain paragraph (not a list item, heading or code), even one holding only
     /// tabs, that comes straight after another paragraph that isn't completely empty. Zero otherwise.
     func threadDepth(ofParagraph range: NSRange) -> Int {
-        guard let storage = textStorage, range.location > 0, range.length > 0 else { return 0 }
+        guard let storage = textStorage, range.location > 0, range.length > 0, !isFolded(range.location) else { return 0 }
         let ns = storage.string as NSString
         let prefix = LineParser.parse(ns, paragraphRange: range)
         guard prefix.indent > 0, prefix.marker == nil,
@@ -135,8 +184,15 @@ final class NoteLayoutManager: NSLayoutManager {
             let last = lineFragmentRect(forGlyphAt: NSMaxRange(glyphs) - 1, effectiveRange: nil)
             // Joined to the next paragraph's lines at the levels it has too; otherwise stopping
             // at the text rather than running on through the space below it.
-            let nextDepth = NSMaxRange(paragraph) < ns.length
-                ? threadDepth(ofParagraph: ns.paragraphRange(for: NSRange(location: NSMaxRange(paragraph), length: 0))) : 0
+            // (Hidden lines in between don't count: it's the next one shown.)
+            var nextStart = NSMaxRange(paragraph)
+            if isFolded(nextStart) {
+                var hidden = NSRange()
+                _ = storage.attribute(.stFolded, at: nextStart, longestEffectiveRange: &hidden, in: NSRange(location: 0, length: storage.length))
+                nextStart = NSMaxRange(hidden)
+            }
+            let nextDepth = nextStart < ns.length
+                ? threadDepth(ofParagraph: ns.paragraphRange(for: NSRange(location: nextStart, length: 0))) : 0
             // The bottom of the last line's text.
             let textBottom = last.minY + self.location(forGlyphAt: NSMaxRange(glyphs) - 1).y - self.style.regular.descender
             if !any { Theme.threadLine.setFill(); any = true }
@@ -154,7 +210,7 @@ final class NoteLayoutManager: NSLayoutManager {
     private func drawNumberHighlights(in charRange: NSRange, container: NSTextContainer, at origin: NSPoint) {
         guard let storage = textStorage else { return }
         storage.enumerateAttribute(.stNumberHighlight, in: charRange, options: []) { value, range, _ in
-            guard let colors = value as? [Int], !colors.isEmpty else { return }
+            guard let colors = value as? [Int], !colors.isEmpty, !isFolded(range.location) else { return }
             let glyphs = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
             enumerateEnclosingRects(forGlyphRange: glyphs, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
                                     in: container) { rect, _ in
@@ -203,7 +259,7 @@ final class NoteLayoutManager: NSLayoutManager {
     private func drawMathAnswers(in charRange: NSRange, at origin: NSPoint) {
         guard let storage = textStorage else { return }
         storage.enumerateAttribute(.stMathAnswer, in: charRange, options: []) { value, range, _ in
-            guard value != nil, let layout = mathAnswerLayout(at: range.location) else { return }
+            guard value != nil, !isFolded(range.location), let layout = mathAnswerLayout(at: range.location) else { return }
             let rect = layout.rect.offsetBy(dx: origin.x, dy: origin.y)
             if range.location == selectedAnswer {
                 let view = firstTextView

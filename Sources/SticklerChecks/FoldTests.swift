@@ -1,0 +1,195 @@
+import AppKit
+@testable import SticklerKit
+
+/// Collapsing paragraphs and headings.
+@MainActor
+struct FoldTests {
+    private func lineHeight(_ e: Editor, at index: Int) -> CGFloat {
+        let lm = e.view.layoutManager!
+        lm.ensureLayout(for: e.view.textContainer!)
+        return lm.lineFragmentRect(forGlyphAt: lm.glyphIndexForCharacter(at: index), effectiveRange: nil).height
+    }
+
+    private func spin() { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+
+    func collapsingHidesNestedLines() {
+        let e = Editor()
+        e.load("• A\n\t• a1\n\t\t• a2\n• B")
+        let tall = e.view.layoutManager!.usedRect(for: e.view.textContainer!).height
+        e.view.toggleFold(atParagraph: 0)
+        expect(e.view.foldedRanges == [NSRange(location: 4, length: 13)])
+        expect(lineHeight(e, at: 5) == 0)
+        expect(lineHeight(e, at: 12) == 0)
+        expect(lineHeight(e, at: 19) > 0)
+        expect(e.view.layoutManager!.usedRect(for: e.view.textContainer!).height < tall)
+        expect(e.view.collapsedParagraphs == [0])
+        e.view.toggleFold(atParagraph: 0)
+        expect(e.view.foldedRanges.isEmpty)
+        expect(lineHeight(e, at: 5) > 0)
+    }
+
+    func onlyParagraphsWithNestedLinesFold() {
+        let e = Editor()
+        e.load("• A\n• B\n\n\tplain\n")
+        e.view.toggleFold(atParagraph: 0)
+        expect(e.view.foldedRanges.isEmpty)
+        expect(e.view.collapsedParagraphs.isEmpty)
+    }
+
+    func headingsHideTheirSection() {
+        let e = Editor()
+        e.load("# H\ntext\n## Sub\nmore\n\n# Next\nx")
+        e.view.toggleFold(atParagraph: 0)
+        // Up to the next heading as high, keeping the blank line that sets it apart.
+        expect(e.view.foldedRanges == [NSRange(location: 4, length: 17)])
+        e.view.toggleFold(atParagraph: 0)
+        e.view.toggleFold(atParagraph: 9)
+        expect(e.view.foldedRanges == [NSRange(location: 16, length: 5)])
+    }
+
+    func caretSkipsHiddenLines() {
+        let e = Editor()
+        e.load("• A\n\t• a1\n• B")
+        e.view.toggleFold(atParagraph: 0)
+        e.select(3)
+        e.press(#selector(NSResponder.moveRight(_:)))
+        expect(e.caret == 12)
+        e.press(#selector(NSResponder.moveLeft(_:)))
+        expect(e.caret == 3)
+    }
+
+    func collapsingMovesHiddenCaretToParent() {
+        let e = Editor()
+        e.load("• A\n\t• a1\n• B")
+        e.select(8)
+        e.view.toggleFold(atParagraph: 0)
+        expect(e.caret == 3)
+    }
+
+    func selectingHiddenTextExpands() {
+        let e = Editor()
+        e.load("• A\n\t• a1\n• B")
+        e.view.toggleFold(atParagraph: 0)
+        e.select(7, 2)  // as Find would
+        expect(e.view.foldedRanges.isEmpty)
+        expect(e.view.selectedRange() == NSRange(location: 7, length: 2))
+    }
+
+    func collapsedStateIsSaved() throws {
+        let e = Editor()
+        e.load("# H\ntext\n• A\n\t• a1")
+        e.view.toggleFold(atParagraph: 9)
+        let note = Note(text: e.view.plainText, collapsed: e.view.collapsedParagraphs)
+        let data = try JSONEncoder().encode(note)
+        let back = try JSONDecoder().decode(Note.self, from: data)
+        expect(back.collapsed == [9])
+        let f = Editor()
+        f.view.setContent(NoteDocument.attributedString(back))
+        expect(f.view.foldedRanges == [NSRange(location: 13, length: 5)])
+    }
+
+    func returnAtEndOfCollapsedLineAddsLineAfterSection() {
+        let e = Editor()
+        e.load("• A\n\t• a1\n• B")
+        e.view.toggleFold(atParagraph: 0)
+        e.select(3)
+        e.returnKey()
+        expect(e.text == "• A\n\t• a1\n• \n• B")
+        expect(e.caret == 12)
+        expect(e.view.collapsedParagraphs == [0])
+    }
+
+    func movingCollapsedLineTakesSection() {
+        let e = Editor()
+        e.load("• A\n\t• a1\n• B")
+        e.view.toggleFold(atParagraph: 0)
+        e.select(2)
+        e.press(#selector(NoteTextView.moveLinesDown(_:)))
+        expect(e.text == "• B\n• A\n\t• a1")
+        expect(e.view.collapsedParagraphs == [4])
+        e.press(#selector(NoteTextView.moveLinesUp(_:)))
+        expect(e.text == "• A\n\t• a1\n• B")
+        expect(e.view.collapsedParagraphs == [0])
+    }
+
+    func movingPastCollapsedSiblingHopsOverIt() {
+        let e = Editor()
+        e.load("• B\n• A\n\t• a1\n")
+        e.view.toggleFold(atParagraph: 4)
+        e.select(2)
+        e.press(#selector(NoteTextView.moveLinesDown(_:)))
+        expect(e.text == "• A\n\t• a1\n• B\n")
+        expect(e.view.collapsedParagraphs == [0])
+        e.press(#selector(NoteTextView.moveLinesUp(_:)))
+        expect(e.text == "• B\n• A\n\t• a1\n")
+        expect(e.view.collapsedParagraphs == [4])
+    }
+
+    func movingIntoCollapsedSectionExpandsIt() {
+        let e = Editor()
+        e.load("• A\n\t• a1\n• B\n\t• m")
+        e.view.toggleFold(atParagraph: 0)
+        e.select(e.text.utf16.count)
+        e.press(#selector(NoteTextView.moveLinesUp(_:)))
+        expect(e.text == "• A\n\t• a1\n\t• m\n• B")
+        expect(e.view.collapsedParagraphs.isEmpty)
+        expect(e.view.foldedRanges.isEmpty)
+
+        let f = Editor()
+        f.load("\t• m\n• A\n\t• a1")
+        f.view.toggleFold(atParagraph: 5)
+        f.select(2)
+        f.press(#selector(NoteTextView.moveLinesDown(_:)))
+        expect(f.text == "• A\n\t• m\n\t• a1")
+        expect(f.view.collapsedParagraphs.isEmpty)
+
+        let g = Editor()
+        g.load("text\n# H\nbody")
+        g.view.toggleFold(atParagraph: 5)
+        g.select(1)
+        g.press(#selector(NoteTextView.moveLinesDown(_:)))
+        expect(g.text == "# H\ntext\nbody")
+        expect(g.view.collapsedParagraphs.isEmpty)
+    }
+
+    func typingIntoCollapsedSectionExpandsIt() {
+        let e = Editor()
+        e.load("# H\ntext\n\n")
+        e.view.toggleFold(atParagraph: 0)
+        expect(e.view.foldedRanges == [NSRange(location: 4, length: 5)])
+        e.select(10)
+        e.type("x")
+        spin()
+        expect(e.text == "# H\ntext\n\nx")
+        expect(e.view.collapsedParagraphs.isEmpty)
+    }
+
+    func chevronSitsLeftOfTheLine() throws {
+        let e = Editor()
+        e.load("• A\n\t• a1\n• B")
+        let rect = try require(e.view.chevronRect(forParagraph: NSRange(location: 0, length: 4)))
+        expect(rect.maxX <= e.view.textContainerOrigin.x)
+        expect(rect.minX >= 0)
+        expect(e.view.chevronParagraph(at: NSPoint(x: rect.midX, y: rect.midY)) == NSRange(location: 0, length: 4))
+        // "• B" has nothing under it.
+        let b = try require(e.view.chevronRect(forParagraph: NSRange(location: 10, length: 3)))
+        expect(e.view.chevronParagraph(at: NSPoint(x: b.midX, y: b.midY)) == nil)
+    }
+}
+
+@MainActor
+let foldChecks: [(String, () throws -> Void)] = [
+    ("FoldTests.collapsingHidesNestedLines", { FoldTests().collapsingHidesNestedLines() }),
+    ("FoldTests.onlyParagraphsWithNestedLinesFold", { FoldTests().onlyParagraphsWithNestedLinesFold() }),
+    ("FoldTests.headingsHideTheirSection", { FoldTests().headingsHideTheirSection() }),
+    ("FoldTests.caretSkipsHiddenLines", { FoldTests().caretSkipsHiddenLines() }),
+    ("FoldTests.collapsingMovesHiddenCaretToParent", { FoldTests().collapsingMovesHiddenCaretToParent() }),
+    ("FoldTests.selectingHiddenTextExpands", { FoldTests().selectingHiddenTextExpands() }),
+    ("FoldTests.collapsedStateIsSaved", { try FoldTests().collapsedStateIsSaved() }),
+    ("FoldTests.returnAtEndOfCollapsedLineAddsLineAfterSection", { FoldTests().returnAtEndOfCollapsedLineAddsLineAfterSection() }),
+    ("FoldTests.movingCollapsedLineTakesSection", { FoldTests().movingCollapsedLineTakesSection() }),
+    ("FoldTests.movingPastCollapsedSiblingHopsOverIt", { FoldTests().movingPastCollapsedSiblingHopsOverIt() }),
+    ("FoldTests.movingIntoCollapsedSectionExpandsIt", { FoldTests().movingIntoCollapsedSectionExpandsIt() }),
+    ("FoldTests.typingIntoCollapsedSectionExpandsIt", { FoldTests().typingIntoCollapsedSectionExpandsIt() }),
+    ("FoldTests.chevronSitsLeftOfTheLine", { try FoldTests().chevronSitsLeftOfTheLine() }),
+]
