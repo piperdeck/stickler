@@ -32,6 +32,9 @@ enum WindowLevels {
         let floats = pinned || (NSApp.isActive && window.isKeyWindow)
         let level: NSWindow.Level = floats ? .floating : .normal
         if window.level != level { window.level = level }
+        // Mission Control and Spaces only manage normal-level windows by default, so a floating
+        // one (pinned, or the window in use) would vanish from Mission Control. Opt it back in.
+        if !window.collectionBehavior.contains(.managed) { window.collectionBehavior.insert(.managed) }
     }
 
     /// Ordinary document-style windows: notes, the archive, Settings. Menus, panels and

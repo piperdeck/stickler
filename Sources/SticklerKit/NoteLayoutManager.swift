@@ -66,6 +66,7 @@ final class NoteLayoutManager: NSLayoutManager {
             }
 
             drawNumberHighlights(in: charRange, container: container, at: origin)
+            drawThreadLines(in: charRange, container: container, at: origin)
 
             storage.enumerateAttribute(.stInlineCode, in: charRange, options: []) { value, range, _ in
                 guard value != nil else { return }
@@ -96,6 +97,56 @@ final class NoteLayoutManager: NSLayoutManager {
             }
         }
         super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
+    }
+
+    /// How many thread lines the paragraph at `range` gets: one per indent level, if it's an
+    /// indented plain paragraph (not a list item, heading or code), even one holding only
+    /// tabs, that comes straight after another paragraph that isn't completely empty. Zero otherwise.
+    func threadDepth(ofParagraph range: NSRange) -> Int {
+        guard let storage = textStorage, range.location > 0, range.length > 0 else { return 0 }
+        let ns = storage.string as NSString
+        let prefix = LineParser.parse(ns, paragraphRange: range)
+        guard prefix.indent > 0, prefix.marker == nil,
+              storage.attribute(.stCodeBlock, at: range.location, effectiveRange: nil) == nil,
+              HeadingParser.level(ns, prefix) == 0 else { return 0 }
+        let previous = ns.paragraphRange(for: NSRange(location: range.location - 1, length: 0))
+        // Only a truly empty line ends the thread; one holding just tabs carries it on.
+        let text = ns.substring(with: previous).trimmingCharacters(in: .newlines)
+        return text.isEmpty ? 0 : prefix.indent
+    }
+
+    /// Faint vertical lines to the left of indented plain paragraphs, one per level, joined
+    /// up between consecutive paragraphs, like the threads of a forum's comments.
+    private func drawThreadLines(in charRange: NSRange, container: NSTextContainer, at origin: NSPoint) {
+        guard let storage = textStorage else { return }
+        let ns = storage.string as NSString
+        let width: CGFloat = 1.5
+        var location = ns.paragraphRange(for: NSRange(location: charRange.location, length: 0)).location
+        let end = NSMaxRange(charRange)
+        var any = false
+        while location < ns.length, location <= end {
+            let paragraph = ns.paragraphRange(for: NSRange(location: location, length: 0))
+            defer { location = NSMaxRange(paragraph) }
+            let depth = threadDepth(ofParagraph: paragraph)
+            guard depth > 0 else { continue }
+            let glyphs = glyphRange(forCharacterRange: paragraph, actualCharacterRange: nil)
+            guard glyphs.length > 0 else { continue }
+            let first = lineFragmentRect(forGlyphAt: glyphs.location, effectiveRange: nil)
+            let last = lineFragmentRect(forGlyphAt: NSMaxRange(glyphs) - 1, effectiveRange: nil)
+            // Joined to the next paragraph's lines at the levels it has too; otherwise stopping
+            // at the text rather than running on through the space below it.
+            let nextDepth = NSMaxRange(paragraph) < ns.length
+                ? threadDepth(ofParagraph: ns.paragraphRange(for: NSRange(location: NSMaxRange(paragraph), length: 0))) : 0
+            // The bottom of the last line's text.
+            let textBottom = last.minY + self.location(forGlyphAt: NSMaxRange(glyphs) - 1).y - self.style.regular.descender
+            if !any { Theme.threadLine.setFill(); any = true }
+            for level in 1...depth {
+                let x = first.minX + container.lineFragmentPadding + (CGFloat(level) - 0.5) * self.style.indentWidth
+                let bottom = level <= nextDepth ? last.maxY : textBottom
+                NSRect(x: (x - width / 2).rounded(), y: first.minY, width: width, height: bottom - first.minY)
+                    .offsetBy(dx: origin.x, dy: origin.y).fill()
+            }
+        }
     }
 
     /// Numbers seen by sums: a rounded patch in the sum's color, or a left-to-right blend of

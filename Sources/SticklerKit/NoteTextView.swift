@@ -182,6 +182,12 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         NoteStyler.restyle(ownedStorage, range: range, style: style, blocks: blocks)
         ownedStorage.endEditing()
         isRestyling = false
+        // Whether a paragraph has thread lines depends on the one before it, and its lines join
+        // the next one's, so the paragraphs either side are redrawn too.
+        let around = ns.paragraphRange(for: range)
+        let before = around.location > 0 ? ns.paragraphRange(for: NSRange(location: around.location - 1, length: 0)).location : 0
+        let after = NSMaxRange(around) < ns.length ? NSMaxRange(ns.paragraphRange(for: NSRange(location: NSMaxRange(around), length: 0))) : ns.length
+        layoutManager?.invalidateDisplay(forCharacterRange: NSRange(location: before, length: after - before))
         // What widgets show depends on text anywhere in the note.
         refreshWidgets()
     }

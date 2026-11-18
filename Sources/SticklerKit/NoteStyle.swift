@@ -21,6 +21,10 @@ enum Theme {
             ? NSColor(white: 0.82, alpha: 1)
             : NSColor(white: 0.22, alpha: 1)
     }
+    /// The lines beside indented plain paragraphs.
+    static let threadLine = NSColor(name: "SticklerThreadLine") { appearance in
+        isDark(appearance) ? NSColor(white: 1, alpha: 0.16) : NSColor(white: 0, alpha: 0.14)
+    }
     /// Backticks and ``` fence lines.
     static let codeDelimiter = NSColor.tertiaryLabelColor
     /// The `#` marks of headings: strongly faded.
@@ -155,6 +159,8 @@ public final class NoteStyle {
     /// Extra space below each paragraph, and below a code block. List items get a little less,
     /// so lists stay together, and the lines inside a code block get none.
     let paragraphSpacing: CGFloat
+    /// Plain body paragraphs get a little more, so they read as separate blocks.
+    var plainParagraphSpacing: CGFloat { (paragraphSpacing * 1.4).rounded() }
     var listItemSpacing: CGFloat { (paragraphSpacing / 3).rounded() }
     /// Extra space above a heading, on top of the previous paragraph's: most for a title, least for a subheading.
     func headingSpacing(level: Int) -> CGFloat {
@@ -257,7 +263,7 @@ public final class NoteStyle {
         let style = NSMutableParagraphStyle()
         style.lineSpacing = lineSpacing
         style.paragraphSpacing = inCodeBlock ? (endsCodeBlock ? paragraphSpacing : 0)
-            : hasMarker ? listItemSpacing : paragraphSpacing
+            : hasMarker ? listItemSpacing : heading == 0 ? plainParagraphSpacing : paragraphSpacing
         style.paragraphSpacingBefore = inCodeBlock ? 0 : headingSpacing(level: heading)
         style.tabStops = (1...24).map { NSTextTab(textAlignment: .left, location: CGFloat($0) * indentWidth) }
         style.defaultTabInterval = indentWidth
