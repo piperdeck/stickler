@@ -100,19 +100,18 @@ final class NoteLayoutManager: NSLayoutManager {
     }
 
     /// How many thread lines the paragraph at `range` gets: one per indent level, if it's an
-    /// indented, non-blank plain paragraph (not a list item, heading or code) that comes
-    /// straight after another, non-blank paragraph. Zero otherwise.
+    /// indented plain paragraph (not a list item, heading or code), even one holding only
+    /// tabs, that comes straight after another paragraph that isn't completely empty. Zero otherwise.
     func threadDepth(ofParagraph range: NSRange) -> Int {
         guard let storage = textStorage, range.location > 0, range.length > 0 else { return 0 }
         let ns = storage.string as NSString
         let prefix = LineParser.parse(ns, paragraphRange: range)
-        // A blank line, even one holding only tabs, ends the thread.
-        let own = ns.substring(with: prefix.contentRange).trimmingCharacters(in: .whitespaces)
-        guard prefix.indent > 0, prefix.marker == nil, !own.isEmpty,
+        guard prefix.indent > 0, prefix.marker == nil,
               storage.attribute(.stCodeBlock, at: range.location, effectiveRange: nil) == nil,
               HeadingParser.level(ns, prefix) == 0 else { return 0 }
         let previous = ns.paragraphRange(for: NSRange(location: range.location - 1, length: 0))
-        let text = ns.substring(with: previous).trimmingCharacters(in: .whitespacesAndNewlines)
+        // Only a truly empty line ends the thread; one holding just tabs carries it on.
+        let text = ns.substring(with: previous).trimmingCharacters(in: .newlines)
         return text.isEmpty ? 0 : prefix.indent
     }
 

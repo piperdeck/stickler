@@ -569,15 +569,15 @@ struct PlacementTests {
 struct ThreadLineTests {
     func depths() {
         let e = Editor()
-        e.load("Top\n\treply\n\t\tdeeper\n\t\t\n\tafter blank\n\t• bullet\n\tunder bullet\n\t### head")
+        e.load("Top\n\treply\n\t\tdeeper\n\t\t\n\tafter tabs\n\n\tafter blank\n\t• bullet\n\tunder bullet\n\t### head")
         let lm = e.view.layoutManager as! NoteLayoutManager
         let ns = e.view.string as NSString
-        let depths = (0..<8).map { i -> Int in
+        let depths = (0..<10).map { i -> Int in
             var loc = 0
             for _ in 0..<i { loc = NSMaxRange(ns.paragraphRange(for: NSRange(location: loc, length: 0))) }
             return lm.threadDepth(ofParagraph: ns.paragraphRange(for: NSRange(location: loc, length: 0)))
         }
-        expect(depths == [0, 1, 2, 0, 0, 0, 1, 0])
+        expect(depths == [0, 1, 2, 2, 1, 0, 0, 0, 1, 0])
     }
 }
 
