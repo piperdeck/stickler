@@ -284,6 +284,30 @@ struct TableEditorTests {
         expect(e.active == e.cell(1, 0))
     }
 
+    func leftAndRightGoIntoTables() throws {
+        let e = Editor()
+        e.loadWithTable("above\n@table\n\tbelow", cells: [["ab", "cd"], ["ef", "gh"]])
+        let table = try require(e.table)
+        e.select(5)
+        e.press(#selector(NSResponder.moveRight(_:)))
+        expect(e.active == e.cell(0, 0))
+        expect(table.editor.selectedRange() == NSRange(location: 0, length: 0))
+        table.deactivate()
+        // From the start of the (indented) line after it, left goes to the end of the last cell.
+        e.select(9)
+        e.press(#selector(NSResponder.moveLeft(_:)))
+        expect(e.active == e.cell(1, 1))
+        expect(table.editor.selectedRange() == NSRange(location: 2, length: 0))
+        table.deactivate()
+        // Elsewhere on those lines, the arrows move as usual.
+        e.select(4)
+        e.press(#selector(NSResponder.moveRight(_:)))
+        expect(e.active == nil && e.caret == 5)
+        e.select(10)
+        e.press(#selector(NSResponder.moveLeft(_:)))
+        expect(e.active == nil && e.caret == 9)
+    }
+
     func controlOptionCommandArrowsMoveRowsAndColumns() {
         let e = Editor()
         e.loadWithTable("@table", cells: [["a", "b"], ["c", "d"]])
@@ -549,6 +573,7 @@ let tableChecks: [(String, () throws -> Void)] = [
     ("TableEditorTests.enteringACellSelectsItsText", { TableEditorTests().enteringACellSelectsItsText() }),
     ("TableEditorTests.upFromTopRowGoesToLineAbove", { TableEditorTests().upFromTopRowGoesToLineAbove() }),
     ("TableEditorTests.commandReturnAndDownGoBelow", { TableEditorTests().commandReturnAndDownGoBelow() }),
+    ("TableEditorTests.leftAndRightGoIntoTables", { try TableEditorTests().leftAndRightGoIntoTables() }),
     ("TableEditorTests.arrowsGoIntoTables", { TableEditorTests().arrowsGoIntoTables() }),
     ("TableEditorTests.controlOptionCommandArrowsMoveRowsAndColumns", { TableEditorTests().controlOptionCommandArrowsMoveRowsAndColumns() }),
     ("TableEditorTests.arrowsAtTheEdgeOfTextMoveBetweenCells", { try TableEditorTests().arrowsAtTheEdgeOfTextMoveBetweenCells() }),

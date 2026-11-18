@@ -236,6 +236,29 @@ extension NoteTextView {
         return (sel.location, attachment)
     }
 
+    /// → at the end of the line before a table goes to the start of its first cell; ← at the
+    /// start of the line after one goes to the end of its last cell. Returns false otherwise.
+    func enterTableSideways(right: Bool) -> Bool {
+        let sel = selectedRange()
+        guard isEditable, hasTables, selectedRanges.count == 1, sel.length == 0, !hasMarkedText() else { return false }
+        let loc = sel.location
+        let table: TableView?
+        if right {
+            guard loc < ns.length, LineParser.isNewline(ns.character(at: loc)) else { return false }
+            table = tableView(at: loc + 1)
+        } else {
+            let line = LineParser.parse(ns, paragraphContaining: loc)
+            guard loc <= line.contentStart, line.start > 0 else { return false }
+            table = tableView(at: ns.paragraphRange(for: NSRange(location: line.start - 1, length: 0)).location)
+        }
+        guard let table, !table.isHidden else { return false }
+        let content = table.content
+        let cell = right ? TableView.Cell(row: 0, column: 0)
+                         : TableView.Cell(row: content.rowCount - 1, column: content.columnCount - 1)
+        table.activate(cell, caret: right ? .start : .end)
+        return true
+    }
+
     /// After the caret moved up or down a line: if it landed on a table's line, it goes into
     /// the table instead, in the first row coming from above or the last coming from below.
     func enterTableIfCaretLanded(from before: NSRange, down: Bool) {

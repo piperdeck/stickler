@@ -787,11 +787,21 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     }
 
     public override func moveLeft(_ sender: Any?) {
+        if enterTableSideways(right: false) { return }
         if !moveBackOverPrefix() { super.moveLeft(sender) }
     }
 
     public override func moveBackward(_ sender: Any?) {
+        if enterTableSideways(right: false) { return }
         if !moveBackOverPrefix() { super.moveBackward(sender) }
+    }
+
+    public override func moveRight(_ sender: Any?) {
+        if !enterTableSideways(right: true) { super.moveRight(sender) }
+    }
+
+    public override func moveForward(_ sender: Any?) {
+        if !enterTableSideways(right: true) { super.moveForward(sender) }
     }
 
     public override func moveWordLeft(_ sender: Any?) {
