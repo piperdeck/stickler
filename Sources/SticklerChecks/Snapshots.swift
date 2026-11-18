@@ -172,6 +172,20 @@ enum Snapshots {
         return note
     }
 
+    /// Tables: a small one with a frozen header row, and one wider than the note with a frozen column.
+    static func tablesNote() -> Note {
+        let text = "# Trip\n\u{FFFC}\nPacking\n\u{FFFC}\nend"
+        let budget = TableContent(cells: [["Item", "Cost", "Who"], ["Train", "84.50", "Sam"], ["Hotel, two nights by the sea", "310", "Alex"],
+                                          ["Dinner", "62", ""]], frozenRows: 1)
+        let wide = TableContent(cells: [["Day", "Morning", "Afternoon", "Evening", "Notes"],
+                                        ["Fri", "Leave early", "Check in", "Walk the pier", "Bring the good camera and spare batteries"],
+                                        ["Sat", "Market", "Museum", "Concert", "Tickets are in the email from June"]],
+                                columnWidths: [nil, nil, nil, nil, 140], frozenColumns: 1)
+        var note = Note(text: text, tables: [NoteTable(location: 7, content: budget), NoteTable(location: 17, content: wide)])
+        note.frame = NSRect(x: 200, y: 300, width: 340, height: 420)
+        return note
+    }
+
     static func run(directory: String) throws {
         let out = URL(fileURLWithPath: directory, isDirectory: true)
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
@@ -203,7 +217,24 @@ enum Snapshots {
             widgets.window?.appearance = NSAppearance(named: appearance)
             try capture(widgets.window!, to: out.appendingPathComponent("note-widgets-\(name).png"))
 
-            let rows = NoteWidget.Kind.allCases.map { CompletionMenu.Row(title: ":" + $0.name, detail: $0.summary) }
+            let tables = NoteWindowController(note: tablesNote(), store: store)
+            tables.window?.appearance = NSAppearance(named: appearance)
+            try capture(tables.window!, to: out.appendingPathComponent("note-tables-\(name).png"))
+            if let view = tables.window?.contentView?.firstDescendant(of: NoteTextView.self) {
+                let wide = view.tableView(at: 17)
+                wide?.setScrollX(120)
+                view.tableView(at: 7)?.activate(TableView.Cell(row: 2, column: 0))
+            }
+            try capture(tables.window!, to: out.appendingPathComponent("note-tables-scrolled-\(name).png"))
+            if let view = tables.window?.contentView?.firstDescendant(of: NoteTextView.self), let clip = view.enclosingScrollView?.contentView {
+                // Scrolled so the first table's frozen header row has stuck to the top of the note.
+                view.window?.makeFirstResponder(view)
+                clip.scroll(to: NSPoint(x: 0, y: 110))
+                view.enclosingScrollView?.reflectScrolledClipView(clip)
+            }
+            try capture(tables.window!, to: out.appendingPathComponent("note-tables-sticky-\(name).png"))
+
+            let rows = NoteMacro.all.map { CompletionMenu.Row(title: ":" + $0.name, detail: $0.summary) }
             let menu = CompletionMenu(content: CompletionMenu.Content(rows: rows, selected: 1, anchor: 0),
                                       textView: NoteTextView(frame: .zero))
             let menuWindow = NSWindow(contentViewController: menu)
