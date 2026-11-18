@@ -569,7 +569,7 @@ struct PlacementTests {
 struct ThreadLineTests {
     func depths() {
         let e = Editor()
-        e.load("Top\n\treply\n\t\tdeeper\n\n\tafter blank\n\t• bullet\n\tunder bullet\n\t### head")
+        e.load("Top\n\treply\n\t\tdeeper\n\t\t\n\tafter blank\n\t• bullet\n\tunder bullet\n\t### head")
         let lm = e.view.layoutManager as! NoteLayoutManager
         let ns = e.view.string as NSString
         let depths = (0..<8).map { i -> Int in
