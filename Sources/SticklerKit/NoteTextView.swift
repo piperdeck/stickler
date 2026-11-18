@@ -712,9 +712,9 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             selectAnswer(at: location)
             return
         }
-        if isEditable, event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty,
+        if isEditable, event.modifierFlags.intersection([.shift, .command, .control]).isEmpty,
            let prefix = checkboxParagraph(at: point) {
-            toggleCheckboxes(at: [prefix])
+            toggleCheckboxes(at: [prefix], withChildren: event.modifierFlags.contains(.option))
             return
         }
         if !event.modifierFlags.contains(.control), event.clickCount == 1,
@@ -814,10 +814,23 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         showingHandCursor = false
     }
 
-    private func toggleCheckboxes(at prefixes: [LinePrefix]) {
-        let boxes = prefixes.filter { $0.marker?.isCheckbox == true }
+    /// Toggles `prefixes`' checkboxes. With `withChildren`, every checkbox nested under them
+    /// (the following lines indented deeper) is set to the same new state.
+    private func toggleCheckboxes(at prefixes: [LinePrefix], withChildren: Bool = false) {
+        var boxes = prefixes.filter { $0.marker?.isCheckbox == true }
         guard !boxes.isEmpty else { return }
         let checkAll = boxes.contains { $0.marker == .unchecked }
+        if withChildren {
+            var seen = Set(boxes.map(\.start))
+            for box in boxes {
+                for child in descendants(of: box) where child.marker?.isCheckbox == true && !seen.contains(child.start) {
+                    seen.insert(child.start)
+                    boxes.append(child)
+                }
+            }
+            boxes = boxes.filter { $0.marker != (checkAll ? .checked : .unchecked) }
+            boxes.sort { $0.start < $1.start }
+        }
         let edits = boxes.map { (NSRange(location: $0.markerLocation + 1, length: 1), checkAll ? "x" : " ") }
         applyEdits(edits, selection: selectedRange(), actionName: checkAll ? "Check" : "Uncheck")
     }
@@ -834,10 +847,31 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         LineParser.paragraphStarts(ns, covering: unionOfSelection).map { LineParser.parse(ns, paragraphContaining: $0) }
     }
 
+    /// The lines nested under `parent`: those after it indented deeper, up to the first line
+    /// that isn't.
+    private func descendants(of parent: LinePrefix) -> [LinePrefix] {
+        var result: [LinePrefix] = []
+        var loc = NSMaxRange(parent.paragraphRange)
+        while loc < ns.length {
+            let line = LineParser.parse(ns, paragraphContaining: loc)
+            guard line.indent > parent.indent, NSMaxRange(line.paragraphRange) > loc else { break }
+            result.append(line)
+            loc = NSMaxRange(line.paragraphRange)
+        }
+        return result
+    }
+
     @objc public func toggleChecked(_ sender: Any?) {
         let boxes = selectedPrefixes.filter { $0.marker?.isCheckbox == true }
         if boxes.isEmpty { NSSound.beep(); return }
         toggleCheckboxes(at: boxes)
+    }
+
+    /// Like `toggleChecked`, but also sets every checkbox nested under the toggled ones.
+    @objc public func toggleCheckedWithChildren(_ sender: Any?) {
+        let boxes = selectedPrefixes.filter { $0.marker?.isCheckbox == true }
+        if boxes.isEmpty { NSSound.beep(); return }
+        toggleCheckboxes(at: boxes, withChildren: true)
     }
 
     @objc public func toggleBulletList(_ sender: Any?) { toggleList(.bullet) }
@@ -1132,7 +1166,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         case #selector(setHeading(_:)):
             if let menuItem = item as? NSMenuItem { menuItem.state = currentHeadingLevel == menuItem.tag ? .on : .off }
             return isEditable
-        case #selector(toggleChecked(_:)):
+        case #selector(toggleChecked(_:)), #selector(toggleCheckedWithChildren(_:)):
             return isEditable && selectedPrefixes.contains { $0.marker?.isCheckbox == true }
         case #selector(insertLink(_:)):
             return isEditable && !isSelectionInCode

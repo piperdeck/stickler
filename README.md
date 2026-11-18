@@ -33,7 +33,7 @@ scripts/build.sh install    # also copies it to /Applications
 | Make a widget look the other way | Click the arrow on its right |
 | Code block | Type ```` ``` ```` on its own line and press Return, or select whole lines and type `` ` `` |
 | Wrap a selection in brackets or quotes | Select it and type `(`, `[`, `{`, `"`, `'` or `` ` `` |
-| Check an item off | Click its circle, or ⇧⌘U |
+| Check an item off | Click its circle, or ⇧⌘U. Hold ⌥ (⌥-click, or ⌥⇧⌘U) to set the items nested under it the same way |
 | Indent, outdent | Tab, Shift-Tab |
 | Move lines up or down | ⌥↑ / ⌥↓ (moves the line with the caret, or every line the selection touches) |
 | End a list | Press Return on an empty item |

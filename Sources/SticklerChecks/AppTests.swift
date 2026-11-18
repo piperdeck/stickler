@@ -250,9 +250,9 @@ struct AppTests {
         type("-[task one\nsecond", into: view)
         view.layoutManager!.ensureLayout(for: view.textContainer!)
 
-        func click(_ point: NSPoint) {
+        func click(_ point: NSPoint, _ flags: NSEvent.ModifierFlags = []) {
             let inWindow = view.convert(point, to: nil)
-            let event = NSEvent.mouseEvent(with: .leftMouseDown, location: inWindow, modifierFlags: [],
+            let event = NSEvent.mouseEvent(with: .leftMouseDown, location: inWindow, modifierFlags: flags,
                                            timestamp: ProcessInfo.processInfo.systemUptime,
                                            windowNumber: controller.window!.windowNumber, context: nil,
                                            eventNumber: 0, clickCount: 1, pressure: 1)!
@@ -273,6 +273,15 @@ struct AppTests {
         expect(second.minY > box.maxY)
         click(NSPoint(x: second.midX + view.textContainerOrigin.x, y: second.midY + view.textContainerOrigin.y))
         expect(view.string == "[ ] task one\n[x] second")
+        // Option-click carries the new state down to nested items.
+        view.setSelectedRange(NSRange(location: 13, length: 0))
+        view.indentLines(nil)
+        view.layoutManager!.ensureLayout(for: view.textContainer!)
+        expect(view.string == "[ ] task one\n\t[x] second")
+        click(center, .option)
+        expect(view.string == "[x] task one\n\t[x] second")
+        click(center, .option)
+        expect(view.string == "[ ] task one\n\t[ ] second")
     }
 
     func undoStepsThroughRealEventGroups() {
