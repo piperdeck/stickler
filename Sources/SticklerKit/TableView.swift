@@ -1081,7 +1081,7 @@ final class TableCellEditor: NSTextView {
             table.navigate(.left, via: .tab)
         case #selector(insertLineBreak(_:)), #selector(insertParagraphSeparator(_:)):
             break
-        case #selector(cancelOperation(_:)):
+        case #selector(cancelOperation(_:)), #selector(complete(_:)):
             table.textView?.selectTable(table)
         default:
             super.doCommand(by: selector)
