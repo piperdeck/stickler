@@ -5,11 +5,9 @@ public final class NotesController {
     public let store: NoteStore
     private var controllers: [UUID: NoteWindowController] = [:]
     private var archiveController: ArchiveWindowController?
-    public let widgets: WidgetPublisher
 
     public init(store: NoteStore) {
         self.store = store
-        widgets = WidgetPublisher(store: store)
     }
 
     public var hasOpenNotes: Bool { !controllers.isEmpty }
@@ -24,7 +22,6 @@ public final class NotesController {
         if !store.hadUnreadableNotes {
             ImageStore.shared.removeUnused(keeping: Set(store.notes.values.flatMap { $0.images.map(\.file) }))
         }
-        widgets.publish()
         for note in store.openNotes {
             show(note, makeKey: false)
         }
@@ -172,38 +169,14 @@ public final class NotesController {
         }
     }
 
-    /// Brings a note to the front, restoring it from the archive if need be. Used when a
-    /// widget is clicked.
+    /// Brings a note to the front, restoring it from the archive if need be. Used by
+    /// stickler://note/<id> links.
     public func open(_ id: UUID) {
         if let controller = controllers[id] {
             controller.window?.makeKeyAndOrderFront(nil)
         } else if let note = store.note(id) {
             if note.isArchived { restore([id]) } else { show(note, makeKey: true) }
         }
-    }
-
-    // MARK: Widgets
-
-    /// The note shown by a widget slot, whether it's open or archived.
-    func note(inWidgetSlot slot: Int) -> Note? {
-        if let controller = controllers.values.first(where: { $0.note.widgetSlot == slot }) { return controller.note }
-        return store.notes.values.first { $0.widgetSlot == slot }
-    }
-
-    /// Shows a note in a widget slot (or none), taking the slot away from any other note.
-    func assignWidget(slot: Int?, to controller: NoteWindowController) {
-        if let slot {
-            for other in store.notes.values where other.widgetSlot == slot && other.id != controller.note.id {
-                if let open = controllers[other.id] {
-                    open.updateWidgetSlot(nil)
-                } else {
-                    var updated = other
-                    updated.widgetSlot = nil
-                    store.save(updated)
-                }
-            }
-        }
-        controller.updateWidgetSlot(slot)
     }
 
     public func showArchive() {

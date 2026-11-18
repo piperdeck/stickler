@@ -354,9 +354,6 @@ struct ImageTests {
         let e = Editor()
         e.view.setContent(NoteDocument.attributedString(decoded))
         expect(e.view.images == [image])
-        // Widgets skip images.
-        let lines = WidgetPublisher.lines(of: decoded)
-        expect(lines.map { $0.runs.map(\.text).joined() } == ["Title", "more"])
         // Settings this version doesn't know load as defaults.
         let json = #"{"location":0,"file":"f.png","alignment":"diagonal","background":"plaid"}"#
         let odd = try JSONDecoder().decode(NoteImage.self, from: Data(json.utf8))

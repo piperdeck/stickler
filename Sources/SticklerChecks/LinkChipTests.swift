@@ -234,12 +234,6 @@ struct LinkChipTests {
         }
     }
 
-    func chipsShowAsTitlesInWidgets() {
-        let note = Note(text: "go \(Self.chip)!", links: [NoteLink(location: 3, url: "https://w.dev", title: "")])
-        let lines = WidgetPublisher.lines(of: note)
-        expect(lines.first?.runs.map(\.text).joined() == "go w.dev!")
-    }
-
     func chipSizesFollowText() throws {
         Self.stubLookups()
         let e = Editor()
@@ -266,6 +260,5 @@ let linkChecks: [(String, () throws -> Void)] = [
     ("LinkChipTests.commandKUsesSelectionAsTitle", { try LinkChipTests().commandKUsesSelectionAsTitle() }),
     ("LinkChipTests.editingExistingChipIsUndoable", { try LinkChipTests().editingExistingChipIsUndoable() }),
     ("LinkChipTests.editingChipFocusesItsNote", { try LinkChipTests().editingChipFocusesItsNote() }),
-    ("LinkChipTests.chipsShowAsTitlesInWidgets", { LinkChipTests().chipsShowAsTitlesInWidgets() }),
     ("LinkChipTests.chipSizesFollowText", { try LinkChipTests().chipSizesFollowText() }),
 ]
