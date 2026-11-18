@@ -6,7 +6,7 @@ enum NoteDocument {
 
     static func attributedString(_ note: Note) -> NSMutableAttributedString {
         let s = attributedString(text: note.text, bold: note.bold, italic: note.italic, links: note.links, images: note.images,
-                                 widgets: note.widgets)
+                                 widgets: note.widgets, tables: note.tables)
         let ns = s.string as NSString
         for start in note.collapsed where start >= 0 && start < ns.length {
             let para = ns.paragraphRange(for: NSRange(location: start, length: 0))
@@ -16,7 +16,7 @@ enum NoteDocument {
     }
 
     static func attributedString(text: String, bold: [Span], italic: [Span], links: [NoteLink] = [],
-                                 images: [NoteImage] = [], widgets: [NoteWidget] = []) -> NSMutableAttributedString {
+                                 images: [NoteImage] = [], widgets: [NoteWidget] = [], tables: [NoteTable] = []) -> NSMutableAttributedString {
         let s = NSMutableAttributedString(string: text)
         apply(.stBold, spans: bold, to: s)
         apply(.stItalic, spans: italic, to: s)
@@ -30,7 +30,70 @@ enum NoteDocument {
         for widget in widgets where widget.location >= 0 && widget.location < ns.length && ns.character(at: widget.location) == 0xFFFC {
             s.addAttribute(.attachment, value: WidgetAttachment(WidgetBlock(widget)), range: NSRange(location: widget.location, length: 1))
         }
+        for table in tables where table.location >= 0 && table.location < ns.length && ns.character(at: table.location) == 0xFFFC {
+            s.addAttribute(.attachment, value: TableAttachment(TableBlock(table)), range: NSRange(location: table.location, length: 1))
+        }
         return s
+    }
+
+    /// The tables in `s`, with their locations.
+    static func tables(in s: NSAttributedString) -> [NoteTable] {
+        var tables: [NoteTable] = []
+        s.enumerateAttribute(.attachment, in: NSRange(location: 0, length: s.length), options: []) { value, range, _ in
+            guard let block = (value as? TableAttachment)?.block else { return }
+            for i in 0..<range.length { tables.append(block.noteTable(at: range.location + i)) }
+        }
+        return tables
+    }
+
+    /// Each table spelled out as a Markdown table, for other apps.
+    static func flatteningTables(_ s: NSAttributedString) -> NSAttributedString {
+        let tables = tables(in: s)
+        guard !tables.isEmpty else { return s }
+        let out = NSMutableAttributedString(attributedString: s)
+        for table in tables.reversed() {
+            var attrs = out.attributes(at: table.location, effectiveRange: nil)
+            attrs[.attachment] = nil
+            attrs[.stBold] = nil
+            attrs[.stItalic] = nil
+            out.replaceCharacters(in: NSRange(location: table.location, length: 1),
+                                  with: NSAttributedString(string: table.content.markdown, attributes: attrs))
+        }
+        return out
+    }
+
+    /// Turns Markdown tables (a `| header |` line, a `| --- |` line, then `| … |` rows) back
+    /// into tables, e.g. in pasted text.
+    static func makeTables(in s: NSMutableAttributedString) {
+        let ns = s.string as NSString
+        var lines: [(range: NSRange, content: NSRange, text: String)] = []
+        var loc = 0
+        while loc < ns.length {
+            let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
+            let prefix = LineParser.parse(ns, paragraphRange: para)
+            lines.append((para, NSRange(location: para.location, length: prefix.contentEnd - para.location),
+                          ns.substring(with: prefix.contentRange)))
+            loc = NSMaxRange(para)
+        }
+        var found: [(NSRange, TableContent)] = []
+        var i = 0
+        while i < lines.count {
+            var j = i
+            while j < lines.count, lines[j].text.trimmingCharacters(in: .whitespaces).hasPrefix("|") { j += 1 }
+            if j - i >= 2, let content = TableContent.parseMarkdown(lines[i..<j].map(\.text)) {
+                let range = NSRange(location: lines[i].range.location, length: NSMaxRange(lines[j - 1].content) - lines[i].range.location)
+                found.append((range, content))
+                i = j
+            } else {
+                i = max(j, i + 1)
+            }
+        }
+        for (range, content) in found.reversed() {
+            var attrs = s.attributes(at: range.location, effectiveRange: nil)
+            attrs[.stBold] = nil
+            attrs[.stItalic] = nil
+            s.replaceCharacters(in: range, with: TableAttachment.string(for: TableBlock(content), attributes: attrs))
+        }
     }
 
     /// The widgets in `s`, with their locations.
@@ -105,9 +168,9 @@ enum NoteDocument {
         return out
     }
 
-    /// `s` as other apps should get it: without images, and with widgets spelled out.
+    /// `s` as other apps should get it: without images, and with widgets and tables spelled out.
     static func forOtherApps(_ s: NSAttributedString) -> NSAttributedString {
-        flatteningWidgets(removingImages(s))
+        flatteningTables(flatteningWidgets(removingImages(s)))
     }
 
     /// The link chips in `s`, with their locations.
@@ -130,6 +193,8 @@ enum NoteDocument {
                 out.addAttribute(.attachment, value: ImageAttachment(attachment.block.duplicate()), range: range)
             } else if let attachment = value as? WidgetAttachment {
                 out.addAttribute(.attachment, value: WidgetAttachment(attachment.block.duplicate()), range: range)
+            } else if let attachment = value as? TableAttachment {
+                out.addAttribute(.attachment, value: TableAttachment(attachment.block.duplicate()), range: range)
             }
         }
         return out
@@ -164,7 +229,7 @@ enum NoteDocument {
 
     static func fragmentData(for s: NSAttributedString) -> Data? {
         let note = Note(text: s.string, bold: spans(of: .stBold, in: s), italic: spans(of: .stItalic, in: s),
-                        links: links(in: s), images: images(in: s), widgets: widgets(in: s))
+                        links: links(in: s), images: images(in: s), widgets: widgets(in: s), tables: tables(in: s))
         return try? JSONEncoder().encode(note)
     }
 
