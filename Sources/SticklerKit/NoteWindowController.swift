@@ -472,27 +472,6 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         return false
     }
 
-    // MARK: Widgets
-
-    /// Menu action; the item's tag is the widget slot, 0 for none.
-    @objc public func setWidgetSlot(_ sender: Any?) {
-        let slot = (sender as? NSMenuItem)?.tag ?? 0
-        if let notes {
-            notes.assignWidget(slot: slot == 0 ? nil : slot, to: self)
-        } else {
-            updateWidgetSlot(slot == 0 ? nil : slot)
-        }
-    }
-
-    /// Sets this note's slot without touching other notes. `NotesController.assignWidget`
-    /// keeps slots unique.
-    func updateWidgetSlot(_ slot: Int?) {
-        guard slot != note.widgetSlot else { return }
-        note.widgetSlot = slot
-        isDirty = true
-        saveNow()
-    }
-
     // MARK: Menus
 
     func textStyleMenu() -> NSMenu {
@@ -518,31 +497,6 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         return menu
     }
 
-    func widgetMenu() -> NSMenu {
-        let menu = NSMenu(title: "Show as Widget")
-        let none = NSMenuItem(title: "None", action: #selector(setWidgetSlot(_:)), keyEquivalent: "")
-        none.tag = 0
-        none.target = self
-        menu.addItem(none)
-        menu.addItem(.separator())
-        for slot in 1...Note.widgetSlots {
-            var title = "Sticky Note \(slot)"
-            if let other = notes?.note(inWidgetSlot: slot), other.id != note.id {
-                let name = other.title.isEmpty ? "Untitled" : String(other.title.prefix(30))
-                title += " — replaces “\(name)”"
-            }
-            let item = NSMenuItem(title: title, action: #selector(setWidgetSlot(_:)), keyEquivalent: "")
-            item.tag = slot
-            item.target = self
-            menu.addItem(item)
-        }
-        menu.addItem(.separator())
-        let hint = NSMenuItem(title: "Then add it from Edit Widgets on the desktop", action: nil, keyEquivalent: "")
-        hint.isEnabled = false
-        menu.addItem(hint)
-        return menu
-    }
-
     /// The ⋯ menu: whatever the bar had no room for, then note-wide actions.
     func moreMenu(hidden: [NoteTitleBar.Item]) -> NSMenu {
         let menu = NSMenu(title: "More")
@@ -564,7 +518,6 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         let title = NSMenuItem(title: "Set Title…", action: #selector(editTitle(_:)), keyEquivalent: "")
         title.target = self
         menu.addItem(title)
-        menu.addItem(submenuItem(widgetMenu()))
         return menu
     }
 
@@ -593,9 +546,6 @@ extension NoteWindowController: NSMenuItemValidation {
             return true
         case #selector(setNoteFont(_:)):
             item.state = item.representedObject as? String == textView.style.family.rawValue ? .on : .off
-            return true
-        case #selector(setWidgetSlot(_:)):
-            item.state = (note.widgetSlot ?? 0) == item.tag ? .on : .off
             return true
         default:
             return true

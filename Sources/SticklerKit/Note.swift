@@ -68,7 +68,6 @@ public enum NoteFont: String, Codable, CaseIterable {
 /// leading "# ", "## " or "### " is a heading. Bold and italic are stored as ranges.
 public struct Note: Codable, Identifiable, Equatable {
     public static let defaultFontSize: Double = 14
-    public static let widgetSlots = 4
 
     public var id: UUID
     public var text: String
@@ -89,8 +88,6 @@ public struct Note: Codable, Identifiable, Equatable {
     public var font: NoteFont
     /// A title set by hand. When empty, the note's first line is its title.
     public var customTitle: String
-    /// Which "Sticky Note" widget (1…`Note.widgetSlots`) shows this note, if any.
-    public var widgetSlot: Int?
     public var createdAt: Date
     public var modifiedAt: Date
     /// Set when the note is closed. Archived notes live in the searchable archive.
@@ -98,7 +95,7 @@ public struct Note: Codable, Identifiable, Equatable {
 
     public init(id: UUID = UUID(), text: String = "", bold: [Span] = [], italic: [Span] = [], links: [NoteLink] = [],
                 images: [NoteImage] = [], widgets: [NoteWidget] = [], fontSize: Double = Note.defaultFontSize, frame: CGRect? = nil, pinned: Bool = false,
-                color: NoteColor = .yellow, font: NoteFont = .sans, customTitle: String = "", widgetSlot: Int? = nil,
+                color: NoteColor = .yellow, font: NoteFont = .sans, customTitle: String = "",
                 createdAt: Date = Date(), modifiedAt: Date = Date(), archivedAt: Date? = nil) {
         self.id = id
         self.text = text
@@ -113,7 +110,6 @@ public struct Note: Codable, Identifiable, Equatable {
         self.color = color
         self.font = font
         self.customTitle = customTitle
-        self.widgetSlot = widgetSlot
         self.createdAt = createdAt
         self.modifiedAt = modifiedAt
         self.archivedAt = archivedAt
@@ -136,14 +132,13 @@ public struct Note: Codable, Identifiable, Equatable {
         color = (try? c.decodeIfPresent(NoteColor.self, forKey: .color)) ?? .yellow
         font = (try? c.decodeIfPresent(NoteFont.self, forKey: .font)) ?? .sans
         customTitle = try c.decodeIfPresent(String.self, forKey: .customTitle) ?? ""
-        widgetSlot = try c.decodeIfPresent(Int.self, forKey: .widgetSlot)
         createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
         modifiedAt = try c.decodeIfPresent(Date.self, forKey: .modifiedAt) ?? createdAt
         archivedAt = try c.decodeIfPresent(Date.self, forKey: .archivedAt)
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, text, bold, italic, links, images, widgets, fontSize, frame, pinned, floating, color, font, customTitle, widgetSlot
+        case id, text, bold, italic, links, images, widgets, fontSize, frame, pinned, floating, color, font, customTitle
         case createdAt, modifiedAt, archivedAt
     }
 
@@ -162,7 +157,6 @@ public struct Note: Codable, Identifiable, Equatable {
         try c.encode(color, forKey: .color)
         try c.encode(font, forKey: .font)
         if !customTitle.isEmpty { try c.encode(customTitle, forKey: .customTitle) }
-        try c.encodeIfPresent(widgetSlot, forKey: .widgetSlot)
         try c.encode(createdAt, forKey: .createdAt)
         try c.encode(modifiedAt, forKey: .modifiedAt)
         try c.encodeIfPresent(archivedAt, forKey: .archivedAt)

@@ -188,29 +188,12 @@ struct StyleTests {
         let json = #"{"id":"5A1F1D7E-2E58-4D7B-9E3B-6C1C8C3A9B10","text":"hi","floating":true}"#
         let note = try JSONDecoder().decode(Note.self, from: Data(json.utf8))
         expect(note.pinned)
-        expect(note.color == .yellow && note.font == .sans && note.customTitle.isEmpty && note.widgetSlot == nil)
+        expect(note.color == .yellow && note.font == .sans && note.customTitle.isEmpty)
         let encoder = JSONEncoder()
         let roundTrip = try JSONDecoder().decode(Note.self, from: encoder.encode(
-            Note(text: "x", pinned: true, color: .sage, font: .serif, customTitle: "T", widgetSlot: 2)))
+            Note(text: "x", pinned: true, color: .sage, font: .serif, customTitle: "T")))
         expect(roundTrip.pinned && roundTrip.color == .sage && roundTrip.font == .serif)
-        expect(roundTrip.customTitle == "T" && roundTrip.widgetSlot == 2)
-    }
-
-    func widgetPayloadBreaksNoteIntoLines() {
-        let text = "## Plan\n• **b** `c`\n[x] done\n```\nlet y\n```"
-        let ns = text as NSString
-        let note = Note(text: text, bold: [Span(ns.range(of: "**b**"))], widgetSlot: 1)
-        let payload = WidgetPublisher.payload(for: [note, Note(text: "not a widget")])
-        expect(payload.notes.count == 1)
-        let lines = payload.notes.first?.lines ?? []
-        expect(lines.count == 4)
-        expect(lines.first?.heading == 2 && lines.first?.runs.map(\.text) == ["Plan"])
-        expect(lines.count > 1 && lines[1].marker == "bullet")
-        expect(lines.count > 1 && lines[1].runs.first?.bold == true)
-        expect(lines.count > 1 && lines[1].runs.last?.code == true && lines[1].runs.last?.text == "c")
-        expect(lines.count > 2 && lines[2].marker == "checked")
-        expect(lines.count > 3 && lines[3].code && lines[3].runs.first?.text == "let y")
-        expect(payload.notes.first?.title == "Plan")
+        expect(roundTrip.customTitle == "T")
     }
 }
 
@@ -323,30 +306,7 @@ struct NoteChromeTests {
         expect(scroll.frame.height == fullHeight)
     }
 
-    func widgetSlotsAreUniqueAndPublished() throws {
-        defer { app.cleanUp() }
-        let notes = app.makeNotes()
-        notes.store.load()
-        let a = notes.newNote()
-        app.type("first", into: a.textView)
-        let b = notes.newNote()
-        app.type("second", into: b.textView)
-        let slot1 = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-        slot1.tag = 1
-        a.setWidgetSlot(slot1)
-        expect(a.note.widgetSlot == 1)
-        b.setWidgetSlot(slot1)
-        expect(b.note.widgetSlot == 1)
-        expect(a.note.widgetSlot == nil)
-        notes.saveAll()
-        notes.widgets.publish()
-        let data = try Data(contentsOf: notes.widgets.fileURL)
-        let payload = try JSONDecoder().decode(WidgetPayload.self, from: data)
-        expect(payload.notes.map(\.id) == [b.note.id])
-        expect(payload.notes.first?.lines.first?.runs.first?.text == "second")
-    }
-
-    func openingFromWidgetRestoresArchivedNote() {
+    func openingByIDRestoresArchivedNote() {
         defer { app.cleanUp() }
         let notes = app.makeNotes()
         notes.store.load()
@@ -600,13 +560,11 @@ let featureChecks: [(String, () throws -> Void)] = [
     ("HeadingTests.titleIgnoresHeadingMarks", { HeadingTests().titleIgnoresHeadingMarks() }),
     ("StyleTests.fontFamiliesDiffer", { StyleTests().fontFamiliesDiffer() }),
     ("StyleTests.legacyFloatingDecodesAsPinned", { try StyleTests().legacyFloatingDecodesAsPinned() }),
-    ("StyleTests.widgetPayloadBreaksNoteIntoLines", { StyleTests().widgetPayloadBreaksNoteIntoLines() }),
     ("NoteChromeTests.toolbarAlwaysLeavesRoomToDrag", { NoteChromeTests().toolbarAlwaysLeavesRoomToDrag() }),
     ("NoteChromeTests.commandWClosesWithBarHidden", { NoteChromeTests().commandWClosesWithBarHidden() }),
     ("NoteChromeTests.pinningFloatsAndLeavesABadge", { NoteChromeTests().pinningFloatsAndLeavesABadge() }),
     ("NoteChromeTests.colorFontAndTitlePersist", { NoteChromeTests().colorFontAndTitlePersist() }),
-    ("NoteChromeTests.widgetSlotsAreUniqueAndPublished", { try NoteChromeTests().widgetSlotsAreUniqueAndPublished() }),
-    ("NoteChromeTests.openingFromWidgetRestoresArchivedNote", { NoteChromeTests().openingFromWidgetRestoresArchivedNote() }),
+    ("NoteChromeTests.openingByIDRestoresArchivedNote", { NoteChromeTests().openingByIDRestoresArchivedNote() }),
     ("NoteChromeTests.titledNoteHotZoneCoversTitle", { NoteChromeTests().titledNoteHotZoneCoversTitle() }),
     ("NoteChromeTests.archivePreviewWrapsToPane", { NoteChromeTests().archivePreviewWrapsToPane() }),
     ("SettingsTests.newNotesUseDefaults", { SettingsTests().newNotesUseDefaults() }),

@@ -49,7 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
-    /// stickler://note/<id> opens a note; widgets link to their note this way.
+    /// stickler://note/<id> opens a note.
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls where url.scheme == "stickler" && url.host == "note" {
             if let id = UUID(uuidString: url.lastPathComponent) { notes.open(id) }
@@ -245,12 +245,6 @@ enum MainMenu {
         let menu = NSMenu(title: "Note")
         menu.addItem(item("Set Title…", #selector(NoteWindowController.editTitle(_:)), "t", [.command, .option]))
         menu.addItem(submenu(colorMenu()))
-        let widgets = NSMenu(title: "Show as Widget")
-        let action = #selector(NoteWindowController.setWidgetSlot(_:))
-        widgets.addItem(item("None", action, "", [], tag: 0))
-        widgets.addItem(.separator())
-        for slot in 1...Note.widgetSlots { widgets.addItem(item("Sticky Note \(slot)", action, "", [], tag: slot)) }
-        menu.addItem(submenu(widgets))
         menu.addItem(.separator())
         menu.addItem(item("Pin on Top", #selector(NoteWindowController.togglePinned(_:)), "p", [.command, .option]))
         return menu
