@@ -158,25 +158,50 @@ extension NoteTextView {
 
     // MARK: Moving in and out of tables
 
-    /// Leaves a table for the text: the start of the line after it, or the end of the line
-    /// before it. A line is added when there isn't one.
-    func leaveTable(_ table: TableView, below: Bool) {
+    /// Leaves a table for the line after it (at its start) or before it (at its end). Where
+    /// there's no line of text there (the note ends, or the line holds an image or widget), a new
+    /// empty line is made. Leaving by an arrow key into another table goes into that table instead,
+    /// in the same column.
+    func leaveTable(_ table: TableView, below: Bool, byArrow: Bool = false) {
         guard let index = location(of: table.block) else { return }
+        let column = table.active?.column ?? 0
         table.deactivate()
         window?.makeFirstResponder(self)
+        func enter(_ next: TableView) {
+            let row = below ? 0 : next.content.rowCount - 1
+            next.activate(TableView.Cell(row: row, column: min(column, next.content.columnCount - 1)), caret: below ? .start : .end)
+        }
         if below {
             let after = index + 1
-            if after < ns.length, ns.character(at: after) == 0x0A {
-                setSelectedRange(NSRange(location: after + 1, length: 0))
-            } else {
+            guard after < ns.length, ns.character(at: after) == 0x0A else {
                 applyEdits([(NSRange(location: after, length: 0), "\n")], selection: NSRange(location: after + 1, length: 0))
+                return scrollRangeToVisible(selectedRange())
+            }
+            let next = after + 1
+            if byArrow, let nextTable = tableView(at: next), !nextTable.isHidden { return enter(nextTable) }
+            if isBlockLine(at: next) {
+                applyEdits([(NSRange(location: next, length: 0), "\n")], selection: NSRange(location: next, length: 0))
+            } else {
+                setSelectedRange(NSRange(location: next, length: 0))
             }
         } else if index == 0 {
             applyEdits([(NSRange(location: 0, length: 0), "\n")], selection: NSRange(location: 0, length: 0))
         } else {
-            setSelectedRange(NSRange(location: index - 1, length: 0))
+            let previous = ns.paragraphRange(for: NSRange(location: index - 1, length: 0)).location
+            if byArrow, let previousTable = tableView(at: previous), !previousTable.isHidden { return enter(previousTable) }
+            if isBlockLine(at: previous) {
+                applyEdits([(NSRange(location: index, length: 0), "\n")], selection: NSRange(location: index, length: 0))
+            } else {
+                setSelectedRange(NSRange(location: index - 1, length: 0))
+            }
         }
         scrollRangeToVisible(selectedRange())
+    }
+
+    /// Whether the line starting at `index` is an image, widget or table, where the caret can't sit.
+    func isBlockLine(at index: Int) -> Bool {
+        guard index < ownedStorage.length else { return false }
+        return isLineBlock(at: index) || ownedStorage.attribute(.attachment, at: index, effectiveRange: nil) is ImageAttachment
     }
 
     /// Escape in a cell selects the whole table, as one thing (so Delete removes it).

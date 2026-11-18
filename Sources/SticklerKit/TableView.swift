@@ -333,8 +333,17 @@ final class TableView: NSView {
         editorClip.isHidden = false
     }
 
-    /// Starts editing `cell`, with all its text selected so typing replaces it.
-    func activate(_ cell: Cell, selectAll: Bool = true) {
+    /// Where the caret goes in a cell that's entered.
+    enum Caret {
+        /// All the text is selected, so typing replaces it.
+        case selectAll
+        case start, end
+        /// Wherever it was (moving the cell being edited), or at the end.
+        case keep
+    }
+
+    /// Starts editing `cell`, with all its text selected so typing replaces it (unless `caret` says otherwise).
+    func activate(_ cell: Cell, caret: Caret = .selectAll) {
         guard let textView, textView.isEditable else { return }
         let cell = Cell(row: min(max(0, cell.row), content.rowCount - 1), column: min(max(0, cell.column), content.columnCount - 1))
         let keptSelection = active != nil ? editor.selectedRange() : nil
@@ -347,11 +356,14 @@ final class TableView: NSView {
         layoutEditor()
         if let window, window.firstResponder !== editor { window.makeFirstResponder(editor) }
         let length = (editor.string as NSString).length
-        if selectAll {
+        switch caret {
+        case .selectAll:
             editor.setSelectedRange(NSRange(location: 0, length: length))
-        } else if let kept = keptSelection, NSMaxRange(kept) <= length {
-            editor.setSelectedRange(kept)
-        } else {
+        case .start:
+            editor.setSelectedRange(NSRange(location: 0, length: 0))
+        case .keep where keptSelection.map { NSMaxRange($0) <= length } == true:
+            editor.setSelectedRange(keptSelection!)
+        case .end, .keep:
             editor.setSelectedRange(NSRange(location: length, length: 0))
         }
         needsDisplay = true
@@ -467,13 +479,13 @@ final class TableView: NSView {
                 update("Add Row") { $0.insertRow(at: $0.rowCount) }
                 activate(Cell(row: cell.row + 1, column: cell.column))
             } else {
-                textView.leaveTable(self, below: true)
+                textView.leaveTable(self, below: true, byArrow: via == .arrow)
             }
         case .up:
             if cell.row > 0 {
                 activate(Cell(row: cell.row - 1, column: cell.column))
             } else {
-                textView.leaveTable(self, below: false)
+                textView.leaveTable(self, below: false, byArrow: via == .arrow)
             }
         }
     }
@@ -487,12 +499,12 @@ final class TableView: NSView {
             let to = cell.row + (direction == .up ? -1 : 1)
             guard to >= 0, to < content.rowCount else { return NSSound.beep() }
             update("Move Row") { $0.moveRow(cell.row, to: to) }
-            activate(Cell(row: to, column: cell.column), selectAll: false)
+            activate(Cell(row: to, column: cell.column), caret: .keep)
         case .left, .right:
             let to = cell.column + (direction == .left ? -1 : 1)
             guard to >= 0, to < content.columnCount else { return NSSound.beep() }
             update("Move Column") { $0.moveColumn(cell.column, to: to) }
-            activate(Cell(row: cell.row, column: to), selectAll: false)
+            activate(Cell(row: cell.row, column: to), caret: .keep)
         }
     }
 
@@ -513,7 +525,7 @@ final class TableView: NSView {
             let clamped = min(max(height, m.minRowHeight), TableMetrics.maxRowHeight)
             update("Row Height") { $0.rowHeights[cell.row] = Double(clamped) }
         }
-        activate(cell, selectAll: false)
+        activate(cell, caret: .keep)
         // The new maximum shows briefly, since a column or row that fits its text doesn't change size.
         switch direction {
         case .left, .right: flashGuide(column: cell.column, row: nil)
@@ -541,6 +553,40 @@ final class TableView: NSView {
         }
     }
 
+    /// A plain arrow at the edge of a cell's text carries on into the next cell: left from the
+    /// start (or up) lands at the end of the cell before; right from the end (or down) at the
+    /// start of the next. Up out of the top row and down out of the bottom one leave the
+    /// table. Returns false where the arrow just moves within the text.
+    func arrowOutOfText(_ direction: Direction) -> Bool {
+        guard let cell = active, let textView else { return false }
+        let sel = editor.selectedRange()
+        let length = (editor.string as NSString).length
+        guard sel.length == 0 else { return false }
+        switch direction {
+        case .left:
+            guard sel.location == 0, cell.column > 0 else { return false }
+            activate(Cell(row: cell.row, column: cell.column - 1), caret: .end)
+        case .right:
+            guard sel.location == length, cell.column + 1 < content.columnCount else { return false }
+            activate(Cell(row: cell.row, column: cell.column + 1), caret: .start)
+        case .up:
+            guard sel.location == 0 else { return false }
+            if cell.row > 0 {
+                activate(Cell(row: cell.row - 1, column: cell.column), caret: .end)
+            } else {
+                textView.leaveTable(self, below: false, byArrow: true)
+            }
+        case .down:
+            guard sel.location == length else { return false }
+            if cell.row + 1 < content.rowCount {
+                activate(Cell(row: cell.row + 1, column: cell.column), caret: .start)
+            } else {
+                textView.leaveTable(self, below: true, byArrow: true)
+            }
+        }
+        return true
+    }
+
     /// The keys a cell handles before its text does. Returns false for anything else.
     func handleKey(_ event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection([.shift, .control, .option, .command])
@@ -559,8 +605,9 @@ final class TableView: NSView {
         default:
             guard let direction = arrows[event.keyCode] else { return false }
             switch flags {
+            case []: return arrowOutOfText(direction)
             case [.command]: navigate(direction, via: .arrow)
-            case [.option]: moveActive(direction)
+            case [.control, .option, .command]: moveActive(direction)
             case [.control, .command]: resizeActive(direction)
             default: return false
             }
@@ -659,7 +706,7 @@ final class TableView: NSView {
             let mapped = isColumn
                 ? Cell(row: previous.row, column: Self.mapIndex(previous.column, from: index, to: destination))
                 : Cell(row: Self.mapIndex(previous.row, from: index, to: destination), column: previous.column)
-            activate(mapped, selectAll: false)
+            activate(mapped, caret: .keep)
         }
     }
 
@@ -869,7 +916,7 @@ final class TableView: NSView {
                                      _ change: (inout TableContent) -> Void) {
         let previous = active
         update(name, change)
-        if let previous { activate(Cell(row: row(previous.row), column: column(previous.column)), selectAll: false) }
+        if let previous { activate(Cell(row: row(previous.row), column: column(previous.column)), caret: .keep) }
     }
 
     @objc func insertColumnLeft(_ sender: Any?) {
@@ -1088,9 +1135,10 @@ final class TableCellEditor: NSTextView {
         }
     }
 
-    // ⌥↑ and ⌥↓ are the note's Move Line Up and Down; in a table they move the row.
-    @objc func moveLinesUp(_ sender: Any?) { table?.moveActive(.up) }
-    @objc func moveLinesDown(_ sender: Any?) { table?.moveActive(.down) }
+    // ⌥↑ and ⌥↓ are the note's Move Line Up and Down; in a cell they do what they do in any
+    // text, moving to the start or end of the paragraph.
+    @objc func moveLinesUp(_ sender: Any?) { moveToBeginningOfParagraph(sender) }
+    @objc func moveLinesDown(_ sender: Any?) { moveToEndOfParagraph(sender) }
 
     /// A cell holds one paragraph: pasted line breaks and tabs become spaces.
     override func paste(_ sender: Any?) {

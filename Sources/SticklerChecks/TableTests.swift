@@ -230,22 +230,106 @@ struct TableEditorTests {
         expect(e.active == e.cell(1, 0))
     }
 
-    func optionArrowsMoveRowsAndColumns() {
+    func controlOptionCommandArrowsMoveRowsAndColumns() {
         let e = Editor()
         e.loadWithTable("@table", cells: [["a", "b"], ["c", "d"]])
         e.table?.activate(e.cell(0, 0))
-        e.keyInCell(Key.down, .option)
+        let move: NSEvent.ModifierFlags = [.control, .option, .command]
+        e.keyInCell(Key.down, move)
         expect(e.cells == [["c", "d"], ["a", "b"]])
         expect(e.active == e.cell(1, 0))
-        e.keyInCell(Key.right, .option)
+        e.keyInCell(Key.right, move)
         expect(e.cells == [["d", "c"], ["b", "a"]])
         expect(e.active == e.cell(1, 1))
-        // ⌥↑ also comes as the note's Move Line Up.
-        e.event { e.table?.editor.moveLinesUp(nil) }
-        expect(e.cells == [["b", "a"], ["d", "c"]])
-        expect(e.active == e.cell(0, 1))
         e.undo.undo()
-        expect(e.cells == [["d", "c"], ["b", "a"]])
+        expect(e.cells == [["c", "d"], ["a", "b"]])
+        // ⌥ and an arrow is left to the text.
+        e.keyInCell(Key.up, .option)
+        expect(e.cells == [["c", "d"], ["a", "b"]])
+        expect(e.active == e.cell(1, 1))
+    }
+
+    func arrowsAtTheEdgeOfTextMoveBetweenCells() throws {
+        let e = Editor()
+        e.loadWithTable("above\n@table\nbelow", cells: [["ab", "cd"], ["ef", "gh"]])
+        let table = try require(e.table)
+        table.activate(e.cell(0, 0), caret: .end)
+        // Right from the end goes to the start of the next cell…
+        e.keyInCell(Key.right)
+        expect(e.active == e.cell(0, 1))
+        expect(table.editor.selectedRange() == NSRange(location: 0, length: 0))
+        // …but not from the middle of the text, nor past the last column.
+        table.activate(e.cell(0, 1), caret: .end)
+        expect(!table.arrowOutOfText(.right))
+        table.editor.setSelectedRange(NSRange(location: 1, length: 0))
+        expect(!table.arrowOutOfText(.down))
+        // Down from the end goes to the start of the cell below; left from the start to the end of the cell before.
+        table.editor.setSelectedRange(NSRange(location: 2, length: 0))
+        e.keyInCell(Key.down)
+        expect(e.active == e.cell(1, 1))
+        expect(table.editor.selectedRange() == NSRange(location: 0, length: 0))
+        e.keyInCell(Key.left)
+        expect(e.active == e.cell(1, 0))
+        expect(table.editor.selectedRange() == NSRange(location: 2, length: 0))
+        // Up from the start goes to the end of the cell above.
+        table.editor.setSelectedRange(NSRange(location: 0, length: 0))
+        e.keyInCell(Key.up)
+        expect(e.active == e.cell(0, 0))
+        expect(table.editor.selectedRange() == NSRange(location: 2, length: 0))
+        // Out of the top row: the end of the line above. Out of the bottom row: the start of the line below.
+        table.editor.setSelectedRange(NSRange(location: 0, length: 0))
+        e.keyInCell(Key.up)
+        expect(e.active == nil)
+        expect(e.view.selectedRange() == NSRange(location: 5, length: 0))
+        table.activate(e.cell(1, 0), caret: .end)
+        e.keyInCell(Key.down)
+        expect(e.view.selectedRange() == NSRange(location: 8, length: 0))
+        expect(e.text == "above\n\u{FFFC}\nbelow")
+    }
+
+    func leavingWithNowhereToGoMakesALine() {
+        let e = Editor()
+        e.loadWithTable("@table", cells: [["a"]])
+        e.table?.activate(e.cell(0, 0), caret: .end)
+        e.keyInCell(Key.down)
+        expect(e.text == "\u{FFFC}\n")
+        expect(e.view.selectedRange() == NSRange(location: 2, length: 0))
+        e.table?.activate(e.cell(0, 0), caret: .start)
+        e.keyInCell(Key.up)
+        expect(e.text == "\n\u{FFFC}\n")
+        expect(e.view.selectedRange() == NSRange(location: 0, length: 0))
+        // A widget's line isn't somewhere the caret can go either.
+        let f = Editor()
+        f.loadWithTable("@table\n:wc", cells: [["a"]])
+        NoteDocument.makeWidgets(in: f.view.textStorage!)
+        f.table?.activate(f.cell(0, 0), caret: .end)
+        f.keyInCell(Key.down)
+        expect(f.text == "\u{FFFC}\n\n\u{FFFC}")
+        expect(f.view.selectedRange() == NSRange(location: 2, length: 0))
+    }
+
+    func arrowsGoStraightIntoAnAdjacentTable() throws {
+        let e = Editor()
+        let s = NoteDocument.attributedString(text: "\u{FFFC}\n\u{FFFC}", bold: [], italic: [])
+        s.addAttribute(.attachment, value: TableAttachment(TableBlock(TableContent(cells: [["a", "b"]]))), range: NSRange(location: 0, length: 1))
+        s.addAttribute(.attachment, value: TableAttachment(TableBlock(TableContent(cells: [["c", "d"], ["e", "f"]]))), range: NSRange(location: 2, length: 1))
+        e.view.setContent(s)
+        let first = try require(e.view.tableView(at: 0)), second = try require(e.view.tableView(at: 2))
+        first.activate(e.cell(0, 1), caret: .end)
+        e.event { _ = first.arrowOutOfText(.down) }
+        expect(second.active == e.cell(0, 1))
+        expect(second.editor.selectedRange() == NSRange(location: 0, length: 0))
+        second.activate(e.cell(0, 1), caret: .start)
+        e.event { _ = second.arrowOutOfText(.up) }
+        expect(first.active == e.cell(0, 1))
+        expect(first.editor.selectedRange() == NSRange(location: 1, length: 0))
+        // Return-based ways out make a line between them instead.
+        first.activate(e.cell(0, 0))
+        e.event { first.navigate(.down, via: .arrow) }
+        expect(second.active == e.cell(0, 0))
+        e.event { e.view.leaveTable(second, below: false) }
+        expect(e.text == "\u{FFFC}\n\n\u{FFFC}")
+        expect(e.view.selectedRange() == NSRange(location: 2, length: 0))
     }
 
     func controlCommandArrowsResize() throws {
@@ -388,7 +472,10 @@ let tableChecks: [(String, () throws -> Void)] = [
     ("TableEditorTests.upFromTopRowGoesToLineAbove", { TableEditorTests().upFromTopRowGoesToLineAbove() }),
     ("TableEditorTests.commandReturnAndDownGoBelow", { TableEditorTests().commandReturnAndDownGoBelow() }),
     ("TableEditorTests.arrowsGoIntoTables", { TableEditorTests().arrowsGoIntoTables() }),
-    ("TableEditorTests.optionArrowsMoveRowsAndColumns", { TableEditorTests().optionArrowsMoveRowsAndColumns() }),
+    ("TableEditorTests.controlOptionCommandArrowsMoveRowsAndColumns", { TableEditorTests().controlOptionCommandArrowsMoveRowsAndColumns() }),
+    ("TableEditorTests.arrowsAtTheEdgeOfTextMoveBetweenCells", { try TableEditorTests().arrowsAtTheEdgeOfTextMoveBetweenCells() }),
+    ("TableEditorTests.leavingWithNowhereToGoMakesALine", { TableEditorTests().leavingWithNowhereToGoMakesALine() }),
+    ("TableEditorTests.arrowsGoStraightIntoAnAdjacentTable", { try TableEditorTests().arrowsGoStraightIntoAnAdjacentTable() }),
     ("TableEditorTests.controlCommandArrowsResize", { try TableEditorTests().controlCommandArrowsResize() }),
     ("TableEditorTests.escapeSelectsTableAndReturnGoesBack", { TableEditorTests().escapeSelectsTableAndReturnGoesBack() }),
     ("TableEditorTests.backspaceAfterTableSelectsIt", { TableEditorTests().backspaceAfterTableSelectsIt() }),

@@ -32,9 +32,9 @@ scripts/build.sh install    # also copies it to /Applications
 | Add a widget (sum, word count, math, end) | Type `:` at the start of an empty line and pick one from the list (↑/↓ and Return, or click), or type its whole name and a space, like `:sum ` |
 | Make a widget look the other way | Click the arrow on its right |
 | Add a table | Type `:table` and a space at the start of an empty line (or pick it from the `:` list) |
-| Move between a table's cells | Tab / ⇧Tab (right, left), Return / ⇧Return (down, up), or ⌘ and an arrow |
+| Move between a table's cells | Tab / ⇧Tab (right, left), Return / ⇧Return (down, up), or ⌘ and an arrow. An arrow at the start or end of a cell's text carries on into the next cell |
 | Leave a table | ⌘Return (to the line after it), ⇧Return or ⌘↑ from the top row (to the line before it), Escape (selects the whole table) |
-| Move a row or column | ⌥ and an arrow, or drag its grab handle |
+| Move a row or column | ⌃⌥⌘ and an arrow, or drag its grab handle |
 | Resize a column or row | Drag the right edge of a column's handle or the lower edge of a row's, or ⌃⌘ and an arrow |
 | Freeze rows or columns, insert or delete them, set a maximum size | Right-click a grab handle |
 | Code block | Type ```` ``` ```` on its own line and press Return, or select whole lines and type `` ` `` |
@@ -91,7 +91,7 @@ Answers and highlights are only shown, never written into the text. Copied to an
 
 ## Tables
 
-A table starts as a single cell, like a tiny spreadsheet in the note. Going into a cell, by clicking it or with the keyboard, selects its text, so typing replaces it. Tab from the last column adds a column and Return from the last row adds a row; ⌘↓ from the last row leaves the table instead. The arrow keys move into a table from the line above or below it.
+A table starts as a single cell, like a tiny spreadsheet in the note. Going into a cell, by clicking it or with the keyboard, selects its text, so typing replaces it. Tab from the last column adds a column and Return from the last row adds a row; ⌘↓ from the last row leaves the table instead. The arrow keys move into a table from the line above or below it, and through it as though its cells were one text: ← at the start of a cell goes to the end of the cell before, → at the end to the start of the next, ↑ at the start to the end of the cell above, and ↓ at the end to the start of the cell below. Out of the top or bottom row they go to the line above or below the table (or into a table right there); where there's no line to go to, one is made.
 
 Each column is only as wide as its widest cell, up to a maximum (about 16 characters, until you set another), past which its text wraps; each row is as tall as its tallest cell, or a maximum you set. A slim grab handle sits above each column and beside each row: drag one to move its column or row, drag its outer edge to set the maximum size, or right-click it to insert or delete, freeze, or type in an exact maximum. ⌃⌘ and an arrow does the same for the cell you're in, 10 points at a time.
 
