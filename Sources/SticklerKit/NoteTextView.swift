@@ -41,6 +41,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     /// Set after an edit: once the selection has settled, any collapsed section it ended up
     /// inside is expanded.
     var pendingFoldReveal = false
+    let chevronView = FoldChevronView()
 
     var noteLayoutManager: NoteLayoutManager { layoutManager as! NoteLayoutManager }
 
@@ -103,7 +104,21 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         minSize = NSSize(width: 0, height: 0)
         maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         textContainerInset = NSSize(width: 14, height: 6)
+        chevronView.textView = self
+        chevronView.frame = bounds
+        chevronView.autoresizingMask = [.width, .height]
+        addSubview(chevronView)
         refreshTypingAttributes()
+    }
+
+    // Whatever is redrawn here may have a chevron beside it.
+    public override func setNeedsDisplay(_ invalidRect: NSRect) {
+        super.setNeedsDisplay(invalidRect)
+        chevronView.setNeedsDisplay(invalidRect)
+    }
+
+    public override var needsDisplay: Bool {
+        didSet { if needsDisplay { chevronView.needsDisplay = true } }
     }
 
     // MARK: Content
@@ -1589,7 +1604,6 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
     public override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
-        drawChevrons(in: dirtyRect)
         guard let target = dropIndicator, let container = textContainer else { return }
         NSColor.controlAccentColor.set()
         guard case .gap(let slot) = target else {

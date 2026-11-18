@@ -309,7 +309,7 @@ extension NoteTextView {
             guard let rect = chevronRect(forParagraph: para), rect.intersects(dirtyRect) else { continue }
             let collapsed = isCollapsed(para)
             let path = NSBezierPath()
-            let r = rect.insetBy(dx: rect.width * 0.22, dy: rect.height * 0.22)
+            let r = rect.insetBy(dx: rect.width * 0.14, dy: rect.height * 0.14)
             if collapsed {
                 path.move(to: NSPoint(x: r.minX + r.width * 0.25, y: r.minY))
                 path.line(to: NSPoint(x: r.maxX - r.width * 0.1, y: r.midY))
@@ -340,5 +340,18 @@ extension NoteTextView {
     /// Expands any collapsed section the selection ended up inside after an edit.
     func revealFoldsAroundSelection() {
         if revealFolds(containing: selectedRanges.map(\.rangeValue)) { needsDisplay = true }
+    }
+}
+
+/// Draws the chevrons over the text view. The text view clips its own drawing to the text
+/// container, and the chevrons sit in the margin to its left. Clicks pass straight through.
+final class FoldChevronView: NSView {
+    weak var textView: NoteTextView?
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        textView?.drawChevrons(in: dirtyRect)
     }
 }
