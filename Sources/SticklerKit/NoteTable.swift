@@ -91,6 +91,23 @@ public struct TableContent: Codable, Equatable {
         columnWidths.insert(columnWidths.remove(at: from), at: to)
     }
 
+    /// Removes empty columns from the right and empty rows from the bottom, stopping at the
+    /// first that has text, or that holds the cell being edited (`keeping`). Returns whether
+    /// anything was removed.
+    @discardableResult
+    public mutating func pruneEmptyEdges(keepingRow: Int? = nil, keepingColumn: Int? = nil) -> Bool {
+        var pruned = false
+        while columnCount > 1, columnCount - 1 > (keepingColumn ?? -1), cells.allSatisfy({ $0[columnCount - 1].isEmpty }) {
+            removeColumn(at: columnCount - 1)
+            pruned = true
+        }
+        while rowCount > 1, rowCount - 1 > (keepingRow ?? -1), cells[rowCount - 1].allSatisfy(\.isEmpty) {
+            removeRow(at: rowCount - 1)
+            pruned = true
+        }
+        return pruned
+    }
+
     /// The table as a Markdown table, for other apps.
     public var markdown: String {
         func line(_ row: [String]) -> String {

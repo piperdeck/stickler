@@ -69,6 +69,9 @@ final class TableView: NSView {
         editorClip.isHidden = true
         editorClip.addSubview(editor)
         addSubview(editorClip)
+        // Tables saved before pruning existed may end in empty rows or columns.
+        var content = block.content
+        if content.pruneEmptyEdges() { block.content = content }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -350,6 +353,7 @@ final class TableView: NSView {
         if active != cell { commitSession() }
         textView.tableWillActivate(self)
         active = cell
+        pruneEmptyEdges()
         loadEditor()
         commitSession()
         reveal(cell)
@@ -376,6 +380,18 @@ final class TableView: NSView {
         active = nil
         editorClip.isHidden = true
         needsDisplay = true
+        pruneEmptyEdges()
+    }
+
+    /// Drops empty columns at the right and empty rows at the bottom, except those the cursor
+    /// is in. It isn't an undoable step of its own: undo goes back to the edit before.
+    func pruneEmptyEdges() {
+        guard !holdsPruning else { return }
+        var pruned = content
+        guard pruned.pruneEmptyEdges(keepingRow: active?.row, keepingColumn: active?.column) else { return }
+        block.content = pruned
+        commitSession()
+        textView?.tableDidChange(block)
     }
 
     private func loadEditor() {
@@ -420,6 +436,8 @@ final class TableView: NSView {
                 commitSession()
             }
         }
+        // Undo or redo can bring back empty rows or columns the cursor isn't in.
+        if active == nil { pruneEmptyEdges() }
         setScrollX(scrollX)
         layoutEditor()
         needsDisplay = true
@@ -534,6 +552,8 @@ final class TableView: NSView {
     }
 
     private var guideGeneration = 0
+    /// Set while a row or column is inserted, until the cursor is in it.
+    private var holdsPruning = false
 
     private func flashGuide(column: Int?, row: Int?) {
         if let column, let width = content.columnWidths[column] {
@@ -931,14 +951,17 @@ final class TableView: NSView {
         if let previous { activate(Cell(row: row(previous.row), column: column(previous.column)), caret: .keep) }
     }
 
-    @objc func insertColumnLeft(_ sender: Any?) {
-        let c = index(sender)
-        updateKeepingActive("Insert Column", column: { $0 >= c ? $0 + 1 : $0 }) { $0.insertColumn(at: c) }
-    }
+    // A new row or column takes the cursor, so it isn't pruned away as empty.
 
-    @objc func insertColumnRight(_ sender: Any?) {
-        let c = index(sender)
-        updateKeepingActive("Insert Column", column: { $0 > c ? $0 + 1 : $0 }) { $0.insertColumn(at: c + 1) }
+    @objc func insertColumnLeft(_ sender: Any?) { insertColumn(at: index(sender)) }
+    @objc func insertColumnRight(_ sender: Any?) { insertColumn(at: index(sender) + 1) }
+
+    private func insertColumn(at c: Int) {
+        let row = active?.row ?? 0
+        holdsPruning = true
+        update("Insert Column") { $0.insertColumn(at: c) }
+        holdsPruning = false
+        activate(Cell(row: row, column: c))
     }
 
     @objc func deleteColumn(_ sender: Any?) {
@@ -946,14 +969,15 @@ final class TableView: NSView {
         updateKeepingActive("Delete Column", column: { $0 > c ? $0 - 1 : $0 }) { $0.removeColumn(at: c) }
     }
 
-    @objc func insertRowAbove(_ sender: Any?) {
-        let r = index(sender)
-        updateKeepingActive("Insert Row", row: { $0 >= r ? $0 + 1 : $0 }) { $0.insertRow(at: r) }
-    }
+    @objc func insertRowAbove(_ sender: Any?) { insertRow(at: index(sender)) }
+    @objc func insertRowBelow(_ sender: Any?) { insertRow(at: index(sender) + 1) }
 
-    @objc func insertRowBelow(_ sender: Any?) {
-        let r = index(sender)
-        updateKeepingActive("Insert Row", row: { $0 > r ? $0 + 1 : $0 }) { $0.insertRow(at: r + 1) }
+    private func insertRow(at r: Int) {
+        let column = active?.column ?? 0
+        holdsPruning = true
+        update("Insert Row") { $0.insertRow(at: r) }
+        holdsPruning = false
+        activate(Cell(row: r, column: column))
     }
 
     @objc func deleteRow(_ sender: Any?) {

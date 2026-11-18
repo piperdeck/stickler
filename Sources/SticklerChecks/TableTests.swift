@@ -161,12 +161,66 @@ struct TableEditorTests {
         // Nothing to the left of the first column.
         e.pressInCell(#selector(NSResponder.insertBacktab(_:)))
         expect(e.active == e.cell(1, 0))
-        // Shift-Return goes up; Tab moves right without adding a column while there is one.
+        // Shift-Return goes up, and the empty row it leaves is pruned. Tab moves right without
+        // adding a column while there is one.
         e.keyInCell(Key.returnKey, .shift)
         expect(e.active == e.cell(0, 0))
+        expect(e.cells == [["a", "b"]])
         e.pressInCell(#selector(NSResponder.insertTab(_:)))
         expect(e.active == e.cell(0, 1))
-        expect(e.cells == [["a", "b"], ["", ""]])
+        expect(e.cells == [["a", "b"]])
+    }
+
+    func emptyEdgesArePrunedUnlessTheCursorIsThere() throws {
+        let e = Editor()
+        e.loadWithTable("@table", cells: [["a", "", ""], ["", "", ""], ["", "", ""]])
+        // Loading prunes what nobody is in.
+        expect(e.cells == [["a"]])
+        let table = try require(e.table)
+        table.activate(e.cell(0, 0))
+        e.pressInCell(#selector(NSResponder.insertTab(_:)))
+        e.pressInCell(#selector(NSResponder.insertNewline(_:)))
+        // The new column and row hold the cursor, so they stay.
+        expect(e.cells == [["a", ""], ["", ""]])
+        expect(e.active == e.cell(1, 1))
+        e.typeInCell("x")
+        e.keyInCell(Key.up, .command)
+        expect(e.cells == [["a", ""], ["", "x"]])
+        // Emptied again and left, the column and row go.
+        e.keyInCell(Key.down, .command)
+        e.table?.editor.selectAll(nil)
+        e.typeInCell("")
+        e.event { e.table?.editor.deleteBackward(nil) }
+        e.pressInCell(#selector(NSResponder.insertBacktab(_:)))
+        expect(e.cells == [["a"], [""]])
+        expect(e.active == e.cell(1, 0))
+        e.event { e.table?.deactivate() }
+        expect(e.cells == [["a"]])
+        // Undo goes back to the edit before (the "x" being deleted), not to the pruning.
+        // (Skipping the harness's empty undo groups from moving between cells, which AppKit drops.)
+        while e.undo.canUndo, e.cells == [["a"]] { e.undo.undo() }
+        expect(e.cells == [["a", ""], ["", "x"]])
+        // Interior empty rows and columns stay.
+        var content = TableContent(cells: [["a", "", "b"], ["", "", ""], ["c", "", ""], ["", "", ""]])
+        content.pruneEmptyEdges(keepingRow: nil, keepingColumn: nil)
+        expect(content.cells == [["a", "", "b"], ["", "", ""], ["c", "", ""]])
+        var single = TableContent()
+        expect(!single.pruneEmptyEdges())
+    }
+
+    func insertingAtTheEdgeTakesTheCursor() throws {
+        let e = Editor()
+        e.loadWithTable("@table", cells: [["a", "b"]])
+        let table = try require(e.table)
+        let item = NSMenuItem()
+        item.tag = 1
+        e.event { table.insertColumnRight(item) }
+        expect(e.cells == [["a", "b", ""]])
+        expect(e.active == e.cell(0, 2))
+        item.tag = 0
+        e.event { table.insertRowBelow(item) }
+        expect(e.cells == [["a", "b", ""], ["", "", ""]])
+        expect(e.active == e.cell(1, 2))
     }
 
     func enteringACellSelectsItsText() {
@@ -490,6 +544,8 @@ let tableChecks: [(String, () throws -> Void)] = [
     ("TableContentTests.columnsShrinkToFitUpToTheirMaximum", { TableContentTests().columnsShrinkToFitUpToTheirMaximum() }),
     ("TableEditorTests.typingMacroMakesTableAndEditsIt", { TableEditorTests().typingMacroMakesTableAndEditsIt() }),
     ("TableEditorTests.tabAndReturnMoveAndGrow", { TableEditorTests().tabAndReturnMoveAndGrow() }),
+    ("TableEditorTests.emptyEdgesArePrunedUnlessTheCursorIsThere", { try TableEditorTests().emptyEdgesArePrunedUnlessTheCursorIsThere() }),
+    ("TableEditorTests.insertingAtTheEdgeTakesTheCursor", { try TableEditorTests().insertingAtTheEdgeTakesTheCursor() }),
     ("TableEditorTests.enteringACellSelectsItsText", { TableEditorTests().enteringACellSelectsItsText() }),
     ("TableEditorTests.upFromTopRowGoesToLineAbove", { TableEditorTests().upFromTopRowGoesToLineAbove() }),
     ("TableEditorTests.commandReturnAndDownGoBelow", { TableEditorTests().commandReturnAndDownGoBelow() }),
