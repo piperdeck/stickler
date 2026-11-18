@@ -5,8 +5,14 @@ enum NoteDocument {
     // MARK: Note <-> attributed string
 
     static func attributedString(_ note: Note) -> NSMutableAttributedString {
-        attributedString(text: note.text, bold: note.bold, italic: note.italic, links: note.links, images: note.images,
-                         widgets: note.widgets)
+        let s = attributedString(text: note.text, bold: note.bold, italic: note.italic, links: note.links, images: note.images,
+                                 widgets: note.widgets)
+        let ns = s.string as NSString
+        for start in note.collapsed where start >= 0 && start < ns.length {
+            let para = ns.paragraphRange(for: NSRange(location: start, length: 0))
+            if para.location == start { s.addAttribute(.stCollapsed, value: true, range: para) }
+        }
+        return s
     }
 
     static func attributedString(text: String, bold: [Span], italic: [Span], links: [NoteLink] = [],

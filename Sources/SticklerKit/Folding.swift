@@ -1,0 +1,372 @@
+import AppKit
+
+extension NSAttributedString.Key {
+    /// Persisted: the paragraph holding it is collapsed, hiding what's nested under it.
+    /// Any character of a paragraph may carry it; it's applied to the whole paragraph.
+    static let stCollapsed = NSAttributedString.Key("app.stickler.collapsed")
+    /// Display-only: the character is hidden inside a collapsed section. Derived from
+    /// `stCollapsed` and the text after every edit.
+    static let stFolded = NSAttributedString.Key("app.stickler.folded")
+}
+
+/// Which paragraphs can be collapsed, and what collapsing them hides.
+enum FoldParser {
+    /// What collapsing the paragraph at `para` would hide, or nil when it has nothing under it.
+    /// - A heading hides everything up to the next heading of the same or a higher level,
+    ///   except blank lines just before it, which keep the sections apart.
+    /// - Any other paragraph hides the lines straight after it that are indented deeper.
+    static func hiddenRange(ofParagraph para: NSRange, in storage: NSAttributedString) -> NSRange? {
+        let ns = storage.string as NSString
+        let end = NSMaxRange(para)
+        guard para.length > 0, end < ns.length,
+              LineParser.isNewline(ns.character(at: end - 1)), !isCode(storage, para.location) else { return nil }
+        let prefix = LineParser.parse(ns, paragraphRange: para)
+        let level = HeadingParser.level(ns, prefix)
+        var loc = end
+        var last = end
+        while loc < ns.length {
+            let next = ns.paragraphRange(for: NSRange(location: loc, length: 0))
+            guard next.length > 0 else { break }
+            let line = LineParser.parse(ns, paragraphRange: next)
+            if level > 0 {
+                let nextLevel = isCode(storage, next.location) ? 0 : HeadingParser.level(ns, line)
+                if nextLevel > 0, nextLevel <= level { break }
+                if !isBlank(ns, line) { last = NSMaxRange(next) }
+            } else {
+                guard line.indent > prefix.indent else { break }
+                last = NSMaxRange(next)
+            }
+            loc = NSMaxRange(next)
+        }
+        return last > end ? NSRange(location: end, length: last - end) : nil
+    }
+
+    static func isBlank(_ ns: NSString, _ line: LinePrefix) -> Bool {
+        line.marker == nil && ns.substring(with: line.contentRange).trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
+    private static func isCode(_ storage: NSAttributedString, _ location: Int) -> Bool {
+        storage.attribute(.stCodeBlock, at: location, effectiveRange: nil) != nil
+    }
+
+    /// Every collapsed paragraph that has something to hide, with what it hides.
+    static func sections(in storage: NSAttributedString) -> [(paragraph: NSRange, hidden: NSRange)] {
+        let ns = storage.string as NSString
+        var result: [(NSRange, NSRange)] = []
+        var lastStart = -1
+        storage.enumerateAttribute(.stCollapsed, in: NSRange(location: 0, length: storage.length), options: []) { value, range, _ in
+            guard value != nil else { return }
+            var loc = range.location
+            while loc < NSMaxRange(range) {
+                let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
+                if para.location != lastStart, let hidden = hiddenRange(ofParagraph: para, in: storage) {
+                    result.append((para, hidden))
+                }
+                lastStart = para.location
+                loc = NSMaxRange(para)
+            }
+        }
+        return result
+    }
+
+    /// The hidden ranges of all collapsed sections, merged, in order.
+    static func merged(_ ranges: [NSRange]) -> [NSRange] {
+        var out: [NSRange] = []
+        for r in ranges.sorted(by: { $0.location < $1.location }) {
+            if let last = out.last, r.location <= NSMaxRange(last) {
+                out[out.count - 1] = NSUnionRange(last, r)
+            } else {
+                out.append(r)
+            }
+        }
+        return out
+    }
+
+    /// Whether a caret at `position` would sit inside `hidden`: anywhere from its start up to
+    /// (not including) its end, or at its very end when that's the end of the text and the
+    /// hidden text doesn't finish its line.
+    static func hides(_ hidden: NSRange, caret position: Int, in ns: NSString) -> Bool {
+        if position >= hidden.location, position < NSMaxRange(hidden) { return true }
+        return position == NSMaxRange(hidden) && position == ns.length && hidden.length > 0
+            && !LineParser.isNewline(ns.character(at: position - 1))
+    }
+}
+
+extension NoteTextView {
+    /// The hidden ranges currently laid out as hidden.
+    var foldedRanges: [NSRange] { NoteDocument.spans(of: .stFolded, in: ownedStorage).map(\.range) }
+
+    /// The paragraphs that are collapsed and have something under them, by start offset.
+    var collapsedParagraphs: [Int] { FoldParser.sections(in: ownedStorage).map(\.paragraph.location) }
+
+    func isCollapsed(_ para: NSRange) -> Bool {
+        var found = false
+        ownedStorage.enumerateAttribute(.stCollapsed, in: para, options: []) { value, _, stop in
+            if value != nil { found = true; stop.pointee = true }
+        }
+        return found
+    }
+
+    /// Re-derives what's hidden from the collapsed paragraphs and the text, dropping the
+    /// collapsed flag from paragraphs that no longer have anything under them.
+    func refreshFolds() {
+        let ns = self.ns
+        let all = NSRange(location: 0, length: ownedStorage.length)
+        var stale: [NSRange] = []
+        var lastStart = -1
+        ownedStorage.enumerateAttribute(.stCollapsed, in: all, options: []) { value, range, _ in
+            guard value != nil else { return }
+            var loc = range.location
+            while loc < NSMaxRange(range) {
+                let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
+                if para.location != lastStart, FoldParser.hiddenRange(ofParagraph: para, in: ownedStorage) == nil {
+                    stale.append(para)
+                }
+                lastStart = para.location
+                loc = NSMaxRange(para)
+            }
+        }
+        let desired = FoldParser.merged(FoldParser.sections(in: ownedStorage).map(\.hidden))
+        let current = foldedRanges
+        guard !stale.isEmpty || desired != current else { return }
+        let wasRestyling = isRestyling
+        isRestyling = true
+        ownedStorage.beginEditing()
+        for para in stale { ownedStorage.removeAttribute(.stCollapsed, range: para) }
+        if desired != current {
+            for r in current { ownedStorage.removeAttribute(.stFolded, range: r) }
+            for r in desired { ownedStorage.addAttribute(.stFolded, value: true, range: r) }
+        }
+        ownedStorage.endEditing()
+        isRestyling = wasRestyling
+        guard desired != current, let layoutManager else { return }
+        let changed = (current + desired).reduce(nil as NSRange?) { acc, r in acc.map { NSUnionRange($0, r) } ?? r }
+        if let changed {
+            // Hidden lines keep their place in the text, so glyphs and layout from the line
+            // above (whose chevron changes) through the end are redone.
+            let start = changed.location > 0 ? ns.paragraphRange(for: NSRange(location: changed.location - 1, length: 0)).location : 0
+            let range = NSRange(location: start, length: ownedStorage.length - start)
+            layoutManager.invalidateGlyphs(forCharacterRange: range, changeInLength: 0, actualCharacterRange: nil)
+            layoutManager.invalidateLayout(forCharacterRange: range, actualCharacterRange: nil)
+        }
+        if let container = textContainer { layoutManager.ensureLayout(for: container) }
+        needsDisplay = true
+    }
+
+    /// Collapses or expands the paragraph starting at `start`.
+    /// With `recursive`, every collapsible paragraph under it is set the same way too.
+    func toggleFold(atParagraph start: Int, recursive: Bool = false) {
+        let para = ns.paragraphRange(for: NSRange(location: start, length: 0))
+        guard let hidden = FoldParser.hiddenRange(ofParagraph: para, in: ownedStorage) else { return }
+        var paragraphs = [para]
+        if recursive {
+            var loc = hidden.location
+            while loc < NSMaxRange(hidden) {
+                let inner = ns.paragraphRange(for: NSRange(location: loc, length: 0))
+                guard inner.length > 0 else { break }
+                if FoldParser.hiddenRange(ofParagraph: inner, in: ownedStorage) != nil { paragraphs.append(inner) }
+                loc = NSMaxRange(inner)
+            }
+        }
+        setCollapsed(!isCollapsed(para), paragraphs)
+    }
+
+    /// Collapses or expands `paragraphs`; the first is the one acted on.
+    func setCollapsed(_ collapsed: Bool, _ paragraphs: [NSRange]) {
+        guard let para = paragraphs.first else { return }
+        let wasRestyling = isRestyling
+        isRestyling = true
+        ownedStorage.beginEditing()
+        for range in paragraphs {
+            if collapsed {
+                ownedStorage.addAttribute(.stCollapsed, value: true, range: range)
+            } else {
+                ownedStorage.removeAttribute(.stCollapsed, range: range)
+            }
+        }
+        ownedStorage.endEditing()
+        isRestyling = wasRestyling
+        refreshFolds()
+        if collapsed {
+            // A caret or selection end that just got hidden moves up to the collapsed line.
+            let contentEnd = LineParser.parse(ns, paragraphRange: para).contentEnd
+            let sel = selectedRange()
+            if foldedRanges.contains(where: { FoldParser.hides($0, caret: sel.location, in: ns) || FoldParser.hides($0, caret: NSMaxRange(sel), in: ns) }) {
+                let start = min(sel.location, contentEnd)
+                super.setSelectedRanges([NSValue(range: NSRange(location: start, length: contentEnd - start))],
+                                        affinity: .downstream, stillSelecting: false)
+            }
+        }
+        onFoldChange?()
+    }
+
+    /// Expands every collapsed section that hides one of `ranges`' ends, outermost first, so
+    /// whatever an edit just put there can be seen. Returns whether anything was expanded.
+    @discardableResult
+    func revealFolds(containing ranges: [NSRange]) -> Bool {
+        var expanded = false
+        for _ in 0..<32 {
+            let sections = FoldParser.sections(in: ownedStorage)
+            let ns = self.ns
+            let hit = sections.first { section in
+                ranges.contains { r in
+                    FoldParser.hides(section.hidden, caret: r.location, in: ns)
+                        || (r.length > 0 && FoldParser.hides(section.hidden, caret: NSMaxRange(r), in: ns))
+                }
+            }
+            guard let hit else { break }
+            let wasRestyling = isRestyling
+            isRestyling = true
+            ownedStorage.removeAttribute(.stCollapsed, range: hit.paragraph)
+            isRestyling = wasRestyling
+            expanded = true
+        }
+        if expanded {
+            refreshFolds()
+            onFoldChange?()
+        }
+        return expanded
+    }
+
+    /// Keeps the caret and selection ends out of hidden text. A caret moving forward into a
+    /// hidden section skips to the line after it, and one moving back stops at the end of the
+    /// collapsed line. A selection with an end inside one stretches to take it all in, and a
+    /// selection wholly inside one (as from Find) expands it instead.
+    func adjustingForFolds(_ ranges: [NSValue], from old: NSRange) -> [NSValue] {
+        let folded = foldedRanges
+        guard !folded.isEmpty else { return ranges }
+        let ns = self.ns
+        func section(_ p: Int) -> NSRange? { folded.first { FoldParser.hides($0, caret: p, in: ns) } }
+        var result: [NSValue] = []
+        var toReveal: [NSRange] = []
+        for value in ranges {
+            var r = value.rangeValue
+            if r.length == 0 {
+                if let hidden = section(r.location) {
+                    let forward = r.location >= old.location
+                    let after = NSMaxRange(hidden)
+                    let canGoForward = !FoldParser.hides(hidden, caret: after, in: ns)
+                    r.location = forward && canGoForward ? after : max(0, hidden.location - 1)
+                }
+            } else {
+                let startHidden = section(r.location), endHidden = section(NSMaxRange(r))
+                if let s = startHidden, let e = endHidden, s == e {
+                    toReveal.append(r)
+                } else {
+                    var start = r.location, end = NSMaxRange(r)
+                    if let s = startHidden { start = s.location }
+                    if let e = endHidden { end = NSMaxRange(e) }
+                    r = NSRange(location: start, length: end - start)
+                }
+            }
+            result.append(NSValue(range: r))
+        }
+        if !toReveal.isEmpty { revealFolds(containing: toReveal) }
+        return result
+    }
+
+    // MARK: Chevrons
+
+    /// The chevron of the paragraph at `para`, in view coordinates, if it's laid out.
+    func chevronRect(forParagraph para: NSRange) -> NSRect? {
+        let prefix = LineParser.parse(ns, paragraphRange: para)
+        let lm = noteLayoutManager
+        let glyph = lm.glyphIndexForCharacter(at: prefix.markerLocation)
+        guard glyph < lm.numberOfGlyphs else { return nil }
+        let line = lm.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil, withoutAdditionalLayout: true)
+        guard line.height > 0 else { return nil }
+        let at = lm.location(forGlyphAt: glyph)
+        let font = ownedStorage.attribute(.font, at: min(prefix.contentStart, ownedStorage.length - 1), effectiveRange: nil) as? NSFont
+            ?? style.regular
+        let size = max(7, (style.regular.capHeight * 0.95).rounded())
+        let centerY = line.minY + at.y - font.capHeight / 2
+        let x = line.minX + at.x - size - max(3, (style.fontSize * 0.25).rounded())
+        return NSRect(x: x, y: (centerY - size / 2).rounded(), width: size, height: size)
+            .offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
+    }
+
+    /// The visible paragraph at `point`'s height, if it can be collapsed.
+    func foldableParagraph(at point: NSPoint) -> NSRange? {
+        guard ownedStorage.length > 0, let container = textContainer else { return nil }
+        let p = NSPoint(x: max(point.x - textContainerOrigin.x, 0), y: point.y - textContainerOrigin.y)
+        var index = noteLayoutManager.characterIndex(for: p, in: container, fractionOfDistanceBetweenInsertionPoints: nil)
+        if let hidden = foldedRanges.first(where: { NSLocationInRange(index, $0) }) { index = max(0, hidden.location - 1) }
+        let para = ns.paragraphRange(for: NSRange(location: min(index, ns.length), length: 0))
+        guard FoldParser.hiddenRange(ofParagraph: para, in: ownedStorage) != nil,
+              let first = chevronRect(forParagraph: para) else { return nil }
+        // The whole height of the paragraph's lines counts, from the left edge of the view.
+        let glyphs = noteLayoutManager.glyphRange(forCharacterRange: para, actualCharacterRange: nil)
+        var lines = NSRect.null
+        noteLayoutManager.enumerateLineFragments(forGlyphRange: glyphs) { rect, _, _, _, _ in lines = lines.union(rect) }
+        let band = lines.isNull ? first : lines.offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
+        return point.y >= min(band.minY, first.minY) && point.y < max(band.maxY, first.maxY) ? para : nil
+    }
+
+    /// The chevron under `point`, generously sized for clicking.
+    func chevronParagraph(at point: NSPoint) -> NSRange? {
+        guard let para = foldableParagraph(at: point), let rect = chevronRect(forParagraph: para) else { return nil }
+        return rect.insetBy(dx: -4, dy: -4).contains(point) ? para : nil
+    }
+
+    /// Chevrons beside collapsed paragraphs (pointing right) and beside the one under the
+    /// pointer (pointing down when it's open).
+    func drawChevrons(in dirtyRect: NSRect) {
+        guard ownedStorage.length > 0 else { return }
+        let folded = foldedRanges
+        var paragraphs = FoldParser.sections(in: ownedStorage).map(\.paragraph)
+            .filter { para in !folded.contains { NSLocationInRange(para.location, $0) } }
+        if let hovered = hoveredFold, NSMaxRange(hovered) <= ns.length,
+           FoldParser.hiddenRange(ofParagraph: hovered, in: ownedStorage) != nil,
+           !paragraphs.contains(where: { $0.location == hovered.location }) {
+            paragraphs.append(hovered)
+        }
+        for para in paragraphs {
+            guard let rect = chevronRect(forParagraph: para), rect.intersects(dirtyRect) else { continue }
+            let collapsed = isCollapsed(para)
+            let path = NSBezierPath()
+            let r = rect.insetBy(dx: rect.width * 0.14, dy: rect.height * 0.14)
+            if collapsed {
+                path.move(to: NSPoint(x: r.minX + r.width * 0.25, y: r.minY))
+                path.line(to: NSPoint(x: r.maxX - r.width * 0.1, y: r.midY))
+                path.line(to: NSPoint(x: r.minX + r.width * 0.25, y: r.maxY))
+            } else {
+                path.move(to: NSPoint(x: r.minX, y: r.minY + r.height * 0.25))
+                path.line(to: NSPoint(x: r.midX, y: r.maxY - r.height * 0.1))
+                path.line(to: NSPoint(x: r.maxX, y: r.minY + r.height * 0.25))
+            }
+            path.lineWidth = max(1.4, style.fontSize / 10)
+            path.lineCapStyle = .round
+            path.lineJoinStyle = .round
+            (collapsed ? Theme.checkboxStroke : Theme.codeDelimiter).setStroke()
+            path.stroke()
+        }
+    }
+
+    func setHoveredFold(_ para: NSRange?) {
+        guard para != hoveredFold else { return }
+        for old in [hoveredFold, para].compactMap({ $0 }) where NSMaxRange(old) <= ns.length {
+            if let rect = chevronRect(forParagraph: old) { setNeedsDisplay(rect.insetBy(dx: -2, dy: -2)) }
+        }
+        hoveredFold = para
+    }
+}
+
+extension NoteTextView {
+    /// Expands any collapsed section the selection ended up inside after an edit.
+    func revealFoldsAroundSelection() {
+        if revealFolds(containing: selectedRanges.map(\.rangeValue)) { needsDisplay = true }
+    }
+}
+
+/// Draws the chevrons over the text view. The text view clips its own drawing to the text
+/// container, and the chevrons sit in the margin to its left. Clicks pass straight through.
+final class FoldChevronView: NSView {
+    weak var textView: NoteTextView?
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        textView?.drawChevrons(in: dirtyRect)
+    }
+}

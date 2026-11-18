@@ -68,6 +68,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         chrome.titleField.delegate = self
         chrome.titleField.onDoubleClick = { [weak self] in self?.beginEditingTitle() }
         textView.setContent(NoteDocument.attributedString(note))
+        textView.onFoldChange = { [weak self] in self?.scheduleSave() }
         textView.onChipChange = { [weak self] in
             guard let self else { return }
             self.note.modifiedAt = Date()
@@ -160,6 +161,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         note.links = textView.links
         note.images = textView.images
         note.widgets = textView.widgets
+        note.collapsed = textView.collapsedParagraphs
         note.fontSize = Double(textView.style.fontSize)
         note.font = textView.style.family
         note.frame = window?.frame ?? note.frame

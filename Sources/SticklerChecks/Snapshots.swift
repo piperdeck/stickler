@@ -25,6 +25,30 @@ enum Snapshots {
         return note
     }
 
+    /// Collapsed and open sections, with the pointer over an open one.
+    static func foldsNote() -> Note {
+        let text = """
+        # Trip
+        • Packing
+        \t[ ] Passport
+        \t[ ] Charger
+        • Bookings
+        \t[x] Flights
+        \t[ ] Hotel
+        \t\t• Check-in after 3pm
+        Notes under a plain line
+        \tindented reply
+        ## Budget
+        Flights 420
+        # Later
+        Ideas
+        """
+        let ns = text as NSString
+        var note = Note(text: text, collapsed: [ns.range(of: "• Packing").location, ns.range(of: "## Budget").location])
+        note.frame = NSRect(x: 200, y: 300, width: 300, height: 330)
+        return note
+    }
+
     /// Inline and fenced code, shown with the title bar up.
     static func codeNote() -> Note {
         var note = Note(text: """
@@ -192,6 +216,14 @@ enum Snapshots {
             editorWindow.appearance = NSAppearance(named: appearance)
             try capture(editorWindow, to: out.appendingPathComponent("link-editor-\(name).png"))
 
+            let folds = NoteWindowController(note: foldsNote(), store: store)
+            folds.window?.appearance = NSAppearance(named: appearance)
+            if let view = folds.window?.contentView?.firstDescendant(of: NoteTextView.self) {
+                let ns = view.string as NSString
+                view.setHoveredFold(ns.paragraphRange(for: ns.range(of: "• Bookings")))
+            }
+            try capture(folds.window!, to: out.appendingPathComponent("note-folds-\(name).png"))
+
             let code = NoteWindowController(note: codeNote(), store: store)
             code.window?.appearance = NSAppearance(named: appearance)
             code.setTitleBarVisible(true, animated: false)
@@ -295,5 +327,14 @@ enum Snapshots {
               let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
         view.cacheDisplay(in: view.bounds, to: rep)
         try rep.representation(using: .png, properties: [:])?.write(to: url)
+    }
+}
+
+extension NSView {
+    func firstDescendant<T: NSView>(of type: T.Type) -> T? {
+        for sub in subviews {
+            if let match = sub as? T ?? sub.firstDescendant(of: type) { return match }
+        }
+        return nil
     }
 }

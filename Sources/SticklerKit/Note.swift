@@ -79,6 +79,8 @@ public struct Note: Codable, Identifiable, Equatable {
     public var images: [NoteImage]
     /// Widgets (`:sum`, `:wc`, `:math`, `:end`), each at a U+FFFC character in `text`.
     public var widgets: [NoteWidget]
+    /// Start offsets of the paragraphs that are collapsed, hiding what's nested under them.
+    public var collapsed: [Int]
     public var fontSize: Double
     /// The note's window frame in screen coordinates.
     public var frame: CGRect?
@@ -94,7 +96,7 @@ public struct Note: Codable, Identifiable, Equatable {
     public var archivedAt: Date?
 
     public init(id: UUID = UUID(), text: String = "", bold: [Span] = [], italic: [Span] = [], links: [NoteLink] = [],
-                images: [NoteImage] = [], widgets: [NoteWidget] = [], fontSize: Double = Note.defaultFontSize, frame: CGRect? = nil, pinned: Bool = false,
+                images: [NoteImage] = [], widgets: [NoteWidget] = [], collapsed: [Int] = [], fontSize: Double = Note.defaultFontSize, frame: CGRect? = nil, pinned: Bool = false,
                 color: NoteColor = .yellow, font: NoteFont = .sans, customTitle: String = "",
                 createdAt: Date = Date(), modifiedAt: Date = Date(), archivedAt: Date? = nil) {
         self.id = id
@@ -104,6 +106,7 @@ public struct Note: Codable, Identifiable, Equatable {
         self.links = links
         self.images = images
         self.widgets = widgets
+        self.collapsed = collapsed
         self.fontSize = fontSize
         self.frame = frame
         self.pinned = pinned
@@ -124,6 +127,7 @@ public struct Note: Codable, Identifiable, Equatable {
         links = (try? c.decodeIfPresent([NoteLink].self, forKey: .links)) ?? []
         images = (try? c.decodeIfPresent([NoteImage].self, forKey: .images)) ?? []
         widgets = (try? c.decodeIfPresent([NoteWidget].self, forKey: .widgets)) ?? []
+        collapsed = (try? c.decodeIfPresent([Int].self, forKey: .collapsed)) ?? []
         fontSize = try c.decodeIfPresent(Double.self, forKey: .fontSize) ?? Note.defaultFontSize
         frame = try c.decodeIfPresent(CGRect.self, forKey: .frame)
         // Pinning used to be called floating.
@@ -138,7 +142,7 @@ public struct Note: Codable, Identifiable, Equatable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, text, bold, italic, links, images, widgets, fontSize, frame, pinned, floating, color, font, customTitle
+        case id, text, bold, italic, links, images, widgets, collapsed, fontSize, frame, pinned, floating, color, font, customTitle
         case createdAt, modifiedAt, archivedAt
     }
 
@@ -151,6 +155,7 @@ public struct Note: Codable, Identifiable, Equatable {
         if !links.isEmpty { try c.encode(links, forKey: .links) }
         if !images.isEmpty { try c.encode(images, forKey: .images) }
         if !widgets.isEmpty { try c.encode(widgets, forKey: .widgets) }
+        if !collapsed.isEmpty { try c.encode(collapsed, forKey: .collapsed) }
         try c.encode(fontSize, forKey: .fontSize)
         try c.encodeIfPresent(frame, forKey: .frame)
         try c.encode(pinned, forKey: .pinned)

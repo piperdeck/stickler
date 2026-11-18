@@ -34,6 +34,14 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         }
     }
     var isSelectingAnswer = false
+    /// The collapsible paragraph under the pointer, whose chevron shows.
+    var hoveredFold: NSRange?
+    /// Called when a section is collapsed or expanded, which isn't an edit but is saved.
+    var onFoldChange: (() -> Void)?
+    /// Set after an edit: once the selection has settled, any collapsed section it ended up
+    /// inside is expanded.
+    var pendingFoldReveal = false
+    let chevronView = FoldChevronView()
 
     var noteLayoutManager: NoteLayoutManager { layoutManager as! NoteLayoutManager }
 
@@ -96,7 +104,21 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         minSize = NSSize(width: 0, height: 0)
         maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         textContainerInset = NSSize(width: 14, height: 6)
+        chevronView.textView = self
+        chevronView.frame = bounds
+        chevronView.autoresizingMask = [.width, .height]
+        addSubview(chevronView)
         refreshTypingAttributes()
+    }
+
+    // Whatever is redrawn here may have a chevron beside it.
+    public override func setNeedsDisplay(_ invalidRect: NSRect) {
+        super.setNeedsDisplay(invalidRect)
+        chevronView.setNeedsDisplay(invalidRect)
+    }
+
+    public override var needsDisplay: Bool {
+        didSet { if needsDisplay { chevronView.needsDisplay = true } }
     }
 
     // MARK: Content
@@ -116,6 +138,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         NoteStyler.restyleAll(ownedStorage, style: style)
         ownedStorage.endEditing()
         isRestyling = false
+        hoveredFold = nil
+        refreshFolds()
         refreshWidgets()
         breakUndoCoalescing()
         undoManager?.removeAllActions()
@@ -143,6 +167,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         NoteStyler.restyleAll(ownedStorage, style: style)
         ownedStorage.endEditing()
         isRestyling = false
+        refreshFolds()
         refreshWidgets()
     }
 
@@ -188,6 +213,19 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         let before = around.location > 0 ? ns.paragraphRange(for: NSRange(location: around.location - 1, length: 0)).location : 0
         let after = NSMaxRange(around) < ns.length ? NSMaxRange(ns.paragraphRange(for: NSRange(location: NSMaxRange(around), length: 0))) : ns.length
         layoutManager?.invalidateDisplay(forCharacterRange: NSRange(location: before, length: after - before))
+        // What's collapsible, and what collapsing hides, depends on the lines around the edit.
+        hoveredFold = nil
+        refreshFolds()
+        if !pendingFoldReveal {
+            pendingFoldReveal = true
+            // The selection may not have settled yet (it's set after the edit), so this
+            // usually happens when it is; this catches edits that never set it.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.pendingFoldReveal else { return }
+                self.pendingFoldReveal = false
+                self.revealFoldsAroundSelection()
+            }
+        }
         // What widgets show depends on text anywhere in the note.
         refreshWidgets()
     }
@@ -230,7 +268,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     static func withoutDerivedKeys(_ attrs: [NSAttributedString.Key: Any]) -> [NSAttributedString.Key: Any] {
         var attrs = attrs
         for key in [NSAttributedString.Key.stMarker, .stCodeBlock, .stInlineCode, .stAutoCloser, .attachment,
-                    .stNumberHighlight, .stMathAnswer] { attrs[key] = nil }
+                    .stNumberHighlight, .stMathAnswer, .stCollapsed, .stFolded] { attrs[key] = nil }
         return attrs
     }
 
@@ -499,6 +537,17 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             setSelectedRange(NSRange(location: sel.location + 1 + prefix.indent, length: 0))
             return
         }
+        if sel.length == 0, sel.location == prefix.contentEnd, isCollapsed(prefix.paragraphRange),
+           let hidden = FoldParser.hiddenRange(ofParagraph: prefix.paragraphRange, in: ownedStorage) {
+            // Return at the end of a collapsed line starts the next line after what it hides.
+            var end = NSMaxRange(hidden)
+            if end > 0, LineParser.isNewline(ns.character(at: end - 1)) { end -= 1 }
+            var line = "\n" + String(repeating: "\t", count: prefix.indent)
+            if let marker = prefix.marker { line += (marker == .checked ? Marker.unchecked : marker).text }
+            applyEdits([(NSRange(location: end, length: 0), line)],
+                       selection: NSRange(location: end + (line as NSString).length, length: 0))
+            return
+        }
         guard prefix.length > 0, sel.location >= prefix.contentStart else { return super.insertNewline(sender) }
 
         if sel.length == 0 && prefix.isContentEmpty {
@@ -561,18 +610,44 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         return ns.paragraphRange(for: sel)
     }
 
+    /// Whether lines starting at `block` would be part of `owner`'s section if they came right
+    /// after it: nested deeper under a line, or anything but a heading as high under a heading.
+    private func wouldBelong(_ block: NSRange, under owner: NSRange) -> Bool {
+        let parent = LineParser.parse(ns, paragraphRange: owner)
+        let line = LineParser.parse(ns, paragraphContaining: block.location)
+        let level = HeadingParser.level(ns, parent)
+        if level > 0 {
+            let lineLevel = HeadingParser.level(ns, line)
+            return lineLevel == 0 || lineLevel > level
+        }
+        return line.indent > parent.indent
+    }
+
     /// Swaps the selected lines with the line above or below them, keeping the selection on
     /// the moved text.
     func moveLines(up: Bool) {
         guard isEditable, !hasMarkedText() else { return }
-        let block = selectedLinesRange
-        let neighbor: NSRange
+        var block = selectedLinesRange
+        let folded = foldedRanges
+        // A collapsed line takes what it hides along.
+        if let hidden = folded.first(where: { $0.location == NSMaxRange(block) }) { block = NSUnionRange(block, hidden) }
+        var neighbor: NSRange
         if up {
             guard block.location > 0 else { NSSound.beep(); return }
             neighbor = ns.paragraphRange(for: NSRange(location: block.location - 1, length: 0))
         } else {
             guard NSMaxRange(block) < ns.length else { NSSound.beep(); return }
             neighbor = ns.paragraphRange(for: NSRange(location: NSMaxRange(block), length: 0))
+        }
+        // Next to a collapsed section, the lines hop over it whole, unless where they'd land
+        // belongs to it, in which case it's expanded once they're there.
+        let section: NSRange? = up ? folded.first { NSMaxRange($0) == block.location }
+                                   : folded.first { $0.location == NSMaxRange(neighbor) }
+        if let section, section.location > 0 {
+            let owner = ns.paragraphRange(for: NSRange(location: section.location - 1, length: 0))
+            if !wouldBelong(block, under: owner) {
+                neighbor = NSUnionRange(owner, section)
+            }
         }
         let (first, second) = up ? (neighbor, block) : (block, neighbor)
         let whole = NSUnionRange(first, second)
@@ -653,7 +728,13 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         if let caret = dashBulletCaret, ranges.first?.rangeValue != NSRange(location: caret, length: 0) {
             dashBulletCaret = nil
         }
-        if ranges.count == 1, let r = ranges.first?.rangeValue, r.length == 0, r.location <= ns.length {
+        if pendingFoldReveal {
+            // After an edit: whatever the selection lands on is shown, not skipped over.
+            pendingFoldReveal = false
+            revealFolds(containing: adjusted.map(\.rangeValue))
+        }
+        adjusted = adjustingForFolds(adjusted, from: selectedRange())
+        if adjusted.count == 1, let r = adjusted.first?.rangeValue, r.length == 0, r.location <= ns.length {
             let prefix = LineParser.parse(ns, paragraphContaining: r.location)
             if prefix.length > 0, r.location >= prefix.start, r.location < prefix.contentStart {
                 adjusted = [NSValue(range: NSRange(location: prefix.contentStart, length: 0))]
@@ -709,6 +790,10 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     public override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         if !event.modifierFlags.contains(.control), handleImageMouseDown(event, at: point) { return }
+        if event.modifierFlags.intersection([.shift, .command, .control]).isEmpty, let para = chevronParagraph(at: point) {
+            toggleFold(atParagraph: para.location, recursive: event.modifierFlags.contains(.option))
+            return
+        }
         if isEditable, event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty,
            let index = widgetArrow(at: point) {
             toggleWidgetDirection(at: index)
@@ -793,14 +878,16 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         let point = convert(event.locationInWindow, from: nil)
         guard uncoveredRect.contains(point) else {
             setHoveredChip(nil)
+            setHoveredFold(nil)
             if showingHandCursor { NSCursor.arrow.set() }
             showingHandCursor = false
             return
         }
         let hoveredChip = chip(at: point)
         setHoveredChip(hoveredChip?.0)
+        setHoveredFold(foldableParagraph(at: point))
         let overCheckbox = (isEditable && (checkboxParagraph(at: point) != nil || widgetArrow(at: point) != nil))
-            || hoveredChip != nil
+            || hoveredChip != nil || chevronParagraph(at: point) != nil
         var cursor: NSCursor? = overCheckbox ? .pointingHand : nil
         if let hit = image(at: point) {
             cursor = isEditable ? hit.edge?.cursor ?? .arrow : .arrow
@@ -816,6 +903,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     public override func mouseExited(with event: NSEvent) {
         super.mouseExited(with: event)
         setHoveredChip(nil)
+        setHoveredFold(nil)
         if showingHandCursor { NSCursor.arrow.set() }
         showingHandCursor = false
     }
