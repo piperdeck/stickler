@@ -164,6 +164,18 @@ struct FoldTests {
         expect(e.view.collapsedParagraphs.isEmpty)
     }
 
+    func optionTogglesNestedSectionsToo() {
+        let e = Editor()
+        e.load("# H\n• A\n\t• a1\n\t\t• a2\n• B\n\t• b1\n# Next\n• C\n\t• c1")
+        e.view.toggleFold(atParagraph: 4, recursive: false)   // A on its own first
+        e.view.toggleFold(atParagraph: 0, recursive: true)
+        // H, A, a1 and B collapse; the next heading's section is left alone.
+        expect(e.view.collapsedParagraphs == [0, 4, 8, 21])
+        e.view.toggleFold(atParagraph: 0, recursive: true)
+        expect(e.view.collapsedParagraphs.isEmpty)
+        expect(e.view.foldedRanges.isEmpty)
+    }
+
     func chevronSitsLeftOfTheLine() throws {
         let e = Editor()
         e.load("• A\n\t• a1\n• B")
@@ -191,5 +203,6 @@ let foldChecks: [(String, () throws -> Void)] = [
     ("FoldTests.movingPastCollapsedSiblingHopsOverIt", { FoldTests().movingPastCollapsedSiblingHopsOverIt() }),
     ("FoldTests.movingIntoCollapsedSectionExpandsIt", { FoldTests().movingIntoCollapsedSectionExpandsIt() }),
     ("FoldTests.typingIntoCollapsedSectionExpandsIt", { FoldTests().typingIntoCollapsedSectionExpandsIt() }),
+    ("FoldTests.optionTogglesNestedSectionsToo", { FoldTests().optionTogglesNestedSectionsToo() }),
     ("FoldTests.chevronSitsLeftOfTheLine", { try FoldTests().chevronSitsLeftOfTheLine() }),
 ]

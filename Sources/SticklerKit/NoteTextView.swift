@@ -791,7 +791,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         let point = convert(event.locationInWindow, from: nil)
         if !event.modifierFlags.contains(.control), handleImageMouseDown(event, at: point) { return }
         if event.modifierFlags.intersection([.shift, .command, .control]).isEmpty, let para = chevronParagraph(at: point) {
-            toggleFold(atParagraph: para.location)
+            toggleFold(atParagraph: para.location, recursive: event.modifierFlags.contains(.option))
             return
         }
         if isEditable, event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty,

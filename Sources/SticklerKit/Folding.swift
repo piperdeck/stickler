@@ -154,20 +154,35 @@ extension NoteTextView {
     }
 
     /// Collapses or expands the paragraph starting at `start`.
-    func toggleFold(atParagraph start: Int) {
+    /// With `recursive`, every collapsible paragraph under it is set the same way too.
+    func toggleFold(atParagraph start: Int, recursive: Bool = false) {
         let para = ns.paragraphRange(for: NSRange(location: start, length: 0))
-        guard FoldParser.hiddenRange(ofParagraph: para, in: ownedStorage) != nil else { return }
-        setCollapsed(!isCollapsed(para), para)
+        guard let hidden = FoldParser.hiddenRange(ofParagraph: para, in: ownedStorage) else { return }
+        var paragraphs = [para]
+        if recursive {
+            var loc = hidden.location
+            while loc < NSMaxRange(hidden) {
+                let inner = ns.paragraphRange(for: NSRange(location: loc, length: 0))
+                guard inner.length > 0 else { break }
+                if FoldParser.hiddenRange(ofParagraph: inner, in: ownedStorage) != nil { paragraphs.append(inner) }
+                loc = NSMaxRange(inner)
+            }
+        }
+        setCollapsed(!isCollapsed(para), paragraphs)
     }
 
-    func setCollapsed(_ collapsed: Bool, _ para: NSRange) {
+    /// Collapses or expands `paragraphs`; the first is the one acted on.
+    func setCollapsed(_ collapsed: Bool, _ paragraphs: [NSRange]) {
+        guard let para = paragraphs.first else { return }
         let wasRestyling = isRestyling
         isRestyling = true
         ownedStorage.beginEditing()
-        if collapsed {
-            ownedStorage.addAttribute(.stCollapsed, value: true, range: para)
-        } else {
-            ownedStorage.removeAttribute(.stCollapsed, range: para)
+        for range in paragraphs {
+            if collapsed {
+                ownedStorage.addAttribute(.stCollapsed, value: true, range: range)
+            } else {
+                ownedStorage.removeAttribute(.stCollapsed, range: range)
+            }
         }
         ownedStorage.endEditing()
         isRestyling = wasRestyling
