@@ -1,7 +1,7 @@
 import AppKit
 
 public final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextViewDelegate, NSTextFieldDelegate {
-    static let defaultSize = NSSize(width: 280, height: 250)
+    static let defaultSize = NSSize(width: 420, height: 375)
     static let minContentSize = NSSize(width: 150, height: 70)
 
     public private(set) var note: Note
