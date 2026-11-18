@@ -555,8 +555,8 @@ final class TableView: NSView {
 
     /// A plain arrow at the edge of a cell's text carries on into the next cell: left from the
     /// start (or up) lands at the end of the cell before; right from the end (or down) at the
-    /// start of the next. Up out of the top row and down out of the bottom one leave the
-    /// table. Returns false where the arrow just moves within the text.
+    /// start of the next. Left and right wrap between rows, in reading order. Out of the top
+    /// row, the bottom row, or the first or last cell, the arrow leaves the table. Returns false where the arrow just moves within the text.
     func arrowOutOfText(_ direction: Direction) -> Bool {
         guard let cell = active, let textView else { return false }
         let sel = editor.selectedRange()
@@ -564,11 +564,23 @@ final class TableView: NSView {
         guard sel.length == 0 else { return false }
         switch direction {
         case .left:
-            guard sel.location == 0, cell.column > 0 else { return false }
-            activate(Cell(row: cell.row, column: cell.column - 1), caret: .end)
+            guard sel.location == 0 else { return false }
+            if cell.column > 0 {
+                activate(Cell(row: cell.row, column: cell.column - 1), caret: .end)
+            } else if cell.row > 0 {
+                activate(Cell(row: cell.row - 1, column: content.columnCount - 1), caret: .end)
+            } else {
+                textView.leaveTable(self, below: false, byArrow: true)
+            }
         case .right:
-            guard sel.location == length, cell.column + 1 < content.columnCount else { return false }
-            activate(Cell(row: cell.row, column: cell.column + 1), caret: .start)
+            guard sel.location == length else { return false }
+            if cell.column + 1 < content.columnCount {
+                activate(Cell(row: cell.row, column: cell.column + 1), caret: .start)
+            } else if cell.row + 1 < content.rowCount {
+                activate(Cell(row: cell.row + 1, column: 0), caret: .start)
+            } else {
+                textView.leaveTable(self, below: true, byArrow: true)
+            }
         case .up:
             guard sel.location == 0 else { return false }
             if cell.row > 0 {

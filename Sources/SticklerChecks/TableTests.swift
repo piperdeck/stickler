@@ -258,10 +258,10 @@ struct TableEditorTests {
         e.keyInCell(Key.right)
         expect(e.active == e.cell(0, 1))
         expect(table.editor.selectedRange() == NSRange(location: 0, length: 0))
-        // …but not from the middle of the text, nor past the last column.
+        // …but not from the middle of the text.
         table.activate(e.cell(0, 1), caret: .end)
-        expect(!table.arrowOutOfText(.right))
         table.editor.setSelectedRange(NSRange(location: 1, length: 0))
+        expect(!table.arrowOutOfText(.right))
         expect(!table.arrowOutOfText(.down))
         // Down from the end goes to the start of the cell below; left from the start to the end of the cell before.
         table.editor.setSelectedRange(NSRange(location: 2, length: 0))
@@ -285,6 +285,28 @@ struct TableEditorTests {
         e.keyInCell(Key.down)
         expect(e.view.selectedRange() == NSRange(location: 8, length: 0))
         expect(e.text == "above\n\u{FFFC}\nbelow")
+    }
+
+    func leftAndRightWrapBetweenRows() throws {
+        let e = Editor()
+        e.loadWithTable("above\n@table\nbelow", cells: [["ab", "cd"], ["ef", "gh"]])
+        let table = try require(e.table)
+        table.activate(e.cell(0, 1), caret: .end)
+        e.keyInCell(Key.right)
+        expect(e.active == e.cell(1, 0))
+        expect(table.editor.selectedRange() == NSRange(location: 0, length: 0))
+        e.keyInCell(Key.left)
+        expect(e.active == e.cell(0, 1))
+        expect(table.editor.selectedRange() == NSRange(location: 2, length: 0))
+        // From the last cell, right leaves below; from the first, left leaves above.
+        table.activate(e.cell(1, 1), caret: .end)
+        e.keyInCell(Key.right)
+        expect(e.active == nil)
+        expect(e.view.selectedRange() == NSRange(location: 8, length: 0))
+        table.activate(e.cell(0, 0), caret: .start)
+        e.keyInCell(Key.left)
+        expect(e.active == nil)
+        expect(e.view.selectedRange() == NSRange(location: 5, length: 0))
     }
 
     func leavingWithNowhereToGoMakesALine() {
@@ -474,6 +496,7 @@ let tableChecks: [(String, () throws -> Void)] = [
     ("TableEditorTests.arrowsGoIntoTables", { TableEditorTests().arrowsGoIntoTables() }),
     ("TableEditorTests.controlOptionCommandArrowsMoveRowsAndColumns", { TableEditorTests().controlOptionCommandArrowsMoveRowsAndColumns() }),
     ("TableEditorTests.arrowsAtTheEdgeOfTextMoveBetweenCells", { try TableEditorTests().arrowsAtTheEdgeOfTextMoveBetweenCells() }),
+    ("TableEditorTests.leftAndRightWrapBetweenRows", { try TableEditorTests().leftAndRightWrapBetweenRows() }),
     ("TableEditorTests.leavingWithNowhereToGoMakesALine", { TableEditorTests().leavingWithNowhereToGoMakesALine() }),
     ("TableEditorTests.arrowsGoStraightIntoAnAdjacentTable", { try TableEditorTests().arrowsGoStraightIntoAnAdjacentTable() }),
     ("TableEditorTests.controlCommandArrowsResize", { try TableEditorTests().controlCommandArrowsResize() }),
