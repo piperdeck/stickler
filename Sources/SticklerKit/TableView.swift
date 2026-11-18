@@ -998,8 +998,34 @@ final class TableCellEditor: NSTextView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    /// Undo and redo go through the note, which keeps each cell's edits.
-    override var undoManager: UndoManager? { table?.textView?.undoManager }
+    /// The editor keeps no undo of its own (given one, it would record its typing there even
+    /// with undo turned off): Undo and Redo go to the note, which keeps each cell's edits.
+    override var undoManager: UndoManager? { nil }
+
+    private var noteUndoManager: UndoManager? { table?.textView?.undoManager }
+
+    @objc func undo(_ sender: Any?) {
+        guard let undo = noteUndoManager, undo.canUndo else { return NSSound.beep() }
+        undo.undo()
+    }
+
+    @objc func redo(_ sender: Any?) {
+        guard let undo = noteUndoManager, undo.canRedo else { return NSSound.beep() }
+        undo.redo()
+    }
+
+    override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        switch item.action {
+        case #selector(TableCellEditor.undo(_:)):
+            (item as? NSMenuItem)?.title = noteUndoManager?.undoMenuItemTitle ?? "Undo"
+            return noteUndoManager?.canUndo == true
+        case #selector(TableCellEditor.redo(_:)):
+            (item as? NSMenuItem)?.title = noteUndoManager?.redoMenuItemTitle ?? "Redo"
+            return noteUndoManager?.canRedo == true
+        default:
+            return super.validateUserInterfaceItem(item)
+        }
+    }
 
     override func didChangeText() {
         super.didChangeText()
