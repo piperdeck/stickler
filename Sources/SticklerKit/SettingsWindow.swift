@@ -5,12 +5,26 @@ import SwiftUI
 final class SettingsWindowController: NSWindowController {
     static let shared = SettingsWindowController()
 
+    private let tabs = NSTabViewController()
+
     private init() {
-        let hosting = NSHostingController(rootView: SettingsView(settings: .shared))
-        hosting.sizingOptions = [.preferredContentSize]
-        let window = NSWindow(contentViewController: hosting)
-        window.title = "Stickler Settings"
+        tabs.tabStyle = .toolbar
+        tabs.transitionOptions = [.crossfade]
+        for (title, symbol, view) in [("General", "gearshape", AnyView(SettingsView(settings: .shared))),
+                                      ("Widgets", "square.grid.2x2", AnyView(WidgetSettingsView(settings: .shared)))] {
+            let hosting = NSHostingController(rootView: view)
+            hosting.sizingOptions = [.preferredContentSize]
+            hosting.title = title
+            let item = NSTabViewItem(viewController: hosting)
+            item.label = title
+            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
+            tabs.addTabViewItem(item)
+        }
+        let window = NSWindow(contentViewController: tabs)
+        // Like other apps' settings, the window is titled by the tab showing.
+        window.title = tabs.tabViewItems[0].label
         window.styleMask = [.titled, .closable]
+        window.toolbarStyle = .preference
         window.isReleasedWhenClosed = false
         window.tabbingMode = .disallowed
         super.init(window: window)
@@ -20,7 +34,7 @@ final class SettingsWindowController: NSWindowController {
     /// top edge when it does. Centering before that left the window hanging off the bottom of
     /// the screen, so size it to the form first, then center it within the visible screen.
     private func placeOnScreen(_ window: NSWindow) {
-        guard let view = contentViewController?.view else { return }
+        guard let view = tabs.tabViewItems[tabs.selectedTabViewItemIndex].viewController?.view else { return }
         view.layoutSubtreeIfNeeded()
         let size = view.fittingSize
         if size.width > 0, size.height > 0 { window.setContentSize(size) }
@@ -35,6 +49,12 @@ final class SettingsWindowController: NSWindowController {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    /// Shows the tab with this label ("General" or "Widgets").
+    func show(tab label: String) {
+        if let index = tabs.tabViewItems.firstIndex(where: { $0.label == label }) { tabs.selectedTabViewItemIndex = index }
+        show()
+    }
 
     func show() {
         if let window, !window.isVisible { placeOnScreen(window) }
@@ -109,5 +129,40 @@ struct SettingsView: View {
             Divider()
             ForEach(list, id: \.self) { Text($0).tag($0) }
         }
+    }
+}
+
+/// Settings ▸ Widgets: other names to type for each widget.
+struct WidgetSettingsView: View {
+    @ObservedObject var settings: Settings
+
+    var body: some View {
+        Form {
+            Section {
+                ForEach(NoteMacro.builtIn.map(\.name), id: \.self) { name in
+                    TextField(text: binding(for: name), prompt: Text("none")) {
+                        Text(":" + name).font(.body.monospaced())
+                        Text(NoteMacro.named(name)?.summary ?? "")
+                    }
+                }
+            } header: {
+                Text("Aliases")
+            } footer: {
+                Text("Other names to type after the colon, like :total for :sum. Separate several with commas.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 460)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func binding(for name: String) -> Binding<String> {
+        Binding(get: { settings.widgetAliasText[name] ?? "" },
+                set: { settings.widgetAliasText[name] = $0 })
     }
 }

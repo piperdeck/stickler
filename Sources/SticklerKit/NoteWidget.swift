@@ -78,7 +78,9 @@ public struct NoteWidget: Codable, Equatable {
     public static func parse(_ line: String) -> (Kind, Direction)? {
         let parts = line.trimmingCharacters(in: .whitespaces).split(separator: " ", omittingEmptySubsequences: true)
         guard (1...2).contains(parts.count), parts[0].hasPrefix(":"),
-              let kind = Kind(rawValue: String(parts[0].dropFirst()).lowercased()) else { return nil }
+              case let typed = String(parts[0].dropFirst()).lowercased(),
+              let kind = Kind(rawValue: typed) ?? Settings.shared.widgetName(forAlias: typed).flatMap(Kind.init(rawValue:))
+        else { return nil }
         guard parts.count == 2 else { return (kind, .down) }
         switch parts[1].lowercased() {
         case "↑", "up": return kind.hasDirection ? (kind, .up) : nil

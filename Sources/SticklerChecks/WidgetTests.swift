@@ -159,6 +159,31 @@ struct WidgetEditorTests {
         expect(e.widget(at: 6)?.value == "4")
     }
 
+    func aliasesWorkLikeWidgetNames() {
+        let settings = Settings.shared
+        let saved = settings.widgetAliasText
+        defer { settings.widgetAliasText = saved }
+        // Cleaned up: lowercase letters only, never a real name, each claimed once.
+        settings.widgetAliasText = ["sum": "Total, :add, sum, x1", "wc": "add words", "table": "grid"]
+        expect(settings.widgetAliases == ["sum": ["total", "add"], "wc": ["words"], "table": ["grid"]])
+        expect(NoteMacro.named("TOTAL") == .widget(.sum) && NoteMacro.named("grid") == .table)
+
+        let e = Editor()
+        e.type(":to")
+        expect(e.view.widgetCompletion?.matches == [.widget(.sum)])
+        expect(e.view.completionMenuContent?.rows.first?.title == ":total")
+        e.type("tal 3")
+        expect(e.widget(at: 0)?.kind == .sum)
+        expect(e.widget(at: 0)?.value == "3")
+        // A real name is offered as itself.
+        let f = Editor()
+        f.type(":w")
+        expect(f.view.widgetCompletion?.matches == [.widget(.wc)])
+        expect(f.view.completionMenuContent?.rows.first?.title == ":wc")
+        // Pasted lines that spell an alias make the widget too.
+        expect(NoteWidget.parse(":add ↑")! == (.sum, .up))
+    }
+
     func escapeDismissesUntilLineChanges() {
         let e = Editor()
         e.type(":su")
@@ -391,6 +416,7 @@ let widgetChecks: [(String, () throws -> Void)] = [
     ("WidgetEditorTests.noOfferMidLineOrInCode", { WidgetEditorTests().noOfferMidLineOrInCode() }),
     ("WidgetEditorTests.returnChoosesHighlightedWidget", { WidgetEditorTests().returnChoosesHighlightedWidget() }),
     ("WidgetEditorTests.typingNameAndSpaceMakesWidget", { WidgetEditorTests().typingNameAndSpaceMakesWidget() }),
+    ("WidgetEditorTests.aliasesWorkLikeWidgetNames", { WidgetEditorTests().aliasesWorkLikeWidgetNames() }),
     ("WidgetEditorTests.escapeDismissesUntilLineChanges", { WidgetEditorTests().escapeDismissesUntilLineChanges() }),
     ("WidgetEditorTests.sumUpdatesAsYouType", { WidgetEditorTests().sumUpdatesAsYouType() }),
     ("WidgetEditorTests.secondSumGetsAnotherColor", { WidgetEditorTests().secondSumGetsAnotherColor() }),

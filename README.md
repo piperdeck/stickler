@@ -31,9 +31,12 @@ scripts/build.sh install    # also copies it to /Applications
 | Change an image | Right-click it: maximum width, fill width, alignment, a background color behind transparent images, Copy Image, Save Image… |
 | Add a widget (sum, word count, math, end) | Type `:` at the start of an empty line and pick one from the list (↑/↓ and Return, or click), or type its whole name and a space, like `:sum ` |
 | Make a widget look the other way | Click the arrow on its right |
+| Count characters instead of words | Click a `:wc` |
 | Add a table | Type `:table` and a space at the start of an empty line (or pick it from the `:` list) |
-| Move between a table's cells | Tab / ⇧Tab (right, left), Return / ⇧Return (down, up; like a spreadsheet, Return goes back to the column you started tabbing from, which is faintly highlighted), or ⌘ and an arrow. An arrow at the start or end of a cell's text carries on into the next cell |
-| Leave a table | ⌘Return (to the line after it), ⇧Return or ⌘↑ from the top row (to the line before it), Escape (selects the whole table) |
+| Move between a table's cells | Tab / ⇧Tab (right, left), Return (down; like a spreadsheet, Return goes back to the column you started tabbing from, which is faintly highlighted), or ⌘ and an arrow. An arrow at the start or end of a cell's text carries on into the next cell |
+| Add a row or column as you go | ⌥Return adds a row below the current one and moves down into it, as Return would; ⌥Tab adds a column to the right and moves into it |
+| Break a line within a table cell | ⇧Return |
+| Leave a table | ⌘Return (to the line after it), ⌘↑ from the top row (to the line before it), Escape (selects the whole table) |
 | Paste rows and columns into a table | Paste text with tabs and line breaks (from a spreadsheet, say): each line fills a row and each tab starts a new column, from the current cell, adding rows and columns as needed |
 | Select several cells, rows or columns | Drag across cells, Shift-click a cell, or press Shift and an arrow in a cell whose text is all selected. Click a row or column's grab handle to select it (Shift-click for more). Delete empties the selected cells; ⌘C and ⌘X copy them as tab-separated text |
 | Move a row or column | ⌃⌥⌘ and an arrow, or drag its grab handle |
@@ -47,14 +50,16 @@ scripts/build.sh install    # also copies it to /Applications
 | Move lines up or down | ⌥↑ / ⌥↓ (moves the line with the caret, or every line the selection touches) |
 | End a list | Press Return on an empty item |
 | Archive a note | Close it (⌘W) |
+| Export a note as a Markdown text file | ⌘E, or Export… in the ⋯ menu. Pick .md, .txt or an extension of your own |
+| Show a note's file in the Finder | Show in Finder in the ⋯ menu |
 | Search the archive | ⇧⌘A |
 | Switch to the next or previous window | ⌘\` / ⇧⌘\` |
 | Pin a note above other apps' windows | The pin at the right of the title bar, or ⌥⌘P |
 | Change a note's color or font | The color and Aa buttons in the title bar, or Note ▸ Color, Format ▸ Font |
 | Give a note a title | Double-click the title bar, or ⌥⌘T |
-| Change fonts, new-note defaults and behavior | Stickler ▸ Settings… (⌘,) |
+| Change fonts, new-note defaults, behavior and widget aliases | Stickler ▸ Settings… (⌘,) |
 
-The title bar, which appears when the pointer reaches the top edge of a note, holds bold, italic, code, text style, font and color buttons, a ⋯ menu, and the pin. As a note gets narrower the buttons move into the ⋯ menu, so there is always free bar to drag the note by. A pinned note floats above other windows, and keeps a faint pin in its corner while the bar is hidden. While you work in Stickler, the window you are using comes in front of pinned notes.
+The title bar, which appears when the pointer reaches the top edge of a note, holds bold, italic, code, text style, font and color buttons, a ⋯ menu (Set Title…, Export…, Show in Finder), and the pin. As a note gets narrower the buttons move into the ⋯ menu, so there is always free bar to drag the note by. A pinned note floats above other windows, and keeps a faint pin in its corner while the bar is hidden. While you work in Stickler, the window you are using comes in front of pinned notes.
 
 Code is never bold or italic: bold and italic skip any code in the selection, and turning text into code removes them. Headings keep their `#` marks in the text, shown dimmed, like the backticks around code.
 
@@ -66,7 +71,7 @@ Brackets, quotes and backticks close themselves as you type; typing the closing 
 
 ## Settings
 
-Stickler ▸ Settings… (⌘,) holds:
+Stickler ▸ Settings… (⌘,) has two sections. **General** holds:
 
 - **Fonts**: the families used for sans-serif, serif and monospaced notes, and for code. Each defaults to the system face.
 - **New Notes**: the font, size and color a new note starts with. ⌘0 resets a note to this size.
@@ -75,18 +80,24 @@ Stickler ▸ Settings… (⌘,) holds:
 - **Smart quotes and brackets** (on by default): brackets, quotes and backticks close themselves as you type.
 - **Disable spell checking** (off by default).
 
+**Widgets** holds aliases: other names to type after the colon for each widget and for tables, separated by commas (`total, add` for `:sum`, say). Aliases are offered in the `:` list alongside the real names, and a pasted line that spells one makes the widget. An alias can't be a widget's own name, and only the first widget to claim a name gets it.
+
 Changes apply to open notes straight away.
 
-There is no Save command. Notes are written to disk a moment after you stop typing, when a note loses focus, and when you quit. Open notes come back where you left them. Closing an empty note discards it.
+There is no need to save. Notes are written to disk a moment after you stop typing, when a note loses focus, and when you quit; ⌘S writes straight away and says so. Open notes come back where you left them. Closing an empty note discards it.
 
-In the archive, double-click a note (or press Return) to put it back on the desktop, or press Delete to remove it for good.
+In the archive, double-click a note (or press Return) to put it back on the desktop, or press Delete to remove it for good. Export (the toolbar button, the right-click menu or ⌘E) saves the selected note as a file; with several selected, you choose a folder and a format, and each note is named by its title (or, without one, its id), with 1, 2, 3… added where names clash with each other or with files already there.
+
+## Exporting
+
+An exported note is plain text in Markdown, whichever extension it's given: headings keep their `#` marks, lists become `- `, `- [ ] ` and `- [x] `, bold and italic are written as `**` and `*`, links as `[title](address)`, widgets as their names and tables as Markdown tables (a line break in a cell as `<br>`). Images are left out. Use Selection for Find is ⌥⌘E, since ⌘E exports.
 
 ## Note widgets
 
 A widget sits on a line of its own and works on the text below it (or above it, once its arrow is flipped), all the way to the end of the note or the nearest `:end`.
 
 - **`:sum`** adds up every number it can see, and highlights them in its own color. Each sum in a note gets a different color; a number seen by more than one sum is shaded through all of their colors. Numbers can have decimals, a minus sign and thousands commas (`-1,200.50`); numbers inside words (`H2O`, `v2`) don't count.
-- **`:wc`** counts the words it can see.
+- **`:wc`** counts the words it can see. Click it to count characters instead, with or without spaces, and with or without widgets (each widget, table, image or link then counts as one). Indentation, list markers, heading marks and line breaks never count.
 - **`:math`** works things out in the lines it can see. A line ending in `=` gets its answer shown after it (`3 + 4 =`), and `carrots = 4` sets a variable for the lines after it (`carrots × 2 =`); `total = carrots + 1 =` does both. It knows `+ − × ÷ * / ^ %`, parentheses, `pi`, and `sqrt abs round floor ceil ln log exp sin cos tan`. Variable names can be more than one word and ignore case, and while you type one, the variables set on earlier lines that match are offered in a list (↑/↓ and Return or Tab, or click; Escape puts it away). An answer it can't work out (dividing by zero, an unknown name, a mistyped expression) shows as `err`. Answers are shown in the system accent color; click one to select it whole, and ⌘C copies it.
 - **`:end`** blocks the view of every widget that can see it.
 
@@ -96,7 +107,7 @@ Answers and highlights are only shown, never written into the text. Copied to an
 
 A table starts as a single cell, like a tiny spreadsheet in the note. Going into a cell, by clicking it or with the keyboard, selects its text, so typing replaces it. Tab from the last column adds a column and Return from the last row adds a row; ⌘↓ from the last row leaves the table instead. Empty columns at the right and empty rows at the bottom are dropped once the cursor isn't in them. The arrow keys move into a table from the line above or below it (→ from the end of the line before goes to the start of the first cell, ← from the start of the line after to the end of the last), and through it as though its cells were one text: ← at the start of a cell goes to the end of the cell before, → at the end to the start of the next (both wrapping between rows, and leaving the table from its first or last cell), ↑ at the start to the end of the cell above, and ↓ at the end to the start of the cell below. Out of the top or bottom row they go to the line above or below the table (or into a table right there); where there's no line to go to, one is made.
 
-Each column is only as wide as its widest cell, up to a maximum (about 16 characters, until you set another), past which its text wraps; each row is as tall as its tallest cell, or a maximum you set. A slim grab handle sits above each column and beside each row: drag one to move its column or row, drag its outer edge to set the maximum size, or right-click it to insert or delete, freeze, or type in an exact maximum. ⌃⌘ and an arrow does the same for the cell you're in, 10 points at a time.
+A cell can hold several lines: ⇧Return breaks the line. Each column is only as wide as its widest cell, up to a maximum (about 16 characters, until you set another), past which its text wraps; each row is as tall as its tallest cell, or a maximum you set. A slim grab handle sits above each column and beside each row: drag one to move its column or row, drag its outer edge to set the maximum size, or right-click it to insert or delete, freeze, or type in an exact maximum. ⌃⌘ and an arrow does the same for the cell you're in, 10 points at a time.
 
 A table wider than the note runs on under the note's edge; scroll sideways over it to see the rest. Up to three rows and three columns can be frozen. Frozen columns stay put while the rest of the table scrolls under them, and frozen rows stick to the top of the note while the table scrolls up past them, just like the grab handles do. Undo takes back a cell's whole edit at once. Copied to another app, a table becomes a Markdown table, and pasting a Markdown table into a note makes it a table again. Archive search finds text in tables.
 

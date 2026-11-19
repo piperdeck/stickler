@@ -12,7 +12,23 @@ enum NoteMacro: Equatable {
     case widget(NoteWidget.Kind)
     case table
 
-    static let all: [NoteMacro] = NoteWidget.Kind.allCases.map { .widget($0) } + [.table]
+    static let builtIn: [NoteMacro] = NoteWidget.Kind.allCases.map { .widget($0) } + [.table]
+    static var all: [NoteMacro] { builtIn }
+
+    /// The macro typed as `name` (after the colon): by its own name or one of its aliases.
+    static func named(_ name: String) -> NoteMacro? {
+        let name = name.lowercased()
+        let own = Settings.shared.widgetName(forAlias: name) ?? name
+        return builtIn.first { $0.name == own }
+    }
+
+    /// What it's offered as for a typed `query`: its name if that matches, otherwise the first
+    /// alias that does. Nil when neither does.
+    func offeredName(for query: String) -> String? {
+        let query = query.lowercased()
+        if name.hasPrefix(query) { return name }
+        return (Settings.shared.widgetAliases[name] ?? []).first { $0.hasPrefix(query) }
+    }
 
     /// What it's typed as, after the colon.
     var name: String {
@@ -262,7 +278,7 @@ extension NoteTextView {
         guard content.hasPrefix(":") else { return nil }
         let query = String(content.dropFirst())
         guard query.allSatisfy({ $0.isLetter }) else { return nil }
-        let matches = NoteMacro.all.filter { $0.name.hasPrefix(query.lowercased()) }
+        let matches = NoteMacro.all.filter { $0.offeredName(for: query) != nil }
         guard !matches.isEmpty else { return nil }
         return WidgetCompletion(range: NSRange(location: prefix.start, length: prefix.contentEnd - prefix.start),
                                 query: query, matches: matches, selected: 0)
@@ -352,7 +368,11 @@ extension NoteTextView {
     var completionMenuContent: CompletionMenu.Content? {
         if let completion = widgetCompletion {
             return CompletionMenu.Content(
-                rows: completion.matches.map { CompletionMenu.Row(title: ":" + $0.name, detail: $0.summary) },
+                rows: completion.matches.map { macro in
+                    let offered = macro.offeredName(for: completion.query) ?? macro.name
+                    let detail = offered == macro.name ? macro.summary : "\(macro.summary) (:\(macro.name))"
+                    return CompletionMenu.Row(title: ":" + offered, detail: detail)
+                },
                 selected: completion.selected, anchor: completion.range.location)
         }
         if let completion = variableCompletion {
@@ -416,7 +436,7 @@ extension NoteTextView {
     /// Typing a space right after a widget's whole name (`:sum `) makes the widget.
     func completeWidget(onTyping typed: String) -> Bool {
         guard typed == " ", let candidate = widgetCompletionCandidate(),
-              let macro = NoteMacro.all.first(where: { $0.name == candidate.query.lowercased() }) else { return false }
+              let macro = NoteMacro.named(candidate.query) else { return false }
         insertMacro(macro, replacing: candidate.range)
         return true
     }

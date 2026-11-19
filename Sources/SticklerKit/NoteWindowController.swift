@@ -857,9 +857,8 @@ final class ToastView: NSView {
     func fittingSize(maxWidth: CGFloat) -> NSSize {
         let room = max(40, maxWidth - 2 * Self.pad.width)
         label.preferredMaxLayoutWidth = room
-        let text = label.attributedStringValue.boundingRect(with: NSSize(width: room, height: .greatestFiniteMagnitude),
-                                                            options: [.usesLineFragmentOrigin, .usesFontLeading])
-        let size = NSSize(width: ceil(text.width) + 4, height: ceil(text.height))
+        let fit = label.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: room, height: .greatestFiniteMagnitude)) ?? .zero
+        let size = NSSize(width: ceil(min(fit.width, room)), height: ceil(fit.height))
         label.frame = NSRect(x: Self.pad.width, y: Self.pad.height, width: size.width, height: size.height)
         return NSSize(width: size.width + 2 * Self.pad.width, height: size.height + 2 * Self.pad.height)
     }
