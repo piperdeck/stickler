@@ -396,7 +396,7 @@ struct SettingsTests {
         settings.discreetFloating = true
         settings.autoHideTitleBars = true
         settings.autoPairs = true
-        settings.disableSpellcheck = false
+        settings.allowSpellcheck = true
     }
 
     func newNotesUseDefaults() {
@@ -493,7 +493,7 @@ struct SettingsTests {
         let controller = notes.newNote()
         expect(controller.textView.autoPairsEnabled && controller.textView.isContinuousSpellCheckingEnabled)
         settings.autoPairs = false
-        settings.disableSpellcheck = true
+        settings.allowSpellcheck = false
         controller.applySettings()
         expect(!controller.textView.autoPairsEnabled)
         expect(!controller.textView.isContinuousSpellCheckingEnabled)

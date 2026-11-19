@@ -109,7 +109,7 @@ struct SettingsView: View {
                     Text("Smart quotes and brackets")
                     Text("Brackets, quotes and backticks close themselves as you type.")
                 }
-                Toggle("Disable spell checking", isOn: $settings.disableSpellcheck)
+                Toggle("Allow spell checking", isOn: $settings.allowSpellcheck)
             }
         }
         .formStyle(.grouped)

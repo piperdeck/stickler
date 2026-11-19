@@ -131,9 +131,11 @@ public final class Settings: ObservableObject {
         set { set(newValue, Key.autoPairs) }
     }
 
-    public var disableSpellcheck: Bool {
-        get { defaults.bool(forKey: Key.disableSpellcheck) }
-        set { set(newValue, Key.disableSpellcheck) }
+    /// Spelling is checked as you type. (Stored as its opposite, `disableSpellcheck`, which is
+    /// how the setting used to be worded, so an earlier choice carries over.)
+    public var allowSpellcheck: Bool {
+        get { !defaults.bool(forKey: Key.disableSpellcheck) }
+        set { set(!newValue, Key.disableSpellcheck) }
     }
 
     // MARK: Widgets

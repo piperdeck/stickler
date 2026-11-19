@@ -79,7 +79,7 @@ Stickler ▸ Settings… (⌘,) has two sections. **General** holds:
 - **Discreet floating** (on by default): while Stickler is in the background, pinned notes slowly fade down to a faint wash of paper behind their text. They come back when you switch to Stickler or point at them.
 - **Auto-hide title bars** (on by default): turned off, every note keeps its title bar showing, with the text starting below it.
 - **Smart quotes and brackets** (on by default): brackets, quotes and backticks close themselves as you type.
-- **Disable spell checking** (off by default).
+- **Allow spell checking** (on by default): spelling is checked, and corrected if macOS is set to, as you type.
 
 **Widgets** holds aliases: other names to type after the colon for each widget and for tables, separated by commas (`total, add` for `:sum`, say). Aliases are offered in the `:` list alongside the real names, and a pasted line that spells one makes the widget. An alias can't be a widget's own name, and only the first widget to claim a name gets it.
 
