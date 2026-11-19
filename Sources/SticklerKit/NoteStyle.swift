@@ -39,6 +39,8 @@ public struct NotePalette {
     public let paper: NSColor
     let titleBar: NSColor
     let codeBackground: NSColor
+    /// Behind `#tags`: a faint, slightly deeper shade of the paper.
+    let tagBackground: NSColor
 
     private static var cache: [NoteColor: NotePalette] = [:]
 
@@ -63,6 +65,16 @@ public struct NotePalette {
         codeBackground = NSColor(name: "SticklerCodeBackground-\(color.rawValue)") {
             Theme.isDark($0) ? NSColor(white: 1, alpha: 0.08) : lightCode
         }
+        let lightTag = NotePalette.tint(lightPaper, saturation: 1.6, brightness: 0.62, alpha: 0.2)
+        let darkTag = NotePalette.tint(darkPaper, saturation: 0.9, brightness: 1.9, alpha: 0.3)
+        tagBackground = NSColor(name: "SticklerTagBackground-\(color.rawValue)") { Theme.isDark($0) ? darkTag : lightTag }
+    }
+
+    /// `paper` with its saturation and brightness scaled, see-through.
+    static func tint(_ paper: NSColor, saturation: CGFloat, brightness: CGFloat, alpha: CGFloat) -> NSColor {
+        var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        (paper.usingColorSpace(.sRGB) ?? paper).getHue(&h, saturation: &s, brightness: &b, alpha: &a)
+        return NSColor(hue: h, saturation: min(1, s * saturation), brightness: min(1, b * brightness), alpha: alpha)
     }
 
     /// Light and dark paper, in the spirit of Google Keep's palette.
@@ -354,7 +366,11 @@ enum NoteStyler {
         }
 
         if !inCodeBlock {
-            for span in CodeParser.inlineSpans(ns, in: prefix.contentRange) {
+            let codeSpans = CodeParser.inlineSpans(ns, in: prefix.contentRange)
+            for tag in TagParser.spans(ns, in: prefix.contentRange, skipping: codeSpans) {
+                storage.addAttribute(.stTag, value: true, range: tag)
+            }
+            for span in codeSpans {
                 storage.addAttribute(.stInlineCode, value: true, range: span)
                 storage.addAttribute(.font, value: style.monoFont(bold: false, italic: false), range: span)
                 var ticks = span.location

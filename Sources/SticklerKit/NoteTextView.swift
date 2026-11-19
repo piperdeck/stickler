@@ -287,7 +287,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
     static func withoutDerivedKeys(_ attrs: [NSAttributedString.Key: Any]) -> [NSAttributedString.Key: Any] {
         var attrs = attrs
-        for key in [NSAttributedString.Key.stMarker, .stCodeBlock, .stInlineCode, .stAutoCloser, .attachment,
+        for key in [NSAttributedString.Key.stMarker, .stCodeBlock, .stInlineCode, .stTag, .stAutoCloser, .attachment,
                     .stNumberHighlight, .stMathAnswer, .stCollapsed, .stFolded] { attrs[key] = nil }
         return attrs
     }
