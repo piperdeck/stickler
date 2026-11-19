@@ -113,6 +113,7 @@ public struct TableContent: Codable, Equatable {
         func line(_ row: [String]) -> String {
             "| " + row.map {
                 $0.replacingOccurrences(of: "|", with: "\\|").replacingOccurrences(of: "\n", with: " ")
+                    .replacingOccurrences(of: CellText.softBreak, with: "<br>")
             }.joined(separator: " | ") + " |"
         }
         var lines = [line(cells[0]), "|" + Array(repeating: " --- |", count: columnCount).joined()]
@@ -144,7 +145,9 @@ public struct TableContent: Codable, Equatable {
             }
             if escaped { current.append("\\") }
             out.append(current.trimmingCharacters(in: .whitespaces))
-            return out
+            return out.map {
+                $0.replacingOccurrences(of: #"<br\s*/?>"#, with: CellText.softBreak, options: [.regularExpression, .caseInsensitive])
+            }
         }
         guard lines.count >= 2, let header = cells(lines[0]), let rule = cells(lines[1]), rule.count == header.count,
               rule.allSatisfy({ !$0.isEmpty && $0.allSatisfy { ":-".contains($0) } && $0.contains("-") }) else { return nil }
@@ -308,6 +311,10 @@ struct TableLayout {
 
 /// Measures and draws a cell's text exactly the way the cell editor lays it out.
 enum CellText {
+    /// A line break within a cell (Shift-Return): the Unicode line separator, so the cell
+    /// stays one paragraph. In Markdown tables it's written as `<br>`.
+    static let softBreak = "\u{2028}"
+
     nonisolated(unsafe) private static let storage = NSTextStorage()
     nonisolated(unsafe) private static let layoutManager: NSLayoutManager = {
         let layout = NSLayoutManager()
