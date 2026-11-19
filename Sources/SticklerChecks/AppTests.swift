@@ -243,14 +243,21 @@ struct AppTests {
         guard let window = controller.window, let visible = window.screen?.visibleFrame else { return expect(false) }
         expect(window.frame.height > 200)
         expect(visible.contains(window.frame))
-        // Both tabs fit on screen too.
+        // Both tabs fit on screen too. Switching eases the window to the new size, keeping its
+        // top edge, rather than snapping to it.
+        let general = window.frame
         controller.show(tab: "Widgets")
+        expect(window.frame == general)
         wait(0.5)
-        expect(window.frame.height > 150)
-        expect(visible.contains(window.frame))
+        let widgets = window.frame
+        expect(widgets.height > 150 && widgets.height < general.height)
+        expect(widgets.maxY == general.maxY)
+        expect(visible.contains(widgets))
         controller.show(tab: "General")
+        wait(0.08)
+        expect(window.frame.height > widgets.height && window.frame.height < general.height)
         wait(0.5)
-        expect(window.frame.height > 200)
+        expect(window.frame == general)
     }
 
     func clickingCircleTogglesCheckbox() {
