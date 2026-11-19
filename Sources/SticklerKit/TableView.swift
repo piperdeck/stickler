@@ -307,7 +307,7 @@ final class TableView: NSView {
             NSGraphicsContext.saveGraphicsState()
             element.clip.clip()
             if element.row < 0 || element.column < 0 {
-                drawHandle(element, tableActive: tableActive)
+                if textView?.isRenderingForExport != true { drawHandle(element, tableActive: tableActive) }
             } else {
                 drawCell(element, metrics: l.metrics)
             }

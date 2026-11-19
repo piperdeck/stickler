@@ -16,6 +16,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     var hasWidgetDecorations = false
     /// The date stamp under the pointer, drawn highlighted.
     weak var hoveredStamp: StampAttachment?
+    /// Set on the offscreen view a PDF is drawn from: tables leave out their grab handles.
+    var isRenderingForExport = false
     /// The list of widgets on offer while `:name` is being typed.
     var widgetCompletion: WidgetCompletion?
     /// The list as it was when Escape put it away; it stays away until the line changes.

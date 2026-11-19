@@ -292,9 +292,8 @@ final class LinkChipCell: NSTextAttachmentCell {
                 let fit = min(r.width / max(s.width, 1), r.height / max(s.height, 1))
                 let drawn = NSRect(x: (r.width - s.width * fit) / 2, y: (r.height - s.height * fit) / 2,
                                    width: s.width * fit, height: s.height * fit)
-                symbol.draw(in: drawn)
-                NSColor.secondaryLabelColor.set()
-                r.fill(using: .sourceAtop)
+                Theme.drawSymbol(symbol, in: drawn, color: .secondaryLabelColor)
+                if NSGraphicsContext.currentContextDrawingToScreen() { r.fill(using: .sourceAtop) }
                 return true
             }
             tinted.draw(in: iconRect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)

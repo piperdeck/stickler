@@ -516,7 +516,44 @@ enum Snapshots {
             archive.window?.appearance = NSAppearance(named: appearance)
             try capture(archive.window!, to: out.appendingPathComponent("archive-\(name).png"))
         }
+        try exportPDFs(to: out)
         print("Snapshots written to \(out.path)")
+    }
+
+    /// A note with a bit of everything, long enough to run onto a second page.
+    static func everythingNote() -> Note {
+        var parts = [sampleNote(), linksNote(), imagesNote(), widgetsNote(), tablesNote(), codeNote()]
+        parts.append(Note(text: (1...30).map { "• Item \($0) with a link to https://example.com/\($0) in passing" }.joined(separator: "\n")))
+        let all = NSMutableAttributedString()
+        for part in parts {
+            if all.length > 0 { all.append(NSAttributedString(string: "\n")) }
+            all.append(NoteDocument.attributedString(part))
+        }
+        return Note(text: all.string, bold: NoteDocument.spans(of: .stBold, in: all), italic: NoteDocument.spans(of: .stItalic, in: all),
+                    links: NoteDocument.links(in: all), images: NoteDocument.images(in: all), widgets: NoteDocument.widgets(in: all),
+                    tables: NoteDocument.tables(in: all), customTitle: "Everything")
+    }
+
+    /// Exported PDFs, and their pages as PNGs.
+    static func exportPDFs(to out: URL) throws {
+        for (name, options) in [("white", NotePDF.Options(usesNoteColor: false, paperSize: NotePDF.letter)),
+                                ("color", NotePDF.Options(usesNoteColor: true, paperSize: NotePDF.a4))] {
+            let data = NotePDF.data(for: everythingNote(), options: options)
+            let url = out.appendingPathComponent("export-\(name).pdf")
+            try data.write(to: url)
+            guard let document = CGDataProvider(data: data as CFData).flatMap(CGPDFDocument.init) else { continue }
+            for index in 1...max(1, document.numberOfPages) {
+                guard let page = document.page(at: index) else { continue }
+                let box = page.getBoxRect(.mediaBox)
+                let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(box.width * 1.5), pixelsHigh: Int(box.height * 1.5),
+                                           bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                           colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+                let context = NSGraphicsContext(bitmapImageRep: rep)!
+                context.cgContext.scaleBy(x: 1.5, y: 1.5)
+                context.cgContext.drawPDFPage(page)
+                try rep.representation(using: .png, properties: [:])!.write(to: out.appendingPathComponent("export-\(name)-\(index).png"))
+            }
+        }
     }
 
     /// `swift run SticklerChecks live <dir>` puts real windows on screen (without activating

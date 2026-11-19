@@ -42,6 +42,19 @@ enum Theme {
         let accent = NSColor.controlAccentColor.usingColorSpace(.sRGB) ?? .controlAccentColor
         return accent.blended(withFraction: isDark(appearance) ? 0.42 : 0.55, of: .white) ?? accent
     }
+
+    /// Draws a symbol image in `color`. On screen it's tinted by compositing over it, which a
+    /// PDF can't do (it comes out as a solid square), so there the symbol is colored itself.
+    static func drawSymbol(_ symbol: NSImage, in rect: NSRect, color: NSColor) {
+        if NSGraphicsContext.currentContextDrawingToScreen() {
+            symbol.draw(in: rect)
+            color.set()
+            rect.fill(using: .sourceAtop)
+        } else {
+            (symbol.withSymbolConfiguration(.init(paletteColors: [color])) ?? symbol).draw(in: rect)
+        }
+    }
+
     static func isDark(_ appearance: NSAppearance) -> Bool {
         appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
     }
