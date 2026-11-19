@@ -2912,10 +2912,19 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             #selector(NSFontManager.orderFrontFontPanel(_:)),
             #selector(NSTextView.changeLayoutOrientation(_:)),
         ]
-        for item in menu.items.reversed() {
+        // The Format submenu takes the place of AppKit's Font one (or goes after the edit items).
+        var formatIndex: Int?
+        for (index, item) in menu.items.enumerated().reversed() {
             if let submenu = item.submenu, submenu.items.contains(where: { $0.action.map(unwanted.contains) ?? false }) {
                 menu.removeItem(item)
+                formatIndex = index
             }
+        }
+        if isEditable {
+            let format = NSMenuItem(title: "Format", action: nil, keyEquivalent: "")
+            format.submenu = MainMenu.contextFormatMenu(target: self)
+            let afterPaste = menu.items.firstIndex { $0.action == #selector(paste(_:)) }.map { $0 + 1 }
+            menu.insertItem(format, at: min(formatIndex ?? afterPaste ?? menu.items.count, menu.items.count))
         }
         return menu
     }
