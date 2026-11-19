@@ -1663,8 +1663,12 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     /// A click on an image selects it, a double-click makes it fill the note's width, and
     /// dragging an edge or corner sets its maximum width.
     private func handleImageMouseDown(_ event: NSEvent, at point: NSPoint) -> Bool {
-        guard isEditable, !event.modifierFlags.contains(.shift), let hit = image(at: point) else { return false }
+        guard isEditable, let hit = image(at: point) else { return false }
         window?.makeFirstResponder(self)
+        if event.modifierFlags.contains(.shift) {
+            extendSelection(toImageAt: hit.index)
+            return true
+        }
         if let edge = hit.edge, event.clickCount == 1 {
             trackResize(hit, edge: edge, from: event)
             return true
@@ -1679,6 +1683,18 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             trackMove(hit, from: event)
         }
         return true
+    }
+
+    /// Shift-clicking an image extends the selection to take in all of it. (NSTextView's own
+    /// shift-click goes to the nearer side of the image, which often leaves it out.)
+    private func extendSelection(toImageAt index: Int) {
+        let sel = selectedRange()
+        guard sel.location != NSNotFound else { return setSelectedRange(NSRange(location: index, length: 1)) }
+        if index >= sel.location {
+            setSelectedRange(NSRange(location: sel.location, length: index + 1 - sel.location))
+        } else {
+            setSelectedRange(NSRange(location: index, length: NSMaxRange(sel) - index))
+        }
     }
 
     // MARK: Moving images
@@ -2425,7 +2441,16 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     /// A lone image copied as part of the text is also put on the pasteboard as itself.
     public override func writeSelection(to pboard: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
         guard super.writeSelection(to: pboard, types: types) else { return false }
-        if let (_, attachment) = selectedImage { writeImage(attachment.block, to: pboard, clearing: false) }
+        if let (_, attachment) = selectedImage {
+            writeImage(attachment.block, to: pboard, clearing: false)
+        } else if selectedRanges.count == 1, case let fragment = ownedStorage.attributedSubstring(from: selectedRange()),
+                  Self.imageBlocks(in: fragment).count > 1, Self.isOnlyImages(fragment) {
+            // Several images: each is an item of its own, as when they're dragged, so other
+            // apps get every one.
+            let items = Self.dragItems(for: fragment, fontSize: style.fontSize)
+            pboard.clearContents()
+            pboard.writeObjects(items)
+        }
         return true
     }
 
@@ -2444,6 +2469,12 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         // A drop puts the caret where the images go. (A paste of images never gets here.)
         if type != NoteDocument.noteFragmentType, dropImages(from: pboard, at: rangeForUserTextChange.location) { return true }
         guard let incoming = NoteDocument.read(from: pboard, type: type) else { return false }
+        // Nothing but images: each goes on a line of its own, as a pasted image does.
+        let blocks = Self.imageBlocks(in: incoming)
+        if !blocks.isEmpty, Self.isOnlyImages(incoming) {
+            insertImages(blocks, actionName: blocks.count == 1 ? "Paste Image" : "Paste Images")
+            return true
+        }
         if type == .string {
             // Plain text picks up the current bold/italic, like typing would.
             let range = NSRange(location: 0, length: incoming.length)

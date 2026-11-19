@@ -1187,12 +1187,14 @@ final class TableView: NSView {
         guard let hit = hit(at: point) else { return nil }
         let menu = NSMenu()
         menu.autoenablesItems = false
-        func add(_ title: String, _ action: Selector, _ index: Int, enabled: Bool = true, on: Bool = false) {
+        func add(_ title: String, _ action: Selector, _ index: Int, enabled: Bool = true, on: Bool = false,
+                 lines: [Int]? = nil) {
             let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
             item.target = self
             item.tag = index
             item.isEnabled = enabled
             item.state = on ? .on : .off
+            item.representedObject = lines
         }
         func columnItems(_ c: Int) {
             add("Insert Column Left", #selector(insertColumnLeft(_:)), c)
@@ -1211,16 +1213,20 @@ final class TableView: NSView {
             add("Freeze Up to This Column", #selector(freezeColumns(_:)), c,
                 enabled: c < TableContent.maxFrozen, on: content.frozenColumns == c + 1)
             menu.addItem(.separator())
-            add("Maximum Width…", #selector(chooseColumnWidth(_:)), c)
-            add("Reset Maximum Width", #selector(resetColumnWidth(_:)), c, enabled: content.columnWidths[c] != nil)
+            let columns = selectedLines(isColumn: true, including: c)
+            add("Maximum Width…", #selector(chooseColumnWidth(_:)), c, lines: columns)
+            add("Reset Maximum Width", #selector(resetColumnWidth(_:)), c,
+                enabled: columns.contains { content.columnWidths[$0] != nil }, lines: columns)
         case .rowHandle(let r), .rowEdge(let r):
             rowItems(r)
             menu.addItem(.separator())
             add("Freeze Up to This Row", #selector(freezeRows(_:)), r,
                 enabled: r < TableContent.maxFrozen, on: content.frozenRows == r + 1)
             menu.addItem(.separator())
-            add("Maximum Height…", #selector(chooseRowHeight(_:)), r)
-            add("Reset Maximum Height", #selector(resetRowHeight(_:)), r, enabled: content.rowHeights[r] != nil)
+            let rows = selectedLines(isColumn: false, including: r)
+            add("Maximum Height…", #selector(chooseRowHeight(_:)), r, lines: rows)
+            add("Reset Maximum Height", #selector(resetRowHeight(_:)), r,
+                enabled: rows.contains { content.rowHeights[$0] != nil }, lines: rows)
         case .cell(let cell):
             if active != cell { activate(cell) }
             rowItems(cell.row)
@@ -1233,6 +1239,23 @@ final class TableView: NSView {
     }
 
     private func index(_ sender: Any?) -> Int { (sender as? NSMenuItem)?.tag ?? 0 }
+
+    /// The rows or columns a menu item applies to: every one selected, or just its own.
+    private func lines(_ sender: Any?) -> [Int] {
+        (sender as? NSMenuItem)?.representedObject as? [Int] ?? [index(sender)]
+    }
+
+    /// The whole columns (or rows) selected, when `index` is one of them; otherwise just `index`.
+    func selectedLines(isColumn: Bool, including index: Int) -> [Int] {
+        guard let selection = cellSelection else { return [index] }
+        if isColumn, selection.rows == 0...(content.rowCount - 1), selection.columns.contains(index) {
+            return Array(selection.columns)
+        }
+        if !isColumn, selection.columns == 0...(content.columnCount - 1), selection.rows.contains(index) {
+            return Array(selection.rows)
+        }
+        return [index]
+    }
 
     /// After rows or columns are added or removed, the cell being edited stays with its text.
     private func updateKeepingActive(_ name: String, row: (Int) -> Int = { $0 }, column: (Int) -> Int = { $0 },
@@ -1293,37 +1316,45 @@ final class TableView: NSView {
     }
 
     @objc func chooseColumnWidth(_ sender: Any?) {
-        let c = index(sender)
+        let c = index(sender), columns = lines(sender)
         let l = layout
         let current = content.columnWidths[c].map { CGFloat($0) } ?? l.metrics.defaultMaxColumnWidth
         let anchor = element(row: -1, column: c).rect
         NoteTextView.presentTableSizePicker(self, "Maximum width", current,
                                             Int(l.metrics.minColumnWidth)...Int(TableMetrics.maxColumnWidth), anchor) { [weak self] width in
             guard let self, let width else { return }
-            self.update("Column Width") { $0.columnWidths[c] = Double(width) }
+            self.update("Column Width") { content in
+                for column in columns where column < content.columnCount { content.columnWidths[column] = Double(width) }
+            }
         }
     }
 
     @objc func resetColumnWidth(_ sender: Any?) {
-        let c = index(sender)
-        update("Column Width") { $0.columnWidths[c] = nil }
+        let columns = lines(sender)
+        update("Column Width") { content in
+            for column in columns where column < content.columnCount { content.columnWidths[column] = nil }
+        }
     }
 
     @objc func chooseRowHeight(_ sender: Any?) {
-        let r = index(sender)
+        let r = index(sender), rows = lines(sender)
         let l = layout
         let current = content.rowHeights[r].map { CGFloat($0) } ?? l.rowHeights[r]
         let anchor = element(row: r, column: -1).rect
         NoteTextView.presentTableSizePicker(self, "Maximum height", current,
                                             Int(l.metrics.minRowHeight)...Int(TableMetrics.maxRowHeight), anchor) { [weak self] height in
             guard let self, let height else { return }
-            self.update("Row Height") { $0.rowHeights[r] = Double(height) }
+            self.update("Row Height") { content in
+                for row in rows where row < content.rowCount { content.rowHeights[row] = Double(height) }
+            }
         }
     }
 
     @objc func resetRowHeight(_ sender: Any?) {
-        let r = index(sender)
-        update("Row Height") { $0.rowHeights[r] = nil }
+        let rows = lines(sender)
+        update("Row Height") { content in
+            for row in rows where row < content.rowCount { content.rowHeights[row] = nil }
+        }
     }
 
     @objc func deleteTable(_ sender: Any?) { textView?.deleteTable(self) }
