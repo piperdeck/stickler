@@ -37,6 +37,17 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/Stickler"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
+
+# The version comes from the newest version branch (v0.1, v0.2, …) that HEAD contains, so
+# main and feature branches show the version they were based on. The build number is the
+# commit count. Without git or a version branch, Info.plist's own values stand.
+VERSION_BRANCH="$(git for-each-ref --merged HEAD --format='%(refname:short)' 'refs/heads/v[0-9]*' 2>/dev/null \
+    | sed 's/^v//' | sort -t. -k1,1n -k2,2n -k3,3n | tail -1 || true)"
+if [ -n "$VERSION_BRANCH" ]; then
+    plutil -replace CFBundleShortVersionString -string "$VERSION_BRANCH" "$APP/Contents/Info.plist"
+    plutil -replace CFBundleVersion -string "$(git rev-list --count HEAD)" "$APP/Contents/Info.plist"
+    echo "▸ Version $VERSION_BRANCH ($(git rev-list --count HEAD))"
+fi
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 
 # SwiftPM records the deployment target as the SDK version, and AppKit uses that version to
