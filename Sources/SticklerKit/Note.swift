@@ -102,7 +102,7 @@ public enum NoteFont: String, Codable, CaseIterable {
 
 /// One sticky note. The text is the single source of truth for structure:
 /// leading tabs are indentation, a leading "• ", "[ ] " or "[x] " is a list marker, and a
-/// leading "# ", "## " or "### " is a heading. Bold, italic and highlights are stored as ranges.
+/// leading "# ", "## " or "### " is a heading. Bold, italic, strikethrough and highlights are stored as ranges.
 public struct Note: Codable, Identifiable, Equatable {
     public static let defaultFontSize: Double = 14
 
@@ -110,6 +110,7 @@ public struct Note: Codable, Identifiable, Equatable {
     public var text: String
     public var bold: [Span]
     public var italic: [Span]
+    public var strikethrough: [Span]
     /// Highlighted ranges, each with its color.
     public var highlights: [Highlight]
     /// Link chips, each at a U+FFFC character in `text`.
@@ -141,7 +142,7 @@ public struct Note: Codable, Identifiable, Equatable {
     /// Set when the note is closed. Archived notes live in the searchable archive.
     public var archivedAt: Date?
 
-    public init(id: UUID = UUID(), text: String = "", bold: [Span] = [], italic: [Span] = [], highlights: [Highlight] = [], links: [NoteLink] = [],
+    public init(id: UUID = UUID(), text: String = "", bold: [Span] = [], italic: [Span] = [], strikethrough: [Span] = [], highlights: [Highlight] = [], links: [NoteLink] = [],
                 images: [NoteImage] = [], widgets: [NoteWidget] = [], tables: [NoteTable] = [], stamps: [NoteStamp] = [], collapsed: [Int] = [], fontSize: Double = Note.defaultFontSize, frame: CGRect? = nil, pinned: Bool = false, collapsedToBar: Bool = false,
                 color: NoteColor = .yellow, font: NoteFont = .sans, customTitle: String = "",
                 createdAt: Date = Date(), modifiedAt: Date = Date(), archivedAt: Date? = nil) {
@@ -149,6 +150,7 @@ public struct Note: Codable, Identifiable, Equatable {
         self.text = text
         self.bold = bold
         self.italic = italic
+        self.strikethrough = strikethrough
         self.highlights = highlights
         self.links = links
         self.images = images
@@ -174,6 +176,7 @@ public struct Note: Codable, Identifiable, Equatable {
         text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
         bold = try c.decodeIfPresent([Span].self, forKey: .bold) ?? []
         italic = try c.decodeIfPresent([Span].self, forKey: .italic) ?? []
+        strikethrough = (try? c.decodeIfPresent([Span].self, forKey: .strikethrough)) ?? []
         highlights = (try? c.decodeIfPresent([Highlight].self, forKey: .highlights)) ?? []
         links = (try? c.decodeIfPresent([NoteLink].self, forKey: .links)) ?? []
         images = (try? c.decodeIfPresent([NoteImage].self, forKey: .images)) ?? []
@@ -196,7 +199,7 @@ public struct Note: Codable, Identifiable, Equatable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, text, bold, italic, highlights, links, images, widgets, tables, stamps, collapsed, fontSize, frame, pinned, floating, collapsedToBar, color, font, customTitle
+        case id, text, bold, italic, strikethrough, highlights, links, images, widgets, tables, stamps, collapsed, fontSize, frame, pinned, floating, collapsedToBar, color, font, customTitle
         case createdAt, modifiedAt, archivedAt
     }
 
@@ -206,6 +209,7 @@ public struct Note: Codable, Identifiable, Equatable {
         try c.encode(text, forKey: .text)
         try c.encode(bold, forKey: .bold)
         try c.encode(italic, forKey: .italic)
+        if !strikethrough.isEmpty { try c.encode(strikethrough, forKey: .strikethrough) }
         if !highlights.isEmpty { try c.encode(highlights, forKey: .highlights) }
         if !links.isEmpty { try c.encode(links, forKey: .links) }
         if !images.isEmpty { try c.encode(images, forKey: .images) }

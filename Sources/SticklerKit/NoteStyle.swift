@@ -332,13 +332,13 @@ public final class NoteStyle {
     }
 }
 
-/// Derives every display attribute from the text, the persisted bold/italic/highlight flags, and a `NoteStyle`.
+/// Derives every display attribute from the text, the persisted bold/italic/strikethrough/highlight flags, and a `NoteStyle`.
 /// Anything else (pasted colors, fonts, links…) is stripped, which is what keeps notes plain.
 /// Link chips' attachments are kept: they are part of the text.
 enum NoteStyler {
     /// Attributes that survive a restyle. Underline is kept only so input-method marked text renders.
     static let preservedKeys: [NSAttributedString.Key] = [
-        .stBold, .stItalic, .stHighlight, .stAutoCloser, .stCollapsed, .stFolded, .attachment, .underlineStyle, .underlineColor, .markedClauseSegment, .textAlternatives,
+        .stBold, .stItalic, .stHighlight, .stStrikethrough, .stAutoCloser, .stCollapsed, .stFolded, .attachment, .underlineStyle, .underlineColor, .markedClauseSegment, .textAlternatives,
     ]
 
     static func restyleAll(_ storage: NSTextStorage, style: NoteStyle) {
@@ -408,6 +408,7 @@ enum NoteStyler {
             }
             next[.foregroundColor] = color
             next[.paragraphStyle] = paragraphStyle
+            if attrs[.stStrikethrough] != nil && !inCodeBlock { next[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
             if inCodeBlock { next[.stCodeBlock] = true }
             runs.append((run, next))
         }
@@ -419,6 +420,7 @@ enum NoteStyler {
             let codeSpans = CodeParser.inlineSpans(ns, in: prefix.contentRange)
             for span in codeSpans {
                 storage.addAttribute(.stInlineCode, value: true, range: span)
+                storage.removeAttribute(.strikethroughStyle, range: span)
                 storage.addAttribute(.font, value: style.monoFont(bold: false, italic: false), range: span)
                 var ticks = span.location
                 while ticks < NSMaxRange(span), ns.character(at: ticks) == 0x60 { ticks += 1 }
@@ -433,11 +435,13 @@ enum NoteStyler {
         if heading > 0 {
             storage.addAttribute(.foregroundColor, value: Theme.headingMark,
                                  range: NSRange(location: prefix.contentStart, length: heading))
+            storage.removeAttribute(.strikethroughStyle, range: NSRange(location: prefix.contentStart, length: heading + 1))
         }
 
         guard prefix.length > 0 else { return }
         storage.addAttributes([.font: style.regular, .foregroundColor: Theme.text],
                               range: NSRange(location: prefix.start, length: prefix.length))
+        storage.removeAttribute(.strikethroughStyle, range: NSRange(location: prefix.start, length: prefix.length))
         if let marker = prefix.marker {
             let glyphs = NSRange(location: prefix.markerLocation, length: marker.length - 1)
             storage.addAttributes([.foregroundColor: NSColor.clear, .stMarker: marker.rawValue | (prefix.indent << 4)],

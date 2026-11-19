@@ -5,7 +5,8 @@ enum NoteDocument {
     // MARK: Note <-> attributed string
 
     static func attributedString(_ note: Note) -> NSMutableAttributedString {
-        let s = attributedString(text: note.text, bold: note.bold, italic: note.italic, highlights: note.highlights,
+        let s = attributedString(text: note.text, bold: note.bold, italic: note.italic, strikethrough: note.strikethrough,
+                                 highlights: note.highlights,
                                  links: note.links, images: note.images, widgets: note.widgets, tables: note.tables,
                                  stamps: note.stamps)
         let ns = s.string as NSString
@@ -17,12 +18,13 @@ enum NoteDocument {
         return s
     }
 
-    static func attributedString(text: String, bold: [Span], italic: [Span], highlights: [Highlight] = [], links: [NoteLink] = [],
+    static func attributedString(text: String, bold: [Span], italic: [Span], strikethrough: [Span] = [], highlights: [Highlight] = [], links: [NoteLink] = [],
                                  images: [NoteImage] = [], widgets: [NoteWidget] = [], tables: [NoteTable] = [],
                                  stamps: [NoteStamp] = []) -> NSMutableAttributedString {
         let s = NSMutableAttributedString(string: text)
         apply(.stBold, spans: bold, to: s)
         apply(.stItalic, spans: italic, to: s)
+        apply(.stStrikethrough, spans: strikethrough, to: s)
         apply(highlights, to: s)
         let ns = s.string as NSString
         for link in links where link.location >= 0 && link.location < ns.length && ns.character(at: link.location) == 0xFFFC {
@@ -64,6 +66,7 @@ enum NoteDocument {
             attrs[.stBold] = nil
             attrs[.stItalic] = nil
             attrs[.stHighlight] = nil
+            attrs[.stStrikethrough] = nil
             out.replaceCharacters(in: NSRange(location: table.location, length: 1),
                                   with: NSAttributedString(string: table.content.markdown, attributes: attrs))
         }
@@ -102,6 +105,7 @@ enum NoteDocument {
             attrs[.stBold] = nil
             attrs[.stItalic] = nil
             attrs[.stHighlight] = nil
+            attrs[.stStrikethrough] = nil
             let block = TableBlock(content)
             block.needsLookUp = !content.allLinks.isEmpty
             s.replaceCharacters(in: range, with: TableAttachment.string(for: block, attributes: attrs))
@@ -305,12 +309,13 @@ enum NoteDocument {
 
     // MARK: Pasteboard
 
-    /// Stickler's own format: text, bold, italic, highlights, link chips and images, so they survive copy and paste.
+    /// Stickler's own format: text, bold, italic, strikethrough, highlights, link chips and images, so they survive copy and paste.
     static let noteFragmentType = NSPasteboard.PasteboardType("app.stickler.note-fragment")
     static let readableTypes: [NSPasteboard.PasteboardType] = [noteFragmentType, .rtf, .rtfd, .string]
 
     static func fragmentData(for s: NSAttributedString) -> Data? {
         let note = Note(text: s.string, bold: spans(of: .stBold, in: s), italic: spans(of: .stItalic, in: s),
+                        strikethrough: spans(of: .stStrikethrough, in: s),
                         highlights: highlights(in: s),
                         links: links(in: s), images: images(in: s), widgets: widgets(in: s), tables: tables(in: s), stamps: stamps(in: s))
         return try? JSONEncoder().encode(note)
@@ -359,7 +364,7 @@ enum NoteDocument {
         return out
     }
 
-    /// Plain-text-plus-bold/italic RTF for other apps, at the note's size, with no colors.
+    /// Plain-text-plus-bold/italic/strikethrough RTF for other apps, at the note's size, with no colors.
     /// Rewrites list markers as Markdown for other apps: "• " → "- ", "[ ] " → "- [ ] ",
     /// "[x] " → "- [x] ". Quote lines are already Markdown ("> "); one nested in another
     /// (indented deeper) gets a "> " for each level in place of its tabs, as in "> > ".
@@ -399,11 +404,12 @@ enum NoteDocument {
 
     // MARK: Export
 
-    /// The whole note as a Markdown text file: lists, headings, code, bold, italic and
-    /// highlights (`==…==`), links as `[title](address)`, widgets as their names and tables as
+    /// The whole note as a Markdown text file: lists, headings, code, bold, italic,
+    /// strikethrough (`~~…~~`), highlights (`==…==`), links as `[title](address)`, widgets as their names and tables as
     /// Markdown tables. Images are left out. Collapsed paragraphs are written out in full.
     static func markdown(for note: Note) -> String {
-        let s = attributedString(text: note.text, bold: note.bold, italic: note.italic, highlights: note.highlights,
+        let s = attributedString(text: note.text, bold: note.bold, italic: note.italic, strikethrough: note.strikethrough,
+                                 highlights: note.highlights,
                                  links: note.links, images: note.images, widgets: note.widgets, tables: note.tables,
                                  stamps: note.stamps)
         var text = markdownExport(flatteningChips(forOtherApps(emphasizing(s)))).string
@@ -514,6 +520,9 @@ enum NoteDocument {
         let out = NSMutableAttributedString(string: s.string)
         s.enumerateAttributes(in: NSRange(location: 0, length: s.length), options: []) { attrs, range, _ in
             out.addAttribute(.font, value: style.font(bold: attrs[.stBold] != nil, italic: attrs[.stItalic] != nil), range: range)
+            if attrs[.stStrikethrough] != nil {
+                out.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: range)
+            }
             if let link = attrs[.link] { out.addAttribute(.link, value: link, range: range) }
             // Highlights are the one color that goes along, as a background behind the text.
             if let raw = attrs[.stHighlight] as? String, let color = HighlightColor(rawValue: raw),
@@ -542,7 +551,7 @@ enum NoteDocument {
         return source.map(sanitized)
     }
 
-    /// Keeps only characters, bold and italic; normalizes newlines and drops attachments.
+    /// Keeps only characters, bold, italic and strikethrough; normalizes newlines and drops attachments.
     static func sanitized(_ source: NSAttributedString) -> NSMutableAttributedString {
         let out = NSMutableAttributedString(string: source.string)
         source.enumerateAttributes(in: NSRange(location: 0, length: source.length), options: []) { attrs, range, _ in
@@ -555,6 +564,8 @@ enum NoteDocument {
             }
             if bold { out.addAttribute(.stBold, value: true, range: range) }
             if italic { out.addAttribute(.stItalic, value: true, range: range) }
+            let struck = (attrs[.strikethroughStyle] as? Int).map { $0 != 0 } ?? false
+            if struck || attrs[.stStrikethrough] != nil { out.addAttribute(.stStrikethrough, value: true, range: range) }
         }
         let text = out.mutableString
         for (target, replacement) in [("\r\n", "\n"), ("\r", "\n"), ("\u{2028}", "\n"), ("\u{2029}", "\n"),
