@@ -42,6 +42,9 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     /// inside is expanded.
     var pendingFoldReveal = false
     let chevronView = FoldChevronView()
+    /// Draws the bold or italic caret, which would be clipped to the text's margins if the
+    /// text view drew it itself.
+    let caretOverlay = CaretOverlayView()
     /// The views laid over the note's tables, by table.
     var tableViews: [ObjectIdentifier: TableView] = [:]
     var hasTables = false
@@ -113,6 +116,9 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         chevronView.frame = bounds
         chevronView.autoresizingMask = [.width, .height]
         addSubview(chevronView)
+        caretOverlay.frame = bounds
+        caretOverlay.autoresizingMask = [.width, .height]
+        addSubview(caretOverlay)
         noteLayoutManager.onLayoutComplete = { [weak self] in self?.setNeedsTablePositioning() }
         refreshTypingAttributes()
     }
@@ -539,6 +545,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     public override func resignFirstResponder() -> Bool {
         let resigned = super.resignFirstResponder()
         if resigned {
+            caretOverlay.caret = nil
             hideCompletionMenu()
             if selectedAnswer != nil { needsDisplay = true }
         }
@@ -775,6 +782,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             }
         }
         if !isSelectingAnswer { selectedAnswer = nil }
+        // A moved caret is drawn afresh where it lands.
+        caretOverlay.caret = nil
         super.setSelectedRanges(adjusted, affinity: affinity, stillSelecting: stillSelecting)
         if !stillSelecting { updateWidgetCompletion(typing: false) }
         refreshTableSelection()
@@ -1310,10 +1319,11 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         let on = flag && selectedAnswer == nil
         let shape = caretShape
         guard on, shape.bold || shape.italic else {
+            caretOverlay.caret = nil
             return super.drawInsertionPoint(in: rect, color: color, turnedOn: on)
         }
-        color.setFill()
-        Self.caretPath(in: rect, bold: shape.bold, italic: shape.italic).fill()
+        super.drawInsertionPoint(in: rect, color: color, turnedOn: false)
+        caretOverlay.caret = CaretOverlayView.Caret(rect: rect, color: color, bold: shape.bold, italic: shape.italic)
     }
 
     /// Whatever is typed next: bold, italic, or both.
@@ -1340,14 +1350,6 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         path.line(to: NSPoint(x: x - lean, y: rect.maxY))
         path.close()
         return path
-    }
-
-    /// The caret is erased by redrawing its rectangle, so a thicker or leaning one needs a
-    /// wider rectangle than AppKit asks for.
-    public override func setNeedsDisplay(_ rect: NSRect, avoidAdditionalLayout flag: Bool) {
-        var rect = rect
-        if rect.width < 4 { rect = rect.insetBy(dx: -(rect.height * Self.caretSlant / 2 + 3), dy: 0) }
-        super.setNeedsDisplay(rect, avoidAdditionalLayout: flag)
     }
 
     private func validateFormatItem(_ item: NSValidatedUserInterfaceItem) -> Bool? {
@@ -2505,5 +2507,38 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             }
         }
         return menu
+    }
+}
+
+/// Draws the caret while bold or italic is on, over the text and its margins. The text view
+/// says where and when (as the caret blinks); this view just shows it.
+final class CaretOverlayView: NSView {
+    struct Caret: Equatable {
+        var rect: NSRect
+        var color: NSColor
+        var bold: Bool
+        var italic: Bool
+    }
+
+    var caret: Caret? {
+        didSet {
+            guard caret != oldValue else { return }
+            if let old = oldValue { setNeedsDisplay(area(of: old)) }
+            if let caret { setNeedsDisplay(area(of: caret)) }
+        }
+    }
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    private func area(of caret: Caret) -> NSRect {
+        NoteTextView.caretPath(in: caret.rect, bold: caret.bold, italic: caret.italic).bounds.insetBy(dx: -2, dy: -2)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        // Only while the note's text has the keyboard, in case the caret stopped without saying so.
+        guard let caret, let window, window.isKeyWindow, window.firstResponder === superview else { return }
+        caret.color.setFill()
+        NoteTextView.caretPath(in: caret.rect, bold: caret.bold, italic: caret.italic).fill()
     }
 }
