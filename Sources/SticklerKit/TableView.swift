@@ -241,11 +241,6 @@ final class TableView: NSView {
             let r = element.rect
             NSColor.controlAccentColor.withAlphaComponent(0.08).setFill()
             NSRect(x: r.minX + 1, y: r.minY + 1, width: r.width - 1, height: r.height - 1).fill(using: .sourceOver)
-            let outline = NSBezierPath(rect: r.insetBy(dx: 1, dy: 1))
-            outline.lineWidth = 1
-            outline.setLineDash([3, 2], count: 2, phase: 0)
-            NSColor.controlAccentColor.withAlphaComponent(0.45).setStroke()
-            outline.stroke()
             NSGraphicsContext.restoreGraphicsState()
         }
 
