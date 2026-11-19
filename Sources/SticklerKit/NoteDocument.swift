@@ -268,26 +268,35 @@ enum NoteDocument {
 
     /// Plain-text-plus-bold/italic RTF for other apps, at the note's size, with no colors.
     /// Rewrites list markers as Markdown for other apps: "• " → "- ", "[ ] " → "- [ ] ",
-    /// "[x] " → "- [x] ". Pasting back into a note turns them into markers again.
+    /// "[x] " → "- [x] ". Quote lines are already Markdown ("> "); one nested in another
+    /// (indented deeper) gets a "> " for each level in place of its tabs, as in "> > ".
+    /// Pasting back into a note turns them into markers again.
     static func markdownExport(_ s: NSAttributedString) -> NSAttributedString {
         let out = NSMutableAttributedString(attributedString: s)
         let ns = s.string as NSString
         var edits: [(NSRange, String)] = []
+        let all = NSRange(location: 0, length: ns.length)
+        for run in QuoteParser.runs(ns, touching: all, isCode: QuoteParser.codeTest(ns)) {
+            for line in run.lines where line.indent > run.base {
+                let range = NSRange(location: line.start + run.base, length: line.contentStart - line.start - run.base)
+                edits.append((range, String(repeating: Marker.quote.text, count: line.indent - run.base + 1)))
+            }
+        }
         var loc = 0
         while loc < ns.length {
             let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
             let prefix = LineParser.parse(ns, paragraphRange: para)
             if let marker = prefix.marker, let range = prefix.markerRange {
-                let markdown: String
                 switch marker {
-                case .bullet: markdown = "- "
-                case .unchecked: markdown = "- [ ] "
-                case .checked: markdown = "- [x] "
+                case .bullet: edits.append((range, "- "))
+                case .unchecked: edits.append((range, "- [ ] "))
+                case .checked: edits.append((range, "- [x] "))
+                case .quote: break
                 }
-                edits.append((range, markdown))
             }
             loc = NSMaxRange(para)
         }
+        edits.sort { $0.0.location < $1.0.location }
         for (range, text) in edits.reversed() {
             let attrs = out.attributes(at: range.location, effectiveRange: nil)
             out.replaceCharacters(in: range, with: NSAttributedString(string: text, attributes: attrs))
@@ -461,20 +470,34 @@ enum NoteDocument {
     private static let bulletPattern = try! NSRegularExpression(
         pattern: #"^([ \t]*)[-*+•◦▪‣⁃][ \t]+"#)
 
+    /// ">", "> > " and the like: a Markdown quote, as deep as it has ">"s.
+    private static let quotePattern = try! NSRegularExpression(
+        pattern: #"^([ \t]*)((?:>[ \t]?)+)"#)
+
     /// Turns Markdown-ish list lines ("- item", "* item", "- [ ] task") into note markers,
-    /// converting leading spaces to indentation levels.
+    /// converting leading spaces to indentation levels, and Markdown quotes (">quote",
+    /// "> > nested") into quote lines, each ">" after the first nesting one level deeper.
+    /// Lines in fenced code are left alone.
     static func normalizeLists(_ s: NSMutableAttributedString, firstLine: FirstLineMode) {
         let ns = s.string as NSString
-        struct Match { var range: NSRange; var whitespace: String; var marker: Marker; var line: Int }
+        struct Match { var range: NSRange; var whitespace: String; var marker: Marker; var line: Int; var nesting = 0 }
         var matches: [Match] = []
         var loc = 0
         var lineNumber = 0
+        let isCode = QuoteParser.codeTest(ns)
         while loc < ns.length || (loc == 0 && ns.length == 0) {
             let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
             let prefix = LineParser.parse(ns, paragraphRange: para)
             let line = ns.substring(with: NSRange(location: para.location, length: prefix.contentEnd - para.location))
             let lineRange = NSRange(location: 0, length: (line as NSString).length)
-            if let m = checkboxPattern.firstMatch(in: line, range: lineRange) {
+            if ns.length > 0, isCode(para.location) {
+                // Code stays exactly as it is.
+            } else if let m = quotePattern.firstMatch(in: line, range: lineRange) {
+                let marks = (line as NSString).substring(with: m.range(at: 2)).filter { $0 == ">" }.count
+                matches.append(Match(range: NSRange(location: para.location, length: m.range.length),
+                                     whitespace: (line as NSString).substring(with: m.range(at: 1)),
+                                     marker: .quote, line: lineNumber, nesting: marks - 1))
+            } else if let m = checkboxPattern.firstMatch(in: line, range: lineRange) {
                 let mark = (line as NSString).substring(with: m.range(at: 2)) == " " ? Marker.unchecked : .checked
                 matches.append(Match(range: NSRange(location: para.location, length: m.range.length),
                                      whitespace: (line as NSString).substring(with: m.range(at: 1)),
@@ -501,7 +524,7 @@ enum NoteDocument {
             } else {
                 let tabs = match.whitespace.filter { $0 == "\t" }.count
                 let spaces = match.whitespace.filter { $0 == " " }.count
-                let level = min(LineParser.maxIndent, tabs + spaces / unit)
+                let level = min(LineParser.maxIndent, tabs + spaces / unit + match.nesting)
                 replacement = String(repeating: "\t", count: level) + match.marker.text
             }
             let attrs = match.range.length > 0 ? s.attributes(at: match.range.location, effectiveRange: nil) : [:]

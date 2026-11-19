@@ -122,6 +122,7 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
 
             drawNumberHighlights(in: charRange, container: container, at: origin)
             drawThreadLines(in: charRange, container: container, at: origin)
+            drawQuoteBars(in: charRange, container: container, at: origin)
 
             storage.enumerateAttribute(.stInlineCode, in: charRange, options: []) { value, range, _ in
                 guard value != nil, !self.isFolded(range.location) else { return }
@@ -207,6 +208,44 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
                 let bottom = level <= nextDepth ? last.maxY : textBottom
                 NSRect(x: (x - width / 2).rounded(), y: first.minY, width: width, height: bottom - first.minY)
                     .offsetBy(dx: origin.x, dy: origin.y).fill()
+            }
+        }
+    }
+
+    /// Where a quote bar at indent `level` sits, from the left of the line fragment.
+    func quoteBarX(level: Int, container: NSTextContainer) -> CGFloat {
+        container.lineFragmentPadding + CGFloat(level) * style.indentWidth + (style.checkboxDiameter * 0.3).rounded()
+    }
+
+    var quoteBarWidth: CGFloat { max(2, (style.fontSize * 0.2).rounded()) }
+
+    /// A bar to the left of each quote line, joined up through the quote. A line quoted inside
+    /// another (indented deeper) gets the outer quote's bar as well as its own.
+    private func drawQuoteBars(in charRange: NSRange, container: NSTextContainer, at origin: NSPoint) {
+        guard let storage = textStorage else { return }
+        let ns = storage.string as NSString
+        let runs = QuoteParser.runs(ns, touching: charRange) { location in
+            storage.attribute(.stCodeBlock, at: location, effectiveRange: nil) != nil
+        }
+        guard !runs.isEmpty else { return }
+        Theme.quoteBar.setFill()
+        let width = quoteBarWidth
+        for run in runs {
+            let shown = run.lines.filter { !isFolded($0.start) }
+            for (i, line) in shown.enumerated() {
+                let glyphs = glyphRange(forCharacterRange: line.paragraphRange, actualCharacterRange: nil)
+                guard glyphs.length > 0 else { continue }
+                let first = lineFragmentRect(forGlyphAt: glyphs.location, effectiveRange: nil)
+                let last = lineFragmentRect(forGlyphAt: NSMaxRange(glyphs) - 1, effectiveRange: nil)
+                // The bottom of the last line's text, where the quote ends.
+                let textBottom = last.minY + location(forGlyphAt: NSMaxRange(glyphs) - 1).y - style.regular.descender
+                let nextIndent = i + 1 < shown.count ? shown[i + 1].indent : -1
+                for level in run.base...max(run.base, line.indent) {
+                    let bottom = level <= nextIndent ? last.maxY : textBottom
+                    let x = first.minX + quoteBarX(level: level, container: container)
+                    NSRect(x: x, y: first.minY, width: width, height: bottom - first.minY)
+                        .offsetBy(dx: origin.x, dy: origin.y).fill()
+                }
             }
         }
     }
@@ -335,6 +374,8 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
             check.lineJoinStyle = .round
             palette.paper.setStroke()
             check.stroke()
+        case .quote:
+            break  // Quote bars are drawn with the background, joined up line to line.
         }
     }
 }
