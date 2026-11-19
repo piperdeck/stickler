@@ -272,7 +272,10 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
                 attrs[.font] = style.font(bold: isBold, italic: isItalic)
                 if newValue[.stInlineCode] != nil { attrs[.foregroundColor] = Theme.text }
             }
+            let oldShape = caretShape
             super.typingAttributes = attrs
+            // Turning bold or italic on or off reshapes the caret straight away.
+            if window != nil, caretShape != oldShape { updateInsertionPointStateAndRestartTimer(true) }
         }
     }
 
@@ -1301,9 +1304,50 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         pboard.setString(answer, forType: .string)
     }
 
-    /// The caret stays out of sight while an answer is selected.
+    /// The caret stays out of sight while an answer is selected. While bold is on it's thicker,
+    /// and while italic is on it leans like italic text does.
     public override func drawInsertionPoint(in rect: NSRect, color: NSColor, turnedOn flag: Bool) {
-        super.drawInsertionPoint(in: rect, color: color, turnedOn: flag && selectedAnswer == nil)
+        let on = flag && selectedAnswer == nil
+        let shape = caretShape
+        guard on, shape.bold || shape.italic else {
+            return super.drawInsertionPoint(in: rect, color: color, turnedOn: on)
+        }
+        color.setFill()
+        Self.caretPath(in: rect, bold: shape.bold, italic: shape.italic).fill()
+    }
+
+    /// Whatever is typed next: bold, italic, or both.
+    var caretShape: (bold: Bool, italic: Bool) {
+        guard selectedRange().length == 0, selectedRanges.count == 1 else { return (false, false) }
+        let attrs = typingAttributes
+        return (attrs[.stBold] != nil, attrs[.stItalic] != nil)
+    }
+
+    /// How far an italic caret leans: about the slant of the system font's italic.
+    static let caretSlant: CGFloat = 0.2
+
+    /// The caret drawn in `rect` (a regular caret's rectangle, in this flipped view).
+    static func caretPath(in rect: NSRect, bold: Bool, italic: Bool) -> NSBezierPath {
+        let regular = max(rect.width, 1)
+        let width = bold ? regular + 1.5 : regular
+        // The lean pivots on the caret's middle, so it stays centred on the gap between letters.
+        let lean = italic ? rect.height * caretSlant / 2 : 0
+        let x = rect.midX - width / 2
+        let path = NSBezierPath()
+        path.move(to: NSPoint(x: x + lean, y: rect.minY))
+        path.line(to: NSPoint(x: x + lean + width, y: rect.minY))
+        path.line(to: NSPoint(x: x - lean + width, y: rect.maxY))
+        path.line(to: NSPoint(x: x - lean, y: rect.maxY))
+        path.close()
+        return path
+    }
+
+    /// The caret is erased by redrawing its rectangle, so a thicker or leaning one needs a
+    /// wider rectangle than AppKit asks for.
+    public override func setNeedsDisplay(_ rect: NSRect, avoidAdditionalLayout flag: Bool) {
+        var rect = rect
+        if rect.width < 4 { rect = rect.insetBy(dx: -(rect.height * Self.caretSlant / 2 + 3), dy: 0) }
+        super.setNeedsDisplay(rect, avoidAdditionalLayout: flag)
     }
 
     private func validateFormatItem(_ item: NSValidatedUserInterfaceItem) -> Bool? {
