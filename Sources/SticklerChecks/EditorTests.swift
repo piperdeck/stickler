@@ -311,6 +311,18 @@ struct FormattingTests {
         expect(font.fontDescriptor.symbolicTraits.contains(.italic))
     }
 
+    func returnEndsBoldAndItalic() {
+        let e = Editor()
+        e.event { e.view.toggleBold(nil) }
+        e.event { e.view.toggleItalic(nil) }
+        e.type("* loud\nquiet")
+        expect(e.text == "• loud\n• quiet")
+        expect(e.view.boldSpans == [Span(0, 6)])
+        expect(e.view.italicSpans == [Span(0, 6)])
+        let font = e.attribute(.font, at: 10) as! NSFont
+        expect(font.fontDescriptor.symbolicTraits.intersection([.bold, .italic]).isEmpty)
+    }
+
     func boldToggleIgnoresMarkers() {
         let e = Editor()
         e.type("* item")
@@ -801,6 +813,7 @@ let allChecks: [(String, () throws -> Void)] = [
     ("DeleteAndCaretTests.forwardDeleteJoinsWithoutMarker", { DeleteAndCaretTests().forwardDeleteJoinsWithoutMarker() }),
     ("FormattingTests.boldSelection", { FormattingTests().boldSelection() }),
     ("FormattingTests.typingWithItalicOn", { FormattingTests().typingWithItalicOn() }),
+    ("FormattingTests.returnEndsBoldAndItalic", { FormattingTests().returnEndsBoldAndItalic() }),
     ("FormattingTests.boldToggleIgnoresMarkers", { FormattingTests().boldToggleIgnoresMarkers() }),
     ("FormattingTests.fontSizeChangeKeepsBold", { FormattingTests().fontSizeChangeKeepsBold() }),
     ("FormattingTests.checkedItemsAreDimmedAndMarkersHidden", { FormattingTests().checkedItemsAreDimmedAndMarkersHidden() }),

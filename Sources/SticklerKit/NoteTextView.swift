@@ -283,6 +283,15 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         return attrs
     }
 
+    /// Turns bold and italic off for whatever is typed next.
+    func clearInlineTypingFormatting() {
+        var attrs = typingAttributes
+        guard attrs[.stBold] != nil || attrs[.stItalic] != nil else { return }
+        attrs[.stBold] = nil
+        attrs[.stItalic] = nil
+        typingAttributes = attrs
+    }
+
     private func refreshTypingAttributes() {
         let sel = selectedRange()
         var bold = false
@@ -538,6 +547,9 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     public override func insertNewline(_ sender: Any?) {
         let sel = selectedRange()
         guard !hasMarkedText(), selectedRanges.count == 1 else { return super.insertNewline(sender) }
+        // Bold and italic stay on the line they were used on: the new line starts plain.
+        clearInlineTypingFormatting()
+        defer { clearInlineTypingFormatting() }
         // Return on a selected table goes into it.
         if let (index, _) = selectedTable, let table = tableView(at: index) {
             table.activate(TableView.Cell(row: 0, column: 0))
@@ -560,8 +572,11 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             if end > 0, LineParser.isNewline(ns.character(at: end - 1)) { end -= 1 }
             var line = "\n" + String(repeating: "\t", count: prefix.indent)
             if let marker = prefix.marker { line += (marker == .checked ? Marker.unchecked : marker).text }
+            let inserted = NSRange(location: end, length: (line as NSString).length)
             applyEdits([(NSRange(location: end, length: 0), line)],
-                       selection: NSRange(location: end + (line as NSString).length, length: 0))
+                       selection: NSRange(location: NSMaxRange(inserted), length: 0))
+            ownedStorage.removeAttribute(.stBold, range: inserted)
+            ownedStorage.removeAttribute(.stItalic, range: inserted)
             return
         }
         guard prefix.length > 0, sel.location >= prefix.contentStart else { return super.insertNewline(sender) }
