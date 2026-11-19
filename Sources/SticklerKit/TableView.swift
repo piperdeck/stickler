@@ -29,6 +29,9 @@ final class TableView: NSView {
     let block: TableBlock
     /// The cell being edited.
     private(set) var active: Cell?
+    /// Where a run of Tab and Return began: the cell entered any other way. Return goes down
+    /// to the next row in its column, as in a spreadsheet, and it's faintly marked meanwhile.
+    private(set) var startCell: Cell?
     /// Several cells selected at once, highlighted. No cell is edited meanwhile, and the table
     /// itself takes the keys.
     private(set) var cellSelection: CellRange?
@@ -231,6 +234,21 @@ final class TableView: NSView {
             NSRect(x: gridLeft, y: frozenBottom(sticky) - 0.5, width: max(0, drawnRight - gridLeft), height: 2).fill()
         }
 
+        if let start = startCell, start != active, start.row < content.rowCount, start.column < content.columnCount {
+            let element = element(row: start.row, column: start.column, sticky: sticky)
+            NSGraphicsContext.saveGraphicsState()
+            element.clip.clip()
+            let r = element.rect
+            NSColor.controlAccentColor.withAlphaComponent(0.08).setFill()
+            NSRect(x: r.minX + 1, y: r.minY + 1, width: r.width - 1, height: r.height - 1).fill(using: .sourceOver)
+            let outline = NSBezierPath(rect: r.insetBy(dx: 1, dy: 1))
+            outline.lineWidth = 1
+            outline.setLineDash([3, 2], count: 2, phase: 0)
+            NSColor.controlAccentColor.withAlphaComponent(0.45).setStroke()
+            outline.stroke()
+            NSGraphicsContext.restoreGraphicsState()
+        }
+
         if let cell = active, cell.row < content.rowCount, cell.column < content.columnCount {
             let element = element(row: cell.row, column: cell.column, sticky: sticky)
             NSGraphicsContext.saveGraphicsState()
@@ -389,9 +407,11 @@ final class TableView: NSView {
     }
 
     /// Starts editing `cell`, with all its text selected so typing replaces it (unless `caret` says otherwise).
-    func activate(_ cell: Cell, caret: Caret = .selectAll) {
+    /// `keepingStart` is for moves by Tab and Return, which leave the starting cell where it was.
+    func activate(_ cell: Cell, caret: Caret = .selectAll, keepingStart: Bool = false) {
         guard let textView, textView.isEditable else { return }
         let cell = Cell(row: min(max(0, cell.row), content.rowCount - 1), column: min(max(0, cell.column), content.columnCount - 1))
+        if !keepingStart || startCell == nil { startCell = cell }
         let keptSelection = active != nil ? editor.selectedRange() : nil
         if active != cell { commitSession() }
         cellSelection = nil
@@ -422,6 +442,7 @@ final class TableView: NSView {
         guard active != nil else { return }
         commitSession()
         active = nil
+        startCell = nil
         editorClip.isHidden = true
         needsDisplay = true
         pruneEmptyEdges()
@@ -527,30 +548,33 @@ final class TableView: NSView {
 
     func navigate(_ direction: Direction, via: Via) {
         guard let cell = active, let textView else { return }
+        let keep = via != .arrow
         switch direction {
         case .right:
             if cell.column + 1 < content.columnCount {
-                activate(Cell(row: cell.row, column: cell.column + 1))
+                activate(Cell(row: cell.row, column: cell.column + 1), keepingStart: keep)
             } else if via == .tab {
                 update("Add Column") { $0.insertColumn(at: $0.columnCount) }
-                activate(Cell(row: cell.row, column: cell.column + 1))
+                activate(Cell(row: cell.row, column: cell.column + 1), keepingStart: keep)
             } else {
                 NSSound.beep()
             }
         case .left:
-            if cell.column > 0 { activate(Cell(row: cell.row, column: cell.column - 1)) } else { NSSound.beep() }
+            if cell.column > 0 { activate(Cell(row: cell.row, column: cell.column - 1), keepingStart: keep) } else { NSSound.beep() }
         case .down:
+            // Return goes back to the starting cell's column, in the next row.
+            let column = via == .returnKey ? startCell?.column ?? cell.column : cell.column
             if cell.row + 1 < content.rowCount {
-                activate(Cell(row: cell.row + 1, column: cell.column))
+                activate(Cell(row: cell.row + 1, column: column), keepingStart: keep)
             } else if via == .returnKey {
                 update("Add Row") { $0.insertRow(at: $0.rowCount) }
-                activate(Cell(row: cell.row + 1, column: cell.column))
+                activate(Cell(row: cell.row + 1, column: column), keepingStart: keep)
             } else {
                 textView.leaveTable(self, below: true, byArrow: via == .arrow)
             }
         case .up:
             if cell.row > 0 {
-                activate(Cell(row: cell.row - 1, column: cell.column))
+                activate(Cell(row: cell.row - 1, column: cell.column), keepingStart: keep)
             } else {
                 textView.leaveTable(self, below: false, byArrow: via == .arrow)
             }
