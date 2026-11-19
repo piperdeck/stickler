@@ -120,15 +120,18 @@ enum NoteDocument {
         return out
     }
 
-    /// Turns lines that spell a widget (`:sum`, `:wc ↑`…) back into widgets, e.g. in pasted text.
+    /// Turns lines that spell a widget (`:sum`, `:wc ↑`…, or a Markdown rule like `---`) back
+    /// into widgets, e.g. in pasted text. Lines in code blocks stay as they are.
     static func makeWidgets(in s: NSMutableAttributedString) {
         let ns = s.string as NSString
         var found: [(NSRange, NoteWidget.Kind, NoteWidget.Direction)] = []
+        let code = CodeParser.fencedBlocks(ns)
         var loc = 0
         while loc < ns.length {
             let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
             let prefix = LineParser.parse(ns, paragraphRange: para)
-            if prefix.marker == nil, let (kind, direction) = NoteWidget.parse(ns.substring(with: prefix.contentRange)) {
+            if prefix.marker == nil, !code.contains(where: { NSLocationInRange(para.location, $0) }),
+               let (kind, direction) = NoteWidget.parse(ns.substring(with: prefix.contentRange)) {
                 found.append((NSRange(location: para.location, length: prefix.contentEnd - para.location), kind, direction))
             }
             loc = NSMaxRange(para)

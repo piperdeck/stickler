@@ -70,7 +70,7 @@ enum WidgetEngine {
                 let area = MathArea.evaluate(s, range: range, options: widget.math)
                 results.answers += area.answers
                 results.variables += area.variables
-            case .end:
+            case .end, .hr:
                 break
             }
         }

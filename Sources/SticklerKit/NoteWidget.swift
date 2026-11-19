@@ -13,6 +13,8 @@ public struct NoteWidget: Codable, Equatable {
         case math
         /// Stops the sightline of every other widget.
         case end
+        /// A horizontal rule, with room above and below it. Other widgets see past it.
+        case hr
 
         /// What the widget is typed as, after the colon.
         public var name: String { rawValue }
@@ -24,11 +26,12 @@ public struct NoteWidget: Codable, Equatable {
             case .wc: return "Counts the words or characters"
             case .math: return "Works out sums like 3 + 4 ="
             case .end: return "Stops other widgets looking further"
+            case .hr: return "A horizontal rule"
             }
         }
 
         /// Whether it looks up or down the note.
-        public var hasDirection: Bool { self != .end }
+        public var hasDirection: Bool { self != .end && self != .hr }
     }
 
     public enum Direction: String, Codable {
@@ -85,11 +88,23 @@ public struct NoteWidget: Codable, Equatable {
         self.math = math
     }
 
-    /// The widget as text, for other apps: `:sum`, or `:sum ↑` when it looks up.
-    public var text: String { ":" + kind.name + (kind.hasDirection && direction == .up ? " ↑" : "") }
+    /// The widget as text, for other apps: `:sum`, or `:sum ↑` when it looks up. A rule is
+    /// Markdown's `---`.
+    public var text: String {
+        if kind == .hr { return "---" }
+        return ":" + kind.name + (kind.hasDirection && direction == .up ? " ↑" : "")
+    }
 
-    /// Reads a line like `:sum`, `:sum ↑` or `:wc up` back into a widget.
+    /// Whether `line` is a Markdown horizontal rule: three or more `-`, `*` or `_` and nothing else.
+    public static func isMarkdownRule(_ line: String) -> Bool {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        guard trimmed.count >= 3, let first = trimmed.first, "-*_".contains(first) else { return false }
+        return trimmed.allSatisfy { $0 == first }
+    }
+
+    /// Reads a line like `:sum`, `:sum ↑` or `:wc up` back into a widget, and `---` into a rule.
     public static func parse(_ line: String) -> (Kind, Direction)? {
+        if isMarkdownRule(line) { return (.hr, .down) }
         let parts = line.trimmingCharacters(in: .whitespaces).split(separator: " ", omittingEmptySubsequences: true)
         guard (1...2).contains(parts.count), parts[0].hasPrefix(":"),
               case let typed = String(parts[0].dropFirst()).lowercased(),
@@ -205,7 +220,8 @@ final class WidgetAttachment: NSTextAttachment {
 }
 
 /// Draws a widget: a chip holding its label, what it has worked out, and an arrow showing
-/// which way it looks. An `:end` is a rule across the line instead.
+/// which way it looks. An `:end` is a dashed rule across the line instead, and an `:hr` a
+/// plain one with room above and below.
 final class WidgetCell: NSTextAttachmentCell {
     let block: WidgetBlock
 
@@ -256,6 +272,8 @@ final class WidgetCell: NSTextAttachmentCell {
             s.append(NSAttributedString(string: " " + unit + (count == "1" ? "" : "s"), attributes: dim))
         case .math:
             s.append(NSAttributedString(string: "Math", attributes: dim))
+        case .hr:
+            break
         case .end:
             s.append(NSAttributedString(string: "end", attributes: [
                 .font: NSFont.systemFont(ofSize: (font.pointSize * 0.75).rounded()), .foregroundColor: NSColor.tertiaryLabelColor,
@@ -269,6 +287,13 @@ final class WidgetCell: NSTextAttachmentCell {
         let height = ceil(font.ascender - font.descender) + m.padY * 2
         let y = (font.descender - m.padY).rounded()
         if block.kind == .end { return NSRect(x: 0, y: y, width: max(40, lineWidth - 1), height: height) }
+        if block.kind == .hr {
+            // As tall as two lines of text, with the rule through the middle of the text line.
+            let lineHeight = ceil(font.ascender - font.descender)
+            let ruleHeight = (lineHeight * 2).rounded()
+            return NSRect(x: 0, y: (font.descender - (ruleHeight - lineHeight) / 2).rounded(),
+                          width: max(40, lineWidth - 1), height: ruleHeight)
+        }
         let labelWidth = ceil(label(font).size().width)
         let width = m.padX + labelWidth + m.gap + m.arrowSide + m.padX
         return NSRect(x: 0, y: y, width: min(width, max(40, lineWidth - 1)), height: height)
@@ -315,6 +340,17 @@ final class WidgetCell: NSTextAttachmentCell {
         let m = Self.metrics(for: font)
         let text = label(font)
         let textSize = text.size()
+
+        if block.kind == .hr {
+            let y = rect.midY.rounded() + 0.5
+            let line = NSBezierPath()
+            line.move(to: NSPoint(x: rect.minX, y: y))
+            line.line(to: NSPoint(x: rect.maxX, y: y))
+            line.lineWidth = 1
+            NSColor.labelColor.withAlphaComponent(0.25).setStroke()
+            line.stroke()
+            return
+        }
 
         if block.kind == .end {
             let y = rect.midY.rounded() + 0.5
