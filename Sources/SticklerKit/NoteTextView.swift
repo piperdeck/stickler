@@ -50,6 +50,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     var hasTables = false
     var isPositioningTables = false
     var tablePositioningScheduled = false
+    /// The image being cropped, while one is.
+    var cropSession: ImageCropSession?
 
     var noteLayoutManager: NoteLayoutManager { layoutManager as! NoteLayoutManager }
 
@@ -946,6 +948,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     }
 
     public override func mouseMoved(with event: NSEvent) {
+        // While cropping, the crop overlay sets the cursor.
+        guard cropSession == nil else { return }
         let point = convert(event.locationInWindow, from: nil)
         // A table sets its own cursors.
         if uncoveredRect.contains(point), tableView(atPoint: point) != nil {
@@ -1670,6 +1674,11 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     private func handleImageMouseDown(_ event: NSEvent, at point: NSPoint) -> Bool {
         guard isEditable, let hit = image(at: point) else { return false }
         window?.makeFirstResponder(self)
+        // ⌘-dragging an edge crops instead of resizing.
+        if event.modifierFlags.contains(.command), let edge = hit.edge, event.clickCount == 1, hit.attachment.block.image != nil {
+            quickCrop(hit, edge: edge, from: event)
+            return true
+        }
         if event.modifierFlags.contains(.shift) {
             extendSelection(toImageAt: hit.index)
             return true
@@ -1776,7 +1785,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             let scale = min(1, 160 / max(size.width, 1), 160 / max(size.height, 1))
             let frame = NSRect(x: origin.x - (origin.x - hit.rect.minX) * scale, y: origin.y - (origin.y - hit.rect.minY) * scale,
                                width: size.width * scale, height: size.height * scale)
-            let picture = hit.attachment.block.image ?? NSImage(size: frame.size)
+            let picture = hit.attachment.block.shownImage ?? NSImage(size: frame.size)
             beginDrag(of: NSRange(location: hit.index, length: 1), event: event, picture: picture, frame: frame)
             return
         }
@@ -1812,7 +1821,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         var others: [NSDraggingItem] = []
         for (n, item) in items.dropFirst().enumerated() {
             let other = NSDraggingItem(pasteboardWriter: item)
-            let image = n + 1 < blocks.count ? blocks[n + 1].image : nil
+            let image = n + 1 < blocks.count ? blocks[n + 1].shownImage : nil
             let offset = CGFloat(min(n + 1, 4)) * 6
             other.setDraggingFrame(frame.offsetBy(dx: offset, dy: -offset), contents: image ?? picture)
             others.append(other)
@@ -2047,7 +2056,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         updateImage(at: hit.index, actionName: "Resize Image") { $0.maxWidth = final }
     }
 
-    private func relayoutImage(at index: Int) {
+    func relayoutImage(at index: Int) {
         let range = NSRange(location: index, length: 1)
         noteLayoutManager.invalidateLayout(forCharacterRange: range, actualCharacterRange: nil)
         if let container = textContainer { noteLayoutManager.ensureLayout(for: container) }
@@ -2063,7 +2072,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         let range = NSRange(location: index, length: 1)
         defer { setSelectedRange(range) }
         guard block.maxWidth != old.block.maxWidth || block.alignment != old.block.alignment
-                || block.background != old.block.background else { return }
+                || block.background != old.block.background || block.crop != old.block.crop else { return }
         let attrs = Self.withoutDerivedKeys(ownedStorage.attributes(at: index, effectiveRange: nil))
         let replacement = ImageAttachment.string(for: block, attributes: attrs)
         breakUndoCoalescing()
@@ -2278,8 +2287,13 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         return true
     }
 
-    /// The image's file in its own format, plus TIFF when that format is one few apps read.
+    /// The image's file in its own format, plus TIFF when that format is one few apps read. A
+    /// cropped image goes as just the part that's shown, as PNG.
     static func imageRepresentations(_ block: ImageBlock) -> [(NSPasteboard.PasteboardType, Data)] {
+        if block.crop != nil {
+            guard let png = block.croppedPNG else { return [] }
+            return [(.png, png)]
+        }
         let store = ImageStore.shared
         guard let data = store.data(for: block.file), let type = store.type(of: block.file) else { return [] }
         var out = [(NSPasteboard.PasteboardType(type.identifier), data)]
@@ -2316,6 +2330,10 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         _ = add("Maximum Width…", #selector(chooseImageMaxWidth(_:)))
         _ = add("Fill Width", #selector(toggleImageFillsWidth(_:)), on: block.maxWidth == nil)
         menu.addItem(.separator())
+        let crop = add("Crop", #selector(cropImage(_:)))
+        crop.isEnabled = block.image != nil
+        if block.crop != nil { _ = add("Remove Crop", #selector(removeImageCrop(_:))) }
+        menu.addItem(.separator())
         for (i, alignment) in NoteImage.Alignment.allCases.enumerated() {
             _ = add("Align \(alignment.rawValue.capitalized)", #selector(alignImage(_:)), tag: i, on: block.alignment == alignment)
         }
@@ -2347,7 +2365,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         }
     }
 
-    private func imageIndex(_ sender: Any?) -> (Int, ImageAttachment)? {
+    func imageIndex(_ sender: Any?) -> (Int, ImageAttachment)? {
         if let attachment = (sender as? NSMenuItem)?.representedObject as? ImageAttachment,
            let index = location(of: attachment) {
             return (index, attachment)
@@ -2393,20 +2411,33 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         Toast.show("Image Copied", in: window)
     }
 
-    /// Saves a copy of the image's file, exactly as it was pasted.
+    /// Saves a copy of the image's file, exactly as it was pasted; or, when it's cropped, the
+    /// part that's shown, as PNG.
     @objc func saveImage(_ sender: Any?) {
         guard let (_, attachment) = imageIndex(sender), let window else { return }
         let store = ImageStore.shared
-        let source = store.url(for: attachment.block.file)
+        let block = attachment.block
+        let source = store.url(for: block.file)
         guard FileManager.default.fileExists(atPath: source.path) else { NSSound.beep(); return }
+        let cropped = block.crop != nil ? block.croppedPNG : nil
+        if block.crop != nil, cropped == nil { NSSound.beep(); return }
         let panel = NSSavePanel()
-        if let type = store.type(of: attachment.block.file) { panel.allowedContentTypes = [type] }
-        panel.nameFieldStringValue = "Image." + source.pathExtension
+        if cropped != nil {
+            panel.allowedContentTypes = [.png]
+            panel.nameFieldStringValue = "Image.png"
+        } else {
+            if let type = store.type(of: block.file) { panel.allowedContentTypes = [type] }
+            panel.nameFieldStringValue = "Image." + source.pathExtension
+        }
         panel.beginSheetModal(for: window) { response in
             guard response == .OK, let url = panel.url else { return }
             do {
                 if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
-                try FileManager.default.copyItem(at: source, to: url)
+                if let cropped {
+                    try cropped.write(to: url, options: .atomic)
+                } else {
+                    try FileManager.default.copyItem(at: source, to: url)
+                }
             } catch {
                 NSAlert(error: error).beginSheetModal(for: window)
             }
