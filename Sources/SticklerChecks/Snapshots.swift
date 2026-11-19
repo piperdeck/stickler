@@ -220,6 +220,24 @@ enum Snapshots {
         return note
     }
 
+    /// One line in each highlight color, plus a highlight running over a line break and a chip.
+    static func highlightsNote(_ color: NoteColor) -> Note {
+        var lines = ["Highlights on \(color.displayName)"]
+        lines += HighlightColor.allCases.map { "A \($0.displayName.lowercased()) highlight, and bold too" }
+        lines.append("• this one wraps across a line break because it is long enough to wrap")
+        let text = lines.joined(separator: "\n")
+        let ns = text as NSString
+        var highlights = HighlightColor.allCases.map { c -> Highlight in
+            let r = ns.range(of: "\(c.displayName.lowercased()) highlight")
+            return Highlight(r.location, r.length, c)
+        }
+        let wrap = ns.range(of: "wraps across a line break because it is long")
+        highlights.append(Highlight(wrap.location, wrap.length, .yellow))
+        var note = Note(text: text, bold: [Span(ns.range(of: "bold"))], highlights: highlights, color: color)
+        note.frame = NSRect(x: 200, y: 300, width: 300, height: 220)
+        return note
+    }
+
     static func run(directory: String) throws {
         let out = URL(fileURLWithPath: directory, isDirectory: true)
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
@@ -251,6 +269,12 @@ enum Snapshots {
             let tagMenuWindow = NSWindow(contentViewController: tagMenu)
             tagMenuWindow.appearance = NSAppearance(named: appearance)
             try capture(tagMenuWindow, to: out.appendingPathComponent("tag-menu-\(name).png"))
+
+            for paper in [NoteColor.yellow, .coral, .sage, .storm, .dusk, .chalk] {
+                let lit = NoteWindowController(note: highlightsNote(paper), store: store)
+                lit.window?.appearance = NSAppearance(named: appearance)
+                try capture(lit.window!, to: out.appendingPathComponent("note-highlights-\(paper.rawValue)-\(name).png"))
+            }
 
             let linked = NoteWindowController(note: linksNote(), store: store)
             linked.window?.appearance = NSAppearance(named: appearance)

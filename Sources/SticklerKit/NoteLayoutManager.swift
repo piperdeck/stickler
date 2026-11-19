@@ -210,11 +210,10 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         }
     }
 
-    /// Highlighted text gets a highlighter-pen stroke behind it: multiplied into the paper in
-    /// light mode, a translucent wash in dark mode. Code, line breaks and blocks (images,
+    /// Highlighted text gets a highlighter-pen stroke behind it. Code, line breaks and blocks (images,
     /// widgets, tables) are never highlighted; link chips are.
     private func drawHighlights(in charRange: NSRange, container: NSTextContainer, at origin: NSPoint) {
-        guard let storage = textStorage, let context = NSGraphicsContext.current else { return }
+        guard let storage = textStorage else { return }
         let ns = storage.string as NSString
         // Whole runs, so a highlight that starts above what's being drawn still gets its ends right.
         var runs: [(NSRange, HighlightColor)] = []
@@ -226,9 +225,6 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
             if runs.last?.0 != full { runs.append((full, color)) }
         }
         guard !runs.isEmpty else { return }
-        context.saveGraphicsState()
-        defer { context.restoreGraphicsState() }
-        if !Theme.isDark(NSAppearance.currentDrawing()) { context.compositingOperation = .multiply }
         for (run, color) in runs {
             color.fill.setFill()
             // One piece per line, and none over code, blocks or folded text.
@@ -236,9 +232,18 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
             func flush(_ end: Int) {
                 guard let start = pieceStart else { return }
                 pieceStart = nil
-                textRects(for: NSRange(location: start, length: end - start), in: container) { rect in
-                    let box = rect.insetBy(dx: -1.5, dy: 0).offsetBy(dx: origin.x, dy: origin.y)
-                    NSBezierPath(roundedRect: box, xRadius: 2.5, yRadius: 2.5).fill()
+                // A stroke per line, ending at the last word on it rather than at the margin.
+                let glyphs = glyphRange(forCharacterRange: NSRange(location: start, length: end - start), actualCharacterRange: nil)
+                enumerateLineFragments(forGlyphRange: glyphs) { _, _, _, lineGlyphs, _ in
+                    let piece = self.characterRange(forGlyphRange: NSIntersectionRange(lineGlyphs, glyphs), actualGlyphRange: nil)
+                    var length = piece.length
+                    while length > 0, let scalar = UnicodeScalar(ns.character(at: piece.location + length - 1)),
+                          CharacterSet.whitespacesAndNewlines.contains(scalar) { length -= 1 }
+                    guard length > 0 else { return }
+                    self.textRects(for: NSRange(location: piece.location, length: length), in: container) { rect in
+                        let box = rect.insetBy(dx: -1.5, dy: 0).offsetBy(dx: origin.x, dy: origin.y)
+                        NSBezierPath(roundedRect: box, xRadius: 2.5, yRadius: 2.5).fill()
+                    }
                 }
             }
             for i in run.location..<NSMaxRange(run) {

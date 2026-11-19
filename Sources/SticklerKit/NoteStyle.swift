@@ -124,26 +124,28 @@ public struct NotePalette {
 }
 
 extension HighlightColor {
-    /// The pen's ink. In light mode it's laid down by multiplying with the paper, like a real
-    /// highlighter, so it deepens whatever color the note is (yellow on yellow paper still
-    /// shows); in dark mode it's a translucent wash that keeps light text readable.
+    /// The pen's ink: bright and saturated enough to stand out from every paper color (yellow
+    /// on yellow paper included), and laid on thick enough that it keeps its own hue over
+    /// colored paper. In dark mode it's a deeper, translucent wash that keeps light text readable.
     var ink: (light: UInt32, dark: UInt32) {
         switch self {
-        case .yellow: return (0xFFE135, 0xC9A400)
-        case .green: return (0x9BEA8C, 0x3FA34D)
-        case .blue: return (0x9DD4FF, 0x3A86D6)
-        case .pink: return (0xFFA8CF, 0xC9508A)
-        case .purple: return (0xCDB4FF, 0x8A63D2)
+        case .yellow: return (0xFFD21F, 0xD9AE00)
+        case .green: return (0x86E07A, 0x43A852)
+        case .blue: return (0x8CC8FF, 0x3D84D9)
+        case .pink: return (0xFF8FC2, 0xCC4F8A)
+        case .purple: return (0xC6A8FF, 0x8C62DB)
         }
     }
 
-    /// How strongly the dark-mode wash covers the paper.
-    static let darkAlpha: CGFloat = 0.5
+    /// How strongly the ink covers the paper.
+    static let lightAlpha: CGFloat = 0.85
+    static let darkAlpha: CGFloat = 0.6
 
     /// What's drawn behind highlighted text, adapting to light and dark mode.
     var fill: NSColor {
         let (light, dark) = ink
-        let lightInk = NotePalette.rgb(light), darkInk = NotePalette.rgb(dark).withAlphaComponent(Self.darkAlpha)
+        let lightInk = NotePalette.rgb(light).withAlphaComponent(Self.lightAlpha)
+        let darkInk = NotePalette.rgb(dark).withAlphaComponent(Self.darkAlpha)
         return NSColor(name: "SticklerHighlight-\(rawValue)") { Theme.isDark($0) ? darkInk : lightInk }
     }
 
