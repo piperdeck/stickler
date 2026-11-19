@@ -1779,26 +1779,42 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     private var dragHandled = false
 
     private func beginDrag(of range: NSRange, event: NSEvent, picture: NSImage, frame: NSRect) {
-        guard let item = startDrag(of: range) else { return }
-        let dragging = NSDraggingItem(pasteboardWriter: item)
+        let items = startDrag(of: range)
+        guard let first = items.first else { return }
+        let dragging = NSDraggingItem(pasteboardWriter: first)
         dragging.setDraggingFrame(frame, contents: picture)
-        beginDraggingSession(with: [dragging], event: event, source: self)
+        // Each further image is an item of its own, so other apps get every one; their
+        // pictures stack up behind the first.
+        let blocks = Self.imageBlocks(in: ownedStorage.attributedSubstring(from: range))
+        var others: [NSDraggingItem] = []
+        for (n, item) in items.dropFirst().enumerated() {
+            let other = NSDraggingItem(pasteboardWriter: item)
+            let image = n + 1 < blocks.count ? blocks[n + 1].image : nil
+            let offset = CGFloat(min(n + 1, 4)) * 6
+            other.setDraggingFrame(frame.offsetBy(dx: offset, dy: -offset), contents: image ?? picture)
+            others.append(other)
+        }
+        beginDraggingSession(with: [dragging] + others, event: event, source: self)
     }
 
     /// Notes what's being dragged out of `range`, and returns what the drag carries.
-    func startDrag(of range: NSRange) -> NSPasteboardItem? {
+    @discardableResult
+    func startDrag(of range: NSRange) -> [NSPasteboardItem] {
         let fragment = ownedStorage.attributedSubstring(from: range)
-        guard let item = Self.dragItem(for: fragment, fontSize: style.fontSize) else { return nil }
+        let items = Self.dragItems(for: fragment, fontSize: style.fontSize)
+        guard !items.isEmpty else { return [] }
         dragSource = (range, fragment)
         dragHandled = false
         setImagesFaded(true, in: range)
-        return item
+        return items
     }
 
     /// What a drag out of a note carries: Stickler's own format for notes (text, bold, italic,
-    /// link chips, and images with their settings), and text, rich text or the image file for other apps.
-    static func dragItem(for fragment: NSAttributedString, fontSize: CGFloat) -> NSPasteboardItem? {
-        guard let data = NoteDocument.fragmentData(for: fragment) else { return nil }
+    /// link chips, and images with their settings), and text, rich text or the image files for
+    /// other apps. A drag of nothing but images (and the line breaks between them) carries each
+    /// image as an item of its own, the first one alongside the note's own format.
+    static func dragItems(for fragment: NSAttributedString, fontSize: CGFloat) -> [NSPasteboardItem] {
+        guard let data = NoteDocument.fragmentData(for: fragment) else { return [] }
         let item = NSPasteboardItem()
         item.setData(data, forType: NoteDocument.noteFragmentType)
         let text = NoteDocument.forOtherApps(fragment)
@@ -1808,10 +1824,36 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
                 item.setData(rtf, forType: .rtf)
             }
         }
-        if fragment.length == 1, let image = fragment.attribute(.attachment, at: 0, effectiveRange: nil) as? ImageAttachment {
-            for (type, data) in imageRepresentations(image.block) { item.setData(data, forType: type) }
+        let blocks = imageBlocks(in: fragment)
+        guard !blocks.isEmpty, isOnlyImages(fragment) else { return [item] }
+        var items = [item]
+        for (n, block) in blocks.enumerated() {
+            let target = n == 0 ? item : NSPasteboardItem()
+            for (type, data) in imageRepresentations(block) { target.setData(data, forType: type) }
+            if n > 0 { items.append(target) }
         }
-        return item
+        return items
+    }
+
+    /// The images in `s`, in order.
+    static func imageBlocks(in s: NSAttributedString) -> [ImageBlock] {
+        var blocks: [ImageBlock] = []
+        s.enumerateAttribute(.attachment, in: NSRange(location: 0, length: s.length), options: []) { value, range, _ in
+            guard let block = (value as? ImageAttachment)?.block else { return }
+            blocks.append(contentsOf: Array(repeating: block, count: range.length))
+        }
+        return blocks
+    }
+
+    /// Whether `s` is images and nothing else but whitespace.
+    static func isOnlyImages(_ s: NSAttributedString) -> Bool {
+        var only = true
+        s.enumerateAttribute(.attachment, in: NSRange(location: 0, length: s.length), options: []) { value, range, stop in
+            guard !(value is ImageAttachment) else { return }
+            let text = (s.string as NSString).substring(with: range)
+            if !text.allSatisfy({ $0.isWhitespace }) { only = false; stop.pointee = true }
+        }
+        return only
     }
 
     public override func draggingSession(_ session: NSDraggingSession,

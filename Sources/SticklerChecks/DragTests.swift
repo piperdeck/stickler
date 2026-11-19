@@ -39,10 +39,11 @@ struct DragTests {
 
     /// Starts a drag of `range` in `from`, and returns its pasteboard.
     private func drag(_ range: NSRange, in from: Editor) throws -> NSPasteboard {
-        let item = try require(from.view.startDrag(of: range))
+        let items = from.view.startDrag(of: range)
+        _ = try require(items.first)
         let pb = NSPasteboard(name: NSPasteboard.Name("stickler-test-\(UUID().uuidString)"))
         pb.clearContents()
-        pb.writeObjects([item])
+        pb.writeObjects(items)
         return pb
     }
 
@@ -118,6 +119,23 @@ struct DragTests {
         expect(e.text == "a\nb" && e.view.images.isEmpty)
     }
 
+    func severalImagesGoToOtherAppsOneByOne() throws {
+        let one = try require(ImageStore.shared.add(ImageTests.png(width: 40, height: 20), type: .png))
+        let two = try require(ImageStore.shared.add(ImageTests.png(width: 20, height: 40), type: .png))
+        let e = Editor()
+        e.view.setContent(NoteDocument.attributedString(text: "a\n\(Self.mark)\n\(Self.mark)\nb", bold: [], italic: [],
+                                                        images: [NoteImage(location: 2, file: one), NoteImage(location: 4, file: two)]))
+        let items = e.view.startDrag(of: NSRange(location: 2, length: 3))
+        e.view.finishDrag(operation: .copy)
+        expect(items.count == 2)
+        expect(items.first?.data(forType: NoteDocument.noteFragmentType) != nil)
+        expect(items.map { $0.data(forType: .png) } == [ImageStore.shared.data(for: one), ImageStore.shared.data(for: two)])
+        // With text among them, other apps get the text, and the images stay together.
+        let mixed = e.view.startDrag(of: NSRange(location: 0, length: 5))
+        e.view.finishDrag(operation: .copy)
+        expect(mixed.count == 1 && mixed.first?.data(forType: .png) == nil)
+    }
+
     func mixedSelectionMovesWithinNote() throws {
         let file = try require(ImageStore.shared.add(ImageTests.png(width: 40, height: 20), type: .png))
         let e = Editor()
@@ -158,6 +176,7 @@ let dragChecks: [(String, () throws -> Void)] = [
     ("DragTests.textMovesBetweenNotes", { try DragTests().textMovesBetweenNotes() }),
     ("DragTests.optionCopiesInstead", { try DragTests().optionCopiesInstead() }),
     ("DragTests.imageKeepsItsSettingsInAnotherNote", { try DragTests().imageKeepsItsSettingsInAnotherNote() }),
+    ("DragTests.severalImagesGoToOtherAppsOneByOne", { try DragTests().severalImagesGoToOtherAppsOneByOne() }),
     ("DragTests.mixedSelectionMovesWithinNote", { try DragTests().mixedSelectionMovesWithinNote() }),
     ("DragTests.textMovesWithinNote", { try DragTests().textMovesWithinNote() }),
 ]
