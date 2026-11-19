@@ -379,7 +379,8 @@ final class ImageCell: NSTextAttachmentCell {
                        layoutManager: NSLayoutManager) {
         var selected = false
         if let view = controlView as? NSTextView, view.window?.firstResponder === view {
-            selected = view.selectedRanges.count == 1 && view.selectedRange() == NSRange(location: charIndex, length: 1)
+            // Outlined whenever it's selected, alone or with other images and text.
+            selected = view.selectedRanges.contains { NSLocationInRange(charIndex, $0.rangeValue) }
         }
         draw(cellFrame, selected: selected)
     }

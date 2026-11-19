@@ -341,6 +341,71 @@ struct ImageTests {
         expect(pb.data(forType: .png) == data)
     }
 
+    func shiftClickExtendsSelectionToImage() throws {
+        let e = Editor()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = e.view
+        e.type("top")
+        paste(Self.png(width: 40, height: 20, color: .systemBlue), into: e)
+        paste(Self.png(width: 40, height: 20, color: .systemGreen), into: e)
+        e.type("end")
+        // "top\n￼\n￼\nend": the images are at 4 and 6.
+        expect(attachment(e, at: 4) != nil && attachment(e, at: 6) != nil)
+        func shiftClick(_ index: Int, x: (NSRect) -> CGFloat) throws {
+            let rect = try shownRect(e, at: index)
+            let p = NSPoint(x: x(rect), y: rect.midY)
+            let event = NSEvent.mouseEvent(with: .leftMouseDown, location: e.view.convert(p, to: nil), modifierFlags: .shift,
+                                           timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                           context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+            e.view.mouseDown(with: event)
+        }
+        // Whichever part of the second image is clicked, both images end up selected.
+        for x: (NSRect) -> CGFloat in [{ $0.minX + 3 }, { $0.midX }, { $0.maxX - 3 }] {
+            e.select(4, 1)
+            try shiftClick(6, x: x)
+            expect(e.view.selectedRange() == NSRange(location: 4, length: 3))
+        }
+        // Upward too, keeping the end of the selection.
+        e.select(6, 1)
+        try shiftClick(4, x: { $0.minX + 3 })
+        expect(e.view.selectedRange() == NSRange(location: 4, length: 3))
+        // From a caret in the text.
+        e.select(1)
+        try shiftClick(4, x: { $0.maxX - 3 })
+        expect(e.view.selectedRange() == NSRange(location: 1, length: 4))
+    }
+
+    func copyingSeveralImages() throws {
+        let e = Editor()
+        let red = Self.png(width: 30, height: 30), blue = Self.png(width: 20, height: 20, color: .systemBlue)
+        paste(red, into: e)
+        paste(blue, into: e)
+        // "￼\n￼\n"
+        let pb = NSPasteboard(name: NSPasteboard.Name("stickler-test-\(UUID().uuidString)"))
+        defer { pb.releaseGlobally() }
+        e.select(0, 3)
+        expect(e.view.writeSelection(to: pb, types: e.view.writablePasteboardTypes))
+        // Other apps get every image.
+        let items = pb.pasteboardItems ?? []
+        expect(items.count == 2)
+        expect(items.first?.data(forType: .png) == red && items.last?.data(forType: .png) == blue)
+        // Another note puts each image on a line of its own, even when the caret is mid-line.
+        let g = Editor()
+        g.type("abcdef")
+        g.select(3)
+        g.event { _ = g.view.readSelection(from: pb, type: NoteDocument.noteFragmentType) }
+        expect(g.text == "abc\n\(Self.mark)\n\(Self.mark)\ndef")
+        expect(g.view.images.map(\.file) == e.view.images.map(\.file))
+        // At the start of a line, no blank line is left before them.
+        let h = Editor()
+        h.type("abc")
+        h.select(0)
+        h.event { _ = h.view.readSelection(from: pb, type: NoteDocument.noteFragmentType) }
+        expect(h.text == "\(Self.mark)\n\(Self.mark)\nabc")
+    }
+
     func imagesSaveAndLoad() throws {
         let file = try require(ImageStore.shared.add(Self.png(width: 10, height: 10), type: .png))
         let image = NoteImage(location: 6, file: file, maxWidth: 120, alignment: .right, background: .dark)
@@ -386,6 +451,8 @@ let imageChecks: [(String, () throws -> Void)] = [
     ("ImageTests.widthPickerSetsMaximum", { try ImageTests().widthPickerSetsMaximum() }),
     ("ImageTests.dragMathFollowsPointer", { ImageTests().dragMathFollowsPointer() }),
     ("ImageTests.copyingImages", { try ImageTests().copyingImages() }),
+    ("ImageTests.shiftClickExtendsSelectionToImage", { try ImageTests().shiftClickExtendsSelectionToImage() }),
+    ("ImageTests.copyingSeveralImages", { try ImageTests().copyingSeveralImages() }),
     ("ImageTests.imagesSaveAndLoad", { try ImageTests().imagesSaveAndLoad() }),
     ("ImageTests.unusedImagesAreRemoved", { try ImageTests().unusedImagesAreRemoved() }),
 ]
