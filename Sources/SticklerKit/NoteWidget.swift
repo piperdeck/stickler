@@ -454,10 +454,8 @@ final class WidgetCell: NSTextAttachmentCell {
         let tinted = NSImage(size: rect.size, flipped: false) { r in
             let s = symbol.size
             let fit = min(r.width / max(s.width, 1), r.height / max(s.height, 1), 1)
-            symbol.draw(in: NSRect(x: (r.width - s.width * fit) / 2, y: (r.height - s.height * fit) / 2,
-                                   width: s.width * fit, height: s.height * fit))
-            NSColor.secondaryLabelColor.set()
-            r.fill(using: .sourceAtop)
+            Theme.drawSymbol(symbol, in: NSRect(x: (r.width - s.width * fit) / 2, y: (r.height - s.height * fit) / 2,
+                                                width: s.width * fit, height: s.height * fit), color: .secondaryLabelColor)
             return true
         }
         tinted.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)

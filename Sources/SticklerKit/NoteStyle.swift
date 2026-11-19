@@ -43,16 +43,35 @@ enum Theme {
         return accent.blended(withFraction: isDark(appearance) ? 0.42 : 0.55, of: .white) ?? accent
     }
 
-    /// Draws a symbol image in `color`. On screen it's tinted by compositing over it, which a
-    /// PDF can't do (it comes out as a solid square), so there the symbol is colored itself.
+    /// Draws a symbol image in `color`, tinting it by compositing over it. A PDF can't
+    /// composite that way (the symbol comes out as a solid square), so there it's drawn
+    /// into a sharp bitmap first.
     static func drawSymbol(_ symbol: NSImage, in rect: NSRect, color: NSColor) {
-        if NSGraphicsContext.currentContextDrawingToScreen() {
+        guard !NSGraphicsContext.currentContextDrawingToScreen() else {
             symbol.draw(in: rect)
             color.set()
             rect.fill(using: .sourceAtop)
-        } else {
-            (symbol.withSymbolConfiguration(.init(paletteColors: [color])) ?? symbol).draw(in: rect)
+            return
         }
+        let scale: CGFloat = 8
+        guard rect.width > 0, rect.height > 0,
+              let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(ceil(rect.width * scale)),
+                                         pixelsHigh: Int(ceil(rect.height * scale)), bitsPerSample: 8, samplesPerPixel: 4,
+                                         hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
+              let context = NSGraphicsContext(bitmapImageRep: rep) else { return }
+        rep.size = rect.size
+        let appearance = NSAppearance.currentDrawing()
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        context.cgContext.scaleBy(x: scale, y: scale)
+        appearance.performAsCurrentDrawingAppearance {
+            let box = NSRect(origin: .zero, size: rect.size)
+            symbol.draw(in: box)
+            color.set()
+            box.fill(using: .sourceAtop)
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        rep.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
     }
 
     static func isDark(_ appearance: NSAppearance) -> Bool {
