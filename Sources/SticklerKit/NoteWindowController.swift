@@ -666,6 +666,13 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         return menu
     }
 
+    /// Highlight colors for the note's text, from its title bar.
+    func highlightColorMenu() -> NSMenu {
+        let menu = NoteTextView.highlightColorMenu()
+        menu.items.forEach { $0.target = textView }
+        return menu
+    }
+
     func colorMenu() -> NSMenu {
         let menu = MainMenu.colorMenu()
         menu.items.forEach { $0.target = self }
@@ -682,10 +689,11 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
                                        keyEquivalent: "")
                 entry.target = self
                 menu.addItem(entry)
-            case .bold, .italic, .code:
+            case .bold, .italic, .code, .highlight:
                 let entry = NSMenuItem(title: item.title, action: item.action, keyEquivalent: "")
                 entry.target = textView
                 menu.addItem(entry)
+                if item == .highlight { menu.addItem(submenuItem(highlightColorMenu())) }
             case .textStyle:
                 menu.addItem(submenuItem(textStyleMenu()))
             case .font:
@@ -1089,12 +1097,12 @@ final class ToastView: NSView {
 /// formatting and note buttons, a ⋯ menu for whatever doesn't fit, and the pin at the far right.
 final class NoteTitleBar: NSView {
     enum Item: CaseIterable {
-        case undo, bold, italic, code, textStyle, font, color
+        case undo, bold, italic, code, highlight, textStyle, font, color
 
         /// Left to right, as shown.
-        static let visualOrder: [Item] = [.undo, .bold, .italic, .code, .textStyle, .font, .color]
+        static let visualOrder: [Item] = [.undo, .bold, .italic, .code, .highlight, .textStyle, .font, .color]
         /// Most important first: the last ones move into the ⋯ menu first as the note narrows.
-        static let priority: [Item] = [.color, .undo, .bold, .italic, .code, .textStyle, .font]
+        static let priority: [Item] = [.color, .undo, .bold, .italic, .code, .highlight, .textStyle, .font]
 
         var title: String {
             switch self {
@@ -1102,6 +1110,7 @@ final class NoteTitleBar: NSView {
             case .bold: return "Bold"
             case .italic: return "Italic"
             case .code: return "Code"
+            case .highlight: return "Highlight"
             case .textStyle: return "Text Style"
             case .font: return "Font"
             case .color: return "Color"
@@ -1114,6 +1123,7 @@ final class NoteTitleBar: NSView {
             case .bold: return "bold"
             case .italic: return "italic"
             case .code: return "chevron.left.forwardslash.chevron.right"
+            case .highlight: return "highlighter"
             case .textStyle: return "textformat.size"
             case .font: return "textformat"
             case .color: return "circle"
@@ -1125,6 +1135,7 @@ final class NoteTitleBar: NSView {
             case .bold: return #selector(NoteTextView.toggleBold(_:))
             case .italic: return #selector(NoteTextView.toggleItalic(_:))
             case .code: return #selector(NoteTextView.toggleCode(_:))
+            case .highlight: return #selector(NoteTextView.toggleHighlight(_:))
             default: return nil
             }
         }
@@ -1159,6 +1170,14 @@ final class NoteTitleBar: NSView {
             button.action = #selector(itemClicked(_:))
             buttons[item] = button
             addSubview(button)
+        }
+        // Right-clicking (or Control-clicking) the highlighter picks its color.
+        let highlighter = buttons[.highlight]!
+        highlighter.toolTip = "Highlight (right-click for colors)"
+        highlighter.onRightClick = { [weak self, weak highlighter] in
+            guard let self, let highlighter, let controller = self.controller else { return }
+            controller.popUp(controller.highlightColorMenu(), from: highlighter)
+            self.refreshFormatting()
         }
         moreButton.target = self
         moreButton.action = #selector(moreClicked(_:))
@@ -1227,7 +1246,7 @@ final class NoteTitleBar: NSView {
         refreshFormatting()
     }
 
-    /// Bold, italic and code light up when they apply to the selection; undo is available
+    /// Bold, italic, code and highlight light up when they apply to the selection; undo is available
     /// when there's something to undo.
     func refreshFormatting() {
         guard let controller, !isHidden else { return }
@@ -1237,10 +1256,12 @@ final class NoteTitleBar: NSView {
         undo.toolTip = controller.canUndo ? controller.undoTitle : "Undo"
         button(.bold).isActive = textView.isActive(.stBold)
         button(.italic).isActive = textView.isActive(.stItalic)
+        button(.highlight).isActive = textView.isActive(.stHighlight)
         button(.code).isActive = textView.isSelectionCode
         button(.textStyle).isActive = textView.currentHeadingLevel > 0
         button(.bold).isEnabled = textView.canStyleSelection
         button(.italic).isEnabled = textView.canStyleSelection
+        button(.highlight).isEnabled = textView.canStyleSelection
     }
 
     @objc private func itemClicked(_ sender: BarButton) {
@@ -1248,7 +1269,7 @@ final class NoteTitleBar: NSView {
         switch item {
         case .undo:
             controller.undoInNote(sender)
-        case .bold, .italic, .code:
+        case .bold, .italic, .code, .highlight:
             if let action = item.action { NSApp.sendAction(action, to: controller.textView, from: sender) }
             refreshFormatting()
         case .textStyle: controller.popUp(controller.textStyleMenu(), from: sender)
@@ -1310,6 +1331,14 @@ final class BarButton: NSButton {
     /// The SF Symbol the button shows.
     private(set) var symbolName = ""
 
+    /// What a right-click (or Control-click) does, if anything.
+    var onRightClick: (() -> Void)?
+
+    override func rightMouseDown(with event: NSEvent) {
+        guard let onRightClick, isEnabled else { return super.rightMouseDown(with: event) }
+        onRightClick()
+    }
+
     func setSymbol(_ symbol: String) {
         symbolName = symbol
         image = NSImage(systemSymbolName: symbol, accessibilityDescription: toolTip)?
@@ -1334,6 +1363,7 @@ final class BarButton: NSButton {
     override func mouseExited(with event: NSEvent) { isHovered = false }
 
     override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.control), let onRightClick, isEnabled { return onRightClick() }
         super.mouseDown(with: event)
         // A click can open a menu or move the button, so the pointer may have left meanwhile.
         refreshHover()
