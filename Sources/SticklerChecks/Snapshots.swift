@@ -457,6 +457,12 @@ enum Snapshots {
             formatWindow.contentView = format
             formatWindow.appearance = NSAppearance(named: appearance)
             try capture(formatWindow, to: out.appendingPathComponent("export-format-\(name).png"))
+            let pdfFormat = ExportFormatView()
+            pdfFormat.select("pdf")
+            let pdfFormatWindow = NSWindow(contentRect: pdfFormat.frame, styleMask: [.titled], backing: .buffered, defer: false)
+            pdfFormatWindow.contentView = pdfFormat
+            pdfFormatWindow.appearance = NSAppearance(named: appearance)
+            try capture(pdfFormatWindow, to: out.appendingPathComponent("export-format-pdf-\(name).png"))
 
             let toasted = NoteWindowController(note: styledNote(color: .yellow, font: .sans, width: 300), store: store)
             toasted.window?.appearance = NSAppearance(named: appearance)
