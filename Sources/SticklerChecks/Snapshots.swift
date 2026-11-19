@@ -83,6 +83,19 @@ enum Snapshots {
         return note
     }
 
+    /// `#tags` in plain text, a heading, a list and beside code.
+    static func tagsNote(color: NoteColor) -> Note {
+        let text = """
+        # Garden #projects
+        Seeds to order before March #garden #to-buy
+        • Tomatoes #summer
+        Not a tag: `#code`, C#, issue #42
+        """
+        var note = Note(text: text, color: color)
+        note.frame = NSRect(x: 200, y: 300, width: 300, height: 170)
+        return note
+    }
+
     /// Link chips: with and without icons, in a heading, a list, and with a long title.
     static func linksNote() -> Note {
         let c = "\u{FFFC}"
@@ -205,6 +218,19 @@ enum Snapshots {
             bigController.window?.appearance = NSAppearance(named: appearance)
             try capture(bigController.window!, to: out.appendingPathComponent("note-large-\(name).png"))
 
+            for color in [NoteColor.yellow, .sage, .dusk, .chalk] {
+                let tagged = NoteWindowController(note: tagsNote(color: color), store: store)
+                tagged.window?.appearance = NSAppearance(named: appearance)
+                try capture(tagged.window!, to: out.appendingPathComponent("note-tags-\(color.rawValue)-\(name).png"))
+            }
+            let tagMenu = CompletionMenu(content: TagCompletion(
+                range: NSRange(location: 1, length: 1), query: "g",
+                matches: [TagCount(name: "garden", count: 4), TagCount(name: "groceries", count: 2), TagCount(name: "gifts", count: 1)],
+                selected: 0).menuContent, textView: NoteTextView(frame: .zero))
+            let tagMenuWindow = NSWindow(contentViewController: tagMenu)
+            tagMenuWindow.appearance = NSAppearance(named: appearance)
+            try capture(tagMenuWindow, to: out.appendingPathComponent("tag-menu-\(name).png"))
+
             let linked = NoteWindowController(note: linksNote(), store: store)
             linked.window?.appearance = NSAppearance(named: appearance)
             try capture(linked.window!, to: out.appendingPathComponent("note-links-\(name).png"))
@@ -298,7 +324,7 @@ enum Snapshots {
         first.archivedAt = Date()
         store.save(first)
         store.save(Note(text: "Wifi password\nguest network: lakehouse-2024", archivedAt: Date().addingTimeInterval(-86_400)))
-        store.save(Note(text: "Book list\n• The Overstory\n• Piranesi\n[x] Return library books",
+        store.save(Note(text: "Book list #reading\n• The Overstory\n• Piranesi\n[x] Return library books",
                         archivedAt: Date().addingTimeInterval(-9 * 86_400)))
         let notes = NotesController(store: store)
         for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
