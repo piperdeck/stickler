@@ -22,6 +22,12 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     var variableCompletion: VariableCompletion?
     /// Put away with Escape; it stays away until a different name is typed.
     var dismissedVariableCompletion: VariableCompletion?
+    /// The tags on offer while a `#tag` is being typed.
+    var tagCompletion: TagCompletion?
+    /// Put away with Escape; it stays away until a different tag is typed.
+    var dismissedTagCompletion: TagCompletion?
+    /// The tags used in other notes, one list per note, offered while a tag is typed.
+    public var otherNotesTags: () -> [[String]] = { [] }
     /// What the widgets worked out after the last edit.
     var widgetResults = WidgetEngine.Results()
     /// The math answer selected by clicking it: the location of the character it's drawn after.

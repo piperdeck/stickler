@@ -129,12 +129,13 @@ extension Note {
 }
 
 extension NoteStore {
-    /// Every tag used by a note in the store (open or archived) other than `excluded`, with
-    /// how many notes use it. Most recently changed notes decide how a tag is spelled.
-    public func tagCounts(excluding excluded: UUID? = nil, archivedOnly: Bool = false) -> [TagCount] {
-        let notes = notes.values
+    /// The tags of every note in the store (open or archived) other than `excluded`, one list
+    /// per note, most recently changed first.
+    public func tagLists(excluding excluded: UUID? = nil, archivedOnly: Bool = false) -> [[String]] {
+        notes.values
             .filter { $0.id != excluded && (!archivedOnly || $0.isArchived) }
             .sorted { $0.modifiedAt > $1.modifiedAt }
-        return TagCount.counting(notes.map(\.tags))
+            .map(\.tags)
+            .filter { !$0.isEmpty }
     }
 }
