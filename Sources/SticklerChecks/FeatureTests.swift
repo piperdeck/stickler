@@ -233,6 +233,26 @@ struct NoteChromeTests {
         expect(!more.items.contains { $0.title == "Color" })
     }
 
+    func undoButtonUndoesTheLatestChange() {
+        defer { app.cleanUp() }
+        let notes = app.makeNotes()
+        notes.store.load()
+        let controller = notes.newNote()
+        controller.setTitleBarVisible(true, animated: false)
+        let undo = controller.chrome.bar.button(.undo)
+        let manager = try! require(controller.window?.undoManager)
+        manager.groupsByEvent = false
+        expect(!undo.isEnabled)
+        manager.beginUndoGrouping()
+        controller.textView.insertText("typed", replacementRange: NSRange(location: NSNotFound, length: 0))
+        manager.endUndoGrouping()
+        expect(undo.isEnabled)
+        expect(undo.toolTip == "Undo Typing")
+        undo.performClick(nil)
+        expect(controller.textView.string == "")
+        expect(!undo.isEnabled)
+    }
+
     func commandWClosesWithBarHidden() {
         defer { app.cleanUp() }
         let notes = app.makeNotes()
@@ -561,6 +581,7 @@ let featureChecks: [(String, () throws -> Void)] = [
     ("StyleTests.fontFamiliesDiffer", { StyleTests().fontFamiliesDiffer() }),
     ("StyleTests.legacyFloatingDecodesAsPinned", { try StyleTests().legacyFloatingDecodesAsPinned() }),
     ("NoteChromeTests.toolbarAlwaysLeavesRoomToDrag", { NoteChromeTests().toolbarAlwaysLeavesRoomToDrag() }),
+    ("NoteChromeTests.undoButtonUndoesTheLatestChange", { NoteChromeTests().undoButtonUndoesTheLatestChange() }),
     ("NoteChromeTests.commandWClosesWithBarHidden", { NoteChromeTests().commandWClosesWithBarHidden() }),
     ("NoteChromeTests.pinningFloatsAndLeavesABadge", { NoteChromeTests().pinningFloatsAndLeavesABadge() }),
     ("NoteChromeTests.colorFontAndTitlePersist", { NoteChromeTests().colorFontAndTitlePersist() }),

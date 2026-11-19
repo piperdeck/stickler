@@ -40,6 +40,7 @@ scripts/build.sh install    # also copies it to /Applications
 | Code block | Type ```` ``` ```` on its own line and press Return, or select whole lines and type `` ` `` |
 | Wrap a selection in brackets or quotes | Select it and type `(`, `[`, `{`, `"`, `'` or `` ` `` |
 | Check an item off | Click its circle, or ⇧⌘U. Hold ⌥ (⌥-click, or ⌥⇧⌘U) to set the items nested under it the same way |
+| Undo | ⌘Z, or the undo arrow in the bar at the top of the note (it shows when the pointer reaches the top edge) |
 | Indent, outdent | Tab, Shift-Tab |
 | Move lines up or down | ⌥↑ / ⌥↓ (moves the line with the caret, or every line the selection touches) |
 | End a list | Press Return on an empty item |
