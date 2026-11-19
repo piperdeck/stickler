@@ -187,6 +187,21 @@ struct FoldTests {
         let b = try require(e.view.chevronRect(forParagraph: NSRange(location: 10, length: 3)))
         expect(e.view.chevronParagraph(at: NSPoint(x: b.midX, y: b.midY)) == nil)
     }
+
+    func chevronKeepsItsSizeAtEveryTextSize() throws {
+        var sizes: [NSSize] = []
+        for fontSize: CGFloat in [10, 14, 36, 72] {
+            let e = Editor()
+            e.view.style = NoteStyle(fontSize: fontSize)
+            e.view.textContainerInset = NSSize(width: NoteWindowController.margin, height: 12)
+            e.load("• A\n\t• a1\n• B")
+            let rect = try require(e.view.chevronRect(forParagraph: NSRange(location: 0, length: 4)))
+            sizes.append(rect.size)
+            expect(rect.minX >= 0)
+            expect(rect.maxX <= e.view.textContainerOrigin.x)
+        }
+        expect(Set(sizes.map(\.width)).count == 1 && Set(sizes.map(\.height)).count == 1)
+    }
 }
 
 @MainActor
@@ -205,4 +220,5 @@ let foldChecks: [(String, () throws -> Void)] = [
     ("FoldTests.typingIntoCollapsedSectionExpandsIt", { FoldTests().typingIntoCollapsedSectionExpandsIt() }),
     ("FoldTests.optionTogglesNestedSectionsToo", { FoldTests().optionTogglesNestedSectionsToo() }),
     ("FoldTests.chevronSitsLeftOfTheLine", { try FoldTests().chevronSitsLeftOfTheLine() }),
+    ("FoldTests.chevronKeepsItsSizeAtEveryTextSize", { try FoldTests().chevronKeepsItsSizeAtEveryTextSize() }),
 ]
