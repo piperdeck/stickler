@@ -8,11 +8,14 @@ extension NSAttributedString.Key {
 }
 
 /// What can be made by typing `:name` at the start of an empty line: a widget, or a table.
+/// (Date stamps can be typed in the middle of a line too.)
 enum NoteMacro: Equatable {
     case widget(NoteWidget.Kind)
     case table
+    case stamp(NoteStamp.Kind)
 
     static let builtIn: [NoteMacro] = NoteWidget.Kind.allCases.map { .widget($0) } + [.table]
+        + NoteStamp.Kind.allCases.map { .stamp($0) }
     static var all: [NoteMacro] { builtIn }
 
     /// The macro typed as `name` (after the colon): by its own name or one of its aliases.
@@ -35,6 +38,7 @@ enum NoteMacro: Equatable {
         switch self {
         case .widget(let kind): return kind.name
         case .table: return "table"
+        case .stamp(let kind): return kind.name
         }
     }
 
@@ -43,6 +47,7 @@ enum NoteMacro: Equatable {
         switch self {
         case .widget(let kind): return kind.summary
         case .table: return "A grid of cells, like a small spreadsheet"
+        case .stamp(let kind): return kind.summary
         }
     }
 }
@@ -308,6 +313,7 @@ extension NoteTextView {
     func widgetCompletionCandidate() -> WidgetCompletion? {
         let sel = selectedRange()
         guard isEditable, !hasMarkedText(), selectedRanges.count == 1, sel.length == 0 else { return nil }
+        if let inline = stampCompletionCandidate() { return inline }
         let prefix = LineParser.parse(ns, paragraphContaining: sel.location)
         guard prefix.marker == nil, sel.location == prefix.contentEnd, !prefix.isContentEmpty, !isInCodeBlock(prefix) else { return nil }
         let content = ns.substring(with: prefix.contentRange)
@@ -472,7 +478,7 @@ extension NoteTextView {
     /// Typing a space right after a widget's whole name (`:sum `) makes the widget.
     func completeWidget(onTyping typed: String) -> Bool {
         guard typed == " ", let candidate = widgetCompletionCandidate(),
-              let macro = NoteMacro.named(candidate.query) else { return false }
+              let macro = NoteMacro.named(candidate.query), candidate.matches.contains(macro) else { return false }
         insertMacro(macro, replacing: candidate.range)
         return true
     }
@@ -481,6 +487,7 @@ extension NoteTextView {
         switch macro {
         case .widget(let kind): insertWidget(kind, replacing: range)
         case .table: insertTable(replacing: range)
+        case .stamp(let kind): insertStamp(kind, replacing: range)
         }
     }
 

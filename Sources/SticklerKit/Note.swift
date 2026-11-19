@@ -81,6 +81,8 @@ public struct Note: Codable, Identifiable, Equatable {
     public var widgets: [NoteWidget]
     /// Tables, each at a U+FFFC character in `text`.
     public var tables: [NoteTable]
+    /// Date stamps (`:now`, `:today`), each at a U+FFFC character in `text`.
+    public var stamps: [NoteStamp]
     /// Start offsets of the paragraphs that are collapsed, hiding what's nested under them.
     public var collapsed: [Int]
     public var fontSize: Double
@@ -98,7 +100,7 @@ public struct Note: Codable, Identifiable, Equatable {
     public var archivedAt: Date?
 
     public init(id: UUID = UUID(), text: String = "", bold: [Span] = [], italic: [Span] = [], links: [NoteLink] = [],
-                images: [NoteImage] = [], widgets: [NoteWidget] = [], tables: [NoteTable] = [], collapsed: [Int] = [], fontSize: Double = Note.defaultFontSize, frame: CGRect? = nil, pinned: Bool = false,
+                images: [NoteImage] = [], widgets: [NoteWidget] = [], tables: [NoteTable] = [], stamps: [NoteStamp] = [], collapsed: [Int] = [], fontSize: Double = Note.defaultFontSize, frame: CGRect? = nil, pinned: Bool = false,
                 color: NoteColor = .yellow, font: NoteFont = .sans, customTitle: String = "",
                 createdAt: Date = Date(), modifiedAt: Date = Date(), archivedAt: Date? = nil) {
         self.id = id
@@ -109,6 +111,7 @@ public struct Note: Codable, Identifiable, Equatable {
         self.images = images
         self.widgets = widgets
         self.tables = tables
+        self.stamps = stamps
         self.collapsed = collapsed
         self.fontSize = fontSize
         self.frame = frame
@@ -131,6 +134,7 @@ public struct Note: Codable, Identifiable, Equatable {
         images = (try? c.decodeIfPresent([NoteImage].self, forKey: .images)) ?? []
         widgets = (try? c.decodeIfPresent([NoteWidget].self, forKey: .widgets)) ?? []
         tables = (try? c.decodeIfPresent([NoteTable].self, forKey: .tables)) ?? []
+        stamps = (try? c.decodeIfPresent([NoteStamp].self, forKey: .stamps)) ?? []
         collapsed = (try? c.decodeIfPresent([Int].self, forKey: .collapsed)) ?? []
         fontSize = try c.decodeIfPresent(Double.self, forKey: .fontSize) ?? Note.defaultFontSize
         frame = try c.decodeIfPresent(CGRect.self, forKey: .frame)
@@ -146,7 +150,7 @@ public struct Note: Codable, Identifiable, Equatable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, text, bold, italic, links, images, widgets, tables, collapsed, fontSize, frame, pinned, floating, color, font, customTitle
+        case id, text, bold, italic, links, images, widgets, tables, stamps, collapsed, fontSize, frame, pinned, floating, color, font, customTitle
         case createdAt, modifiedAt, archivedAt
     }
 
@@ -160,6 +164,7 @@ public struct Note: Codable, Identifiable, Equatable {
         if !images.isEmpty { try c.encode(images, forKey: .images) }
         if !widgets.isEmpty { try c.encode(widgets, forKey: .widgets) }
         if !tables.isEmpty { try c.encode(tables, forKey: .tables) }
+        if !stamps.isEmpty { try c.encode(stamps, forKey: .stamps) }
         if !collapsed.isEmpty { try c.encode(collapsed, forKey: .collapsed) }
         try c.encode(fontSize, forKey: .fontSize)
         try c.encodeIfPresent(frame, forKey: .frame)
@@ -174,13 +179,14 @@ public struct Note: Codable, Identifiable, Equatable {
 
     public var isArchived: Bool { archivedAt != nil }
 
-    /// The text with each link chip replaced by its title, and images, widgets and tables
-    /// left out, for titles, previews and search.
+    /// The text with each link chip replaced by its title and each date stamp by its date,
+    /// and images, widgets and tables left out, for titles, previews and search.
     public var displayText: String {
-        guard !links.isEmpty || !images.isEmpty || !widgets.isEmpty || !tables.isEmpty else { return text }
+        guard !links.isEmpty || !images.isEmpty || !widgets.isEmpty || !tables.isEmpty || !stamps.isEmpty else { return text }
         let ns = text as NSString
         let replacements = (links.map { ($0.location, $0.displayTitle) } + images.map { ($0.location, "") }
-                            + widgets.map { ($0.location, "") } + tables.map { ($0.location, "") })
+                            + widgets.map { ($0.location, "") } + tables.map { ($0.location, "") }
+                            + stamps.map { ($0.location, $0.displayText) })
             .sorted { $0.0 < $1.0 }
         var out = ""
         var loc = 0
@@ -195,12 +201,12 @@ public struct Note: Codable, Identifiable, Equatable {
     /// Whether every word in `terms` appears in the note's text, link titles or addresses, or tables.
     public func matches(_ terms: [String]) -> Bool {
         let cells = tables.flatMap { $0.content.cells.flatMap { $0 } }
-        let haystack = ([displayText] + links.map(\.url) + cells).joined(separator: "\n")
+        let haystack = ([displayText] + links.map(\.url) + cells + stamps.map(\.text)).joined(separator: "\n")
         return terms.allSatisfy { haystack.range(of: $0, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
     }
 
     public var isBlank: Bool {
-        images.isEmpty && widgets.isEmpty && tables.isEmpty && LineParser.contentLines(of: displayText).allSatisfy { $0.trimmingCharacters(in: .whitespaces).isEmpty }
+        images.isEmpty && widgets.isEmpty && tables.isEmpty && stamps.isEmpty && LineParser.contentLines(of: displayText).allSatisfy { $0.trimmingCharacters(in: .whitespaces).isEmpty }
     }
 
     private var trimmedCustomTitle: String { customTitle.trimmingCharacters(in: .whitespacesAndNewlines) }

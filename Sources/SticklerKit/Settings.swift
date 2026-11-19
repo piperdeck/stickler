@@ -35,6 +35,9 @@ public final class Settings: ObservableObject {
         static let autoPairs = "autoPairs"
         static let disableSpellcheck = "disableSpellcheck"
         static let widgetAliases = "widgetAliases"
+        static let stampFormat = "stampFormat"
+        static let stampCustomDateTime = "stampCustomDateTime"
+        static let stampCustomDate = "stampCustomDate"
     }
 
     private func changed() {
@@ -169,6 +172,26 @@ public final class Settings: ObservableObject {
     func widgetName(forAlias alias: String) -> String? {
         let alias = alias.lowercased()
         return widgetAliases.first { $0.value.contains(alias) }?.key
+    }
+
+    // MARK: Date stamps
+
+    /// How `:now` and `:today` stamps are written for other apps and in exported files.
+    public var stampFormat: StampFormat {
+        get { string(Key.stampFormat).flatMap(StampFormat.init(rawValue:)) ?? .iso }
+        set { set(newValue.rawValue, Key.stampFormat) }
+    }
+
+    /// The date format pattern (`yyyy-MM-dd HH:mm`) for a `:now`, with the custom format.
+    public var stampCustomDateTime: String {
+        get { string(Key.stampCustomDateTime) ?? StampFormat.defaultCustomDateTime }
+        set { set(newValue, Key.stampCustomDateTime) }
+    }
+
+    /// The date format pattern (`yyyy-MM-dd`) for a `:today`, with the custom format.
+    public var stampCustomDate: String {
+        get { string(Key.stampCustomDate) ?? StampFormat.defaultCustomDate }
+        set { set(newValue, Key.stampCustomDate) }
     }
 
     // MARK: Font lists

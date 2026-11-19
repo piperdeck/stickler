@@ -6,7 +6,7 @@ enum NoteDocument {
 
     static func attributedString(_ note: Note) -> NSMutableAttributedString {
         let s = attributedString(text: note.text, bold: note.bold, italic: note.italic, links: note.links, images: note.images,
-                                 widgets: note.widgets, tables: note.tables)
+                                 widgets: note.widgets, tables: note.tables, stamps: note.stamps)
         let ns = s.string as NSString
         for start in note.collapsed where start >= 0 && start < ns.length {
             let para = ns.paragraphRange(for: NSRange(location: start, length: 0))
@@ -16,7 +16,8 @@ enum NoteDocument {
     }
 
     static func attributedString(text: String, bold: [Span], italic: [Span], links: [NoteLink] = [],
-                                 images: [NoteImage] = [], widgets: [NoteWidget] = [], tables: [NoteTable] = []) -> NSMutableAttributedString {
+                                 images: [NoteImage] = [], widgets: [NoteWidget] = [], tables: [NoteTable] = [],
+                                 stamps: [NoteStamp] = []) -> NSMutableAttributedString {
         let s = NSMutableAttributedString(string: text)
         apply(.stBold, spans: bold, to: s)
         apply(.stItalic, spans: italic, to: s)
@@ -32,6 +33,9 @@ enum NoteDocument {
         }
         for table in tables where table.location >= 0 && table.location < ns.length && ns.character(at: table.location) == 0xFFFC {
             s.addAttribute(.attachment, value: TableAttachment(TableBlock(table)), range: NSRange(location: table.location, length: 1))
+        }
+        for stamp in stamps where stamp.location >= 0 && stamp.location < ns.length && ns.character(at: stamp.location) == 0xFFFC {
+            s.addAttribute(.attachment, value: StampAttachment(StampBlock(stamp)), range: NSRange(location: stamp.location, length: 1))
         }
         return s
     }
@@ -140,6 +144,45 @@ enum NoteDocument {
         }
     }
 
+    /// The date stamps in `s`, with their locations.
+    static func stamps(in s: NSAttributedString) -> [NoteStamp] {
+        var stamps: [NoteStamp] = []
+        s.enumerateAttribute(.attachment, in: NSRange(location: 0, length: s.length), options: []) { value, range, _ in
+            guard let block = (value as? StampAttachment)?.block else { return }
+            for i in 0..<range.length { stamps.append(block.noteStamp(at: range.location + i)) }
+        }
+        return stamps
+    }
+
+    /// Each date stamp written out between square brackets (`[2026-11-19 14:30]`), in the
+    /// format chosen in Settings, for other apps.
+    static func flatteningStamps(_ s: NSAttributedString) -> NSAttributedString {
+        let stamps = stamps(in: s)
+        guard !stamps.isEmpty else { return s }
+        let out = NSMutableAttributedString(attributedString: s)
+        for stamp in stamps.reversed() {
+            var attrs = out.attributes(at: stamp.location, effectiveRange: nil)
+            attrs[.attachment] = nil
+            out.replaceCharacters(in: NSRange(location: stamp.location, length: 1),
+                                  with: NSAttributedString(string: stamp.text, attributes: attrs))
+        }
+        return out
+    }
+
+    /// Turns dates and times between square brackets (`[2026-11-19 14:30]`, `[2026-11-19]`,
+    /// or the format chosen in Settings) back into stamps, e.g. in pasted text.
+    static func makeStamps(in s: NSMutableAttributedString) {
+        let matches = StampFormat.bracketPattern.matches(in: s.string, range: NSRange(location: 0, length: s.length))
+        for match in matches.reversed() {
+            let ns = s.string as NSString
+            guard let (kind, date) = StampFormat.parseAny(ns.substring(with: match.range(at: 1))) else { continue }
+            var attrs = s.attributes(at: match.range.location, effectiveRange: nil)
+            attrs[.stBold] = nil
+            attrs[.stItalic] = nil
+            s.replaceCharacters(in: match.range, with: StampAttachment.string(for: StampBlock(kind: kind, date: date), attributes: attrs))
+        }
+    }
+
     /// The images in `s`, with their locations.
     static func images(in s: NSAttributedString) -> [NoteImage] {
         var images: [NoteImage] = []
@@ -168,9 +211,10 @@ enum NoteDocument {
         return out
     }
 
-    /// `s` as other apps should get it: without images, and with widgets and tables spelled out.
+    /// `s` as other apps should get it: without images, and with widgets, tables and date
+    /// stamps spelled out.
     static func forOtherApps(_ s: NSAttributedString) -> NSAttributedString {
-        flatteningTables(flatteningWidgets(removingImages(s)))
+        flatteningStamps(flatteningTables(flatteningWidgets(removingImages(s))))
     }
 
     /// The link chips in `s`, with their locations.
@@ -195,6 +239,8 @@ enum NoteDocument {
                 out.addAttribute(.attachment, value: WidgetAttachment(attachment.block.duplicate()), range: range)
             } else if let attachment = value as? TableAttachment {
                 out.addAttribute(.attachment, value: TableAttachment(attachment.block.duplicate()), range: range)
+            } else if let attachment = value as? StampAttachment {
+                out.addAttribute(.attachment, value: StampAttachment(attachment.block.duplicate()), range: range)
             }
         }
         return out
@@ -229,7 +275,7 @@ enum NoteDocument {
 
     static func fragmentData(for s: NSAttributedString) -> Data? {
         let note = Note(text: s.string, bold: spans(of: .stBold, in: s), italic: spans(of: .stItalic, in: s),
-                        links: links(in: s), images: images(in: s), widgets: widgets(in: s), tables: tables(in: s))
+                        links: links(in: s), images: images(in: s), widgets: widgets(in: s), tables: tables(in: s), stamps: stamps(in: s))
         return try? JSONEncoder().encode(note)
     }
 
@@ -302,7 +348,7 @@ enum NoteDocument {
     /// Images are left out. Collapsed paragraphs are written out in full.
     static func markdown(for note: Note) -> String {
         let s = attributedString(text: note.text, bold: note.bold, italic: note.italic, links: note.links,
-                                 images: note.images, widgets: note.widgets, tables: note.tables)
+                                 images: note.images, widgets: note.widgets, tables: note.tables, stamps: note.stamps)
         var text = markdownExport(flatteningChips(forOtherApps(emphasizing(s)))).string
         if !text.isEmpty, !text.hasSuffix("\n") { text += "\n" }
         return text

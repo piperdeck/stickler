@@ -14,6 +14,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     /// Whether the text carries highlights or answers from widgets, which must be cleared
     /// when the last widget goes.
     var hasWidgetDecorations = false
+    /// The date stamp under the pointer, drawn highlighted.
+    weak var hoveredStamp: StampAttachment?
     /// The list of widgets on offer while `:name` is being typed.
     var widgetCompletion: WidgetCompletion?
     /// The list as it was when Escape put it away; it stays away until the line changes.
@@ -169,6 +171,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     var images: [NoteImage] { NoteDocument.images(in: ownedStorage) }
     var widgets: [NoteWidget] { NoteDocument.widgets(in: ownedStorage) }
     var tables: [NoteTable] { NoteDocument.tables(in: ownedStorage) }
+    var stamps: [NoteStamp] { NoteDocument.stamps(in: ownedStorage) }
 
     /// Called when a chip changes outside of an edit, e.g. when its page's title arrives.
     var onChipChange: (() -> Void)?
@@ -879,6 +882,11 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             toggleCheckboxes(at: [prefix], withChildren: event.modifierFlags.contains(.option))
             return
         }
+        if isEditable, event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty,
+           let hit = stamp(at: point) {
+            showStampEditor(at: hit.index)
+            return
+        }
         if !event.modifierFlags.contains(.control), event.clickCount == 1,
            let (_, attachment) = chip(at: point) {
             open(attachment.chip)
@@ -962,8 +970,11 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         }
         let hoveredChip = chip(at: point)
         setHoveredChip(hoveredChip?.0)
+        let hoveredStamp = isEditable ? stamp(at: point) : nil
+        setHoveredStamp(hoveredStamp?.attachment)
         setHoveredFold(foldableParagraph(at: point))
-        let overCheckbox = (isEditable && (checkboxParagraph(at: point) != nil || widgetArrow(at: point) != nil || optionsChip(at: point) != nil))
+        let overCheckbox = (isEditable && (checkboxParagraph(at: point) != nil || widgetArrow(at: point) != nil || optionsChip(at: point) != nil
+                                           || hoveredStamp != nil))
             || hoveredChip != nil || chevronParagraph(at: point) != nil
         var cursor: NSCursor? = overCheckbox ? .pointingHand : nil
         if let hit = image(at: point) {
@@ -980,6 +991,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     public override func mouseExited(with event: NSEvent) {
         super.mouseExited(with: event)
         setHoveredChip(nil)
+        setHoveredStamp(nil)
         setHoveredFold(nil)
         if showingHandCursor { NSCursor.arrow.set() }
         showingHandCursor = false
@@ -2490,6 +2502,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         // Web addresses become chips, except in code, where they're just text.
         let chips = type == NoteDocument.noteFragmentType || isSelectionInCode ? [] : NoteDocument.makeChips(in: incoming)
         if type != NoteDocument.noteFragmentType, !isSelectionInCode {
+            NoteDocument.makeStamps(in: incoming)
             NoteDocument.makeWidgets(in: incoming)
             NoteDocument.makeTables(in: incoming)
         }
@@ -2524,6 +2537,10 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         // The image menu is shown here rather than returned, so AppKit doesn't add the text
         // view's AutoFill and Services items to it.
         if let menu = imageMenu(for: event) {
+            menu.popUp(positioning: nil, at: convert(event.locationInWindow, from: nil), in: self)
+            return nil
+        }
+        if let menu = stampMenu(for: event) {
             menu.popUp(positioning: nil, at: convert(event.locationInWindow, from: nil), in: self)
             return nil
         }
