@@ -47,8 +47,8 @@ scripts/build.sh install    # also copies it to /Applications
 | Wrap a selection in brackets or quotes | Select it and type `(`, `[`, `{`, `"`, `'` or `` ` `` |
 | Check an item off | Click its circle, or ⇧⌘U. Hold ⌥ (⌥-click, or ⌥⇧⌘U) to set the items nested under it the same way |
 | Undo | ⌘Z, or the undo arrow in the bar at the top of the note (it shows when the pointer reaches the top edge) |
-| Indent, outdent | Tab, Shift-Tab |
-| Move lines up or down | ⌥↑ / ⌥↓ (moves the line with the caret, or every line the selection touches) |
+| Indent, outdent | Tab, Shift-Tab. The lines nested under a line always come along |
+| Move lines up or down | ⌥↑ / ⌥↓ (moves the line with the caret, or every line the selection touches). The lines nested under them come along, and they hop over a line at their own level together with whatever is nested under it, never landing in between |
 | End a list | Press Return on an empty item |
 | Archive a note | Close it (⌘W) |
 | Export a note as a Markdown text file | ⌘E, or Export… in the ⋯ menu. Pick .md, .txt or an extension of your own |

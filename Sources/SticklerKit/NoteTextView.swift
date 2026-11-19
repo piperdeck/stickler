@@ -623,13 +623,22 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
     func shiftIndent(by delta: Int) {
         guard isEditable else { return }
+        // Lines nested under the selected ones always come along, keeping their shape.
+        let selected = ns.paragraphRange(for: unionOfSelection)
+        var starts = LineParser.paragraphStarts(ns, covering: selected)
+        let childrenEnd = indentChildrenEnd(of: selected)
+        if childrenEnd > NSMaxRange(selected) {
+            starts += LineParser.paragraphStarts(ns, covering: NSRange(location: NSMaxRange(selected), length: childrenEnd - NSMaxRange(selected)))
+        }
+        let lines = starts.map { LineParser.parse(ns, paragraphContaining: $0) }
+        // Indenting a line as far as it goes would flatten what's nested under it, so nothing moves.
+        if delta > 0, lines.contains(where: { $0.indent >= LineParser.maxIndent }) { NSSound.beep(); return }
         var edits: [(NSRange, String)] = []
-        for start in LineParser.paragraphStarts(ns, covering: unionOfSelection) {
-            let prefix = LineParser.parse(ns, paragraphContaining: start)
-            if delta > 0, prefix.indent < LineParser.maxIndent {
-                edits.append((NSRange(location: start, length: 0), "\t"))
-            } else if delta < 0, prefix.indent > 0 {
-                edits.append((NSRange(location: start, length: 1), ""))
+        for prefix in lines {
+            if delta > 0 {
+                edits.append((NSRange(location: prefix.start, length: 0), "\t"))
+            } else if prefix.indent > 0 {
+                edits.append((NSRange(location: prefix.start, length: 1), ""))
             }
         }
         if edits.isEmpty { NSSound.beep(); return }
@@ -649,6 +658,25 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             sel.length -= 1
         }
         return ns.paragraphRange(for: sel)
+    }
+
+    /// The shallowest indentation among the lines of `block`.
+    private func minimumIndent(of block: NSRange) -> Int {
+        LineParser.paragraphStarts(ns, covering: block)
+            .map { LineParser.parse(ns, paragraphContaining: $0).indent }.min() ?? 0
+    }
+
+    /// Where the lines nested under `block`'s lines (indented deeper than the shallowest of them,
+    /// straight after it) end. `NSMaxRange(block)` if there are none.
+    func indentChildrenEnd(of block: NSRange) -> Int {
+        let level = minimumIndent(of: block)
+        var end = NSMaxRange(block)
+        while end < ns.length {
+            let line = LineParser.parse(ns, paragraphContaining: end)
+            guard line.indent > level, NSMaxRange(line.paragraphRange) > end else { break }
+            end = NSMaxRange(line.paragraphRange)
+        }
+        return end
     }
 
     /// Whether lines starting at `block` would be part of `owner`'s section if they came right
@@ -672,6 +700,10 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         let folded = foldedRanges
         // A collapsed line takes what it hides along.
         if let hidden = folded.first(where: { $0.location == NSMaxRange(block) }) { block = NSUnionRange(block, hidden) }
+        // The lines nested under the moved ones always come along.
+        let childrenEnd = indentChildrenEnd(of: block)
+        if childrenEnd > NSMaxRange(block) { block.length = childrenEnd - block.location }
+        let level = minimumIndent(of: block)
         var neighbor: NSRange
         if up {
             guard block.location > 0 else { NSSound.beep(); return }
@@ -680,10 +712,30 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             guard NSMaxRange(block) < ns.length else { NSSound.beep(); return }
             neighbor = ns.paragraphRange(for: NSRange(location: NSMaxRange(block), length: 0))
         }
+        // Lines never land between a line at their own level and what's nested under it: they
+        // hop over a sibling together with its nested lines.
+        var hopped = false
+        if up {
+            var start = neighbor.location
+            while LineParser.parse(ns, paragraphContaining: start).indent > level, start > 0 {
+                start = ns.paragraphRange(for: NSRange(location: start - 1, length: 0)).location
+            }
+            if start < neighbor.location {
+                neighbor = NSRange(location: start, length: block.location - start)
+                hopped = true
+            }
+        } else if LineParser.parse(ns, paragraphContaining: neighbor.location).indent == level {
+            let end = indentChildrenEnd(of: neighbor)
+            if end > NSMaxRange(neighbor) {
+                neighbor.length = end - neighbor.location
+                hopped = true
+            }
+        }
         // Next to a collapsed section, the lines hop over it whole, unless where they'd land
         // belongs to it, in which case it's expanded once they're there.
-        let section: NSRange? = up ? folded.first { NSMaxRange($0) == block.location }
-                                   : folded.first { $0.location == NSMaxRange(neighbor) }
+        let section: NSRange? = hopped ? nil
+            : up ? folded.first { NSMaxRange($0) == block.location }
+                 : folded.first { $0.location == NSMaxRange(neighbor) }
         if let section, section.location > 0 {
             let owner = ns.paragraphRange(for: NSRange(location: section.location - 1, length: 0))
             if !wouldBelong(block, under: owner) {
