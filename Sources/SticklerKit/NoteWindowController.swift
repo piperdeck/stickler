@@ -346,6 +346,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
     /// back up; cleared when the pointer leaves.
     private var peekSuppressed = false
     private var isAnimatingFrame = false
+    private var frameAnimation = 0
     /// Whether the note is down to its strip (or on its way there).
     public var isShowingStrip: Bool { isCollapsed && !isPeeking }
 
@@ -471,8 +472,11 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
     private func animateFrame(to target: NSRect, animated: Bool, completion: @escaping () -> Void) {
         guard let window else { return }
         isAnimatingFrame = true
+        frameAnimation += 1
+        let id = frameAnimation
         let done = { [weak self] in
-            guard let self else { return }
+            // A newer animation (opening again before shutting finished) takes over.
+            guard let self, id == self.frameAnimation else { return }
             self.isAnimatingFrame = false
             completion()
             // The window moved under the pointer, which doesn't always send entered or exited.
