@@ -75,7 +75,8 @@ extension NoteTextView {
         guard !found.isEmpty || hasWidgetDecorations else { return }
         if selectedAnswer != nil { selectedAnswer = nil }
         let results = WidgetEngine.evaluate(ns, widgets: found.map {
-            WidgetEngine.Widget(location: $0.0, kind: $0.1.block.kind, direction: $0.1.block.direction, color: $0.1.block.color)
+            WidgetEngine.Widget(location: $0.0, kind: $0.1.block.kind, direction: $0.1.block.direction, color: $0.1.block.color,
+                                count: $0.1.block.count)
         })
 
         var changed: [Int] = []
@@ -171,13 +172,70 @@ extension NoteTextView {
         return target.contains(point) ? index : nil
     }
 
+    /// The widget chip under `point` (view coordinates), with the chip's rect, if there is one.
+    func widgetChip(at point: NSPoint) -> (index: Int, block: WidgetBlock, rect: NSRect)? {
+        guard ownedStorage.length > 0, let container = textContainer else { return nil }
+        let p = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
+        let glyph = noteLayoutManager.glyphIndex(for: p, in: container, fractionOfDistanceThroughGlyph: nil)
+        guard glyph < noteLayoutManager.numberOfGlyphs else { return nil }
+        let index = noteLayoutManager.characterIndexForGlyph(at: glyph)
+        guard index < ownedStorage.length,
+              let attachment = ownedStorage.attribute(.attachment, at: index, effectiveRange: nil) as? WidgetAttachment
+        else { return nil }
+        let line = rect(forCharacterAt: index)
+        let size = noteLayoutManager.attachmentSize(forGlyphAt: glyph)
+        let chip = NSRect(x: line.minX, y: line.minY, width: size.width, height: line.height)
+        return chip.contains(point) ? (index, attachment.block, chip) : nil
+    }
+
+    /// The `:wc` chip under `point` (but not its arrow), which opens its count options when clicked.
+    func countChip(at point: NSPoint) -> (index: Int, rect: NSRect)? {
+        guard isEditable, widgetArrow(at: point) == nil, let hit = widgetChip(at: point), hit.block.kind == .wc else { return nil }
+        return (hit.index, hit.rect)
+    }
+
+    /// Shows what the `:wc` at `index` counts, for changing.
+    func showCountOptions(at index: Int, rect: NSRect) {
+        guard let attachment = ownedStorage.attribute(.attachment, at: index, effectiveRange: nil) as? WidgetAttachment
+        else { return }
+        Self.presentCountOptions(self, attachment.block.count, rect) { [weak self] options in
+            self?.setCountOptions(options, forWidgetAt: index)
+        }
+    }
+
+    /// Shows the count options popover. Checks swap it out so no popover appears.
+    nonisolated(unsafe) static var presentCountOptions: (NoteTextView, NoteWidget.CountOptions, NSRect,
+                                                         @escaping (NoteWidget.CountOptions) -> Void) -> Void = { view, options, rect, change in
+        CountOptionsEditor.show(options, relativeTo: rect, of: view, onChange: change)
+    }
+
+    /// Changes what the `:wc` at `index` counts, as one undoable step.
+    func setCountOptions(_ options: NoteWidget.CountOptions, forWidgetAt index: Int) {
+        replaceWidget(at: index, actionName: "Change Count") { block in
+            guard block.kind == .wc, block.count != options else { return false }
+            block.count = options
+            return true
+        }
+    }
+
     /// Points the widget at `index` the other way, as one undoable step.
     func toggleWidgetDirection(at index: Int) {
+        guard index < ownedStorage.length,
+              let old = ownedStorage.attribute(.attachment, at: index, effectiveRange: nil) as? WidgetAttachment else { return }
+        replaceWidget(at: index, actionName: old.block.direction == .down ? "Look Up" : "Look Down") { block in
+            guard block.kind.hasDirection else { return false }
+            block.direction = block.direction.flipped
+            return true
+        }
+    }
+
+    /// Replaces the widget at `index` with a changed copy, as one undoable step. `change`
+    /// returns false to leave it as it is.
+    private func replaceWidget(at index: Int, actionName: String, _ change: (WidgetBlock) -> Bool) {
         guard isEditable, index < ownedStorage.length,
-              let old = ownedStorage.attribute(.attachment, at: index, effectiveRange: nil) as? WidgetAttachment,
-              old.block.kind.hasDirection else { return }
+              let old = ownedStorage.attribute(.attachment, at: index, effectiveRange: nil) as? WidgetAttachment else { return }
         let block = old.block.duplicate()
-        block.direction = block.direction.flipped
+        guard change(block) else { return }
         let range = NSRange(location: index, length: 1)
         let selection = selectedRange()
         let attrs = Self.withoutDerivedKeys(ownedStorage.attributes(at: index, effectiveRange: nil))
@@ -186,7 +244,7 @@ extension NoteTextView {
         guard shouldChangeText(in: range, replacementString: replacement.string) else { return }
         ownedStorage.replaceCharacters(in: range, with: replacement)
         didChangeText()
-        undoManager?.setActionName(block.direction == .up ? "Look Up" : "Look Down")
+        undoManager?.setActionName(actionName)
         breakUndoCoalescing()
         setSelectedRange(selection)
     }
@@ -573,4 +631,69 @@ private final class CompletionMenuRow: NSView {
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) { onChoose() }
+}
+
+// MARK: - What a word count counts
+
+/// The popover for a `:wc`: words or characters, and for characters, whether spaces and
+/// widgets count. Changes apply as they're made.
+final class CountOptionsEditor: NSViewController, NSPopoverDelegate {
+    private var options: NoteWidget.CountOptions
+    private let onChange: (NoteWidget.CountOptions) -> Void
+    private let mode = NSSegmentedControl(labels: ["Words", "Characters"], trackingMode: .selectOne, target: nil, action: nil)
+    private let whitespace = NSButton(checkboxWithTitle: "Include spaces", target: nil, action: nil)
+    private let widgets = NSButton(checkboxWithTitle: "Count widgets", target: nil, action: nil)
+
+    init(options: NoteWidget.CountOptions, onChange: @escaping (NoteWidget.CountOptions) -> Void) {
+        self.options = options
+        self.onChange = onChange
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    static func show(_ options: NoteWidget.CountOptions, relativeTo rect: NSRect, of view: NSView,
+                     onChange: @escaping (NoteWidget.CountOptions) -> Void) {
+        let editor = CountOptionsEditor(options: options, onChange: onChange)
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentViewController = editor
+        popover.delegate = editor
+        popover.show(relativeTo: rect, of: view, preferredEdge: .maxY)
+    }
+
+    override func loadView() {
+        for control in [mode, whitespace, widgets] as [NSControl] {
+            control.target = self
+            control.action = #selector(changed(_:))
+        }
+        widgets.toolTip = "Each widget, table, image and link counts as one character"
+        let options = NSStackView(views: [whitespace, widgets])
+        options.orientation = .vertical
+        options.alignment = .leading
+        options.spacing = 6
+        let stack = NSStackView(views: [mode, options])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 10
+        stack.edgeInsets = NSEdgeInsets(top: 12, left: 14, bottom: 12, right: 14)
+        view = stack
+        refresh()
+    }
+
+    private func refresh() {
+        mode.selectedSegment = options.characters ? 1 : 0
+        whitespace.state = options.whitespace ? .on : .off
+        widgets.state = options.widgets ? .on : .off
+        whitespace.isEnabled = options.characters
+        widgets.isEnabled = options.characters
+    }
+
+    @objc private func changed(_ sender: Any?) {
+        options.characters = mode.selectedSegment == 1
+        options.whitespace = whitespace.state == .on
+        options.widgets = widgets.state == .on
+        refresh()
+        onChange(options)
+    }
 }

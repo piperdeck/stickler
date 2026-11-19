@@ -8,6 +8,7 @@ enum WidgetEngine {
         var kind: NoteWidget.Kind
         var direction: NoteWidget.Direction
         var color: Int?
+        var count: NoteWidget.CountOptions = .words
     }
 
     struct Results: Equatable {
@@ -62,7 +63,8 @@ enum WidgetEngine {
                 for number in numbers { seen[number.range, default: []].append(color) }
                 results.values[widget.location] = Numbers.formatSum(numbers)
             case .wc:
-                results.values[widget.location] = Numbers.grouped(wordCount(s, range))
+                let count = widget.count.characters ? characterCount(s, range, options: widget.count) : wordCount(s, range)
+                results.values[widget.location] = Numbers.grouped(count)
             case .math:
                 let area = MathArea.evaluate(s, range: range)
                 results.answers += area.answers
@@ -116,6 +118,36 @@ enum WidgetEngine {
             uses[color] += 1
         }
         return assigned
+    }
+
+    /// The characters in `range`, leaving out indentation, list markers, heading marks and
+    /// line breaks, and spaces or widgets as `options` says. (Each widget, table, image or
+    /// link is one character.)
+    static func characterCount(_ s: NSString, _ range: NSRange, options: NoteWidget.CountOptions) -> Int {
+        guard range.length > 0 else { return 0 }
+        var count = 0
+        var loc = range.location
+        while loc < NSMaxRange(range) {
+            let para = s.paragraphRange(for: NSRange(location: loc, length: 0))
+            loc = NSMaxRange(para)
+            let prefix = LineParser.parse(s, paragraphRange: para)
+            var start = max(prefix.contentStart, range.location)
+            if let marks = HeadingParser.marksRange(s, prefix) { start = max(start, NSMaxRange(marks)) }
+            let end = min(prefix.contentEnd, NSMaxRange(range))
+            guard end > start else { continue }
+            for ch in s.substring(with: NSRange(location: start, length: end - start)) {
+                if ch == "\u{FFFC}" {
+                    if options.widgets { count += 1 }
+                } else if ch.isNewline {
+                    continue
+                } else if ch.isWhitespace {
+                    if options.whitespace { count += 1 }
+                } else {
+                    count += 1
+                }
+            }
+        }
+        return count
     }
 
     static func wordCount(_ s: NSString, _ range: NSRange) -> Int {

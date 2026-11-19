@@ -21,7 +21,7 @@ public struct NoteWidget: Codable, Equatable {
         public var summary: String {
             switch self {
             case .sum: return "Adds up the numbers"
-            case .wc: return "Counts the words"
+            case .wc: return "Counts the words or characters"
             case .math: return "Works out sums like 3 + 4 ="
             case .end: return "Stops other widgets looking further"
             }
@@ -37,17 +37,38 @@ public struct NoteWidget: Codable, Equatable {
         public var flipped: Direction { self == .down ? .up : .down }
     }
 
+    /// What a `:wc` counts: words (the default), or characters, with or without spaces and
+    /// with or without widgets.
+    public struct CountOptions: Codable, Equatable {
+        public var characters: Bool
+        /// Counting characters, whether spaces and tabs count. (Line breaks never do.)
+        public var whitespace: Bool
+        /// Counting characters, whether each widget, table, image or link counts as one.
+        public var widgets: Bool
+
+        public init(characters: Bool = false, whitespace: Bool = true, widgets: Bool = false) {
+            self.characters = characters
+            self.whitespace = whitespace
+            self.widgets = widgets
+        }
+
+        public static let words = CountOptions()
+    }
+
     public var location: Int
     public var kind: Kind
     public var direction: Direction
     /// Which of `WidgetColors` a sum is drawn in, so every sum in a note gets its own.
     public var color: Int?
+    /// What a `:wc` counts; nil for words.
+    public var count: CountOptions?
 
-    public init(location: Int, kind: Kind, direction: Direction = .down, color: Int? = nil) {
+    public init(location: Int, kind: Kind, direction: Direction = .down, color: Int? = nil, count: CountOptions? = nil) {
         self.location = location
         self.kind = kind
         self.direction = direction
         self.color = color
+        self.count = count
     }
 
     /// The widget as text, for other apps: `:sum`, or `:sum ↑` when it looks up.
@@ -108,25 +129,30 @@ final class WidgetBlock: NSObject {
     let kind: NoteWidget.Kind
     var direction: NoteWidget.Direction
     var color: Int?
+    /// What a `:wc` counts.
+    var count: NoteWidget.CountOptions
     /// What the chip shows: a sum or a word count.
     var value: String = ""
 
-    init(kind: NoteWidget.Kind, direction: NoteWidget.Direction = .down, color: Int? = nil) {
+    init(kind: NoteWidget.Kind, direction: NoteWidget.Direction = .down, color: Int? = nil,
+         count: NoteWidget.CountOptions = .words) {
         self.kind = kind
         self.direction = direction
         self.color = color
+        self.count = count
     }
 
     convenience init(_ widget: NoteWidget) {
-        self.init(kind: widget.kind, direction: widget.direction, color: widget.color)
+        self.init(kind: widget.kind, direction: widget.direction, color: widget.color, count: widget.count ?? .words)
     }
 
     func noteWidget(at location: Int) -> NoteWidget {
-        NoteWidget(location: location, kind: kind, direction: direction, color: kind == .sum ? color : nil)
+        NoteWidget(location: location, kind: kind, direction: direction, color: kind == .sum ? color : nil,
+                   count: kind == .wc && count != .words ? count : nil)
     }
 
     func duplicate() -> WidgetBlock {
-        let copy = WidgetBlock(kind: kind, direction: direction, color: color)
+        let copy = WidgetBlock(kind: kind, direction: direction, color: color, count: count)
         copy.value = value
         return copy
     }
@@ -204,8 +230,9 @@ final class WidgetCell: NSTextAttachmentCell {
             s.append(NSAttributedString(string: block.value.isEmpty ? "0" : block.value, attributes: strong))
         case .wc:
             let count = block.value.isEmpty ? "0" : block.value
+            let unit = block.count.characters ? "character" : "word"
             s.append(NSAttributedString(string: count, attributes: strong))
-            s.append(NSAttributedString(string: count == "1" ? " word" : " words", attributes: dim))
+            s.append(NSAttributedString(string: " " + unit + (count == "1" ? "" : "s"), attributes: dim))
         case .math:
             s.append(NSAttributedString(string: "Math", attributes: dim))
         case .end:

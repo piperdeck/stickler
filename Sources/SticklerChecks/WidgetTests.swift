@@ -204,6 +204,51 @@ struct WidgetEditorTests {
         expect(e.widgetValues == ["7"])
     }
 
+    func wordCountCanCountCharacters() {
+        let e = Editor()
+        e.loadWithWidgets(":wc\n# Big day\n• two words\n\t[ ] ok :sum")
+        expect(e.widgetValues == ["6"])
+        var options = NoteWidget.CountOptions(characters: true)
+        e.event { e.view.setCountOptions(options, forWidgetAt: 0) }
+        // "Big day" 7, "two words" 9, "ok :sum" 7; marks, indents and line breaks don't count.
+        expect(e.widgetValues == ["23"])
+        options.whitespace = false
+        e.event { e.view.setCountOptions(options, forWidgetAt: 0) }
+        expect(e.widgetValues == ["20"])
+        expect(e.widget(at: 0)?.count == options)
+        // The options are saved with the widget, and undo takes each change back.
+        expect(NoteDocument.widgets(in: e.view.textStorage!).first?.count == options)
+        e.undo.undo()
+        expect(e.widgetValues == ["23"])
+        e.undo.undo()
+        expect(e.widgetValues == ["6"] && NoteDocument.widgets(in: e.view.textStorage!).first?.count == nil)
+    }
+
+    func countingWidgetsCountsEachAsOne() {
+        let s = "a\u{FFFC}b c" as NSString
+        let all = NSRange(location: 0, length: s.length)
+        expect(WidgetEngine.characterCount(s, all, options: .init(characters: true, whitespace: true, widgets: false)) == 4)
+        expect(WidgetEngine.characterCount(s, all, options: .init(characters: true, whitespace: true, widgets: true)) == 5)
+        expect(WidgetEngine.characterCount(s, all, options: .init(characters: true, whitespace: false, widgets: true)) == 4)
+    }
+
+    func clickingAWordCountOpensItsOptions() throws {
+        let e = Editor()
+        e.loadWithWidgets(":wc\nsome words")
+        var shown: NoteWidget.CountOptions?
+        var change: ((NoteWidget.CountOptions) -> Void)?
+        let saved = NoteTextView.presentCountOptions
+        NoteTextView.presentCountOptions = { _, options, _, onChange in shown = options; change = onChange }
+        defer { NoteTextView.presentCountOptions = saved }
+        e.view.layoutManager?.ensureLayout(for: e.view.textContainer!)
+        let hit = try require(e.view.widgetChip(at: NSPoint(x: e.view.textContainerOrigin.x + 6, y: e.view.rect(forCharacterAt: 0).midY)))
+        let chip = try require(e.view.countChip(at: NSPoint(x: hit.rect.minX + 4, y: hit.rect.midY)))
+        e.view.showCountOptions(at: chip.index, rect: chip.rect)
+        expect(shown == .words)
+        e.event { change?(NoteWidget.CountOptions(characters: true)) }
+        expect(e.widgetValues == ["10"])
+    }
+
     func mathAnswersAreMarked() {
         let e = Editor()
         e.loadWithWidgets(":math\nx = 6\nx * 7 =")
@@ -350,6 +395,9 @@ let widgetChecks: [(String, () throws -> Void)] = [
     ("WidgetEditorTests.sumUpdatesAsYouType", { WidgetEditorTests().sumUpdatesAsYouType() }),
     ("WidgetEditorTests.secondSumGetsAnotherColor", { WidgetEditorTests().secondSumGetsAnotherColor() }),
     ("WidgetEditorTests.arrowFlipsDirection", { WidgetEditorTests().arrowFlipsDirection() }),
+    ("WidgetEditorTests.wordCountCanCountCharacters", { WidgetEditorTests().wordCountCanCountCharacters() }),
+    ("WidgetEditorTests.countingWidgetsCountsEachAsOne", { WidgetEditorTests().countingWidgetsCountsEachAsOne() }),
+    ("WidgetEditorTests.clickingAWordCountOpensItsOptions", { try WidgetEditorTests().clickingAWordCountOpensItsOptions() }),
     ("WidgetEditorTests.mathAnswersAreMarked", { WidgetEditorTests().mathAnswersAreMarked() }),
     ("WidgetEditorTests.typingBesideWidgetStartsNewLine", { WidgetEditorTests().typingBesideWidgetStartsNewLine() }),
     ("WidgetEditorTests.backspaceAfterWidgetSelectsIt", { WidgetEditorTests().backspaceAfterWidgetSelectsIt() }),
