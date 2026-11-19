@@ -116,9 +116,9 @@ struct WidgetEditorTests {
     func typingColonOffersWidgets() {
         let e = Editor()
         e.type(":")
-        expect(e.view.widgetCompletion?.matches == NoteWidget.Kind.allCases)
+        expect(e.view.widgetCompletion?.matches == NoteMacro.all)
         e.type("s")
-        expect(e.view.widgetCompletion?.matches == [.sum])
+        expect(e.view.widgetCompletion?.matches == [.widget(.sum)])
         e.type("x")
         expect(e.view.widgetCompletion == nil)
     }
@@ -138,7 +138,7 @@ struct WidgetEditorTests {
         let e = Editor()
         e.type(":")
         e.press(#selector(NSResponder.moveDown(_:)))
-        expect(e.view.widgetCompletion?.selectedKind == .wc)
+        expect(e.view.widgetCompletion?.selectedMacro == .widget(.wc))
         e.returnKey()
         expect(e.widget(at: 0)?.kind == .wc)
         expect(e.text == "\u{FFFC}\n")
@@ -168,7 +168,7 @@ struct WidgetEditorTests {
         expect(e.text == ":su\n")
         e.backspace()
         e.backspace()
-        expect(e.view.widgetCompletion?.matches == [.sum])
+        expect(e.view.widgetCompletion?.matches == [.widget(.sum)])
     }
 
     func sumUpdatesAsYouType() {

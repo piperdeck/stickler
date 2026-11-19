@@ -5,6 +5,8 @@ import AppKit
 final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
     var style = NoteStyle(fontSize: Note.defaultFontSize)
     var palette = NotePalette.of(.yellow)
+    /// Called whenever a pass of layout finishes, which may have moved the note's tables.
+    var onLayoutComplete: (() -> Void)?
 
     override init() {
         super.init()
@@ -12,6 +14,10 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    func layoutManager(_ layoutManager: NSLayoutManager, didCompleteLayoutFor textContainer: NSTextContainer?, atEnd layoutFinishedFlag: Bool) {
+        onLayoutComplete?()
+    }
 
     // MARK: Collapsed sections
 
@@ -275,7 +281,8 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
     override func fillBackgroundRectArray(_ rectArray: UnsafePointer<NSRect>, count rectCount: Int,
                                           forCharacterRange charRange: NSRange, color: NSColor) {
         if charRange.length == 1, let storage = textStorage, charRange.location < storage.length,
-           storage.attribute(.attachment, at: charRange.location, effectiveRange: nil) is ImageAttachment {
+           storage.attribute(.attachment, at: charRange.location, effectiveRange: nil) is ImageAttachment
+            || storage.attribute(.attachment, at: charRange.location, effectiveRange: nil) is TableAttachment {
             return
         }
         super.fillBackgroundRectArray(rectArray, count: rectCount, forCharacterRange: charRange, color: color)

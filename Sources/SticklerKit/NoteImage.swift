@@ -497,6 +497,7 @@ struct ImageEdge: Equatable {
 final class ImageWidthPicker: NSViewController, NSTextFieldDelegate, NSPopoverDelegate {
     private let initial: Int
     private let range: ClosedRange<Int>
+    private let label: String
     private let onFinish: (CGFloat?) -> Void
     private let field = NSTextField()
     private let stepper = NSStepper()
@@ -504,9 +505,10 @@ final class ImageWidthPicker: NSViewController, NSTextFieldDelegate, NSPopoverDe
     private var finished = false
     weak var presentingPopover: NSPopover?
 
-    init(width: CGFloat, range: ClosedRange<Int>, onFinish: @escaping (CGFloat?) -> Void) {
+    init(width: CGFloat, range: ClosedRange<Int>, title: String = "Maximum width", onFinish: @escaping (CGFloat?) -> Void) {
         initial = Int(width.rounded())
         self.range = range
+        self.label = title
         self.onFinish = onFinish
         super.init(nibName: nil, bundle: nil)
     }
@@ -534,11 +536,11 @@ final class ImageWidthPicker: NSViewController, NSTextFieldDelegate, NSPopoverDe
         stepper.target = self
         stepper.action = #selector(stepped(_:))
 
-        let title = NSTextField(labelWithString: "Maximum width")
-        title.textColor = .secondaryLabelColor
+        let caption = NSTextField(labelWithString: label)
+        caption.textColor = .secondaryLabelColor
         let unit = NSTextField(labelWithString: "pt")
         unit.textColor = .secondaryLabelColor
-        let row = NSStackView(views: [title, field, stepper, unit])
+        let row = NSStackView(views: [caption, field, stepper, unit])
         row.spacing = 6
         row.edgeInsets = NSEdgeInsets(top: 12, left: 14, bottom: 12, right: 14)
         view = row
@@ -592,9 +594,9 @@ final class ImageWidthPicker: NSViewController, NSTextFieldDelegate, NSPopoverDe
     }
 
     @discardableResult
-    static func show(width: CGFloat, range: ClosedRange<Int>, relativeTo rect: NSRect, of view: NSView,
+    static func show(width: CGFloat, range: ClosedRange<Int>, title: String = "Maximum width", relativeTo rect: NSRect, of view: NSView,
                      onFinish: @escaping (CGFloat?) -> Void) -> NSPopover {
-        let picker = ImageWidthPicker(width: width, range: range, onFinish: onFinish)
+        let picker = ImageWidthPicker(width: width, range: range, title: title, onFinish: onFinish)
         let popover = NSPopover()
         popover.behavior = .transient
         popover.contentViewController = picker

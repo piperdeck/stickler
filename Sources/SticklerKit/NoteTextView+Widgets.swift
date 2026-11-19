@@ -7,16 +7,40 @@ extension NSAttributedString.Key {
     static let stMathAnswer = NSAttributedString.Key("app.stickler.mathAnswer")
 }
 
-/// The list of widgets offered while `:name` is typed at the start of an empty line.
+/// What can be made by typing `:name` at the start of an empty line: a widget, or a table.
+enum NoteMacro: Equatable {
+    case widget(NoteWidget.Kind)
+    case table
+
+    static let all: [NoteMacro] = NoteWidget.Kind.allCases.map { .widget($0) } + [.table]
+
+    /// What it's typed as, after the colon.
+    var name: String {
+        switch self {
+        case .widget(let kind): return kind.name
+        case .table: return "table"
+        }
+    }
+
+    /// Shown beside the name in the list.
+    var summary: String {
+        switch self {
+        case .widget(let kind): return kind.summary
+        case .table: return "A grid of cells, like a small spreadsheet"
+        }
+    }
+}
+
+/// The list of widgets (and tables) offered while `:name` is typed at the start of an empty line.
 struct WidgetCompletion: Equatable {
     /// From the start of the line through the caret: what a chosen widget replaces.
     var range: NSRange
     /// What was typed after the colon.
     var query: String
-    var matches: [NoteWidget.Kind]
+    var matches: [NoteMacro]
     var selected: Int
 
-    var selectedKind: NoteWidget.Kind { matches[selected] }
+    var selectedMacro: NoteMacro { matches[selected] }
 }
 
 /// The variables offered while a name is typed in a math area.
@@ -91,16 +115,23 @@ extension NoteTextView {
 
     // MARK: Keeping widgets on lines of their own
 
+    /// Whether the character at `index` is a widget or a table, which keep to lines of their own.
+    func isLineBlock(at index: Int) -> Bool {
+        guard index >= 0, index < ownedStorage.length else { return false }
+        let attachment = ownedStorage.attribute(.attachment, at: index, effectiveRange: nil)
+        return attachment is WidgetAttachment || attachment is TableAttachment
+    }
+
     /// Typing right after a widget starts a new line first; typing right before one (at the
     /// start of its line) pushes it down a line.
     func keepTypingOffWidgetLines() {
         let sel = selectedRange()
         guard isEditable, selectedRanges.count == 1, sel.length == 0 else { return }
-        if sel.location > 0, ownedStorage.attribute(.attachment, at: sel.location - 1, effectiveRange: nil) is WidgetAttachment,
+        if sel.location > 0, isLineBlock(at: sel.location - 1),
            sel.location == ns.length || LineParser.isNewline(ns.character(at: sel.location)) {
             super.insertText("\n", replacementRange: sel)
         } else if sel.location < ns.length,
-                  ownedStorage.attribute(.attachment, at: sel.location, effectiveRange: nil) is WidgetAttachment,
+                  isLineBlock(at: sel.location),
                   sel.location == 0 || LineParser.isNewline(ns.character(at: sel.location - 1)) {
             super.insertText("\n", replacementRange: sel)
             setSelectedRange(NSRange(location: sel.location, length: 0))
@@ -112,7 +143,7 @@ extension NoteTextView {
     func selectWidgetBeforeLine() -> Bool {
         let sel = selectedRange()
         guard sel.length == 0, sel.location >= 2, ns.character(at: sel.location - 1) == 0x0A,
-              ownedStorage.attribute(.attachment, at: sel.location - 2, effectiveRange: nil) is WidgetAttachment else { return false }
+              isLineBlock(at: sel.location - 2) else { return false }
         let prefix = LineParser.parse(ns, paragraphContaining: sel.location)
         guard prefix.start == sel.location, !(prefix.isContentEmpty && prefix.length == 0) else { return false }
         setSelectedRange(NSRange(location: sel.location - 2, length: 1))
@@ -173,7 +204,7 @@ extension NoteTextView {
         guard content.hasPrefix(":") else { return nil }
         let query = String(content.dropFirst())
         guard query.allSatisfy({ $0.isLetter }) else { return nil }
-        let matches = NoteWidget.Kind.allCases.filter { $0.name.hasPrefix(query.lowercased()) }
+        let matches = NoteMacro.all.filter { $0.name.hasPrefix(query.lowercased()) }
         guard !matches.isEmpty else { return nil }
         return WidgetCompletion(range: NSRange(location: prefix.start, length: prefix.contentEnd - prefix.start),
                                 query: query, matches: matches, selected: 0)
@@ -192,7 +223,7 @@ extension NoteTextView {
         }
         // Keep the highlighted row while it still matches.
         if let current = widgetCompletion, var candidate = next,
-           let kept = candidate.matches.firstIndex(of: current.selectedKind) {
+           let kept = candidate.matches.firstIndex(of: current.selectedMacro) {
             candidate.selected = kept
             next = candidate
         }
@@ -291,7 +322,7 @@ extension NoteTextView {
     /// Takes the row at `index` of whichever list is showing.
     func chooseCompletion(at index: Int) {
         if let completion = widgetCompletion, completion.matches.indices.contains(index) {
-            insertWidget(completion.matches[index], replacing: completion.range)
+            insertMacro(completion.matches[index], replacing: completion.range)
         } else if let completion = variableCompletion, completion.matches.indices.contains(index) {
             insertVariable(completion.matches[index], replacing: completion.range)
         }
@@ -327,9 +358,16 @@ extension NoteTextView {
     /// Typing a space right after a widget's whole name (`:sum `) makes the widget.
     func completeWidget(onTyping typed: String) -> Bool {
         guard typed == " ", let candidate = widgetCompletionCandidate(),
-              let kind = NoteWidget.Kind(rawValue: candidate.query.lowercased()) else { return false }
-        insertWidget(kind, replacing: candidate.range)
+              let macro = NoteMacro.all.first(where: { $0.name == candidate.query.lowercased() }) else { return false }
+        insertMacro(macro, replacing: candidate.range)
         return true
+    }
+
+    func insertMacro(_ macro: NoteMacro, replacing range: NSRange) {
+        switch macro {
+        case .widget(let kind): insertWidget(kind, replacing: range)
+        case .table: insertTable(replacing: range)
+        }
     }
 
     /// Replaces `range` (a line's text) with a widget, and leaves the caret on an empty line

@@ -42,6 +42,11 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     /// inside is expanded.
     var pendingFoldReveal = false
     let chevronView = FoldChevronView()
+    /// The views laid over the note's tables, by table.
+    var tableViews: [ObjectIdentifier: TableView] = [:]
+    var hasTables = false
+    var isPositioningTables = false
+    var tablePositioningScheduled = false
 
     var noteLayoutManager: NoteLayoutManager { layoutManager as! NoteLayoutManager }
 
@@ -108,6 +113,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         chevronView.frame = bounds
         chevronView.autoresizingMask = [.width, .height]
         addSubview(chevronView)
+        noteLayoutManager.onLayoutComplete = { [weak self] in self?.setNeedsTablePositioning() }
         refreshTypingAttributes()
     }
 
@@ -141,6 +147,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         hoveredFold = nil
         refreshFolds()
         refreshWidgets()
+        positionTables()
         breakUndoCoalescing()
         undoManager?.removeAllActions()
         setSelectedRange(NSRange(location: ownedStorage.length, length: 0))
@@ -155,6 +162,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     var links: [NoteLink] { NoteDocument.links(in: ownedStorage) }
     var images: [NoteImage] { NoteDocument.images(in: ownedStorage) }
     var widgets: [NoteWidget] { NoteDocument.widgets(in: ownedStorage) }
+    var tables: [NoteTable] { NoteDocument.tables(in: ownedStorage) }
 
     /// Called when a chip changes outside of an edit, e.g. when its page's title arrives.
     var onChipChange: (() -> Void)?
@@ -169,6 +177,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         isRestyling = false
         refreshFolds()
         refreshWidgets()
+        positionTables()
     }
 
     // MARK: NSTextStorageDelegate
@@ -228,6 +237,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         }
         // What widgets show depends on text anywhere in the note.
         refreshWidgets()
+        // Tables move with the text around them.
+        positionTables()
     }
 
     public override func didChangeText() {
@@ -527,6 +538,11 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     public override func insertNewline(_ sender: Any?) {
         let sel = selectedRange()
         guard !hasMarkedText(), selectedRanges.count == 1 else { return super.insertNewline(sender) }
+        // Return on a selected table goes into it.
+        if let (index, _) = selectedTable, let table = tableView(at: index) {
+            table.activate(TableView.Cell(row: 0, column: 0))
+            return
+        }
         let prefix = LineParser.parse(ns, paragraphContaining: sel.location)
 
         // Return at the end of an opening ``` line adds the closing fence below.
@@ -743,6 +759,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         if !isSelectingAnswer { selectedAnswer = nil }
         super.setSelectedRanges(adjusted, affinity: affinity, stillSelecting: stillSelecting)
         if !stillSelecting { updateWidgetCompletion(typing: false) }
+        refreshTableSelection()
     }
 
     /// If the caret sits at the start of an item's text, moving left jumps to the previous line.
@@ -757,12 +774,34 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         return true
     }
 
+    public override func moveDown(_ sender: Any?) {
+        let before = selectedRange()
+        super.moveDown(sender)
+        enterTableIfCaretLanded(from: before, down: true)
+    }
+
+    public override func moveUp(_ sender: Any?) {
+        let before = selectedRange()
+        super.moveUp(sender)
+        enterTableIfCaretLanded(from: before, down: false)
+    }
+
     public override func moveLeft(_ sender: Any?) {
+        if enterTableSideways(right: false) { return }
         if !moveBackOverPrefix() { super.moveLeft(sender) }
     }
 
     public override func moveBackward(_ sender: Any?) {
+        if enterTableSideways(right: false) { return }
         if !moveBackOverPrefix() { super.moveBackward(sender) }
+    }
+
+    public override func moveRight(_ sender: Any?) {
+        if !enterTableSideways(right: true) { super.moveRight(sender) }
+    }
+
+    public override func moveForward(_ sender: Any?) {
+        if !enterTableSideways(right: true) { super.moveForward(sender) }
     }
 
     public override func moveWordLeft(_ sender: Any?) {
@@ -876,6 +915,12 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
     public override func mouseMoved(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
+        // A table sets its own cursors.
+        if uncoveredRect.contains(point), tableView(atPoint: point) != nil {
+            setHoveredChip(nil)
+            showingHandCursor = false
+            return
+        }
         guard uncoveredRect.contains(point) else {
             setHoveredChip(nil)
             setHoveredFold(nil)
@@ -1247,6 +1292,12 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     }
 
     private func validateFormatItem(_ item: NSValidatedUserInterfaceItem) -> Bool? {
+        guard let valid = validateNoteFormatItem(item) else { return nil }
+        // While a table's cell is being edited, the note's own formatting doesn't apply.
+        return editingTable == nil && valid
+    }
+
+    private func validateNoteFormatItem(_ item: NSValidatedUserInterfaceItem) -> Bool? {
         switch item.action {
         case #selector(toggleBold(_:)):
             (item as? NSMenuItem)?.state = isActive(.stBold) ? .on : .off
@@ -1493,6 +1544,14 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     }
 
     private var widthPopover: NSPopover?
+
+    typealias TableSizePickerPresenter = (NSView, String, CGFloat, ClosedRange<Int>, NSRect, @escaping (CGFloat?) -> Void) -> Void
+
+    /// Shows the picker for a table column's maximum width or a row's maximum height. Checks
+    /// swap it out so no popover appears.
+    nonisolated(unsafe) static var presentTableSizePicker: TableSizePickerPresenter = { view, title, value, range, rect, finish in
+        ImageWidthPicker.show(width: value, range: range, title: title, relativeTo: rect, of: view, onFinish: finish)
+    }
 
     struct ImageHit {
         var index: Int
@@ -1742,7 +1801,10 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         }
     }
 
-    private func containsImages(_ s: NSAttributedString) -> Bool { !NoteDocument.images(in: s).isEmpty }
+    /// Whether `s` holds images or tables, which sit on lines of their own.
+    private func containsImages(_ s: NSAttributedString) -> Bool {
+        !NoteDocument.images(in: s).isEmpty || !NoteDocument.tables(in: s).isEmpty
+    }
 
     /// What to take away when `range` is moved somewhere else. Lines of images go whole: a
     /// selection of whole lines takes its line break too (the one before it, on the last line).
@@ -2288,7 +2350,10 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         }
         // Web addresses become chips, except in code, where they're just text.
         let chips = type == NoteDocument.noteFragmentType || isSelectionInCode ? [] : NoteDocument.makeChips(in: incoming)
-        if type != NoteDocument.noteFragmentType, !isSelectionInCode { NoteDocument.makeWidgets(in: incoming) }
+        if type != NoteDocument.noteFragmentType, !isSelectionInCode {
+            NoteDocument.makeWidgets(in: incoming)
+            NoteDocument.makeTables(in: incoming)
+        }
         insertPasted(incoming)
         for chip in chips { lookUp(chip, title: chip.title.isEmpty, icon: true) }
         return true

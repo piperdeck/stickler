@@ -1,0 +1,1191 @@
+import AppKit
+
+/// A table in a note, laid over the attachment character that holds its place in the text.
+/// It spans the note's full width, so a table wider than the note runs on under the note's
+/// edge and scrolls sideways. A slim row of grab handles above the columns and a column of
+/// them beside the rows are always in view, as are any frozen rows and columns.
+final class TableView: NSView {
+    struct Cell: Equatable {
+        var row: Int
+        var column: Int
+    }
+
+    enum Direction { case up, down, left, right }
+
+    /// How a move between cells was asked for, which decides what happens at the table's edge.
+    enum Via { case tab, returnKey, arrow }
+
+    weak var textView: NoteTextView?
+    let block: TableBlock
+    /// The cell being edited.
+    private(set) var active: Cell?
+    let editor = TableCellEditor()
+    private let editorClip = TableClipView()
+
+    /// Where the table starts across the view, before scrolling sideways: the start of its line.
+    var contentX: CGFloat = 0 {
+        didSet {
+            guard contentX != oldValue else { return }
+            setScrollX(scrollX)
+            needsDisplay = true
+            layoutEditor()
+        }
+    }
+
+    /// How far the table has been scrolled sideways.
+    private(set) var scrollX: CGFloat = 0
+
+    var font: NSFont = .systemFont(ofSize: NSFont.systemFontSize) {
+        didSet {
+            guard font != oldValue else { return }
+            editor.font = font
+            editor.typingAttributes = CellText.attributes(font)
+            contentDidChange()
+        }
+    }
+
+    /// Whether the table is the note's whole selection, selected as one thing.
+    var isSelectedAsObject = false {
+        didSet { if isSelectedAsObject != oldValue { needsDisplay = true } }
+    }
+
+    /// The table as it was when the current cell was entered; the first change made in the
+    /// cell registers it for undo, so undo takes back the cell's edit as a whole.
+    private var sessionStart: TableContent?
+    private var sessionRegistered = false
+
+    private var hovered: TableHit?
+    /// The guide shown while a column or row's maximum size is dragged: where it would be.
+    private var resizeGuide: (column: Int?, row: Int?, size: CGFloat)?
+    /// Where a dragged row or column would go: before the column or row at this index.
+    private var dropIndicator: (isColumn: Bool, index: Int)?
+
+    init(block: TableBlock, textView: NoteTextView) {
+        self.block = block
+        self.textView = textView
+        super.init(frame: .zero)
+        autoresizingMask = [.width]
+        editor.table = self
+        editorClip.isHidden = true
+        editorClip.addSubview(editor)
+        addSubview(editorClip)
+        // Tables saved before pruning existed may end in empty rows or columns.
+        var content = block.content
+        if content.pruneEmptyEdges() { block.content = content }
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+
+    var content: TableContent { block.content }
+    var layout: TableLayout { block.layout(font: font) }
+
+    // MARK: Geometry
+
+    /// The left edge of the first column, before scrolling.
+    var gridLeft: CGFloat { contentX + layout.gridOrigin.x }
+    var gridTop: CGFloat { layout.gridOrigin.y }
+
+    /// The right edge the table scrolls in to: the note's text margin.
+    private var viewRight: CGFloat { bounds.maxX - (textView?.textContainerInset.width ?? 14) }
+
+    var maxScrollX: CGFloat { max(0, gridLeft + layout.gridSize.width + 1 - viewRight) }
+
+    func setScrollX(_ x: CGFloat) {
+        let clamped = min(max(0, x), maxScrollX).rounded()
+        guard clamped != scrollX else { return }
+        scrollX = clamped
+        needsDisplay = true
+        layoutEditor()
+    }
+
+    /// How far the frozen rows and the column handles have moved down to stay at the top of
+    /// the note while the rest of the table scrolls under them.
+    var stickyOffset: CGFloat {
+        let l = layout
+        let visible = visibleRect
+        guard !visible.isEmpty else { return 0 }
+        let limit = l.gridSize.height - l.rowY[content.frozenRows]
+        return min(max(0, visible.minY - l.metrics.topPad), max(0, limit)).rounded()
+    }
+
+    /// Where the frozen columns (and the row handles) end: anything scrolled sideways goes under them.
+    private var frozenRight: CGFloat { gridLeft + layout.columnX[content.frozenColumns] }
+
+    /// Where the frozen rows (and the column handles) end, as drawn.
+    private func frozenBottom(_ sticky: CGFloat) -> CGFloat { gridTop + layout.rowY[content.frozenRows] + sticky }
+
+    /// One drawn piece of the table: a cell, or a grab handle (row -1 is the row of column
+    /// handles, column -1 the column of row handles), and the region it can show in.
+    struct Element {
+        var row: Int
+        var column: Int
+        var rect: NSRect
+        var clip: NSRect
+    }
+
+    private func isRowFrozen(_ row: Int) -> Bool { row < content.frozenRows }
+    private func isColumnFrozen(_ column: Int) -> Bool { column < content.frozenColumns }
+
+    func element(row: Int, column: Int, sticky: CGFloat? = nil) -> Element {
+        let l = layout
+        let sticky = sticky ?? stickyOffset
+        let rowFrozen = isRowFrozen(row), columnFrozen = isColumnFrozen(column)
+        let x = column < 0 ? contentX : gridLeft + l.columnX[column] - (columnFrozen ? 0 : scrollX)
+        let width = column < 0 ? l.metrics.handle : l.columnWidths[column]
+        let y = row < 0 ? l.metrics.topPad + sticky : gridTop + l.rowY[row] + (rowFrozen ? sticky : 0)
+        let height = row < 0 ? l.metrics.handle : l.rowHeights[row]
+        let minX = columnFrozen ? bounds.minX : max(bounds.minX, frozenRight)
+        let minY = rowFrozen ? bounds.minY : max(bounds.minY, frozenBottom(sticky))
+        let clip = NSRect(x: minX, y: minY, width: max(0, bounds.maxX - minX), height: max(0, bounds.maxY - minY))
+        return Element(row: row, column: column, rect: NSRect(x: x, y: y, width: width, height: height), clip: clip)
+    }
+
+    /// Every piece, in drawing order: what scrolls first, then what stays put on top of it.
+    func elements() -> [Element] {
+        let sticky = stickyOffset
+        var out: [Element] = []
+        for (rowFrozen, columnFrozen) in [(false, false), (false, true), (true, false), (true, true)] {
+            for row in -1..<content.rowCount where isRowFrozen(row) == rowFrozen {
+                for column in -1..<content.columnCount where isColumnFrozen(column) == columnFrozen && (row >= 0 || column >= 0) {
+                    out.append(element(row: row, column: column, sticky: sticky))
+                }
+            }
+        }
+        return out
+    }
+
+    /// Where the cell is drawn, in this view.
+    func rect(of cell: Cell) -> NSRect { element(row: cell.row, column: cell.column).rect }
+
+    /// The part of the view the table covers; clicks elsewhere go to the text.
+    var tableArea: NSRect {
+        let l = layout
+        let right = content.frozenColumns < content.columnCount ? gridLeft + l.gridSize.width + 1 - scrollX : gridLeft + l.gridSize.width + 1
+        return NSRect(x: contentX, y: 0, width: max(0, min(bounds.maxX, right + 2) - contentX), height: bounds.height)
+    }
+
+    // MARK: Drawing
+
+    override func draw(_ dirtyRect: NSRect) {
+        let l = layout
+        let all = elements()
+        let tableActive = active != nil
+        let lineColor = NSColor.textColor
+        let context = NSGraphicsContext.current?.cgContext
+
+        for element in all where element.rect.intersects(dirtyRect) {
+            let visible = element.rect.intersection(element.clip)
+            guard !visible.isEmpty else { continue }
+            NSGraphicsContext.saveGraphicsState()
+            element.clip.clip()
+            if element.row < 0 || element.column < 0 {
+                drawHandle(element, tableActive: tableActive)
+            } else {
+                drawCell(element, metrics: l.metrics)
+            }
+            NSGraphicsContext.restoreGraphicsState()
+        }
+
+        // The grid lines go on as one faint layer, so where they cross isn't darker.
+        context?.saveGState()
+        context?.setAlpha(0.16)
+        context?.beginTransparencyLayer(auxiliaryInfo: nil)
+        lineColor.setFill()
+        for element in all where element.row >= 0 && element.column >= 0 {
+            NSGraphicsContext.saveGraphicsState()
+            element.clip.clip()
+            let r = element.rect
+            NSRect(x: r.minX, y: r.minY, width: r.width + 1, height: 1).fill()
+            NSRect(x: r.minX, y: r.minY, width: 1, height: r.height + 1).fill()
+            if element.column == content.columnCount - 1 { NSRect(x: r.maxX, y: r.minY, width: 1, height: r.height + 1).fill() }
+            if element.row == content.rowCount - 1 { NSRect(x: r.minX, y: r.maxY, width: r.width + 1, height: 1).fill() }
+            NSGraphicsContext.restoreGraphicsState()
+        }
+        context?.endTransparencyLayer()
+        context?.restoreGState()
+
+        // Frozen rows and columns end in a firmer line.
+        let sticky = stickyOffset
+        NSColor.textColor.withAlphaComponent(0.32).setFill()
+        let gridBottom = gridTop + l.gridSize.height + 1
+        let drawnRight = min(bounds.maxX, tableArea.maxX - 2)
+        if content.frozenColumns > 0 {
+            NSRect(x: frozenRight - 0.5, y: gridTop + sticky, width: 2, height: max(0, gridBottom - gridTop - sticky)).fill()
+        }
+        if content.frozenRows > 0 {
+            NSRect(x: gridLeft, y: frozenBottom(sticky) - 0.5, width: max(0, drawnRight - gridLeft), height: 2).fill()
+        }
+
+        if let cell = active, cell.row < content.rowCount, cell.column < content.columnCount {
+            let element = element(row: cell.row, column: cell.column, sticky: sticky)
+            NSGraphicsContext.saveGraphicsState()
+            element.clip.clip()
+            let outline = NSBezierPath(rect: editorFrame(for: element).insetBy(dx: 1, dy: 1))
+            outline.lineWidth = 2
+            NSColor.controlAccentColor.setStroke()
+            outline.stroke()
+            NSGraphicsContext.restoreGraphicsState()
+        }
+
+        if isSelectedAsObject, textView?.window?.firstResponder === textView {
+            let box = NSRect(x: gridLeft - 1, y: gridTop - 1, width: max(0, drawnRight - gridLeft + 1), height: gridBottom - gridTop + 1)
+            let outline = NSBezierPath(rect: box.insetBy(dx: -1, dy: -1))
+            outline.lineWidth = 2
+            NSColor.controlAccentColor.setStroke()
+            outline.stroke()
+        }
+
+        drawGuides(sticky: sticky, gridBottom: gridBottom, drawnRight: drawnRight)
+    }
+
+    private func drawCell(_ element: Element, metrics m: TableMetrics) {
+        // The cell being edited shows its editor instead.
+        if let cell = active, cell.row == element.row, cell.column == element.column { return }
+        let text = content.cells[element.row][element.column]
+        guard !text.isEmpty else { return }
+        element.rect.clip()
+        CellText.draw(text, font: font, color: Theme.text, width: element.rect.width - 2 * m.padX,
+                      at: NSPoint(x: element.rect.minX + m.padX, y: element.rect.minY + m.padY))
+    }
+
+    private func drawHandle(_ element: Element, tableActive: Bool) {
+        let isColumn = element.row < 0
+        let index = isColumn ? element.column : element.row
+        var box = element.rect
+        if isColumn { box = box.insetBy(dx: 1.5, dy: 0) } else { box = box.insetBy(dx: 0, dy: 1.5) }
+        let isCurrent = active.map { isColumn ? $0.column == index : $0.row == index } ?? false
+        let isHovered: Bool = {
+            switch hovered {
+            case .columnHandle(let c), .columnEdge(let c): return isColumn && c == index
+            case .rowHandle(let r), .rowEdge(let r): return !isColumn && r == index
+            default: return false
+            }
+        }()
+        let color: NSColor
+        if isCurrent && tableActive {
+            color = NSColor.controlAccentColor.withAlphaComponent(0.55)
+        } else if isHovered {
+            color = NSColor.textColor.withAlphaComponent(0.2)
+        } else {
+            color = NSColor.textColor.withAlphaComponent(0.08)
+        }
+        color.setFill()
+        NSBezierPath(roundedRect: box, xRadius: 2.5, yRadius: 2.5).fill()
+    }
+
+    private func drawGuides(sticky: CGFloat, gridBottom: CGFloat, drawnRight: CGFloat) {
+        NSColor.controlAccentColor.set()
+        if let guide = resizeGuide {
+            let path = NSBezierPath()
+            if let column = guide.column {
+                let x = element(row: 0, column: column, sticky: sticky).rect.minX + guide.size + 0.5
+                path.move(to: NSPoint(x: x, y: layout.metrics.topPad + sticky))
+                path.line(to: NSPoint(x: x, y: gridBottom))
+            } else if let row = guide.row {
+                let y = element(row: row, column: 0, sticky: sticky).rect.minY + guide.size + 0.5
+                path.move(to: NSPoint(x: contentX, y: y))
+                path.line(to: NSPoint(x: drawnRight, y: y))
+            }
+            path.lineWidth = 1
+            path.setLineDash([3, 3], count: 2, phase: 0)
+            path.stroke()
+        }
+        if let drop = dropIndicator {
+            if drop.isColumn {
+                let x = drop.index < content.columnCount
+                    ? element(row: 0, column: drop.index, sticky: sticky).rect.minX
+                    : element(row: 0, column: content.columnCount - 1, sticky: sticky).rect.maxX
+                NSRect(x: x - 1, y: layout.metrics.topPad + sticky, width: 2, height: gridBottom - layout.metrics.topPad - sticky).fill()
+            } else {
+                let y = drop.index < content.rowCount
+                    ? element(row: drop.index, column: 0, sticky: sticky).rect.minY
+                    : element(row: content.rowCount - 1, column: 0, sticky: sticky).rect.maxY
+                NSRect(x: contentX, y: y - 1, width: max(0, drawnRight - contentX), height: 2).fill()
+            }
+        }
+    }
+
+    // MARK: Editing a cell
+
+    /// Where the editor goes for a cell: the cell, made taller if its text doesn't fit (a row
+    /// can be set shorter than its text).
+    private func editorFrame(for element: Element) -> NSRect {
+        var rect = element.rect
+        guard element.column >= 0, element.column < layout.columnWidths.count else { return rect }
+        let needed = layout.contentHeight(editor.string, column: element.column) + 2 * layout.metrics.padY
+        if needed > rect.height { rect.size.height = needed }
+        return rect
+    }
+
+    func layoutEditor() {
+        guard let cell = active, cell.row < content.rowCount, cell.column < content.columnCount else {
+            editorClip.isHidden = true
+            return
+        }
+        let element = element(row: cell.row, column: cell.column)
+        editorClip.frame = element.clip
+        let frame = editorFrame(for: element)
+        editor.drawsBackground = frame.height > element.rect.height
+        editor.backgroundColor = textView?.palette.paper ?? Theme.paper
+        let m = layout.metrics
+        editor.textContainerInset = NSSize(width: m.padX, height: m.padY)
+        editor.frame = frame.offsetBy(dx: -element.clip.minX, dy: -element.clip.minY)
+        editor.textContainer?.size = NSSize(width: max(1, frame.width - 2 * m.padX), height: .greatestFiniteMagnitude)
+        editorClip.isHidden = false
+    }
+
+    /// Where the caret goes in a cell that's entered.
+    enum Caret {
+        /// All the text is selected, so typing replaces it.
+        case selectAll
+        case start, end
+        /// Wherever it was (moving the cell being edited), or at the end.
+        case keep
+    }
+
+    /// Starts editing `cell`, with all its text selected so typing replaces it (unless `caret` says otherwise).
+    func activate(_ cell: Cell, caret: Caret = .selectAll) {
+        guard let textView, textView.isEditable else { return }
+        let cell = Cell(row: min(max(0, cell.row), content.rowCount - 1), column: min(max(0, cell.column), content.columnCount - 1))
+        let keptSelection = active != nil ? editor.selectedRange() : nil
+        if active != cell { commitSession() }
+        textView.tableWillActivate(self)
+        active = cell
+        pruneEmptyEdges()
+        loadEditor()
+        commitSession()
+        reveal(cell)
+        layoutEditor()
+        if let window, window.firstResponder !== editor { window.makeFirstResponder(editor) }
+        let length = (editor.string as NSString).length
+        switch caret {
+        case .selectAll:
+            editor.setSelectedRange(NSRange(location: 0, length: length))
+        case .start:
+            editor.setSelectedRange(NSRange(location: 0, length: 0))
+        case .keep where keptSelection.map { NSMaxRange($0) <= length } == true:
+            editor.setSelectedRange(keptSelection!)
+        case .end, .keep:
+            editor.setSelectedRange(NSRange(location: length, length: 0))
+        }
+        needsDisplay = true
+    }
+
+    /// Stops editing, keeping what was typed.
+    func deactivate() {
+        guard active != nil else { return }
+        commitSession()
+        active = nil
+        editorClip.isHidden = true
+        needsDisplay = true
+        pruneEmptyEdges()
+    }
+
+    /// Drops empty columns at the right and empty rows at the bottom, except those the cursor
+    /// is in. It isn't an undoable step of its own: undo goes back to the edit before.
+    func pruneEmptyEdges() {
+        guard !holdsPruning else { return }
+        var pruned = content
+        guard pruned.pruneEmptyEdges(keepingRow: active?.row, keepingColumn: active?.column) else { return }
+        block.content = pruned
+        commitSession()
+        textView?.tableDidChange(block)
+    }
+
+    private func loadEditor() {
+        guard let cell = active else { return }
+        let text = content.cells[cell.row][cell.column]
+        guard editor.string != text || editor.font != font else { return }
+        editor.isLoading = true
+        editor.textStorage?.setAttributedString(NSAttributedString(string: text, attributes: CellText.attributes(font)))
+        editor.typingAttributes = CellText.attributes(font)
+        editor.isLoading = false
+    }
+
+    /// A new cell starts a new undoable edit.
+    private func commitSession() {
+        sessionStart = content
+        sessionRegistered = false
+    }
+
+    func editorTextDidChange() {
+        guard let cell = active, let textView, cell.row < content.rowCount, cell.column < content.columnCount else { return }
+        if !sessionRegistered, let start = sessionStart {
+            textView.registerTableUndo(block, restoring: start, actionName: "Typing")
+            sessionRegistered = true
+        }
+        block.content.cells[cell.row][cell.column] = editor.string
+        textView.tableDidChange(block)
+    }
+
+    func editorDidResign() { deactivate() }
+
+    /// After the table changed (an edit, undo, or a new font): keeps the editor in step.
+    func contentDidChange() {
+        if let cell = active {
+            if cell.row >= content.rowCount || cell.column >= content.columnCount {
+                active = Cell(row: min(cell.row, content.rowCount - 1), column: min(cell.column, content.columnCount - 1))
+            }
+            if let cell = active, editor.string != content.cells[cell.row][cell.column] {
+                let selection = editor.selectedRange()
+                loadEditor()
+                let length = (editor.string as NSString).length
+                editor.setSelectedRange(NSMaxRange(selection) <= length ? selection : NSRange(location: length, length: 0))
+                commitSession()
+            }
+        }
+        // Undo or redo can bring back empty rows or columns the cursor isn't in.
+        if active == nil { pruneEmptyEdges() }
+        setScrollX(scrollX)
+        layoutEditor()
+        needsDisplay = true
+    }
+
+    /// Changes the table as one undoable step.
+    func update(_ actionName: String, _ change: (inout TableContent) -> Void) {
+        guard let textView else { return }
+        commitSession()
+        let old = content
+        var new = old
+        change(&new)
+        new.normalize()
+        guard new != old else { return }
+        textView.registerTableUndo(block, restoring: old, actionName: actionName)
+        block.content = new
+        textView.tableDidChange(block)
+        commitSession()
+    }
+
+    /// Scrolls sideways, and the note up or down, so the cell can be seen.
+    func reveal(_ cell: Cell) {
+        if !isColumnFrozen(cell.column) {
+            let l = layout
+            let left = gridLeft + l.columnX[cell.column], right = left + l.columnWidths[cell.column] + 1
+            var x = scrollX
+            if right - x > viewRight { x = right - viewRight }
+            if left - x < frozenRight { x = left - frozenRight }
+            setScrollX(x)
+        }
+        guard let textView else { return }
+        let l = layout
+        let rect = NSRect(x: frame.minX + contentX, y: frame.minY + gridTop + l.rowY[cell.row], width: 1, height: l.rowHeights[cell.row])
+        textView.scrollToVisible(rect.insetBy(dx: 0, dy: -4))
+    }
+
+    // MARK: Moving between cells
+
+    func navigate(_ direction: Direction, via: Via) {
+        guard let cell = active, let textView else { return }
+        switch direction {
+        case .right:
+            if cell.column + 1 < content.columnCount {
+                activate(Cell(row: cell.row, column: cell.column + 1))
+            } else if via == .tab {
+                update("Add Column") { $0.insertColumn(at: $0.columnCount) }
+                activate(Cell(row: cell.row, column: cell.column + 1))
+            } else {
+                NSSound.beep()
+            }
+        case .left:
+            if cell.column > 0 { activate(Cell(row: cell.row, column: cell.column - 1)) } else { NSSound.beep() }
+        case .down:
+            if cell.row + 1 < content.rowCount {
+                activate(Cell(row: cell.row + 1, column: cell.column))
+            } else if via == .returnKey {
+                update("Add Row") { $0.insertRow(at: $0.rowCount) }
+                activate(Cell(row: cell.row + 1, column: cell.column))
+            } else {
+                textView.leaveTable(self, below: true, byArrow: via == .arrow)
+            }
+        case .up:
+            if cell.row > 0 {
+                activate(Cell(row: cell.row - 1, column: cell.column))
+            } else {
+                textView.leaveTable(self, below: false, byArrow: via == .arrow)
+            }
+        }
+    }
+
+    /// Moves the current cell's row (up or down) or column (left or right) one place, taking
+    /// the cell along.
+    func moveActive(_ direction: Direction) {
+        guard let cell = active else { return }
+        switch direction {
+        case .up, .down:
+            let to = cell.row + (direction == .up ? -1 : 1)
+            guard to >= 0, to < content.rowCount else { return NSSound.beep() }
+            update("Move Row") { $0.moveRow(cell.row, to: to) }
+            activate(Cell(row: to, column: cell.column), caret: .keep)
+        case .left, .right:
+            let to = cell.column + (direction == .left ? -1 : 1)
+            guard to >= 0, to < content.columnCount else { return NSSound.beep() }
+            update("Move Column") { $0.moveColumn(cell.column, to: to) }
+            activate(Cell(row: cell.row, column: to), caret: .keep)
+        }
+    }
+
+    static let resizeStep: CGFloat = 10
+
+    /// Makes the current cell's column narrower or wider (left, right), or its row shorter or
+    /// taller (up, down), by setting its maximum size from the size it's drawn at.
+    func resizeActive(_ direction: Direction) {
+        guard let cell = active else { return }
+        let l = layout, m = l.metrics
+        switch direction {
+        case .left, .right:
+            let width = l.columnWidths[cell.column] + (direction == .left ? -Self.resizeStep : Self.resizeStep)
+            let clamped = min(max(width, m.minColumnWidth), TableMetrics.maxColumnWidth)
+            update("Column Width") { $0.columnWidths[cell.column] = Double(clamped) }
+        case .up, .down:
+            let height = l.rowHeights[cell.row] + (direction == .up ? -Self.resizeStep : Self.resizeStep)
+            let clamped = min(max(height, m.minRowHeight), TableMetrics.maxRowHeight)
+            update("Row Height") { $0.rowHeights[cell.row] = Double(clamped) }
+        }
+        activate(cell, caret: .keep)
+        // The new maximum shows briefly, since a column or row that fits its text doesn't change size.
+        switch direction {
+        case .left, .right: flashGuide(column: cell.column, row: nil)
+        case .up, .down: flashGuide(column: nil, row: cell.row)
+        }
+    }
+
+    private var guideGeneration = 0
+    /// Set while a row or column is inserted, until the cursor is in it.
+    private var holdsPruning = false
+
+    private func flashGuide(column: Int?, row: Int?) {
+        if let column, let width = content.columnWidths[column] {
+            resizeGuide = (column, nil, CGFloat(width))
+        } else if let row, let height = content.rowHeights[row] {
+            resizeGuide = (nil, row, CGFloat(height))
+        } else {
+            return
+        }
+        needsDisplay = true
+        guideGeneration += 1
+        let generation = guideGeneration
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+            guard let self, self.guideGeneration == generation else { return }
+            self.resizeGuide = nil
+            self.needsDisplay = true
+        }
+    }
+
+    /// A plain arrow at the edge of a cell's text carries on into the next cell: left from the
+    /// start (or up) lands at the end of the cell before; right from the end (or down) at the
+    /// start of the next. Left and right wrap between rows, in reading order. Out of the top
+    /// row, the bottom row, or the first or last cell, the arrow leaves the table. Returns false where the arrow just moves within the text.
+    func arrowOutOfText(_ direction: Direction) -> Bool {
+        guard let cell = active, let textView else { return false }
+        let sel = editor.selectedRange()
+        let length = (editor.string as NSString).length
+        guard sel.length == 0 else { return false }
+        switch direction {
+        case .left:
+            guard sel.location == 0 else { return false }
+            if cell.column > 0 {
+                activate(Cell(row: cell.row, column: cell.column - 1), caret: .end)
+            } else if cell.row > 0 {
+                activate(Cell(row: cell.row - 1, column: content.columnCount - 1), caret: .end)
+            } else {
+                textView.leaveTable(self, below: false, byArrow: true)
+            }
+        case .right:
+            guard sel.location == length else { return false }
+            if cell.column + 1 < content.columnCount {
+                activate(Cell(row: cell.row, column: cell.column + 1), caret: .start)
+            } else if cell.row + 1 < content.rowCount {
+                activate(Cell(row: cell.row + 1, column: 0), caret: .start)
+            } else {
+                textView.leaveTable(self, below: true, byArrow: true)
+            }
+        case .up:
+            guard sel.location == 0 else { return false }
+            if cell.row > 0 {
+                activate(Cell(row: cell.row - 1, column: cell.column), caret: .end)
+            } else {
+                textView.leaveTable(self, below: false, byArrow: true)
+            }
+        case .down:
+            guard sel.location == length else { return false }
+            if cell.row + 1 < content.rowCount {
+                activate(Cell(row: cell.row + 1, column: cell.column), caret: .start)
+            } else {
+                textView.leaveTable(self, below: true, byArrow: true)
+            }
+        }
+        return true
+    }
+
+    /// The keys a cell handles before its text does. Returns false for anything else.
+    func handleKey(_ event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection([.shift, .control, .option, .command])
+        let arrows: [UInt16: Direction] = [123: .left, 124: .right, 125: .down, 126: .up]
+        switch event.keyCode {
+        case 36, 76:  // Return, Enter
+            if flags == [.command] {
+                textView?.leaveTable(self, below: true)
+                return true
+            }
+            if flags == [.shift] {
+                navigate(.up, via: .returnKey)
+                return true
+            }
+            return false
+        default:
+            guard let direction = arrows[event.keyCode] else { return false }
+            switch flags {
+            case []: return arrowOutOfText(direction)
+            case [.command]: navigate(direction, via: .arrow)
+            case [.control, .option, .command]: moveActive(direction)
+            case [.control, .command]: resizeActive(direction)
+            default: return false
+            }
+            return true
+        }
+    }
+
+    // MARK: Mouse
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard !isHidden, tableArea.contains(convert(point, from: superview)) else { return nil }
+        return super.hitTest(point)
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { false }
+
+    /// What's under `point`. Borders of handles (for resizing) come before the handles themselves.
+    func hit(at point: NSPoint) -> TableHit? {
+        let all = elements()
+        let edge: CGFloat = 4
+        for element in all.reversed() where element.row < 0 || element.column < 0 {
+            let r = element.rect
+            guard element.clip.contains(point) else { continue }
+            if element.row < 0, abs(point.x - r.maxX) <= edge, point.y >= r.minY - 3, point.y <= r.maxY + 3 {
+                return .columnEdge(element.column)
+            }
+            if element.column < 0, abs(point.y - r.maxY) <= edge, point.x >= r.minX - 3, point.x <= r.maxX + 3 {
+                return .rowEdge(element.row)
+            }
+        }
+        for element in all.reversed() where element.rect.contains(point) && element.clip.contains(point) {
+            if element.row < 0 { return .columnHandle(element.column) }
+            if element.column < 0 { return .rowHandle(element.row) }
+            return .cell(Cell(row: element.row, column: element.column))
+        }
+        return nil
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        guard let textView, let hit = hit(at: point) else {
+            textView?.mouseDown(with: event)
+            return
+        }
+        guard textView.isEditable else { return }
+        switch hit {
+        case .cell(let cell):
+            activate(cell)
+        case .columnEdge(let column):
+            trackResize(column: column, row: nil, from: event)
+        case .rowEdge(let row):
+            trackResize(column: nil, row: row, from: event)
+        case .columnHandle(let column):
+            trackHandle(isColumn: true, index: column, from: event)
+        case .rowHandle(let row):
+            trackHandle(isColumn: false, index: row, from: event)
+        }
+    }
+
+    /// Dragging a handle moves its row or column; clicking it goes to a cell in it.
+    private func trackHandle(isColumn: Bool, index: Int, from event: NSEvent) {
+        guard let window else { return }
+        let origin = convert(event.locationInWindow, from: nil)
+        var dragging = false
+        NSCursor.closedHand.push()
+        defer { NSCursor.pop() }
+        while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]), next.type == .leftMouseDragged {
+            let p = convert(next.locationInWindow, from: nil)
+            if !dragging, hypot(p.x - origin.x, p.y - origin.y) < 3 { continue }
+            dragging = true
+            dropIndicator = (isColumn, insertionIndex(isColumn: isColumn, at: p))
+            if isColumn {
+                if p.x > viewRight { setScrollX(scrollX + 8) } else if p.x < frozenRight { setScrollX(scrollX - 8) }
+            } else {
+                textView?.autoscroll(with: next)
+            }
+            needsDisplay = true
+            displayIfNeeded()
+        }
+        let target = dropIndicator?.index
+        dropIndicator = nil
+        needsDisplay = true
+        guard dragging, let target else {
+            activate(isColumn ? Cell(row: active?.row ?? 0, column: index) : Cell(row: index, column: active?.column ?? 0))
+            return
+        }
+        guard target != index, target != index + 1 else { return }
+        let destination = target > index ? target - 1 : target
+        let previous = active
+        if isColumn {
+            update("Move Column") { $0.moveColumn(index, to: destination) }
+        } else {
+            update("Move Row") { $0.moveRow(index, to: destination) }
+        }
+        if let previous {
+            let mapped = isColumn
+                ? Cell(row: previous.row, column: Self.mapIndex(previous.column, from: index, to: destination))
+                : Cell(row: Self.mapIndex(previous.row, from: index, to: destination), column: previous.column)
+            activate(mapped, caret: .keep)
+        }
+    }
+
+    /// Where an item at `i` ends up after the item at `from` moves to `to`.
+    static func mapIndex(_ i: Int, from: Int, to: Int) -> Int {
+        if i == from { return to }
+        if from < to, i > from, i <= to { return i - 1 }
+        if from > to, i >= to, i < from { return i + 1 }
+        return i
+    }
+
+    /// The gap a row or column dragged to `point` would go in: before the one at this index.
+    private func insertionIndex(isColumn: Bool, at point: NSPoint) -> Int {
+        let count = isColumn ? content.columnCount : content.rowCount
+        for i in 0..<count {
+            let rect = isColumn ? element(row: 0, column: i).rect : element(row: i, column: 0).rect
+            if (isColumn ? point.x < rect.midX : point.y < rect.midY) { return i }
+        }
+        return count
+    }
+
+    /// Dragging the border of a handle sets its column's maximum width, or row's maximum height.
+    private func trackResize(column: Int?, row: Int?, from event: NSEvent) {
+        guard let window, let textView else { return }
+        let original = content
+        let origin = convert(event.locationInWindow, from: nil)
+        let l = layout, m = l.metrics
+        let start = column.map { l.columnWidths[$0] } ?? row.map { l.rowHeights[$0] } ?? 0
+        var moved = false
+        (column != nil ? NSCursor.resizeLeftRight : NSCursor.resizeUpDown).push()
+        defer { NSCursor.pop() }
+        while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]), next.type == .leftMouseDragged {
+            let p = convert(next.locationInWindow, from: nil)
+            let delta = column != nil ? p.x - origin.x : p.y - origin.y
+            guard moved || abs(delta) > 1 else { continue }
+            moved = true
+            if let column {
+                let width = min(max(start + delta, m.minColumnWidth), TableMetrics.maxColumnWidth).rounded()
+                block.content.columnWidths[column] = Double(width)
+                resizeGuide = (column, nil, width)
+            } else if let row {
+                let height = min(max(start + delta, m.minRowHeight), TableMetrics.maxRowHeight).rounded()
+                block.content.rowHeights[row] = Double(height)
+                resizeGuide = (nil, row, height)
+            }
+            textView.tableDidChange(block, notify: false)
+            displayIfNeeded()
+        }
+        resizeGuide = nil
+        needsDisplay = true
+        guard moved, content != original else { return }
+        textView.registerTableUndo(block, restoring: original, actionName: column != nil ? "Column Width" : "Row Height")
+        textView.tableDidChange(block)
+        commitSession()
+    }
+
+    // MARK: Hover and cursors
+
+    private var trackingArea: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let trackingArea { removeTrackingArea(trackingArea) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect, .cursorUpdate],
+                                  owner: self, userInfo: nil)
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    func cursor(for hit: TableHit?) -> NSCursor {
+        switch hit {
+        case .columnEdge: return .resizeLeftRight
+        case .rowEdge: return .resizeUpDown
+        case .columnHandle, .rowHandle: return .openHand
+        default: return .iBeam
+        }
+    }
+
+    private func setHovered(_ hit: TableHit?) {
+        guard hit != hovered else { return }
+        hovered = hit
+        needsDisplay = true
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        guard tableArea.contains(point) else { return setHovered(nil) }
+        let hit = hit(at: point)
+        setHovered(hit)
+        if textView?.isEditable == true { cursor(for: hit).set() }
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        if tableArea.contains(point), textView?.isEditable == true {
+            cursor(for: hit(at: point)).set()
+        } else {
+            super.cursorUpdate(with: event)
+        }
+    }
+
+    override func mouseExited(with event: NSEvent) { setHovered(nil) }
+
+    // MARK: Scrolling
+
+    /// Whether the current scroll gesture is sideways (scrolling the table) or not (the note).
+    private var scrollsSideways: Bool?
+
+    override func scrollWheel(with event: NSEvent) {
+        let isGestureStart = event.phase.contains(.began) || event.phase.contains(.mayBegin)
+        let isWheel = event.phase.isEmpty && event.momentumPhase.isEmpty
+        if isGestureStart || isWheel || scrollsSideways == nil {
+            scrollsSideways = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY)
+        }
+        defer {
+            if event.momentumPhase.contains(.ended) || event.momentumPhase.contains(.cancelled) || event.phase.contains(.cancelled) {
+                scrollsSideways = nil
+            }
+        }
+        guard scrollsSideways == true, maxScrollX > 0 else { return super.scrollWheel(with: event) }
+        let scale: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 10
+        setScrollX(scrollX - event.scrollingDeltaX * scale)
+    }
+
+    private weak var observedClip: NSClipView?
+    private var lastSticky: CGFloat = 0
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let observedClip {
+            NotificationCenter.default.removeObserver(self, name: NSView.boundsDidChangeNotification, object: observedClip)
+        }
+        observedClip = nil
+        guard window != nil, let clip = textView?.enclosingScrollView?.contentView else { return }
+        clip.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(clipBoundsChanged(_:)),
+                                               name: NSView.boundsDidChangeNotification, object: clip)
+        observedClip = clip
+    }
+
+    /// Scrolling the note moves the frozen rows and the handles along the top of the note.
+    @objc private func clipBoundsChanged(_ notification: Notification) {
+        let sticky = stickyOffset
+        guard sticky != lastSticky else { return }
+        lastSticky = sticky
+        needsDisplay = true
+        layoutEditor()
+    }
+
+    // MARK: Menus
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard let textView, textView.isEditable else { return nil }
+        let point = convert(event.locationInWindow, from: nil)
+        guard let hit = hit(at: point) else { return nil }
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        func add(_ title: String, _ action: Selector, _ index: Int, enabled: Bool = true, on: Bool = false) {
+            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+            item.target = self
+            item.tag = index
+            item.isEnabled = enabled
+            item.state = on ? .on : .off
+        }
+        func columnItems(_ c: Int) {
+            add("Insert Column Left", #selector(insertColumnLeft(_:)), c)
+            add("Insert Column Right", #selector(insertColumnRight(_:)), c)
+            add("Delete Column", #selector(deleteColumn(_:)), c, enabled: content.columnCount > 1)
+        }
+        func rowItems(_ r: Int) {
+            add("Insert Row Above", #selector(insertRowAbove(_:)), r)
+            add("Insert Row Below", #selector(insertRowBelow(_:)), r)
+            add("Delete Row", #selector(deleteRow(_:)), r, enabled: content.rowCount > 1)
+        }
+        switch hit {
+        case .columnHandle(let c), .columnEdge(let c):
+            columnItems(c)
+            menu.addItem(.separator())
+            add("Freeze Up to This Column", #selector(freezeColumns(_:)), c,
+                enabled: c < TableContent.maxFrozen, on: content.frozenColumns == c + 1)
+            menu.addItem(.separator())
+            add("Maximum Width…", #selector(chooseColumnWidth(_:)), c)
+            add("Reset Maximum Width", #selector(resetColumnWidth(_:)), c, enabled: content.columnWidths[c] != nil)
+        case .rowHandle(let r), .rowEdge(let r):
+            rowItems(r)
+            menu.addItem(.separator())
+            add("Freeze Up to This Row", #selector(freezeRows(_:)), r,
+                enabled: r < TableContent.maxFrozen, on: content.frozenRows == r + 1)
+            menu.addItem(.separator())
+            add("Maximum Height…", #selector(chooseRowHeight(_:)), r)
+            add("Reset Maximum Height", #selector(resetRowHeight(_:)), r, enabled: content.rowHeights[r] != nil)
+        case .cell(let cell):
+            if active != cell { activate(cell) }
+            rowItems(cell.row)
+            menu.addItem(.separator())
+            columnItems(cell.column)
+        }
+        menu.addItem(.separator())
+        add("Delete Table", #selector(deleteTable(_:)), 0)
+        return menu
+    }
+
+    private func index(_ sender: Any?) -> Int { (sender as? NSMenuItem)?.tag ?? 0 }
+
+    /// After rows or columns are added or removed, the cell being edited stays with its text.
+    private func updateKeepingActive(_ name: String, row: (Int) -> Int = { $0 }, column: (Int) -> Int = { $0 },
+                                     _ change: (inout TableContent) -> Void) {
+        let previous = active
+        update(name, change)
+        if let previous { activate(Cell(row: row(previous.row), column: column(previous.column)), caret: .keep) }
+    }
+
+    // A new row or column takes the cursor, so it isn't pruned away as empty.
+
+    @objc func insertColumnLeft(_ sender: Any?) { insertColumn(at: index(sender)) }
+    @objc func insertColumnRight(_ sender: Any?) { insertColumn(at: index(sender) + 1) }
+
+    private func insertColumn(at c: Int) {
+        let row = active?.row ?? 0
+        holdsPruning = true
+        update("Insert Column") { $0.insertColumn(at: c) }
+        holdsPruning = false
+        activate(Cell(row: row, column: c))
+    }
+
+    @objc func deleteColumn(_ sender: Any?) {
+        let c = index(sender)
+        updateKeepingActive("Delete Column", column: { $0 > c ? $0 - 1 : $0 }) { $0.removeColumn(at: c) }
+    }
+
+    @objc func insertRowAbove(_ sender: Any?) { insertRow(at: index(sender)) }
+    @objc func insertRowBelow(_ sender: Any?) { insertRow(at: index(sender) + 1) }
+
+    private func insertRow(at r: Int) {
+        let column = active?.column ?? 0
+        holdsPruning = true
+        update("Insert Row") { $0.insertRow(at: r) }
+        holdsPruning = false
+        activate(Cell(row: r, column: column))
+    }
+
+    @objc func deleteRow(_ sender: Any?) {
+        let r = index(sender)
+        updateKeepingActive("Delete Row", row: { $0 > r ? $0 - 1 : $0 }) { $0.removeRow(at: r) }
+    }
+
+    /// Freezes the columns up to and including this one; chosen again, unfreezes them.
+    @objc func freezeColumns(_ sender: Any?) {
+        let c = index(sender)
+        guard c < TableContent.maxFrozen else { return NSSound.beep() }
+        let count = content.frozenColumns == c + 1 ? 0 : c + 1
+        update(count == 0 ? "Unfreeze Columns" : "Freeze Columns") { $0.frozenColumns = count }
+        setScrollX(scrollX)
+    }
+
+    @objc func freezeRows(_ sender: Any?) {
+        let r = index(sender)
+        guard r < TableContent.maxFrozen else { return NSSound.beep() }
+        let count = content.frozenRows == r + 1 ? 0 : r + 1
+        update(count == 0 ? "Unfreeze Rows" : "Freeze Rows") { $0.frozenRows = count }
+    }
+
+    @objc func chooseColumnWidth(_ sender: Any?) {
+        let c = index(sender)
+        let l = layout
+        let current = content.columnWidths[c].map { CGFloat($0) } ?? l.metrics.defaultMaxColumnWidth
+        let anchor = element(row: -1, column: c).rect
+        NoteTextView.presentTableSizePicker(self, "Maximum width", current,
+                                            Int(l.metrics.minColumnWidth)...Int(TableMetrics.maxColumnWidth), anchor) { [weak self] width in
+            guard let self, let width else { return }
+            self.update("Column Width") { $0.columnWidths[c] = Double(width) }
+        }
+    }
+
+    @objc func resetColumnWidth(_ sender: Any?) {
+        let c = index(sender)
+        update("Column Width") { $0.columnWidths[c] = nil }
+    }
+
+    @objc func chooseRowHeight(_ sender: Any?) {
+        let r = index(sender)
+        let l = layout
+        let current = content.rowHeights[r].map { CGFloat($0) } ?? l.rowHeights[r]
+        let anchor = element(row: r, column: -1).rect
+        NoteTextView.presentTableSizePicker(self, "Maximum height", current,
+                                            Int(l.metrics.minRowHeight)...Int(TableMetrics.maxRowHeight), anchor) { [weak self] height in
+            guard let self, let height else { return }
+            self.update("Row Height") { $0.rowHeights[r] = Double(height) }
+        }
+    }
+
+    @objc func resetRowHeight(_ sender: Any?) {
+        let r = index(sender)
+        update("Row Height") { $0.rowHeights[r] = nil }
+    }
+
+    @objc func deleteTable(_ sender: Any?) { textView?.deleteTable(self) }
+}
+
+/// What's under the pointer in a table.
+enum TableHit: Equatable {
+    case cell(TableView.Cell)
+    case columnHandle(Int)
+    case rowHandle(Int)
+    /// The right-hand border of a column's handle, which sets the column's maximum width.
+    case columnEdge(Int)
+    /// The lower border of a row's handle, which sets the row's maximum height.
+    case rowEdge(Int)
+}
+
+/// Holds the cell editor, clipped to the part of the table its cell can show in (so a cell
+/// scrolled under frozen rows or columns doesn't show its editor on top of them).
+final class TableClipView: NSView {
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        clipsToBounds = true
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let view = super.hitTest(point)
+        return view === self ? nil : view
+    }
+}
+
+/// Edits one cell's text. Moving between cells, and the table's other keys, are passed to
+/// the table.
+final class TableCellEditor: NSTextView {
+    weak var table: TableView?
+    /// Set while the table loads a cell's text, which isn't an edit.
+    var isLoading = false
+
+    init() {
+        let storage = NSTextStorage()
+        let layout = NSLayoutManager()
+        storage.addLayoutManager(layout)
+        let container = NSTextContainer(size: NSSize(width: 100, height: CGFloat.greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        container.widthTracksTextView = false
+        layout.addTextContainer(container)
+        super.init(frame: NSRect(x: 0, y: 0, width: 100, height: 20), textContainer: container)
+        isRichText = false
+        importsGraphics = false
+        allowsUndo = false
+        drawsBackground = false
+        isVerticallyResizable = false
+        isHorizontallyResizable = false
+        usesFindBar = false
+        isAutomaticQuoteSubstitutionEnabled = false
+        isAutomaticDashSubstitutionEnabled = false
+        isAutomaticTextReplacementEnabled = false
+        isAutomaticLinkDetectionEnabled = false
+        isAutomaticDataDetectionEnabled = false
+        isContinuousSpellCheckingEnabled = false
+        smartInsertDeleteEnabled = false
+        focusRingType = .none
+    }
+
+    override init(frame frameRect: NSRect, textContainer container: NSTextContainer?) {
+        super.init(frame: frameRect, textContainer: container)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    /// The editor keeps no undo of its own (given one, it would record its typing there even
+    /// with undo turned off): Undo and Redo go to the note, which keeps each cell's edits.
+    override var undoManager: UndoManager? { nil }
+
+    private var noteUndoManager: UndoManager? { table?.textView?.undoManager }
+
+    @objc func undo(_ sender: Any?) {
+        guard let undo = noteUndoManager, undo.canUndo else { return NSSound.beep() }
+        undo.undo()
+    }
+
+    @objc func redo(_ sender: Any?) {
+        guard let undo = noteUndoManager, undo.canRedo else { return NSSound.beep() }
+        undo.redo()
+    }
+
+    override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        switch item.action {
+        case #selector(TableCellEditor.undo(_:)):
+            (item as? NSMenuItem)?.title = noteUndoManager?.undoMenuItemTitle ?? "Undo"
+            return noteUndoManager?.canUndo == true
+        case #selector(TableCellEditor.redo(_:)):
+            (item as? NSMenuItem)?.title = noteUndoManager?.redoMenuItemTitle ?? "Redo"
+            return noteUndoManager?.canRedo == true
+        case #selector(moveLinesUp(_:)), #selector(moveLinesDown(_:)):
+            return table != nil
+        default:
+            return super.validateUserInterfaceItem(item)
+        }
+    }
+
+    override func didChangeText() {
+        super.didChangeText()
+        if !isLoading { table?.editorTextDidChange() }
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let resigned = super.resignFirstResponder()
+        if resigned { table?.editorDidResign() }
+        return resigned
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if !hasMarkedText(), let table, table.handleKey(event) { return }
+        super.keyDown(with: event)
+    }
+
+    override func doCommand(by selector: Selector) {
+        guard let table, !hasMarkedText() else { return super.doCommand(by: selector) }
+        switch selector {
+        case #selector(insertNewline(_:)), #selector(insertNewlineIgnoringFieldEditor(_:)):
+            table.navigate(.down, via: .returnKey)
+        case #selector(insertTab(_:)), #selector(insertTabIgnoringFieldEditor(_:)):
+            table.navigate(.right, via: .tab)
+        case #selector(insertBacktab(_:)):
+            table.navigate(.left, via: .tab)
+        case #selector(insertLineBreak(_:)), #selector(insertParagraphSeparator(_:)):
+            break
+        case #selector(cancelOperation(_:)), #selector(complete(_:)):
+            table.textView?.selectTable(table)
+        default:
+            super.doCommand(by: selector)
+        }
+    }
+
+    // ⌥↑ and ⌥↓ are the note's Move Line Up and Down; in a cell they do what they do in any
+    // text, moving to the start or end of the paragraph.
+    @objc func moveLinesUp(_ sender: Any?) { moveToBeginningOfParagraph(sender) }
+    @objc func moveLinesDown(_ sender: Any?) { moveToEndOfParagraph(sender) }
+
+    /// A cell holds one paragraph: pasted line breaks and tabs become spaces.
+    override func paste(_ sender: Any?) {
+        guard let text = NSPasteboard.general.string(forType: .string) else { return super.paste(sender) }
+        insertText(Self.singleLine(text), replacementRange: selectedRange())
+    }
+
+    override func pasteAsPlainText(_ sender: Any?) { paste(sender) }
+
+    static func singleLine(_ text: String) -> String {
+        text.components(separatedBy: .newlines).map { $0.replacingOccurrences(of: "\t", with: " ") }
+            .filter { !$0.isEmpty }.joined(separator: " ")
+    }
+}
