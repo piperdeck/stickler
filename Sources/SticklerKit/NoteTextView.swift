@@ -85,6 +85,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     var isDrivingCursors = false
     /// Set while text is changed at every cursor, which places the cursors itself.
     var isEditingAtCursors = false
+    /// Set from a change made elsewhere until the text view has placed its selection after it.
+    var isFollowingEdit = false
     /// The typing (or deleting) at several cursors that one undo will take back.
     var multiEditRun: MultiEditRun?
     var hasExtraHighlights = false
@@ -332,6 +334,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     public override func didChangeText() {
         flushRestyle()
         super.didChangeText()
+        isFollowingEdit = false
         updateWidgetCompletion()
         updateImageAnimation()
     }
@@ -980,7 +983,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     // MARK: Keeping the caret out of markers
 
     public override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool) {
-        if !isDrivingCursors {
+        if !isDrivingCursors, !isEditingAtCursors, !isFollowingEdit {
             // A click (without ⌘), or anything else that sets the selection, leaves one cursor.
             clearExtraCursors()
             primaryAnchor = nil

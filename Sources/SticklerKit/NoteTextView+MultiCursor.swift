@@ -43,7 +43,7 @@ enum MultiEditKind {
 
 /// A change made at several cursors, which may grow as more is typed. It remembers what the
 /// part of the text it touched held before, so undo puts that back in one step.
-final class MultiEditRun {
+final class MultiEditRun: NSObject {
     let kind: MultiEditKind
     /// The stretch of text the run has changed, as it is now.
     var start: Int
@@ -197,7 +197,12 @@ extension NoteTextView {
         }
         extraCursors = extraCursors.map { TextCursor(anchor: map($0.anchor), head: map($0.head)) }
         primaryAnchor = primaryAnchor.map(map)
-        DispatchQueue.main.async { [weak self] in self?.refreshExtraCursorDisplay() }
+        // The text view puts its own selection right after the change; that mustn't drop the others.
+        isFollowingEdit = true
+        DispatchQueue.main.async { [weak self] in
+            self?.isFollowingEdit = false
+            self?.refreshExtraCursorDisplay()
+        }
     }
 
     // MARK: Drawing
@@ -491,6 +496,9 @@ extension NoteTextView {
                 run.original.append(ownedStorage.attributedSubstring(from: NSRange(location: end, length: NSMaxRange(range) - end)))
                 run.length += NSMaxRange(range) - end
             }
+            // The undo moves up to this keystroke's step, so it isn't left behind an empty one.
+            undoManager?.removeAllActions(withTarget: run)
+            registerUndo(of: run)
             return
         }
         breakUndoCoalescing()
@@ -503,7 +511,8 @@ extension NoteTextView {
 
     private func registerUndo(of run: MultiEditRun) {
         guard let undo = undoManager else { return }
-        undo.registerUndo(withTarget: self) { view in view.revert(run) }
+        // The undo manager doesn't keep its targets, so the step itself holds on to the run.
+        undo.registerUndo(withTarget: run) { [weak self, run] _ in self?.revert(run) }
         undo.setActionName(run.kind.actionName)
     }
 
@@ -678,5 +687,23 @@ final class ExtraCaretsView: NSView {
         guard isOn, let window, window.isKeyWindow, window.firstResponder === superview else { return }
         color.setFill()
         for rect in rects where rect.intersects(dirtyRect) { rect.fill() }
+    }
+}
+
+extension NoteTextView {
+    /// With several cursors, spelling is still underlined, but nothing is corrected or
+    /// replaced as you type: that would happen at the primary cursor alone.
+    public override func handleTextCheckingResults(_ results: [NSTextCheckingResult], forRange range: NSRange,
+                                                   types checkingTypes: NSTextCheckingTypes,
+                                                   options: [NSSpellChecker.OptionKey: Any] = [:],
+                                                   orthography: NSOrthography, wordCount: Int) {
+        guard hasExtraCursors else {
+            return super.handleTextCheckingResults(results, forRange: range, types: checkingTypes, options: options,
+                                                   orthography: orthography, wordCount: wordCount)
+        }
+        let marking: NSTextCheckingResult.CheckingType = [.spelling, .grammar]
+        let kept = results.filter { marking.contains($0.resultType) }
+        super.handleTextCheckingResults(kept, forRange: range, types: checkingTypes & marking.rawValue, options: options,
+                                        orthography: orthography, wordCount: wordCount)
     }
 }
