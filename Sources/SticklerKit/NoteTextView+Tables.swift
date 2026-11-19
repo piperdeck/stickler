@@ -242,7 +242,7 @@ extension NoteTextView {
     /// start of the line after one goes to the end of its last cell. Returns false otherwise.
     func enterTableSideways(right: Bool) -> Bool {
         let sel = selectedRange()
-        guard isEditable, hasTables, selectedRanges.count == 1, sel.length == 0, !hasMarkedText() else { return false }
+        guard isEditable, hasTables, !hasExtraCursors, selectedRanges.count == 1, sel.length == 0, !hasMarkedText() else { return false }
         let loc = sel.location
         let table: TableView?
         if right {
@@ -265,7 +265,7 @@ extension NoteTextView {
     /// the table instead, in the first row coming from above or the last coming from below.
     func enterTableIfCaretLanded(from before: NSRange, down: Bool) {
         let sel = selectedRange()
-        guard isEditable, hasTables, selectedRanges.count == 1, sel.length == 0, sel.location <= ns.length,
+        guard isEditable, hasTables, !hasExtraCursors, selectedRanges.count == 1, sel.length == 0, sel.location <= ns.length,
               ns.length > 0 else { return }
         let para = ns.paragraphRange(for: NSRange(location: min(sel.location, ns.length), length: 0))
         guard para.location < ns.length, let table = tableView(at: para.location), !table.isHidden else { return }

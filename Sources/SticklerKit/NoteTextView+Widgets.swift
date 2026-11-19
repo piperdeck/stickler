@@ -341,7 +341,7 @@ extension NoteTextView {
     /// with the caret at its end, outside code.
     func widgetCompletionCandidate() -> WidgetCompletion? {
         let sel = selectedRange()
-        guard isEditable, !hasMarkedText(), selectedRanges.count == 1, sel.length == 0 else { return nil }
+        guard isEditable, !hasMarkedText(), !hasExtraCursors, selectedRanges.count == 1, sel.length == 0 else { return nil }
         if let inline = stampCompletionCandidate() { return inline }
         let prefix = LineParser.parse(ns, paragraphContaining: sel.location)
         guard prefix.marker == nil, sel.location == prefix.contentEnd, !prefix.isContentEmpty, !isInCodeBlock(prefix) else { return nil }
@@ -445,7 +445,7 @@ extension NoteTextView {
     /// being typed. A name can be several words, so the longest typed run that matches wins.
     func variableCompletionCandidate() -> VariableCompletion? {
         let sel = selectedRange()
-        guard isEditable, !hasMarkedText(), selectedRanges.count == 1, sel.length == 0,
+        guard isEditable, !hasMarkedText(), !hasExtraCursors, selectedRanges.count == 1, sel.length == 0,
               !widgetResults.variables.isEmpty else { return nil }
         let prefix = LineParser.parse(ns, paragraphContaining: sel.location)
         guard sel.location > prefix.contentStart, sel.location <= prefix.contentEnd, !isInCodeBlock(prefix) else { return nil }
