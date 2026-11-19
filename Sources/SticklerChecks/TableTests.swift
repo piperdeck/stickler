@@ -146,13 +146,14 @@ struct TableEditorTests {
         expect(e.cells == [["a", ""]])
         expect(e.active == e.cell(0, 1))
         e.typeInCell("b")
+        // Return goes to the next row in the column the Tabs started from.
         e.pressInCell(#selector(NSResponder.insertNewline(_:)))
         expect(e.cells == [["a", "b"], ["", ""]])
-        expect(e.active == e.cell(1, 1))
+        expect(e.active == e.cell(1, 0))
         // Undo takes back the new row, then the typing.
         e.undo.undo()
         expect(e.cells == [["a", "b"]])
-        expect(e.active == e.cell(0, 1))
+        expect(e.active == e.cell(0, 0))
         e.undo.redo()
         expect(e.cells == [["a", "b"], ["", ""]])
         e.table?.activate(e.cell(1, 1))
@@ -179,6 +180,7 @@ struct TableEditorTests {
         let table = try require(e.table)
         table.activate(e.cell(0, 0))
         e.pressInCell(#selector(NSResponder.insertTab(_:)))
+        table.activate(e.cell(0, 1))
         e.pressInCell(#selector(NSResponder.insertNewline(_:)))
         // The new column and row hold the cursor, so they stay.
         expect(e.cells == [["a", ""], ["", ""]])
@@ -558,7 +560,30 @@ struct TableEditorTests {
         expect(TableCellEditor.singleLine("a\nb\tc\n\nd") == "a b c d")
     }
 
-    func pastedTabsAndLinesFillCells() throws {
+    func returnGoesBackToTheStartingColumn() throws {
+        let e = Editor()
+        e.loadWithTable("@table", cells: [["a", "b", "c"], ["d", "e", "f"]])
+        let table = try require(e.table)
+        table.activate(e.cell(0, 1))
+        e.pressInCell(#selector(NSResponder.insertTab(_:)))
+        expect(e.active == e.cell(0, 2) && table.startCell == e.cell(0, 1))
+        // Return: the next row, in the column the run started in.
+        e.pressInCell(#selector(NSResponder.insertNewline(_:)))
+        expect(e.active == e.cell(1, 1) && table.startCell == e.cell(0, 1))
+        e.pressInCell(#selector(NSResponder.insertTab(_:)))
+        // Past the last row, a row is added, still in that column.
+        e.pressInCell(#selector(NSResponder.insertNewline(_:)))
+        expect(e.cells.count == 3 && e.active == e.cell(2, 1))
+        // Entering a cell any other way starts a new run there.
+        e.keyInCell(Key.right, .command)
+        expect(e.active == e.cell(2, 2) && table.startCell == e.cell(2, 2))
+        table.activate(e.cell(0, 0))
+        expect(table.startCell == e.cell(0, 0))
+        table.deactivate()
+        expect(table.startCell == nil)
+    }
+
+        func pastedTabsAndLinesFillCells() throws {
         expect(TableView.grid(from: "plain text") == nil)
         expect(TableView.grid(from: "one line\n") == nil)
         expect(TableView.grid(from: "a\tb\r\nc\n") == [["a", "b"], ["c", ""]])
@@ -649,6 +674,7 @@ struct TableSelectionTests {
 
 @MainActor
 let tableChecks: [(String, () throws -> Void)] = [
+    ("TableEditorTests.returnGoesBackToTheStartingColumn", { try TableEditorTests().returnGoesBackToTheStartingColumn() }),
     ("TableEditorTests.pastedTabsAndLinesFillCells", { try TableEditorTests().pastedTabsAndLinesFillCells() }),
     ("TableSelectionTests.deleteClearsSelectedCells", { try TableSelectionTests().deleteClearsSelectedCells() }),
     ("TableSelectionTests.shiftArrowsSelectFromACell", { try TableSelectionTests().shiftArrowsSelectFromACell() }),
