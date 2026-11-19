@@ -2,12 +2,15 @@ import AppKit
 
 /// The archive: every closed note, searchable, with a preview. Notes can be put back or deleted.
 final class ArchiveWindowController: NSWindowController, NSWindowDelegate, NSToolbarDelegate,
-    NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate, NSMenuItemValidation, NSToolbarItemValidation {
+    NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate, NSMenuItemValidation, NSToolbarItemValidation, NSMenuDelegate {
 
     private let store: NoteStore
     private weak var notes: NotesController?
     private var results: [Note] = []
     private var terms: [String] = []
+    /// Only notes with a date stamp (`:now`, `:today`) in this span are listed.
+    private(set) var dateFilter: StampFilter = .any
+    private lazy var dateItem = makeDateItem()
 
     private let tableView = ArchiveTableView()
     private let preview = NoteTextView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
@@ -177,15 +180,24 @@ final class ArchiveWindowController: NSWindowController, NSWindowDelegate, NSToo
     private func reload() {
         let selected = Set(selectedNotes.map(\.id))
         let all = store.archivedNotes
-        results = terms.isEmpty ? all : all.filter { $0.matches(terms) }
+        let filter = dateFilter
+        let now = Date()
+        results = terms.isEmpty && filter == .any ? all
+            : all.filter { (terms.isEmpty || $0.matches(terms)) && filter.matches($0, now: now) }
         tableView.reloadData()
         let rows = IndexSet(results.indices.filter { selected.contains(results[$0].id) })
         tableView.selectRowIndexes(rows, byExtendingSelection: false)
-        if rows.isEmpty, !results.isEmpty, !terms.isEmpty || selected.isEmpty {
+        if rows.isEmpty, !results.isEmpty, !terms.isEmpty || filter != .any || selected.isEmpty {
             tableView.selectRowIndexes([0], byExtendingSelection: false)
         }
         let total = all.count == 1 ? "1 note" : "\(all.count) notes"
-        window?.subtitle = all.isEmpty ? "" : (terms.isEmpty ? total : "\(results.count) of \(total)")
+        var subtitle = all.isEmpty ? "" : (terms.isEmpty && filter == .any ? total : "\(results.count) of \(total)")
+        if !all.isEmpty, filter != .any { subtitle += "  ·  " + filter.title }
+        window?.subtitle = subtitle
+        dateItem.image = NSImage(systemSymbolName: filter == .any ? "calendar" : "calendar.badge.checkmark",
+                                 accessibilityDescription: "Date")
+        dateItem.toolTip = filter == .any ? "Show notes with a date stamp in a span of days"
+            : "Showing notes with a date stamp: \(filter.title)"
         updatePreview()
     }
 
@@ -217,6 +229,10 @@ final class ArchiveWindowController: NSWindowController, NSWindowDelegate, NSToo
             highlightMatches()
         } else if selection.count > 1 {
             showEmptyState("\(selection.count) Notes Selected", nil)
+        } else if results.isEmpty && dateFilter != .any {
+            let which = terms.isEmpty ? "No archived notes" : "No archived notes that match your search"
+            showEmptyState("No Results", dateFilter == .stamped ? "\(which) have a date stamp."
+                : "\(which) have a date stamp in that span.")
         } else if results.isEmpty && !terms.isEmpty {
             showEmptyState("No Results", "No archived notes match your search.")
         } else if results.isEmpty {
@@ -342,13 +358,90 @@ final class ArchiveWindowController: NSWindowController, NSWindowDelegate, NSToo
     }
 
     func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
-        !selectedNotes.isEmpty
+        item.itemIdentifier == .archiveDateFilter || !selectedNotes.isEmpty
+    }
+
+    // MARK: Date filter
+
+    private func makeDateItem() -> NSMenuToolbarItem {
+        let item = NSMenuToolbarItem(itemIdentifier: .archiveDateFilter)
+        item.label = "Date"
+        item.paletteLabel = "Date Filter"
+        item.image = NSImage(systemSymbolName: "calendar", accessibilityDescription: "Date")
+        item.showsIndicator = true
+        let menu = NSMenu()
+        menu.delegate = self
+        item.menu = menu
+        return item
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        guard menu === dateItem.menu else { return }
+        menu.removeAllItems()
+        let header = NSMenuItem(title: "Notes with a Date Stamp In", action: nil, keyEquivalent: "")
+        header.isEnabled = false
+        for (n, filter) in StampFilter.menu.enumerated() {
+            guard let filter else { menu.addItem(.separator()); continue }
+            if n == 2 { menu.addItem(header) }
+            let item = menu.addItem(withTitle: filter.title, action: #selector(chooseDateFilter(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = n
+            item.state = filter == dateFilter ? .on : .off
+        }
+        menu.addItem(.separator())
+        var custom = "Custom Range…"
+        if case .range = dateFilter { custom = dateFilter.title + "…" }
+        let item = menu.addItem(withTitle: custom, action: #selector(chooseDateRange(_:)), keyEquivalent: "")
+        item.target = self
+        if case .range = dateFilter { item.state = .on }
+    }
+
+    @objc private func chooseDateFilter(_ sender: NSMenuItem) {
+        guard StampFilter.menu.indices.contains(sender.tag), let filter = StampFilter.menu[sender.tag] else { return }
+        setDateFilter(filter)
+    }
+
+    func setDateFilter(_ filter: StampFilter) {
+        dateFilter = filter
+        reload()
+    }
+
+    /// Asks for the first and last days of a span.
+    @objc private func chooseDateRange(_ sender: Any?) {
+        guard let window else { return }
+        let today = Calendar.current.startOfDay(for: Date())
+        var from = Calendar.current.date(byAdding: .day, value: -7, to: today)!
+        var to = today
+        if case .range(let a, let b) = dateFilter { (from, to) = (a, b) }
+        let pickers = [from, to].map { date -> NSDatePicker in
+            let picker = NSDatePicker()
+            picker.datePickerStyle = .textFieldAndStepper
+            picker.datePickerElements = .yearMonthDay
+            picker.dateValue = date
+            return picker
+        }
+        let grid = NSGridView(views: [[NSTextField(labelWithString: "From:"), pickers[0]],
+                                      [NSTextField(labelWithString: "To:"), pickers[1]]])
+        grid.rowSpacing = 8
+        grid.column(at: 0).xPlacement = .trailing
+        grid.frame.size = grid.fittingSize
+        let alert = NSAlert()
+        alert.messageText = "Show Notes Stamped Between"
+        alert.informativeText = "Notes with a :now or :today stamp on any of these days, both included."
+        alert.accessoryView = grid
+        alert.addButton(withTitle: "Show")
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard response == .alertFirstButtonReturn else { return }
+            let (a, b) = (pickers[0].dateValue, pickers[1].dateValue)
+            self?.setDateFilter(.range(min(a, b), max(a, b)))
+        }
     }
 
     // MARK: Toolbar
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.sidebarTrackingSeparator, .flexibleSpace, .archiveRestore, .archiveExport, .archiveDelete, .archiveSearch]
+        [.sidebarTrackingSeparator, .flexibleSpace, .archiveRestore, .archiveExport, .archiveDelete, .archiveDateFilter, .archiveSearch]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -360,6 +453,8 @@ final class ArchiveWindowController: NSWindowController, NSWindowDelegate, NSToo
         switch identifier {
         case .archiveSearch:
             return searchItem
+        case .archiveDateFilter:
+            return dateItem
         case .archiveRestore:
             return makeItem(identifier, label: "Put Back", symbol: "arrow.uturn.backward",
                             tip: "Put the selected note back on the desktop", action: #selector(restoreSelection(_:)))
@@ -392,6 +487,7 @@ private extension NSToolbarItem.Identifier {
     static let archiveRestore = NSToolbarItem.Identifier("archiveRestore")
     static let archiveExport = NSToolbarItem.Identifier("archiveExport")
     static let archiveDelete = NSToolbarItem.Identifier("archiveDelete")
+    static let archiveDateFilter = NSToolbarItem.Identifier("archiveDateFilter")
 }
 
 /// The note-colored backdrop of the preview pane.
