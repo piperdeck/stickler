@@ -695,10 +695,24 @@ final class CountOptionsEditor: NSViewController, NSPopoverDelegate {
         let stack = NSStackView(views: [mode, options])
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 10
-        stack.edgeInsets = NSEdgeInsets(top: 12, left: 14, bottom: 12, right: 14)
-        view = stack
+        stack.spacing = 12
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        // The controls sit inside a padded container: a stack's own edge insets weren't
+        // counted in the popover's size, so the toggle ran into its edges.
+        let container = NSView()
+        container.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: container.topAnchor, constant: 16),
+            stack.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -16),
+            stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 18),
+            stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -18),
+            mode.widthAnchor.constraint(greaterThanOrEqualToConstant: 180),
+        ])
+        view = container
         refresh()
+        container.layoutSubtreeIfNeeded()
+        preferredContentSize = container.fittingSize
+        container.setFrameSize(container.fittingSize)
     }
 
     private func refresh() {
