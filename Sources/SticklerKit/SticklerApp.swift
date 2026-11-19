@@ -132,6 +132,8 @@ enum MainMenu {
         menu.addItem(item("Show Archive", #selector(AppDelegate.showArchive(_:)), "a", [.command, .shift]))
         menu.addItem(.separator())
         menu.addItem(item("Close", #selector(NSWindow.performClose(_:)), "w"))
+        menu.addItem(item("Save", #selector(NoteWindowController.saveNote(_:)), "s"))
+        menu.addItem(item("Export…", #selector(NoteWindowController.exportNote(_:)), "e"))
         return menu
     }
 
@@ -153,7 +155,9 @@ enum MainMenu {
         find.addItem(item("Find…", finder, "f", tag: NSTextFinder.Action.showFindInterface.rawValue))
         find.addItem(item("Find Next", finder, "g", tag: NSTextFinder.Action.nextMatch.rawValue))
         find.addItem(item("Find Previous", finder, "g", [.command, .shift], tag: NSTextFinder.Action.previousMatch.rawValue))
-        find.addItem(item("Use Selection for Find", finder, "e", tag: NSTextFinder.Action.setSearchString.rawValue))
+        // (⌘E, usually Use Selection for Find, is Export.)
+        find.addItem(item("Use Selection for Find", finder, "e", [.command, .option],
+                          tag: NSTextFinder.Action.setSearchString.rawValue))
         let findItem = NSMenuItem(title: "Find", action: nil, keyEquivalent: "")
         findItem.submenu = find
         menu.addItem(findItem)

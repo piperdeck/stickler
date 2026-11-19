@@ -108,6 +108,47 @@ struct WidgetEngineTests {
         expect(Numbers.format(2.5, decimals: 2) == "2.50")
         expect(Numbers.format(-0.0001, decimals: 2) == "0.00")
     }
+
+    func factorials() {
+        expect(MathExpression.evaluate("5!") == 120)
+        expect(MathExpression.evaluate("0!") == 1)
+        expect(MathExpression.evaluate("3! + 1") == 7)
+        expect(MathExpression.evaluate("(2+1)!") == 6)
+        expect(MathExpression.evaluate("2 * 3!^2") == 72)
+        expect(MathExpression.evaluate("-3!") == -6)
+        expect(MathExpression.evaluate("3!!") == 720)
+        expect(MathExpression.evaluate("2.5!") == nil)
+        expect(MathExpression.evaluate("(-1)!") == nil)
+        expect(MathExpression.evaluate("171!") == nil)
+    }
+
+    func hugeAndTinyAnswersAreScientific() {
+        expect(Numbers.formatAnswer(123456789) == "123,456,789")
+        expect(Numbers.formatAnswer(1e15) == "1 × 10^15")
+        expect(Numbers.formatAnswer(-2.5e20) == "-2.5 × 10^20")
+        expect(Numbers.formatAnswer(Double(MathExpression.factorial(25)!)) == "1.5511 × 10^25")
+        expect(Numbers.formatAnswer(0.0001) == "0.0001")
+        expect(Numbers.formatAnswer(0.000001234) == "1.234 × 10^-6")
+        expect(Numbers.formatAnswer(9.99999e20) == "1 × 10^21")
+        expect(Numbers.formatAnswer(0) == "0")
+        // Math reads the notation back.
+        expect(abs(MathExpression.evaluate("1.5 × 10^25 / 10^24")! - 15) < 1e-9)
+    }
+
+    func fractionsWhenTheyAreExact() {
+        expect(Numbers.fraction(0.75)! == (3, 4))
+        expect(Numbers.fraction(-7.0 / 3)! == (-7, 3))
+        expect(Numbers.fraction(0.1 + 0.2)! == (3, 10))
+        expect(Numbers.fraction(2) == nil)
+        expect(Numbers.fraction(.pi) == nil)
+        expect(Numbers.fraction(2.0.squareRoot()) == nil)
+        let (s, found) = widgets(":math\n3 / 4 =\n1/3 + 1/6 =\n6 / 3 =\nsqrt(2) =")
+        var withFractions = found
+        withFractions[0].math = .init(fractions: true)
+        expect(WidgetEngine.evaluate(s, widgets: found).answers.map(\.text) == ["0.75", "0.5", "2", "1.4142135624"])
+        expect(WidgetEngine.evaluate(s, widgets: withFractions).answers.map(\.text)
+               == ["3/4 (0.75)", "1/2 (0.5)", "2", "1.4142135624"])
+    }
 }
 
 /// Widgets in the editor: making them, what they show, and how they behave as text.
@@ -159,6 +200,31 @@ struct WidgetEditorTests {
         expect(e.widget(at: 6)?.value == "4")
     }
 
+    func aliasesWorkLikeWidgetNames() {
+        let settings = Settings.shared
+        let saved = settings.widgetAliasText
+        defer { settings.widgetAliasText = saved }
+        // Cleaned up: lowercase letters only, never a real name, each claimed once.
+        settings.widgetAliasText = ["sum": "Total, :add, sum, x1", "wc": "add words", "table": "grid"]
+        expect(settings.widgetAliases == ["sum": ["total", "add"], "wc": ["words"], "table": ["grid"]])
+        expect(NoteMacro.named("TOTAL") == .widget(.sum) && NoteMacro.named("grid") == .table)
+
+        let e = Editor()
+        e.type(":to")
+        expect(e.view.widgetCompletion?.matches == [.widget(.sum)])
+        expect(e.view.completionMenuContent?.rows.first?.title == ":total")
+        e.type("tal 3")
+        expect(e.widget(at: 0)?.kind == .sum)
+        expect(e.widget(at: 0)?.value == "3")
+        // A real name is offered as itself.
+        let f = Editor()
+        f.type(":w")
+        expect(f.view.widgetCompletion?.matches == [.widget(.wc)])
+        expect(f.view.completionMenuContent?.rows.first?.title == ":wc")
+        // Pasted lines that spell an alias make the widget too.
+        expect(NoteWidget.parse(":add ↑")! == (.sum, .up))
+    }
+
     func escapeDismissesUntilLineChanges() {
         let e = Editor()
         e.type(":su")
@@ -202,6 +268,74 @@ struct WidgetEditorTests {
         e.undo.undo()
         expect(e.widget(at: 2)?.direction == .down)
         expect(e.widgetValues == ["7"])
+    }
+
+    func wordCountCanCountCharacters() {
+        let e = Editor()
+        e.loadWithWidgets(":wc\n# Big day\n• two words\n\t[ ] ok :sum")
+        expect(e.widgetValues == ["6"])
+        var options = NoteWidget.CountOptions(characters: true)
+        e.event { e.view.setCountOptions(options, forWidgetAt: 0) }
+        // "Big day" 7, "two words" 9, "ok :sum" 7; marks, indents and line breaks don't count.
+        expect(e.widgetValues == ["23"])
+        options.whitespace = false
+        e.event { e.view.setCountOptions(options, forWidgetAt: 0) }
+        expect(e.widgetValues == ["20"])
+        expect(e.widget(at: 0)?.count == options)
+        // The options are saved with the widget, and undo takes each change back.
+        expect(NoteDocument.widgets(in: e.view.textStorage!).first?.count == options)
+        e.undo.undo()
+        expect(e.widgetValues == ["23"])
+        e.undo.undo()
+        expect(e.widgetValues == ["6"] && NoteDocument.widgets(in: e.view.textStorage!).first?.count == nil)
+    }
+
+    func countingWidgetsCountsEachAsOne() {
+        let s = "a\u{FFFC}b c" as NSString
+        let all = NSRange(location: 0, length: s.length)
+        expect(WidgetEngine.characterCount(s, all, options: .init(characters: true, whitespace: true, widgets: false)) == 4)
+        expect(WidgetEngine.characterCount(s, all, options: .init(characters: true, whitespace: true, widgets: true)) == 5)
+        expect(WidgetEngine.characterCount(s, all, options: .init(characters: true, whitespace: false, widgets: true)) == 4)
+    }
+
+    func clickingAWordCountOpensItsOptions() throws {
+        let e = Editor()
+        e.loadWithWidgets(":wc\nsome words")
+        var shown: NoteWidget.CountOptions?
+        var change: ((NoteWidget.CountOptions) -> Void)?
+        let saved = NoteTextView.presentCountOptions
+        NoteTextView.presentCountOptions = { _, options, _, onChange in shown = options; change = onChange }
+        defer { NoteTextView.presentCountOptions = saved }
+        e.view.layoutManager?.ensureLayout(for: e.view.textContainer!)
+        let hit = try require(e.view.widgetChip(at: NSPoint(x: e.view.textContainerOrigin.x + 6, y: e.view.rect(forCharacterAt: 0).midY)))
+        let chip = try require(e.view.countChip(at: NSPoint(x: hit.rect.minX + 4, y: hit.rect.midY)))
+        e.view.showCountOptions(at: chip.index, rect: chip.rect)
+        expect(shown == .words)
+        e.event { change?(NoteWidget.CountOptions(characters: true)) }
+        expect(e.widgetValues == ["10"])
+    }
+
+    func clickingMathOpensItsOptions() throws {
+        let e = Editor()
+        e.loadWithWidgets(":math\n1 / 4 =")
+        var shown: NoteWidget.MathOptions?
+        var change: ((NoteWidget.MathOptions) -> Void)?
+        let saved = NoteTextView.presentMathOptions
+        NoteTextView.presentMathOptions = { _, options, _, onChange in shown = options; change = onChange }
+        defer { NoteTextView.presentMathOptions = saved }
+        e.view.layoutManager?.ensureLayout(for: e.view.textContainer!)
+        let hit = try require(e.view.widgetChip(at: NSPoint(x: e.view.textContainerOrigin.x + 6, y: e.view.rect(forCharacterAt: 0).midY)))
+        let chip = try require(e.view.optionsChip(at: NSPoint(x: hit.rect.minX + 4, y: hit.rect.midY)))
+        expect(chip.kind == .math)
+        e.view.showWidgetOptions(at: chip.index, rect: chip.rect)
+        expect(shown == NoteWidget.MathOptions())
+        let end = (e.text as NSString).length - 1
+        e.event { change?(.init(fractions: true)) }
+        expect(e.attribute(.stMathAnswer, at: end) as? String == "1/4 (0.25)")
+        expect(NoteDocument.widgets(in: e.view.textStorage!).first?.math == .init(fractions: true))
+        e.undo.undo()
+        expect(e.attribute(.stMathAnswer, at: end) as? String == "0.25")
+        expect(NoteDocument.widgets(in: e.view.textStorage!).first?.math == nil)
     }
 
     func mathAnswersAreMarked() {
@@ -342,14 +476,22 @@ let widgetChecks: [(String, () throws -> Void)] = [
     ("WidgetEngineTests.evaluatesExpressions", { WidgetEngineTests().evaluatesExpressions() }),
     ("WidgetEngineTests.mathAreaAnswersAndAssigns", { WidgetEngineTests().mathAreaAnswersAndAssigns() }),
     ("WidgetEngineTests.formatsNumbers", { WidgetEngineTests().formatsNumbers() }),
+    ("WidgetEngineTests.factorials", { WidgetEngineTests().factorials() }),
+    ("WidgetEngineTests.hugeAndTinyAnswersAreScientific", { WidgetEngineTests().hugeAndTinyAnswersAreScientific() }),
+    ("WidgetEngineTests.fractionsWhenTheyAreExact", { WidgetEngineTests().fractionsWhenTheyAreExact() }),
     ("WidgetEditorTests.typingColonOffersWidgets", { WidgetEditorTests().typingColonOffersWidgets() }),
     ("WidgetEditorTests.noOfferMidLineOrInCode", { WidgetEditorTests().noOfferMidLineOrInCode() }),
     ("WidgetEditorTests.returnChoosesHighlightedWidget", { WidgetEditorTests().returnChoosesHighlightedWidget() }),
     ("WidgetEditorTests.typingNameAndSpaceMakesWidget", { WidgetEditorTests().typingNameAndSpaceMakesWidget() }),
+    ("WidgetEditorTests.aliasesWorkLikeWidgetNames", { WidgetEditorTests().aliasesWorkLikeWidgetNames() }),
     ("WidgetEditorTests.escapeDismissesUntilLineChanges", { WidgetEditorTests().escapeDismissesUntilLineChanges() }),
     ("WidgetEditorTests.sumUpdatesAsYouType", { WidgetEditorTests().sumUpdatesAsYouType() }),
     ("WidgetEditorTests.secondSumGetsAnotherColor", { WidgetEditorTests().secondSumGetsAnotherColor() }),
     ("WidgetEditorTests.arrowFlipsDirection", { WidgetEditorTests().arrowFlipsDirection() }),
+    ("WidgetEditorTests.wordCountCanCountCharacters", { WidgetEditorTests().wordCountCanCountCharacters() }),
+    ("WidgetEditorTests.countingWidgetsCountsEachAsOne", { WidgetEditorTests().countingWidgetsCountsEachAsOne() }),
+    ("WidgetEditorTests.clickingAWordCountOpensItsOptions", { try WidgetEditorTests().clickingAWordCountOpensItsOptions() }),
+    ("WidgetEditorTests.clickingMathOpensItsOptions", { try WidgetEditorTests().clickingMathOpensItsOptions() }),
     ("WidgetEditorTests.mathAnswersAreMarked", { WidgetEditorTests().mathAnswersAreMarked() }),
     ("WidgetEditorTests.typingBesideWidgetStartsNewLine", { WidgetEditorTests().typingBesideWidgetStartsNewLine() }),
     ("WidgetEditorTests.backspaceAfterWidgetSelectsIt", { WidgetEditorTests().backspaceAfterWidgetSelectsIt() }),

@@ -698,10 +698,17 @@ final class TableView: NSView {
                 return true
             }
             if flags == [.shift] {
-                navigate(.up, via: .returnKey)
+                insertSoftBreak()
+                return true
+            }
+            if flags == [.option] {
+                insertLineAndMove(isColumn: false)
                 return true
             }
             return false
+        case 48 where flags == [.option]:  // Tab
+            insertLineAndMove(isColumn: true)
+            return true
         default:
             guard let direction = arrows[event.keyCode] else { return false }
             switch flags {
@@ -719,6 +726,26 @@ final class TableView: NSView {
             }
             return true
         }
+    }
+
+    /// A line break within the cell's text (Shift-Return).
+    func insertSoftBreak() {
+        guard active != nil else { return }
+        editor.insertText(CellText.softBreak, replacementRange: editor.selectedRange())
+    }
+
+    /// Option-Return adds a row below the current one, and Option-Tab a column to its right,
+    /// then moves into it as Return or Tab would.
+    func insertLineAndMove(isColumn: Bool) {
+        guard let cell = active else { return }
+        holdsPruning = true
+        if isColumn {
+            update("Insert Column") { $0.insertColumn(at: cell.column + 1) }
+        } else {
+            update("Insert Row") { $0.insertRow(at: cell.row + 1) }
+        }
+        holdsPruning = false
+        navigate(isColumn ? .right : .down, via: isColumn ? .tab : .returnKey)
     }
 
     // MARK: Selecting several cells

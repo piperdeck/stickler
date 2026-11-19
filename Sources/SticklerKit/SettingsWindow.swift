@@ -5,12 +5,28 @@ import SwiftUI
 final class SettingsWindowController: NSWindowController {
     static let shared = SettingsWindowController()
 
+    private let tabs = SettingsTabViewController()
+
     private init() {
-        let hosting = NSHostingController(rootView: SettingsView(settings: .shared))
-        hosting.sizingOptions = [.preferredContentSize]
-        let window = NSWindow(contentViewController: hosting)
-        window.title = "Stickler Settings"
+        tabs.tabStyle = .toolbar
+        // The window's size is animated by hand (see `SettingsTabViewController`).
+        tabs.transitionOptions = []
+        for (title, symbol, view) in [("General", "gearshape", AnyView(SettingsView(settings: .shared))),
+                                      ("Widgets", "square.grid.2x2", AnyView(WidgetSettingsView(settings: .shared)))] {
+            let hosting = NSHostingController(rootView: view)
+            // Left to size itself, the hosting view would snap the window to each tab's size.
+            hosting.sizingOptions = []
+            hosting.title = title
+            let item = NSTabViewItem(viewController: hosting)
+            item.label = title
+            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
+            tabs.addTabViewItem(item)
+        }
+        let window = NSWindow(contentViewController: tabs)
+        // Like other apps' settings, the window is titled by the tab showing.
+        window.title = tabs.tabViewItems[0].label
         window.styleMask = [.titled, .closable]
+        window.toolbarStyle = .preference
         window.isReleasedWhenClosed = false
         window.tabbingMode = .disallowed
         super.init(window: window)
@@ -20,9 +36,8 @@ final class SettingsWindowController: NSWindowController {
     /// top edge when it does. Centering before that left the window hanging off the bottom of
     /// the screen, so size it to the form first, then center it within the visible screen.
     private func placeOnScreen(_ window: NSWindow) {
-        guard let view = contentViewController?.view else { return }
-        view.layoutSubtreeIfNeeded()
-        let size = view.fittingSize
+        guard let controller = tabs.tabViewItems[tabs.selectedTabViewItemIndex].viewController else { return }
+        let size = SettingsTabViewController.contentSize(of: controller)
         if size.width > 0, size.height > 0 { window.setContentSize(size) }
         let screen = NSApp.keyWindow?.screen ?? NSScreen.main ?? window.screen
         guard let visible = screen?.visibleFrame else { window.center(); return }
@@ -35,6 +50,12 @@ final class SettingsWindowController: NSWindowController {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    /// Shows the tab with this label ("General" or "Widgets").
+    func show(tab label: String) {
+        if let index = tabs.tabViewItems.firstIndex(where: { $0.label == label }) { tabs.selectedTabViewItemIndex = index }
+        show()
+    }
 
     func show() {
         if let window, !window.isVisible { placeOnScreen(window) }
@@ -109,5 +130,90 @@ struct SettingsView: View {
             Divider()
             ForEach(list, id: \.self) { Text($0).tag($0) }
         }
+    }
+}
+
+/// Settings ▸ Widgets: other names to type for each widget.
+struct WidgetSettingsView: View {
+    @ObservedObject var settings: Settings
+
+    var body: some View {
+        Form {
+            Section {
+                ForEach(NoteMacro.builtIn.map(\.name), id: \.self) { name in
+                    TextField(text: binding(for: name), prompt: Text("none")) {
+                        Text(":" + name).font(.body.monospaced())
+                        Text(NoteMacro.named(name)?.summary ?? "")
+                    }
+                }
+            } header: {
+                Text("Aliases")
+            } footer: {
+                Text("Other names to type after the colon, like :total for :sum. Separate several with commas.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 460)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func binding(for name: String) -> Binding<String> {
+        Binding(get: { settings.widgetAliasText[name] ?? "" },
+                set: { settings.widgetAliasText[name] = $0 })
+    }
+}
+
+/// Switching tabs eases the window to the new tab's size, keeping its top edge where it is
+/// (and the window on screen), while the new tab fades in, rather than snapping.
+final class SettingsTabViewController: NSTabViewController {
+    static let resizeDuration: TimeInterval = 0.22
+
+    override func tabView(_ tabView: NSTabView, didSelect item: NSTabViewItem?) {
+        super.tabView(tabView, didSelect: item)
+        guard let controller = item?.viewController, let window = controller.view.window else { return }
+        let view = controller.view
+        let target = Self.frame(fitting: controller, in: window)
+        guard target != window.frame else { return }
+        guard window.isVisible else { return window.setFrame(target, display: false) }
+        view.alphaValue = 0
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = Self.resizeDuration
+            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            window.animator().setFrame(target, display: true)
+        }, completionHandler: {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.12
+                view.animator().alphaValue = 1
+            }
+        })
+    }
+
+    /// The window frame that fits `view`'s content, with the top edge kept and the whole
+    /// window on its screen.
+    static func frame(fitting controller: NSViewController, in window: NSWindow) -> NSRect {
+        let size = contentSize(of: controller)
+        guard size.width > 0, size.height > 0 else { return window.frame }
+        var frame = window.frameRect(forContentRect: NSRect(origin: .zero, size: size))
+        frame.origin = NSPoint(x: window.frame.minX, y: window.frame.maxY - frame.height)
+        if let visible = window.screen?.visibleFrame {
+            frame.size.height = min(frame.height, visible.height)
+            if frame.minY < visible.minY { frame.origin.y = visible.minY }
+            if frame.maxY > visible.maxY { frame.origin.y = visible.maxY - frame.height }
+        }
+        return frame
+    }
+
+    /// The size a tab's form wants to be.
+    static func contentSize(of controller: NSViewController) -> NSSize {
+        if let hosting = controller as? NSHostingController<AnyView> {
+            return hosting.sizeThatFits(in: NSSize(width: 10_000, height: 10_000))
+        }
+        controller.view.layoutSubtreeIfNeeded()
+        return controller.view.fittingSize
     }
 }

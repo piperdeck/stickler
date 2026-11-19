@@ -39,7 +39,7 @@ extension Editor {
 }
 
 enum Key {
-    static let returnKey: UInt16 = 36
+    static let returnKey: UInt16 = 36, tab: UInt16 = 48
     static let left: UInt16 = 123, right: UInt16 = 124, down: UInt16 = 125, up: UInt16 = 126
 }
 
@@ -162,9 +162,9 @@ struct TableEditorTests {
         // Nothing to the left of the first column.
         e.pressInCell(#selector(NSResponder.insertBacktab(_:)))
         expect(e.active == e.cell(1, 0))
-        // Shift-Return goes up, and the empty row it leaves is pruned. Tab moves right without
+        // ⌘↑ goes up, and the empty row it leaves is pruned. Tab moves right without
         // adding a column while there is one.
-        e.keyInCell(Key.returnKey, .shift)
+        e.keyInCell(Key.up, .command)
         expect(e.active == e.cell(0, 0))
         expect(e.cells == [["a", "b"]])
         e.pressInCell(#selector(NSResponder.insertTab(_:)))
@@ -247,9 +247,44 @@ struct TableEditorTests {
         let f = Editor()
         f.loadWithTable("@table", cells: [["a"]])
         f.table?.activate(f.cell(0, 0))
-        f.keyInCell(Key.returnKey, .shift)
+        f.keyInCell(Key.up, .command)
         expect(f.text == "\n\u{FFFC}")
         expect(f.view.selectedRange() == NSRange(location: 0, length: 0))
+    }
+
+    func shiftReturnBreaksTheLineInACell() {
+        let e = Editor()
+        e.loadWithTable("@table", cells: [["a", "b"]])
+        e.table?.activate(e.cell(0, 0), caret: .end)
+        e.keyInCell(Key.returnKey, .shift)
+        e.typeInCell("c")
+        expect(e.cells == [["a\u{2028}c", "b"]])
+        expect(e.active == e.cell(0, 0))
+        // The row grows to fit both lines.
+        let layout = e.table!.layout
+        expect(layout.rowHeights[0] > layout.metrics.lineHeight + 2 * layout.metrics.padY)
+        // In Markdown it's a <br>, and comes back as a line break.
+        let markdown = e.table!.content.markdown
+        expect(markdown.hasPrefix("| a<br>c | b |"))
+        expect(TableContent.parseMarkdown(markdown.components(separatedBy: "\n"))?.cells == [["a\u{2028}c", "b"]])
+    }
+
+    func optionReturnAndTabInsertThenMove() {
+        let e = Editor()
+        e.loadWithTable("@table", cells: [["a", "b"], ["c", "d"]])
+        e.table?.activate(e.cell(0, 0))
+        // Tab to b, then ⌥Return adds a row under the first and goes to the starting column.
+        e.pressInCell(#selector(NSResponder.insertTab(_:)))
+        e.keyInCell(Key.returnKey, .option)
+        expect(e.cells == [["a", "b"], ["", ""], ["c", "d"]])
+        expect(e.active == e.cell(1, 0))
+        // ⌥Tab adds a column to the right and moves into it.
+        e.keyInCell(Key.tab, .option)
+        expect(e.cells == [["a", "", "b"], ["", "", ""], ["c", "", "d"]])
+        expect(e.active == e.cell(1, 1))
+        // Each is one undoable step.
+        e.undo.undo()
+        expect(e.cells.first?.count == 2)
     }
 
     func commandReturnAndDownGoBelow() {
@@ -728,6 +763,8 @@ let tableChecks: [(String, () throws -> Void)] = [
     ("TableEditorTests.insertingAtTheEdgeTakesTheCursor", { try TableEditorTests().insertingAtTheEdgeTakesTheCursor() }),
     ("TableEditorTests.enteringACellSelectsItsText", { TableEditorTests().enteringACellSelectsItsText() }),
     ("TableEditorTests.upFromTopRowGoesToLineAbove", { TableEditorTests().upFromTopRowGoesToLineAbove() }),
+    ("TableEditorTests.shiftReturnBreaksTheLineInACell", { TableEditorTests().shiftReturnBreaksTheLineInACell() }),
+    ("TableEditorTests.optionReturnAndTabInsertThenMove", { TableEditorTests().optionReturnAndTabInsertThenMove() }),
     ("TableEditorTests.commandReturnAndDownGoBelow", { TableEditorTests().commandReturnAndDownGoBelow() }),
     ("TableEditorTests.leftAndRightGoIntoTables", { try TableEditorTests().leftAndRightGoIntoTables() }),
     ("TableEditorTests.arrowsGoIntoTables", { TableEditorTests().arrowsGoIntoTables() }),

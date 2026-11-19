@@ -241,6 +241,29 @@ enum Snapshots {
             menuWindow.appearance = NSAppearance(named: appearance)
             try capture(menuWindow, to: out.appendingPathComponent("widget-menu-\(name).png"))
 
+            let counts = CountOptionsEditor(options: .init(characters: true, whitespace: true, widgets: false)) { _ in }
+            let countsWindow = NSWindow(contentViewController: counts)
+            countsWindow.appearance = NSAppearance(named: appearance)
+            try capture(countsWindow, to: out.appendingPathComponent("count-options-\(name).png"))
+
+            let mathOptions = MathOptionsEditor(options: .init(fractions: true)) { _ in }
+            let mathWindow = NSWindow(contentViewController: mathOptions)
+            mathWindow.appearance = NSAppearance(named: appearance)
+            try capture(mathWindow, to: out.appendingPathComponent("math-options-\(name).png"))
+
+            let format = ExportFormatView()
+            format.select("text")
+            let formatWindow = NSWindow(contentRect: format.frame, styleMask: [.titled], backing: .buffered, defer: false)
+            formatWindow.contentView = format
+            formatWindow.appearance = NSAppearance(named: appearance)
+            try capture(formatWindow, to: out.appendingPathComponent("export-format-\(name).png"))
+
+            let toasted = NoteWindowController(note: styledNote(color: .yellow, font: .sans, width: 300), store: store)
+            toasted.window?.appearance = NSAppearance(named: appearance)
+            toasted.chrome.showToast("Stickler saves your notes automatically!")
+            toasted.chrome.toast?.alphaValue = 1
+            try capture(toasted.window!, to: out.appendingPathComponent("note-toast-\(name).png"))
+
             let chip = LinkChip(url: "https://swift.org", title: "Swift")
             let editor = LinkChipEditor(chip: chip, isNew: false) { _ in }
             let editorWindow = NSWindow(contentViewController: editor)
@@ -338,16 +361,22 @@ enum Snapshots {
         archive.window?.makeKeyAndOrderFront(nil)
         RunLoop.main.run(until: Date().addingTimeInterval(1.0))
 
-        for (name, window) in [("live-archive", archive.window), ("live-archive-search", searching.window),
-                               ("live-note-hover", hovered.window), ("live-settings", settings.window),
-                               ("live-note-discreet", discreet.window)] {
-            guard let window else { continue }
+        func shoot(_ name: String, _ window: NSWindow?) throws {
+            guard let window else { return }
             let task = Process()
             task.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
             task.arguments = ["-x", "-l", String(window.windowNumber), out.appendingPathComponent("\(name).png").path]
             try task.run()
             task.waitUntilExit()
         }
+        for (name, window) in [("live-archive", archive.window), ("live-archive-search", searching.window),
+                               ("live-note-hover", hovered.window), ("live-settings", settings.window),
+                               ("live-note-discreet", discreet.window)] {
+            try shoot(name, window)
+        }
+        settings.show(tab: "Widgets")
+        RunLoop.main.run(until: Date().addingTimeInterval(1.0))
+        try shoot("live-settings-widgets", settings.window)
         print("Live captures written to \(out.path)")
     }
 

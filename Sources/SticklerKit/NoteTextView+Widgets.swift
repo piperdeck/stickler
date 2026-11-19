@@ -12,7 +12,23 @@ enum NoteMacro: Equatable {
     case widget(NoteWidget.Kind)
     case table
 
-    static let all: [NoteMacro] = NoteWidget.Kind.allCases.map { .widget($0) } + [.table]
+    static let builtIn: [NoteMacro] = NoteWidget.Kind.allCases.map { .widget($0) } + [.table]
+    static var all: [NoteMacro] { builtIn }
+
+    /// The macro typed as `name` (after the colon): by its own name or one of its aliases.
+    static func named(_ name: String) -> NoteMacro? {
+        let name = name.lowercased()
+        let own = Settings.shared.widgetName(forAlias: name) ?? name
+        return builtIn.first { $0.name == own }
+    }
+
+    /// What it's offered as for a typed `query`: its name if that matches, otherwise the first
+    /// alias that does. Nil when neither does.
+    func offeredName(for query: String) -> String? {
+        let query = query.lowercased()
+        if name.hasPrefix(query) { return name }
+        return (Settings.shared.widgetAliases[name] ?? []).first { $0.hasPrefix(query) }
+    }
 
     /// What it's typed as, after the colon.
     var name: String {
@@ -75,7 +91,8 @@ extension NoteTextView {
         guard !found.isEmpty || hasWidgetDecorations else { return }
         if selectedAnswer != nil { selectedAnswer = nil }
         let results = WidgetEngine.evaluate(ns, widgets: found.map {
-            WidgetEngine.Widget(location: $0.0, kind: $0.1.block.kind, direction: $0.1.block.direction, color: $0.1.block.color)
+            WidgetEngine.Widget(location: $0.0, kind: $0.1.block.kind, direction: $0.1.block.direction, color: $0.1.block.color,
+                                count: $0.1.block.count, math: $0.1.block.math)
         })
 
         var changed: [Int] = []
@@ -171,13 +188,106 @@ extension NoteTextView {
         return target.contains(point) ? index : nil
     }
 
+    /// The widget chip under `point` (view coordinates), with the chip's rect, if there is one.
+    func widgetChip(at point: NSPoint) -> (index: Int, block: WidgetBlock, rect: NSRect)? {
+        guard ownedStorage.length > 0, let container = textContainer else { return nil }
+        let p = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
+        let glyph = noteLayoutManager.glyphIndex(for: p, in: container, fractionOfDistanceThroughGlyph: nil)
+        guard glyph < noteLayoutManager.numberOfGlyphs else { return nil }
+        let index = noteLayoutManager.characterIndexForGlyph(at: glyph)
+        guard index < ownedStorage.length,
+              let attachment = ownedStorage.attribute(.attachment, at: index, effectiveRange: nil) as? WidgetAttachment
+        else { return nil }
+        let line = rect(forCharacterAt: index)
+        let size = noteLayoutManager.attachmentSize(forGlyphAt: glyph)
+        let chip = NSRect(x: line.minX, y: line.minY, width: size.width, height: line.height)
+        return chip.contains(point) ? (index, attachment.block, chip) : nil
+    }
+
+    /// The `:wc` or `:math` chip under `point` (but not its arrow), which opens its options when clicked.
+    func optionsChip(at point: NSPoint) -> (index: Int, kind: NoteWidget.Kind, rect: NSRect)? {
+        guard isEditable, widgetArrow(at: point) == nil, let hit = widgetChip(at: point),
+              hit.block.kind == .wc || hit.block.kind == .math else { return nil }
+        return (hit.index, hit.block.kind, hit.rect)
+    }
+
+    /// The `:wc` chip under `point` (but not its arrow).
+    func countChip(at point: NSPoint) -> (index: Int, rect: NSRect)? {
+        optionsChip(at: point).flatMap { $0.kind == .wc ? ($0.index, $0.rect) : nil }
+    }
+
+    /// Opens the options of the `:wc` or `:math` chip at `index`.
+    func showWidgetOptions(at index: Int, rect: NSRect) {
+        guard index < ownedStorage.length,
+              let attachment = ownedStorage.attribute(.attachment, at: index, effectiveRange: nil) as? WidgetAttachment
+        else { return }
+        switch attachment.block.kind {
+        case .wc: showCountOptions(at: index, rect: rect)
+        case .math:
+            Self.presentMathOptions(self, attachment.block.math, rect) { [weak self] options in
+                self?.setMathOptions(options, forWidgetAt: index)
+            }
+        default: break
+        }
+    }
+
+    /// Shows the math options popover. Checks swap it out so no popover appears.
+    nonisolated(unsafe) static var presentMathOptions: (NoteTextView, NoteWidget.MathOptions, NSRect,
+                                                        @escaping (NoteWidget.MathOptions) -> Void) -> Void = { view, options, rect, change in
+        MathOptionsEditor.show(options, relativeTo: rect, of: view, onChange: change)
+    }
+
+    /// Changes how the `:math` at `index` shows answers, as one undoable step.
+    func setMathOptions(_ options: NoteWidget.MathOptions, forWidgetAt index: Int) {
+        replaceWidget(at: index, actionName: "Change Math") { block in
+            guard block.kind == .math, block.math != options else { return false }
+            block.math = options
+            return true
+        }
+    }
+
+    /// Shows what the `:wc` at `index` counts, for changing.
+    func showCountOptions(at index: Int, rect: NSRect) {
+        guard let attachment = ownedStorage.attribute(.attachment, at: index, effectiveRange: nil) as? WidgetAttachment
+        else { return }
+        Self.presentCountOptions(self, attachment.block.count, rect) { [weak self] options in
+            self?.setCountOptions(options, forWidgetAt: index)
+        }
+    }
+
+    /// Shows the count options popover. Checks swap it out so no popover appears.
+    nonisolated(unsafe) static var presentCountOptions: (NoteTextView, NoteWidget.CountOptions, NSRect,
+                                                         @escaping (NoteWidget.CountOptions) -> Void) -> Void = { view, options, rect, change in
+        CountOptionsEditor.show(options, relativeTo: rect, of: view, onChange: change)
+    }
+
+    /// Changes what the `:wc` at `index` counts, as one undoable step.
+    func setCountOptions(_ options: NoteWidget.CountOptions, forWidgetAt index: Int) {
+        replaceWidget(at: index, actionName: "Change Count") { block in
+            guard block.kind == .wc, block.count != options else { return false }
+            block.count = options
+            return true
+        }
+    }
+
     /// Points the widget at `index` the other way, as one undoable step.
     func toggleWidgetDirection(at index: Int) {
+        guard index < ownedStorage.length,
+              let old = ownedStorage.attribute(.attachment, at: index, effectiveRange: nil) as? WidgetAttachment else { return }
+        replaceWidget(at: index, actionName: old.block.direction == .down ? "Look Up" : "Look Down") { block in
+            guard block.kind.hasDirection else { return false }
+            block.direction = block.direction.flipped
+            return true
+        }
+    }
+
+    /// Replaces the widget at `index` with a changed copy, as one undoable step. `change`
+    /// returns false to leave it as it is.
+    private func replaceWidget(at index: Int, actionName: String, _ change: (WidgetBlock) -> Bool) {
         guard isEditable, index < ownedStorage.length,
-              let old = ownedStorage.attribute(.attachment, at: index, effectiveRange: nil) as? WidgetAttachment,
-              old.block.kind.hasDirection else { return }
+              let old = ownedStorage.attribute(.attachment, at: index, effectiveRange: nil) as? WidgetAttachment else { return }
         let block = old.block.duplicate()
-        block.direction = block.direction.flipped
+        guard change(block) else { return }
         let range = NSRange(location: index, length: 1)
         let selection = selectedRange()
         let attrs = Self.withoutDerivedKeys(ownedStorage.attributes(at: index, effectiveRange: nil))
@@ -186,7 +296,7 @@ extension NoteTextView {
         guard shouldChangeText(in: range, replacementString: replacement.string) else { return }
         ownedStorage.replaceCharacters(in: range, with: replacement)
         didChangeText()
-        undoManager?.setActionName(block.direction == .up ? "Look Up" : "Look Down")
+        undoManager?.setActionName(actionName)
         breakUndoCoalescing()
         setSelectedRange(selection)
     }
@@ -204,7 +314,7 @@ extension NoteTextView {
         guard content.hasPrefix(":") else { return nil }
         let query = String(content.dropFirst())
         guard query.allSatisfy({ $0.isLetter }) else { return nil }
-        let matches = NoteMacro.all.filter { $0.name.hasPrefix(query.lowercased()) }
+        let matches = NoteMacro.all.filter { $0.offeredName(for: query) != nil }
         guard !matches.isEmpty else { return nil }
         return WidgetCompletion(range: NSRange(location: prefix.start, length: prefix.contentEnd - prefix.start),
                                 query: query, matches: matches, selected: 0)
@@ -294,7 +404,11 @@ extension NoteTextView {
     var completionMenuContent: CompletionMenu.Content? {
         if let completion = widgetCompletion {
             return CompletionMenu.Content(
-                rows: completion.matches.map { CompletionMenu.Row(title: ":" + $0.name, detail: $0.summary) },
+                rows: completion.matches.map { macro in
+                    let offered = macro.offeredName(for: completion.query) ?? macro.name
+                    let detail = offered == macro.name ? macro.summary : "\(macro.summary) (:\(macro.name))"
+                    return CompletionMenu.Row(title: ":" + offered, detail: detail)
+                },
                 selected: completion.selected, anchor: completion.range.location)
         }
         if let completion = variableCompletion {
@@ -358,7 +472,7 @@ extension NoteTextView {
     /// Typing a space right after a widget's whole name (`:sum `) makes the widget.
     func completeWidget(onTyping typed: String) -> Bool {
         guard typed == " ", let candidate = widgetCompletionCandidate(),
-              let macro = NoteMacro.all.first(where: { $0.name == candidate.query.lowercased() }) else { return false }
+              let macro = NoteMacro.named(candidate.query) else { return false }
         insertMacro(macro, replacing: candidate.range)
         return true
     }
@@ -573,4 +687,141 @@ private final class CompletionMenuRow: NSView {
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) { onChoose() }
+}
+
+// MARK: - What a word count counts
+
+/// The popover for a `:wc`: words or characters, and for characters, whether spaces and
+/// widgets count. Changes apply as they're made.
+final class CountOptionsEditor: NSViewController, NSPopoverDelegate {
+    private var options: NoteWidget.CountOptions
+    private let onChange: (NoteWidget.CountOptions) -> Void
+    private let mode = NSSegmentedControl(labels: ["Words", "Characters"], trackingMode: .selectOne, target: nil, action: nil)
+    private let whitespace = NSButton(checkboxWithTitle: "Include spaces", target: nil, action: nil)
+    private let widgets = NSButton(checkboxWithTitle: "Count widgets", target: nil, action: nil)
+
+    init(options: NoteWidget.CountOptions, onChange: @escaping (NoteWidget.CountOptions) -> Void) {
+        self.options = options
+        self.onChange = onChange
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    static func show(_ options: NoteWidget.CountOptions, relativeTo rect: NSRect, of view: NSView,
+                     onChange: @escaping (NoteWidget.CountOptions) -> Void) {
+        let editor = CountOptionsEditor(options: options, onChange: onChange)
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentViewController = editor
+        popover.delegate = editor
+        popover.show(relativeTo: rect, of: view, preferredEdge: .maxY)
+    }
+
+    override func loadView() {
+        for control in [mode, whitespace, widgets] as [NSControl] {
+            control.target = self
+            control.action = #selector(changed(_:))
+        }
+        widgets.toolTip = "Each widget, table, image and link counts as one character"
+        let options = NSStackView(views: [whitespace, widgets])
+        options.orientation = .vertical
+        options.alignment = .leading
+        options.spacing = 6
+        let stack = NSStackView(views: [mode, options])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 12
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        // The controls sit inside a padded container: a stack's own edge insets weren't
+        // counted in the popover's size, so the toggle ran into its edges.
+        let container = NSView()
+        container.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: container.topAnchor, constant: 16),
+            stack.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -16),
+            stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 18),
+            stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -18),
+            mode.widthAnchor.constraint(greaterThanOrEqualToConstant: 180),
+        ])
+        view = container
+        refresh()
+        container.layoutSubtreeIfNeeded()
+        preferredContentSize = container.fittingSize
+        container.setFrameSize(container.fittingSize)
+    }
+
+    private func refresh() {
+        mode.selectedSegment = options.characters ? 1 : 0
+        whitespace.state = options.whitespace ? .on : .off
+        widgets.state = options.widgets ? .on : .off
+        whitespace.isEnabled = options.characters
+        widgets.isEnabled = options.characters
+    }
+
+    @objc private func changed(_ sender: Any?) {
+        options.characters = mode.selectedSegment == 1
+        options.whitespace = whitespace.state == .on
+        options.widgets = widgets.state == .on
+        refresh()
+        onChange(options)
+    }
+}
+
+/// The popover for a `:math`: whether answers that are fractions show as one.
+final class MathOptionsEditor: NSViewController, NSPopoverDelegate {
+    private var options: NoteWidget.MathOptions
+    private let onChange: (NoteWidget.MathOptions) -> Void
+    private let fractions = NSButton(checkboxWithTitle: "Show fractions", target: nil, action: nil)
+
+    init(options: NoteWidget.MathOptions, onChange: @escaping (NoteWidget.MathOptions) -> Void) {
+        self.options = options
+        self.onChange = onChange
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    static func show(_ options: NoteWidget.MathOptions, relativeTo rect: NSRect, of view: NSView,
+                     onChange: @escaping (NoteWidget.MathOptions) -> Void) {
+        let editor = MathOptionsEditor(options: options, onChange: onChange)
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentViewController = editor
+        popover.delegate = editor
+        popover.show(relativeTo: rect, of: view, preferredEdge: .maxY)
+    }
+
+    override func loadView() {
+        fractions.target = self
+        fractions.action = #selector(changed(_:))
+        fractions.state = options.fractions ? .on : .off
+        let detail = NSTextField(wrappingLabelWithString: "Answers that are fractions show as one too, beside the decimal: 3/4 (0.75)")
+        detail.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        detail.textColor = .secondaryLabelColor
+        detail.preferredMaxLayoutWidth = 220
+        let stack = NSStackView(views: [fractions, detail])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 6
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        let container = NSView()
+        container.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: container.topAnchor, constant: 16),
+            stack.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -16),
+            stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 18),
+            stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -18),
+            detail.widthAnchor.constraint(equalToConstant: 220),
+        ])
+        view = container
+        container.layoutSubtreeIfNeeded()
+        preferredContentSize = container.fittingSize
+        container.setFrameSize(container.fittingSize)
+    }
+
+    @objc private func changed(_ sender: Any?) {
+        options.fractions = fractions.state == .on
+        onChange(options)
+    }
 }

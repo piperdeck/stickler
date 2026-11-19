@@ -22,6 +22,8 @@ final class ShortcutRecorder: NSObject {
     @objc func editTitle(_ sender: Any?) { fired.append("title") }
     @objc func cycleWindows(_ sender: Any?) { fired.append("cycle") }
     @objc func cycleWindowsBackwards(_ sender: Any?) { fired.append("cycleBack") }
+    @objc func saveNote(_ sender: Any?) { fired.append("save") }
+    @objc func exportNote(_ sender: Any?) { fired.append("export") }
 }
 
 @MainActor
@@ -214,6 +216,8 @@ struct AppTests {
         expect(press(17, [.maskCommand, .maskAlternate]) == "title")         // ⌥⌘T
         expect(press(50, .maskCommand) == "cycle")                           // ⌘`
         expect(press(50, [.maskCommand, .maskShift]) == "cycleBack")         // ⇧⌘`
+        expect(press(1, .maskCommand) == "save")                             // ⌘S
+        expect(press(14, .maskCommand) == "export")                          // ⌘E
         expect(press(11, [.maskCommand, .maskShift]) == nil)                 // ⇧⌘B is unbound
     }
 
@@ -239,6 +243,21 @@ struct AppTests {
         guard let window = controller.window, let visible = window.screen?.visibleFrame else { return expect(false) }
         expect(window.frame.height > 200)
         expect(visible.contains(window.frame))
+        // Both tabs fit on screen too. Switching eases the window to the new size, keeping its
+        // top edge, rather than snapping to it.
+        let general = window.frame
+        controller.show(tab: "Widgets")
+        expect(window.frame == general)
+        wait(0.5)
+        let widgets = window.frame
+        expect(widgets.height > 150 && widgets.height < general.height)
+        expect(widgets.maxY == general.maxY)
+        expect(visible.contains(widgets))
+        controller.show(tab: "General")
+        wait(0.08)
+        expect(window.frame.height > widgets.height && window.frame.height < general.height)
+        wait(0.5)
+        expect(window.frame == general)
     }
 
     func clickingCircleTogglesCheckbox() {

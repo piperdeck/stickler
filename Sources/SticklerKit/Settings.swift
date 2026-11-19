@@ -34,6 +34,7 @@ public final class Settings: ObservableObject {
         static let autoHideTitleBars = "autoHideTitleBars"
         static let autoPairs = "autoPairs"
         static let disableSpellcheck = "disableSpellcheck"
+        static let widgetAliases = "widgetAliases"
     }
 
     private func changed() {
@@ -133,6 +134,41 @@ public final class Settings: ObservableObject {
     public var disableSpellcheck: Bool {
         get { defaults.bool(forKey: Key.disableSpellcheck) }
         set { set(newValue, Key.disableSpellcheck) }
+    }
+
+    // MARK: Widgets
+
+    /// Other names for each widget (and for tables), as typed in Settings, by the name they
+    /// stand for (`sum`, `table`…): several names separated by commas or spaces.
+    public var widgetAliasText: [String: String] {
+        get { defaults.dictionary(forKey: Key.widgetAliases) as? [String: String] ?? [:] }
+        set { set(newValue.filter { !$0.value.trimmingCharacters(in: .whitespaces).isEmpty }, Key.widgetAliases) }
+    }
+
+    /// The aliases for each widget name, cleaned up: lowercase letters only, never a widget's
+    /// own name, and each used once (the first widget to claim it keeps it).
+    var widgetAliases: [String: [String]] {
+        let text = widgetAliasText
+        guard !text.isEmpty else { return [:] }
+        var taken = Set(NoteMacro.builtIn.map(\.name))
+        var out: [String: [String]] = [:]
+        for macro in NoteMacro.builtIn {
+            let words = (text[macro.name] ?? "").lowercased()
+                .split(whereSeparator: { $0 == "," || $0.isWhitespace })
+                .map { String($0.drop { $0 == ":" }) }
+                .filter { !$0.isEmpty && $0.allSatisfy(\.isLetter) }
+            for word in words where !taken.contains(word) {
+                taken.insert(word)
+                out[macro.name, default: []].append(word)
+            }
+        }
+        return out
+    }
+
+    /// The widget name an alias stands for.
+    func widgetName(forAlias alias: String) -> String? {
+        let alias = alias.lowercased()
+        return widgetAliases.first { $0.value.contains(alias) }?.key
     }
 
     // MARK: Font lists

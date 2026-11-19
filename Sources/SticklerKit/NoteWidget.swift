@@ -21,7 +21,7 @@ public struct NoteWidget: Codable, Equatable {
         public var summary: String {
             switch self {
             case .sum: return "Adds up the numbers"
-            case .wc: return "Counts the words"
+            case .wc: return "Counts the words or characters"
             case .math: return "Works out sums like 3 + 4 ="
             case .end: return "Stops other widgets looking further"
             }
@@ -37,17 +37,52 @@ public struct NoteWidget: Codable, Equatable {
         public var flipped: Direction { self == .down ? .up : .down }
     }
 
+    /// What a `:wc` counts: words (the default), or characters, with or without spaces and
+    /// with or without widgets.
+    public struct CountOptions: Codable, Equatable {
+        public var characters: Bool
+        /// Counting characters, whether spaces and tabs count. (Line breaks never do.)
+        public var whitespace: Bool
+        /// Counting characters, whether each widget, table, image or link counts as one.
+        public var widgets: Bool
+
+        public init(characters: Bool = false, whitespace: Bool = true, widgets: Bool = false) {
+            self.characters = characters
+            self.whitespace = whitespace
+            self.widgets = widgets
+        }
+
+        public static let words = CountOptions()
+    }
+
+    /// How a `:math` shows its answers.
+    public struct MathOptions: Codable, Equatable {
+        /// Answers that are fractions show as one too, with the decimal beside it: `3/4 (0.75)`.
+        public var fractions: Bool
+
+        public init(fractions: Bool = false) {
+            self.fractions = fractions
+        }
+    }
+
     public var location: Int
     public var kind: Kind
     public var direction: Direction
     /// Which of `WidgetColors` a sum is drawn in, so every sum in a note gets its own.
     public var color: Int?
+    /// What a `:wc` counts; nil for words.
+    public var count: CountOptions?
+    /// How a `:math` shows answers; nil for the defaults.
+    public var math: MathOptions?
 
-    public init(location: Int, kind: Kind, direction: Direction = .down, color: Int? = nil) {
+    public init(location: Int, kind: Kind, direction: Direction = .down, color: Int? = nil, count: CountOptions? = nil,
+                math: MathOptions? = nil) {
         self.location = location
         self.kind = kind
         self.direction = direction
         self.color = color
+        self.count = count
+        self.math = math
     }
 
     /// The widget as text, for other apps: `:sum`, or `:sum ↑` when it looks up.
@@ -57,7 +92,9 @@ public struct NoteWidget: Codable, Equatable {
     public static func parse(_ line: String) -> (Kind, Direction)? {
         let parts = line.trimmingCharacters(in: .whitespaces).split(separator: " ", omittingEmptySubsequences: true)
         guard (1...2).contains(parts.count), parts[0].hasPrefix(":"),
-              let kind = Kind(rawValue: String(parts[0].dropFirst()).lowercased()) else { return nil }
+              case let typed = String(parts[0].dropFirst()).lowercased(),
+              let kind = Kind(rawValue: typed) ?? Settings.shared.widgetName(forAlias: typed).flatMap(Kind.init(rawValue:))
+        else { return nil }
         guard parts.count == 2 else { return (kind, .down) }
         switch parts[1].lowercased() {
         case "↑", "up": return kind.hasDirection ? (kind, .up) : nil
@@ -108,25 +145,35 @@ final class WidgetBlock: NSObject {
     let kind: NoteWidget.Kind
     var direction: NoteWidget.Direction
     var color: Int?
+    /// What a `:wc` counts.
+    var count: NoteWidget.CountOptions
+    /// How a `:math` shows answers.
+    var math: NoteWidget.MathOptions
     /// What the chip shows: a sum or a word count.
     var value: String = ""
 
-    init(kind: NoteWidget.Kind, direction: NoteWidget.Direction = .down, color: Int? = nil) {
+    init(kind: NoteWidget.Kind, direction: NoteWidget.Direction = .down, color: Int? = nil,
+         count: NoteWidget.CountOptions = .words, math: NoteWidget.MathOptions = .init()) {
         self.kind = kind
         self.direction = direction
         self.color = color
+        self.count = count
+        self.math = math
     }
 
     convenience init(_ widget: NoteWidget) {
-        self.init(kind: widget.kind, direction: widget.direction, color: widget.color)
+        self.init(kind: widget.kind, direction: widget.direction, color: widget.color, count: widget.count ?? .words,
+                  math: widget.math ?? .init())
     }
 
     func noteWidget(at location: Int) -> NoteWidget {
-        NoteWidget(location: location, kind: kind, direction: direction, color: kind == .sum ? color : nil)
+        NoteWidget(location: location, kind: kind, direction: direction, color: kind == .sum ? color : nil,
+                   count: kind == .wc && count != .words ? count : nil,
+                   math: kind == .math && math != .init() ? math : nil)
     }
 
     func duplicate() -> WidgetBlock {
-        let copy = WidgetBlock(kind: kind, direction: direction, color: color)
+        let copy = WidgetBlock(kind: kind, direction: direction, color: color, count: count, math: math)
         copy.value = value
         return copy
     }
@@ -204,8 +251,9 @@ final class WidgetCell: NSTextAttachmentCell {
             s.append(NSAttributedString(string: block.value.isEmpty ? "0" : block.value, attributes: strong))
         case .wc:
             let count = block.value.isEmpty ? "0" : block.value
+            let unit = block.count.characters ? "character" : "word"
             s.append(NSAttributedString(string: count, attributes: strong))
-            s.append(NSAttributedString(string: count == "1" ? " word" : " words", attributes: dim))
+            s.append(NSAttributedString(string: " " + unit + (count == "1" ? "" : "s"), attributes: dim))
         case .math:
             s.append(NSAttributedString(string: "Math", attributes: dim))
         case .end:
