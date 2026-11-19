@@ -172,6 +172,49 @@ struct CropTests {
         let after = (e.view.imageMenu(for: event)?.items ?? []).map(\.title)
         expect(after.contains("Remove Crop"))
     }
+
+    /// Drags with real mouse events: ⌘-dragging the right edge crops; a plain drag resizes; in
+    /// crop mode, dragging inside the crop moves it and clicking outside it is done.
+    func draggingCrops() throws {
+        let (e, _) = try editorWithImage()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = e.view
+        defer { window.contentView = nil }
+        func mouse(_ type: NSEvent.EventType, _ p: NSPoint, _ flags: NSEvent.ModifierFlags = [], clicks: Int = 1) -> NSEvent? {
+            NSEvent.mouseEvent(with: type, location: e.view.convert(p, to: nil), modifierFlags: flags, timestamp: 0,
+                               windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: clicks, pressure: 1)
+        }
+        func drag(from start: NSPoint, to end: NSPoint, _ flags: NSEvent.ModifierFlags = [], in view: NSView? = nil) throws {
+            for event in [mouse(.leftMouseDragged, end, flags), mouse(.leftMouseUp, end, flags)] {
+                NSApp.postEvent(try require(event), atStart: false)
+            }
+            let down = try require(mouse(.leftMouseDown, start, flags))
+            e.event { (view ?? e.view).mouseDown(with: down) }
+        }
+        var rect = try shownRect(e)
+        try drag(from: NSPoint(x: rect.maxX, y: rect.midY), to: NSPoint(x: rect.maxX - 40, y: rect.midY), .command)
+        expect(e.view.cropSession == nil)
+        expect(e.view.images.first?.crop == NoteImage.Crop(x: 0, y: 0, width: 0.6, height: 1))
+        expect(e.view.images.first?.maxWidth == 60)
+
+        // Crop mode: move the crop to the right, then click outside to finish.
+        let attachment = try require(e.view.textStorage?.attribute(.attachment, at: 0, effectiveRange: nil) as? ImageAttachment)
+        let session = try require(e.view.beginCrop(attachment, at: 0, quick: false))
+        let crop = try require(e.view.cropFrames()).crop
+        try drag(from: NSPoint(x: crop.midX, y: crop.midY), to: NSPoint(x: crop.midX + 100, y: crop.midY), in: session.overlay)
+        expect(e.view.cropSession === session)
+        expect(abs(session.crop.minX - 0.4) < 0.001)
+        let away = try require(mouse(.leftMouseDown, NSPoint(x: 300, y: 380)))
+        e.event { session.overlay.mouseDown(with: away) }
+        expect(e.view.cropSession == nil)
+        let moved = try require(e.view.images.first?.crop)
+        expect(abs(moved.x - 0.4) < 0.001 && moved.width == 0.6)
+
+        // Without ⌘, the edge still resizes.
+        rect = try shownRect(e)
+        try drag(from: NSPoint(x: rect.maxX, y: rect.midY), to: NSPoint(x: rect.maxX + 20, y: rect.midY))
+        expect(e.view.images.first?.maxWidth == 80 && e.view.images.first?.crop == moved)
+    }
 }
 
 private extension NSRect {
@@ -185,4 +228,5 @@ let cropChecks: [(String, () throws -> Void)] = [
     ("CropTests.removingAndSavingCrops", { try CropTests().removingAndSavingCrops() }),
     ("CropTests.copyingCroppedImages", { try CropTests().copyingCroppedImages() }),
     ("CropTests.cropMenu", { try CropTests().cropMenu() }),
+    ("CropTests.draggingCrops", { try CropTests().draggingCrops() }),
 ]

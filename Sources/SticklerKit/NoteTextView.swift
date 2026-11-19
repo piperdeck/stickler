@@ -2330,10 +2330,11 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         _ = add("Maximum Width…", #selector(chooseImageMaxWidth(_:)))
         _ = add("Fill Width", #selector(toggleImageFillsWidth(_:)), on: block.maxWidth == nil)
         menu.addItem(.separator())
-        let crop = add("Crop", #selector(cropImage(_:)))
-        crop.isEnabled = block.image != nil
-        if block.crop != nil { _ = add("Remove Crop", #selector(removeImageCrop(_:))) }
-        menu.addItem(.separator())
+        if block.image != nil {
+            _ = add("Crop", #selector(cropImage(_:)))
+            if block.crop != nil { _ = add("Remove Crop", #selector(removeImageCrop(_:))) }
+            menu.addItem(.separator())
+        }
         for (i, alignment) in NoteImage.Alignment.allCases.enumerated() {
             _ = add("Align \(alignment.rawValue.capitalized)", #selector(alignImage(_:)), tag: i, on: block.alignment == alignment)
         }
