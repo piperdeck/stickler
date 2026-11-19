@@ -176,6 +176,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         note.text = textView.plainText
         note.bold = textView.boldSpans
         note.italic = textView.italicSpans
+        note.highlights = textView.highlightSpans
         note.links = textView.links
         note.images = textView.images
         note.widgets = textView.widgets

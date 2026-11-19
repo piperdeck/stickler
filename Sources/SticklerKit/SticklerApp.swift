@@ -179,6 +179,8 @@ enum MainMenu {
         menu.addItem(item("Bold", #selector(NoteTextView.toggleBold(_:)), "b"))
         menu.addItem(item("Italic", #selector(NoteTextView.toggleItalic(_:)), "i"))
         menu.addItem(item("Code", #selector(NoteTextView.toggleCode(_:)), "c", [.command, .option]))
+        menu.addItem(item("Highlight", #selector(NoteTextView.toggleHighlight(_:)), "h", [.command, .shift]))
+        menu.addItem(submenu(NoteTextView.highlightColorMenu()))
         menu.addItem(item("Insert Link…", #selector(NoteTextView.insertLink(_:)), "k"))
         menu.addItem(item("Insert Math Operation…", #selector(NoteTextView.showMathOperations(_:)), "."))
         menu.addItem(.separator())

@@ -299,9 +299,10 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             var attrs = Self.withoutDerivedKeys(newValue)
             attrs[.paragraphStyle] = style.paragraphStyle(indent: 0, hasMarker: false)
             if newValue[.stCodeBlock] != nil || newValue[.stInlineCode] != nil {
-                // Code is never bold or italic.
+                // Code is never bold, italic or highlighted.
                 attrs[.stBold] = nil
                 attrs[.stItalic] = nil
+                attrs[.stHighlight] = nil
             }
             let isBold = attrs[.stBold] != nil, isItalic = attrs[.stItalic] != nil
             if newValue[.stCodeBlock] != nil {
@@ -324,12 +325,13 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         return attrs
     }
 
-    /// Turns bold and italic off for whatever is typed next.
+    /// Turns bold, italic and highlighting off for whatever is typed next.
     func clearInlineTypingFormatting() {
         var attrs = typingAttributes
-        guard attrs[.stBold] != nil || attrs[.stItalic] != nil else { return }
+        guard attrs[.stBold] != nil || attrs[.stItalic] != nil || attrs[.stHighlight] != nil else { return }
         attrs[.stBold] = nil
         attrs[.stItalic] = nil
+        attrs[.stHighlight] = nil
         typingAttributes = attrs
     }
 
@@ -337,15 +339,18 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         let sel = selectedRange()
         var bold = false
         var italic = false
+        var highlight: Any?
         if ownedStorage.length > 0 {
             let probe = sel.location > 0 ? sel.location - 1 : 0
             let attrs = ownedStorage.attributes(at: min(probe, ownedStorage.length - 1), effectiveRange: nil)
             bold = attrs[.stBold] != nil
             italic = attrs[.stItalic] != nil
+            highlight = attrs[.stHighlight]
         }
         var attrs = style.defaultAttributes
         if bold { attrs[.stBold] = true }
         if italic { attrs[.stItalic] = true }
+        attrs[.stHighlight] = highlight
         attrs[.font] = style.font(bold: bold, italic: italic)
         typingAttributes = attrs
     }
@@ -606,7 +611,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         if !hasMarkedText(), selectedRanges.count == 1 { makeTypedTags(around: selectedRange(), finishing: true) }
         let sel = selectedRange()
         guard !hasMarkedText(), selectedRanges.count == 1 else { return super.insertNewline(sender) }
-        // Bold and italic stay on the line they were used on: the new line starts plain.
+        // Bold, italic and highlighting stay on the line they were used on: the new line starts plain.
         clearInlineTypingFormatting()
         defer { clearInlineTypingFormatting() }
         // Return on a selected table goes into it.
@@ -642,6 +647,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
                        selection: NSRange(location: NSMaxRange(inserted), length: 0))
             ownedStorage.removeAttribute(.stBold, range: inserted)
             ownedStorage.removeAttribute(.stItalic, range: inserted)
+            ownedStorage.removeAttribute(.stHighlight, range: inserted)
             return
         }
         guard prefix.length > 0, sel.location >= prefix.contentStart else { return super.insertNewline(sender) }
@@ -1370,12 +1376,15 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             inner.deleteCharacters(in: NSRange(location: local, length: ticks))
         }
         let all = NSRange(location: 0, length: inner.length)
-        for key in [NSAttributedString.Key.stBold, .stItalic, .stInlineCode, .stAutoCloser] { inner.removeAttribute(key, range: all) }
+        for key in [NSAttributedString.Key.stBold, .stItalic, .stHighlight, .stInlineCode, .stAutoCloser] {
+            inner.removeAttribute(key, range: all)
+        }
         let fence = inner.string.contains("`") ? "``" : "`"
         var tickAttrs = inner.length > 0 ? inner.attributes(at: 0, effectiveRange: nil) : typingAttributes
         tickAttrs = Self.withoutDerivedKeys(tickAttrs)
         tickAttrs[.stBold] = nil
         tickAttrs[.stItalic] = nil
+        tickAttrs[.stHighlight] = nil
         let replacement = NSMutableAttributedString(string: fence, attributes: tickAttrs)
         replacement.append(inner)
         replacement.append(NSAttributedString(string: fence, attributes: tickAttrs))
@@ -1502,6 +1511,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     }
 
     private func validateNoteFormatItem(_ item: NSValidatedUserInterfaceItem) -> Bool? {
+        if let valid = validateHighlightItem(item) { return valid }
         switch item.action {
         case #selector(toggleBold(_:)):
             (item as? NSMenuItem)?.state = isActive(.stBold) ? .on : .off
@@ -1984,7 +1994,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     }
 
     /// What a drag out of a note carries: Stickler's own format for notes (text, bold, italic,
-    /// link chips, and images with their settings), and text, rich text or the image files for
+    /// highlights, link chips, and images with their settings), and text, rich text or the image files for
     /// other apps. A drag of nothing but images (and the line breaks between them) carries each
     /// image as an item of its own, the first one alongside the note's own format.
     static func dragItems(for shown: NSAttributedString, fontSize: CGFloat) -> [NSPasteboardItem] {
@@ -1994,7 +2004,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         item.setData(data, forType: NoteDocument.noteFragmentType)
         let text = NoteDocument.forOtherApps(fragment)
         if text.length > 0 {
-            item.setString(NoteDocument.markdownExport(NoteDocument.flatteningChips(text)).string, forType: .string)
+            let plain = NoteDocument.forOtherApps(NoteDocument.markingHighlights(fragment))
+            item.setString(NoteDocument.markdownExport(NoteDocument.flatteningChips(plain)).string, forType: .string)
             if let rtf = NoteDocument.rtfData(for: NoteDocument.markdownExport(NoteDocument.linkingChips(text)), fontSize: fontSize) {
                 item.setData(rtf, forType: .rtf)
             }
@@ -2258,6 +2269,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         var attrs = attributesForInsertion(at: range)
         attrs[.stBold] = nil
         attrs[.stItalic] = nil
+        attrs[.stHighlight] = nil
         let prefix = LineParser.parse(ns, paragraphContaining: range.location)
         let out = NSMutableAttributedString()
         if range.location > prefix.contentStart { out.append(NSAttributedString(string: "\n", attributes: attrs)) }
@@ -2586,7 +2598,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             guard let data = NoteDocument.fragmentData(for: selection) else { return false }
             return pboard.setData(data, forType: type)
         case .string:
-            let exported = NoteDocument.markdownExport(NoteDocument.flatteningChips(NoteDocument.forOtherApps(selection)))
+            let exported = NoteDocument.markdownExport(NoteDocument.flatteningChips(
+                NoteDocument.forOtherApps(NoteDocument.markingHighlights(selection))))
             return pboard.setString(exported.string, forType: .string)
         case .rtf:
             let exported = NoteDocument.markdownExport(NoteDocument.linkingChips(NoteDocument.forOtherApps(selection)))
@@ -2635,12 +2648,17 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             return true
         }
         if type == .string {
-            // Plain text picks up the current bold/italic, like typing would.
+            // Plain text picks up the current bold/italic/highlight, like typing would.
             let range = NSRange(location: 0, length: incoming.length)
             for key in [NSAttributedString.Key.stBold, .stItalic] where typingAttributes[key] != nil {
                 incoming.addAttribute(key, value: true, range: range)
             }
+            if let highlight = typingAttributes[.stHighlight], !isSelectionInCode {
+                incoming.addAttribute(.stHighlight, value: highlight, range: range)
+            }
         }
+        // `==text==` from Markdown editors becomes highlighted text.
+        if type != NoteDocument.noteFragmentType, !isSelectionInCode { NoteDocument.makeHighlights(in: incoming) }
         // Web addresses become chips, except in code, where they're just text.
         let chips = type == NoteDocument.noteFragmentType || isSelectionInCode ? [] : NoteDocument.makeChips(in: incoming)
         if type != NoteDocument.noteFragmentType, !isSelectionInCode {
@@ -2689,6 +2707,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             return nil
         }
         guard let menu = super.menu(for: event) else { return nil }
+        addHighlightItems(to: menu, for: event)
         let unwanted: Set<Selector> = [
             #selector(NSFontManager.orderFrontFontPanel(_:)),
             #selector(NSTextView.changeLayoutOrientation(_:)),
