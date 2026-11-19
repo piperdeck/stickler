@@ -393,8 +393,9 @@ enum NoteDocument {
                 flags[i] = zip(before, after).map { $0 && $1 }
             }
             // Opens and closes marks at each change, closing in the reverse of the order opened.
+            // Marks only open on a word, never on a space, so they hug the text.
             var open: [String] = []
-            func transition(at index: Int, to next: [Bool]) {
+            func transition(at index: Int, to next: [Bool], opening: Bool) {
                 var text = ""
                 let want = zip(next, marks.map(\.1)).map { ($0, $1) }
                 // Close down to the first open mark that should no longer be open.
@@ -402,18 +403,16 @@ enum NoteDocument {
                     for mark in open[firstWrong...].reversed() { text += mark }
                     open.removeSubrange(firstWrong...)
                 }
-                for (on, mark) in want where on && !open.contains(mark) {
+                for (on, mark) in want where opening && on && !open.contains(mark) {
                     text += mark
                     open.append(mark)
                 }
                 if !text.isEmpty { inserts.append((index, text)) }
             }
-            var current = none
-            for (offset, f) in flags.enumerated() where f != current {
-                transition(at: start + offset, to: f)
-                current = f
+            for (offset, f) in flags.enumerated() {
+                transition(at: start + offset, to: f, opening: !isSpace[offset])
             }
-            transition(at: prefix.contentEnd, to: none)
+            transition(at: prefix.contentEnd, to: none, opening: false)
         }
         guard !inserts.isEmpty else { return s }
         let out = NSMutableAttributedString(attributedString: s)

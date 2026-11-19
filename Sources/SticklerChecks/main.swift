@@ -48,7 +48,7 @@ MainActor.assumeIsolated {
     let filter = CommandLine.arguments.dropFirst().first
     var ran = 0
     LinkChipTests.stubLookups()  // Checks never look pages up on the network.
-    for (name, body) in allChecks + appChecks + featureChecks + linkChecks + imageChecks + dragChecks + widgetChecks + foldChecks + tableChecks + exportChecks + collapseChecks + hrChecks + quoteChecks + tagChecks + mathHelperChecks where filter.map({ name.contains($0) }) ?? true {
+    for (name, body) in allChecks + appChecks + featureChecks + linkChecks + imageChecks + dragChecks + widgetChecks + foldChecks + tableChecks + exportChecks + collapseChecks + hrChecks + quoteChecks + tagChecks + mathHelperChecks + highlightChecks where filter.map({ name.contains($0) }) ?? true {
         currentCheck = name
         ran += 1
         do { try body() } catch { if !(error is RequireError) { failures.append("\(name) threw \(error)") } }
