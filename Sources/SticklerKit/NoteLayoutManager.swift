@@ -126,6 +126,7 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
             drawThreadLines(in: charRange, container: container, at: origin)
             drawQuoteBars(in: charRange, container: container, at: origin)
 
+            drawHighlights(in: charRange, container: container, at: origin)
         }
         super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
     }
@@ -178,6 +179,78 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
             }
         }
         return boxes
+    }
+
+    /// The rectangles of `span`'s text, a line at a time, without the space between lines or
+    /// paragraphs.
+    private func textRects(for span: NSRange, in container: NSTextContainer, _ body: @escaping (NSRect) -> Void) {
+        guard let storage = textStorage else { return }
+        let glyphs = glyphRange(forCharacterRange: span, actualCharacterRange: nil)
+        guard glyphs.length > 0 else { return }
+        // The paragraph's last line also carries the space below the paragraph…
+        let paragraph = (storage.string as NSString).paragraphRange(for: span)
+        let lastLine = lineFragmentRect(forGlyphAt: glyphIndexForCharacter(at: NSMaxRange(paragraph) - 1),
+                                        effectiveRange: nil)
+        let firstLine = lineFragmentRect(forGlyphAt: glyphIndexForCharacter(at: paragraph.location), effectiveRange: nil)
+        let paragraphStyle = storage.attribute(.paragraphStyle, at: span.location, effectiveRange: nil) as? NSParagraphStyle
+        let after = paragraphStyle?.paragraphSpacing ?? 0
+        // And its first line, the space above it (headings).
+        let before = paragraphStyle?.paragraphSpacingBefore ?? 0
+        let lineSpacing = style.lineSpacing
+        enumerateEnclosingRects(forGlyphRange: glyphs, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
+                                in: container) { rect, _ in
+            var r = rect
+            r.size.height -= lineSpacing
+            if rect.maxY >= lastLine.maxY - 0.5 { r.size.height -= after }
+            if before > 0, rect.minY <= firstLine.minY + 0.5 {
+                r.origin.y += before
+                r.size.height -= before
+            }
+            body(r)
+        }
+    }
+
+    /// Highlighted text gets a highlighter-pen stroke behind it: multiplied into the paper in
+    /// light mode, a translucent wash in dark mode. Code, line breaks and blocks (images,
+    /// widgets, tables) are never highlighted; link chips are.
+    private func drawHighlights(in charRange: NSRange, container: NSTextContainer, at origin: NSPoint) {
+        guard let storage = textStorage, let context = NSGraphicsContext.current else { return }
+        let ns = storage.string as NSString
+        // Whole runs, so a highlight that starts above what's being drawn still gets its ends right.
+        var runs: [(NSRange, HighlightColor)] = []
+        storage.enumerateAttribute(.stHighlight, in: charRange, options: []) { value, range, _ in
+            guard let raw = value as? String, let color = HighlightColor(rawValue: raw) else { return }
+            var full = NSRange()
+            _ = storage.attribute(.stHighlight, at: range.location, longestEffectiveRange: &full,
+                                  in: NSRange(location: 0, length: storage.length))
+            if runs.last?.0 != full { runs.append((full, color)) }
+        }
+        guard !runs.isEmpty else { return }
+        context.saveGraphicsState()
+        defer { context.restoreGraphicsState() }
+        if !Theme.isDark(NSAppearance.currentDrawing()) { context.compositingOperation = .multiply }
+        for (run, color) in runs {
+            color.fill.setFill()
+            // One piece per line, and none over code, blocks or folded text.
+            var pieceStart: Int?
+            func flush(_ end: Int) {
+                guard let start = pieceStart else { return }
+                pieceStart = nil
+                textRects(for: NSRange(location: start, length: end - start), in: container) { rect in
+                    let box = rect.insetBy(dx: -1.5, dy: 0).offsetBy(dx: origin.x, dy: origin.y)
+                    NSBezierPath(roundedRect: box, xRadius: 2.5, yRadius: 2.5).fill()
+                }
+            }
+            for i in run.location..<NSMaxRange(run) {
+                let attrs = storage.attributes(at: i, effectiveRange: nil)
+                let attachment = attrs[.attachment]
+                let skip = LineParser.isNewline(ns.character(at: i)) || attrs[.stInlineCode] != nil
+                    || attrs[.stCodeBlock] != nil || attrs[.stFolded] != nil || attrs[.stMarker] != nil
+                    || (attachment != nil && !(attachment is LinkChipAttachment))
+                if skip { flush(i) } else if pieceStart == nil { pieceStart = i }
+            }
+            flush(NSMaxRange(run))
+        }
     }
 
     /// How many thread lines the paragraph at `range` gets: one per indent level, if it's an
