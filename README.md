@@ -34,6 +34,7 @@ scripts/build.sh install    # also copies it to /Applications
 | Add a table | Type `:table` and a space at the start of an empty line (or pick it from the `:` list) |
 | Move between a table's cells | Tab / ⇧Tab (right, left), Return / ⇧Return (down, up), or ⌘ and an arrow. An arrow at the start or end of a cell's text carries on into the next cell |
 | Leave a table | ⌘Return (to the line after it), ⇧Return or ⌘↑ from the top row (to the line before it), Escape (selects the whole table) |
+| Select several cells, rows or columns | Drag across cells, Shift-click a cell, or press Shift and an arrow in a cell whose text is all selected. Click a row or column's grab handle to select it (Shift-click for more). Delete empties the selected cells; ⌘C and ⌘X copy them as tab-separated text |
 | Move a row or column | ⌃⌥⌘ and an arrow, or drag its grab handle |
 | Resize a column or row | Drag the right edge of a column's handle or the lower edge of a row's, or ⌃⌘ and an arrow |
 | Freeze rows or columns, insert or delete them, set a maximum size | Right-click a grab handle |
