@@ -1,13 +1,8 @@
 import AppKit
 
 enum Theme {
-    /// The note "paper": a soft warm tone that adapts to light and dark mode.
-    static let paper = NSColor(name: "SticklerPaper") { appearance in
-        if appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua {
-            return NSColor(srgbRed: 0.205, green: 0.192, blue: 0.157, alpha: 1)
-        }
-        return NSColor(srgbRed: 1.0, green: 0.965, blue: 0.80, alpha: 1)
-    }
+    /// The note "paper" of a yellow note, the default color.
+    static var paper: NSColor { NotePalette.of(.yellow).paper }
 
     static let text = NSColor.labelColor
     /// Text of checked items: strongly faded.
@@ -31,21 +26,8 @@ enum Theme {
     static let headingMark = NSColor(name: "SticklerHeadingMark") { appearance in
         isDark(appearance) ? NSColor(white: 1, alpha: 0.10) : NSColor(white: 0, alpha: 0.10)
     }
-    static let codeBackground = NSColor(name: "SticklerCodeBackground") { appearance in
-        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-            ? NSColor(white: 1, alpha: 0.08)
-            : NSColor(srgbRed: 0.45, green: 0.36, blue: 0.0, alpha: 0.09)
-    }
     /// Answers worked out by a math widget: the accent color chosen in System Settings.
     static var mathAnswer: NSColor { .controlAccentColor }
-    /// The hover title bar: the paper, a shade darker.
-    static let titleBar = NSColor(name: "SticklerTitleBar") { appearance in
-        if appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua {
-            return NSColor(srgbRed: 0.245, green: 0.230, blue: 0.190, alpha: 1)
-        }
-        return NSColor(srgbRed: 0.965, green: 0.920, blue: 0.730, alpha: 1)
-    }
-
     static func isDark(_ appearance: NSAppearance) -> Bool {
         appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
     }
@@ -69,27 +51,24 @@ public struct NotePalette {
 
     private init(_ color: NoteColor) {
         self.color = color
-        guard color != .yellow else {
-            paper = Theme.paper
-            titleBar = Theme.titleBar
-            codeBackground = Theme.codeBackground
-            return
-        }
         let (light, dark) = NotePalette.hex(color)
         let lightPaper = NotePalette.rgb(light), darkPaper = NotePalette.rgb(dark)
         paper = NSColor(name: "SticklerPaper-\(color.rawValue)") { Theme.isDark($0) ? darkPaper : lightPaper }
         let lightBar = lightPaper.blended(withFraction: 0.05, of: .black) ?? lightPaper
         let darkBar = darkPaper.blended(withFraction: 0.07, of: .white) ?? darkPaper
         titleBar = NSColor(name: "SticklerTitleBar-\(color.rawValue)") { Theme.isDark($0) ? darkBar : lightBar }
+        // Yellow paper keeps a warm tint behind code; on the others a plain grey reads better.
+        let lightCode = color == .yellow
+            ? NSColor(srgbRed: 0.45, green: 0.36, blue: 0.0, alpha: 0.09) : NSColor(white: 0, alpha: 0.065)
         codeBackground = NSColor(name: "SticklerCodeBackground-\(color.rawValue)") {
-            Theme.isDark($0) ? NSColor(white: 1, alpha: 0.08) : NSColor(white: 0, alpha: 0.065)
+            Theme.isDark($0) ? NSColor(white: 1, alpha: 0.08) : lightCode
         }
     }
 
     /// Light and dark paper, in the spirit of Google Keep's palette.
     static func hex(_ color: NoteColor) -> (UInt32, UInt32) {
         switch color {
-        case .yellow: return (0xFFF6CC, 0x353128)
+        case .yellow: return (0xFFF29E, 0x4A4220)
         case .coral: return (0xFAAFA8, 0x77172E)
         case .peach: return (0xF8C5A4, 0x692B17)
         case .mint: return (0xE2F6D3, 0x264D3B)

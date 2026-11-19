@@ -557,10 +557,103 @@ struct TableEditorTests {
     func pastedLineBreaksBecomeSpaces() {
         expect(TableCellEditor.singleLine("a\nb\tc\n\nd") == "a b c d")
     }
+
+    func pastedTabsAndLinesFillCells() throws {
+        expect(TableView.grid(from: "plain text") == nil)
+        expect(TableView.grid(from: "one line\n") == nil)
+        expect(TableView.grid(from: "a\tb\r\nc\n") == [["a", "b"], ["c", ""]])
+        let e = Editor()
+        e.loadWithTable("@table", cells: [["x", "y"], ["z", "w"]])
+        let table = try require(e.table)
+        table.activate(e.cell(1, 1))
+        e.event { table.editor.paste(text: "1\t2\n3\t4\n") }
+        // It runs past the edge, so a row and a column are added.
+        expect(e.cells == [["x", "y", ""], ["z", "1", "2"], ["", "3", "4"]])
+        expect(table.cellSelection == TableView.CellRange(anchor: e.cell(1, 1), head: e.cell(2, 2)))
+        e.undo.undo()
+        expect(e.cells == [["x", "y"], ["z", "w"]])
+        // Text without tabs or line breaks stays in the cell.
+        table.activate(e.cell(0, 0))
+        e.event { table.editor.paste(text: "just this") }
+        expect(e.cells[0][0] == "just this" && e.active == e.cell(0, 0))
+    }
+}
+
+/// Selecting several cells, rows or columns at once.
+@MainActor
+struct TableSelectionTests {
+    typealias Range = TableView.CellRange
+
+    func deleteClearsSelectedCells() throws {
+        let e = Editor()
+        e.loadWithTable("@table", cells: [["a", "b", "c"], ["d", "e", "f"], ["g", "h", "i"]])
+        let table = try require(e.table)
+        table.activate(e.cell(0, 0))
+        table.selectCells(Range(anchor: e.cell(0, 1), head: e.cell(1, 2)))
+        expect(e.active == nil)
+        expect(table.selectedCellsText == "b\tc\ne\tf")
+        e.event { table.doCommand(by: #selector(NSResponder.deleteBackward(_:))) }
+        expect(e.cells == [["a", "", ""], ["d", "", ""], ["g", "h", "i"]])
+        // Still selected, and the emptied column isn't pruned while it is.
+        expect(table.cellSelection == Range(anchor: e.cell(0, 1), head: e.cell(1, 2)))
+        e.undo.undo()
+        expect(e.cells == [["a", "b", "c"], ["d", "e", "f"], ["g", "h", "i"]])
+    }
+
+    func shiftArrowsSelectFromACell() throws {
+        let e = Editor()
+        e.loadWithTable("@table", cells: [["a", "b"], ["c", "d"]])
+        let table = try require(e.table)
+        table.activate(e.cell(0, 0))
+        // All of the cell's text is selected, so Shift-→ selects cells.
+        e.keyInCell(Key.right, .shift)
+        expect(table.cellSelection == Range(anchor: e.cell(0, 0), head: e.cell(0, 1)))
+        e.event { table.doCommand(by: #selector(NSResponder.moveDownAndModifySelection(_:))) }
+        expect(table.selectedCellsText == "a\tb\nc\td")
+        // An arrow on its own goes back to editing a cell.
+        e.event { table.doCommand(by: #selector(NSResponder.moveLeft(_:))) }
+        expect(table.cellSelection == nil && e.active == e.cell(1, 0))
+        // With the caret inside the text, Shift-→ selects text as usual.
+        table.activate(e.cell(0, 0), caret: .start)
+        e.keyInCell(Key.right, .shift)
+        expect(table.cellSelection == nil)
+    }
+
+    func rowsAndColumnsSelectWhole() throws {
+        let e = Editor()
+        e.loadWithTable("@table", cells: [["a", "b", "c"], ["d", "e", "f"]])
+        let table = try require(e.table)
+        table.selectLine(isColumn: true, index: 2, extending: false)
+        expect(table.cellSelection == Range(anchor: e.cell(0, 2), head: e.cell(1, 2)))
+        table.selectLine(isColumn: true, index: 1, extending: true)
+        expect(table.selectedCellsText == "b\tc\ne\tf")
+        table.selectLine(isColumn: false, index: 1, extending: false)
+        expect(table.selectedCellsText == "d\te\tf")
+        e.event { table.doCommand(by: #selector(NSResponder.deleteForward(_:))) }
+        expect(e.cells == [["a", "b", "c"], ["", "", ""]])
+        // Once the selection goes, the emptied last row is pruned.
+        table.clearCellSelection()
+        expect(e.cells == [["a", "b", "c"]])
+    }
+
+    func typingReplacesTheFirstCell() throws {
+        let e = Editor()
+        e.loadWithTable("@table", cells: [["a", "b"], ["c", "d"]])
+        let table = try require(e.table)
+        table.selectCells(Range(anchor: e.cell(1, 1), head: e.cell(0, 0)))
+        e.event { table.insertText("z") }
+        expect(e.cells == [["z", "b"], ["c", "d"]])
+        expect(table.cellSelection == nil && e.active == e.cell(0, 0))
+    }
 }
 
 @MainActor
 let tableChecks: [(String, () throws -> Void)] = [
+    ("TableEditorTests.pastedTabsAndLinesFillCells", { try TableEditorTests().pastedTabsAndLinesFillCells() }),
+    ("TableSelectionTests.deleteClearsSelectedCells", { try TableSelectionTests().deleteClearsSelectedCells() }),
+    ("TableSelectionTests.shiftArrowsSelectFromACell", { try TableSelectionTests().shiftArrowsSelectFromACell() }),
+    ("TableSelectionTests.rowsAndColumnsSelectWhole", { try TableSelectionTests().rowsAndColumnsSelectWhole() }),
+    ("TableSelectionTests.typingReplacesTheFirstCell", { try TableSelectionTests().typingReplacesTheFirstCell() }),
     ("TableContentTests.normalizesToARectangle", { TableContentTests().normalizesToARectangle() }),
     ("TableContentTests.insertsRemovesAndMoves", { TableContentTests().insertsRemovesAndMoves() }),
     ("TableContentTests.readsAndWritesMarkdown", { TableContentTests().readsAndWritesMarkdown() }),

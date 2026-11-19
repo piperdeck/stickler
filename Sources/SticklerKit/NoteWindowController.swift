@@ -85,6 +85,10 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         chrome.onPointerInsideChange = { [weak self] _ in self?.updateDiscreet() }
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(settingsDidChange(_:)), name: Settings.didChange, object: nil)
+        for name in [Notification.Name.NSUndoManagerDidCloseUndoGroup, .NSUndoManagerDidUndoChange,
+                     .NSUndoManagerDidRedoChange] {
+            center.addObserver(self, selector: #selector(undoHistoryChanged(_:)), name: name, object: nil)
+        }
         center.addObserver(self, selector: #selector(appActivationChanged(_:)),
                            name: NSApplication.didBecomeActiveNotification, object: nil)
         center.addObserver(self, selector: #selector(appActivationChanged(_:)),
@@ -416,6 +420,27 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
 
     @objc public func editTitle(_ sender: Any?) { beginEditingTitle() }
 
+    // MARK: Undo
+
+    /// The note's undo history: the window's, shared by the text and its tables' cells.
+    private var noteUndoManager: UndoManager? { window?.undoManager ?? textView.undoManager }
+    var canUndo: Bool { noteUndoManager?.canUndo ?? false }
+    var undoTitle: String { noteUndoManager?.undoMenuItemTitle ?? "Undo" }
+
+    /// The undo button: undoes the latest change in this note, like ⌘Z.
+    @objc public func undoInNote(_ sender: Any?) {
+        guard let manager = noteUndoManager, manager.canUndo else { return NSSound.beep() }
+        // A cell being edited ends its typing first, so its change is part of the history.
+        if let editor = window?.firstResponder as? NSTextView { editor.breakUndoCoalescing() }
+        manager.undo()
+        chrome.bar.refreshFormatting()
+    }
+
+    @objc private func undoHistoryChanged(_ notification: Notification) {
+        guard let manager = notification.object as? UndoManager, manager === noteUndoManager else { return }
+        chrome.bar.refreshFormatting()
+    }
+
     public func setTitle(_ title: String) {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed != note.customTitle else { return }
@@ -505,6 +530,11 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         let menu = NSMenu(title: "More")
         for item in NoteTitleBar.Item.visualOrder where hidden.contains(item) {
             switch item {
+            case .undo:
+                let entry = NSMenuItem(title: canUndo ? undoTitle : item.title, action: #selector(undoInNote(_:)),
+                                       keyEquivalent: "")
+                entry.target = self
+                menu.addItem(entry)
             case .bold, .italic, .code:
                 let entry = NSMenuItem(title: item.title, action: item.action, keyEquivalent: "")
                 entry.target = textView
@@ -541,6 +571,8 @@ extension NoteWindowController: NSMenuItemValidation {
             return size > NoteStyle.sizes.first!
         case #selector(makeTextStandardSize(_:)):
             return size != CGFloat(Settings.shared.defaultFontSize)
+        case #selector(undoInNote(_:)):
+            return canUndo
         case #selector(togglePinned(_:)):
             item.state = isPinned ? .on : .off
             return true
@@ -733,15 +765,16 @@ final class NoteChromeView: NSView {
 /// formatting and note buttons, a ⋯ menu for whatever doesn't fit, and the pin at the far right.
 final class NoteTitleBar: NSView {
     enum Item: CaseIterable {
-        case bold, italic, code, textStyle, font, color
+        case undo, bold, italic, code, textStyle, font, color
 
         /// Left to right, as shown.
-        static let visualOrder: [Item] = [.bold, .italic, .code, .textStyle, .font, .color]
+        static let visualOrder: [Item] = [.undo, .bold, .italic, .code, .textStyle, .font, .color]
         /// Most important first: the last ones move into the ⋯ menu first as the note narrows.
-        static let priority: [Item] = [.color, .bold, .italic, .code, .textStyle, .font]
+        static let priority: [Item] = [.color, .undo, .bold, .italic, .code, .textStyle, .font]
 
         var title: String {
             switch self {
+            case .undo: return "Undo"
             case .bold: return "Bold"
             case .italic: return "Italic"
             case .code: return "Code"
@@ -753,6 +786,7 @@ final class NoteTitleBar: NSView {
 
         var symbol: String {
             switch self {
+            case .undo: return "arrow.uturn.backward"
             case .bold: return "bold"
             case .italic: return "italic"
             case .code: return "chevron.left.forwardslash.chevron.right"
@@ -854,9 +888,14 @@ final class NoteTitleBar: NSView {
         refreshFormatting()
     }
 
-    /// Bold, italic and code light up when they apply to the selection.
+    /// Bold, italic and code light up when they apply to the selection; undo is available
+    /// when there's something to undo.
     func refreshFormatting() {
-        guard let textView = controller?.textView, !isHidden else { return }
+        guard let controller, !isHidden else { return }
+        let textView = controller.textView
+        let undo = button(.undo)
+        undo.isEnabled = controller.canUndo
+        undo.toolTip = controller.canUndo ? controller.undoTitle : "Undo"
         button(.bold).isActive = textView.isActive(.stBold)
         button(.italic).isActive = textView.isActive(.stItalic)
         button(.code).isActive = textView.isSelectionCode
@@ -868,6 +907,8 @@ final class NoteTitleBar: NSView {
     @objc private func itemClicked(_ sender: BarButton) {
         guard let controller, let item = buttons.first(where: { $0.value === sender })?.key else { return }
         switch item {
+        case .undo:
+            controller.undoInNote(sender)
         case .bold, .italic, .code:
             if let action = item.action { NSApp.sendAction(action, to: controller.textView, from: sender) }
             refreshFormatting()

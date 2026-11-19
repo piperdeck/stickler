@@ -12,6 +12,16 @@ final class TableView: NSView {
 
     enum Direction { case up, down, left, right }
 
+    /// A rectangle of cells, from the one it started at (the anchor) to the one it reaches (the head).
+    struct CellRange: Equatable {
+        var anchor: Cell
+        var head: Cell
+        var rows: ClosedRange<Int> { min(anchor.row, head.row)...max(anchor.row, head.row) }
+        var columns: ClosedRange<Int> { min(anchor.column, head.column)...max(anchor.column, head.column) }
+        var topLeft: Cell { Cell(row: rows.lowerBound, column: columns.lowerBound) }
+        func contains(_ cell: Cell) -> Bool { rows.contains(cell.row) && columns.contains(cell.column) }
+    }
+
     /// How a move between cells was asked for, which decides what happens at the table's edge.
     enum Via { case tab, returnKey, arrow }
 
@@ -19,6 +29,9 @@ final class TableView: NSView {
     let block: TableBlock
     /// The cell being edited.
     private(set) var active: Cell?
+    /// Several cells selected at once, highlighted. No cell is edited meanwhile, and the table
+    /// itself takes the keys.
+    private(set) var cellSelection: CellRange?
     let editor = TableCellEditor()
     private let editorClip = TableClipView()
 
@@ -171,7 +184,7 @@ final class TableView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         let l = layout
         let all = elements()
-        let tableActive = active != nil
+        let tableActive = active != nil || cellSelection != nil
         let lineColor = NSColor.textColor
         let context = NSGraphicsContext.current?.cgContext
 
@@ -229,6 +242,8 @@ final class TableView: NSView {
             NSGraphicsContext.restoreGraphicsState()
         }
 
+        if let selection = cellSelection { drawCellSelection(selection, sticky: sticky) }
+
         if isSelectedAsObject, textView?.window?.firstResponder === textView {
             let box = NSRect(x: gridLeft - 1, y: gridTop - 1, width: max(0, drawnRight - gridLeft + 1), height: gridBottom - gridTop + 1)
             let outline = NSBezierPath(rect: box.insetBy(dx: -1, dy: -1))
@@ -238,6 +253,26 @@ final class TableView: NSView {
         }
 
         drawGuides(sticky: sticky, gridBottom: gridBottom, drawnRight: drawnRight)
+    }
+
+    /// Selected cells are tinted, and the selection is outlined.
+    private func drawCellSelection(_ selection: CellRange, sticky: CGFloat) {
+        for row in selection.rows where row < content.rowCount {
+            for column in selection.columns where column < content.columnCount {
+                let element = element(row: row, column: column, sticky: sticky)
+                NSGraphicsContext.saveGraphicsState()
+                element.clip.clip()
+                let r = element.rect
+                NSColor.controlAccentColor.withAlphaComponent(0.16).setFill()
+                NSRect(x: r.minX + 1, y: r.minY + 1, width: r.width - 1, height: r.height - 1).fill(using: .sourceOver)
+                NSColor.controlAccentColor.setFill()
+                if row == selection.rows.lowerBound { NSRect(x: r.minX, y: r.minY, width: r.width + 1, height: 2).fill() }
+                if row == selection.rows.upperBound { NSRect(x: r.minX, y: r.maxY - 1, width: r.width + 1, height: 2).fill() }
+                if column == selection.columns.lowerBound { NSRect(x: r.minX, y: r.minY, width: 2, height: r.height + 1).fill() }
+                if column == selection.columns.upperBound { NSRect(x: r.maxX - 1, y: r.minY, width: 2, height: r.height + 1).fill() }
+                NSGraphicsContext.restoreGraphicsState()
+            }
+        }
     }
 
     private func drawCell(_ element: Element, metrics m: TableMetrics) {
@@ -255,7 +290,15 @@ final class TableView: NSView {
         let index = isColumn ? element.column : element.row
         var box = element.rect
         if isColumn { box = box.insetBy(dx: 1.5, dy: 0) } else { box = box.insetBy(dx: 0, dy: 1.5) }
-        let isCurrent = active.map { isColumn ? $0.column == index : $0.row == index } ?? false
+        let isCurrent: Bool
+        if let selection = cellSelection {
+            // A handle lights up when its whole row or column is selected.
+            isCurrent = isColumn
+                ? selection.columns.contains(index) && selection.rows == 0...(content.rowCount - 1)
+                : selection.rows.contains(index) && selection.columns == 0...(content.columnCount - 1)
+        } else {
+            isCurrent = active.map { isColumn ? $0.column == index : $0.row == index } ?? false
+        }
         let isHovered: Bool = {
             switch hovered {
             case .columnHandle(let c), .columnEdge(let c): return isColumn && c == index
@@ -351,6 +394,7 @@ final class TableView: NSView {
         let cell = Cell(row: min(max(0, cell.row), content.rowCount - 1), column: min(max(0, cell.column), content.columnCount - 1))
         let keptSelection = active != nil ? editor.selectedRange() : nil
         if active != cell { commitSession() }
+        cellSelection = nil
         textView.tableWillActivate(self)
         active = cell
         pruneEmptyEdges()
@@ -388,7 +432,9 @@ final class TableView: NSView {
     func pruneEmptyEdges() {
         guard !holdsPruning else { return }
         var pruned = content
-        guard pruned.pruneEmptyEdges(keepingRow: active?.row, keepingColumn: active?.column) else { return }
+        let keepRow = [active?.row, cellSelection?.rows.upperBound].compactMap { $0 }.max()
+        let keepColumn = [active?.column, cellSelection?.columns.upperBound].compactMap { $0 }.max()
+        guard pruned.pruneEmptyEdges(keepingRow: keepRow, keepingColumn: keepColumn) else { return }
         block.content = pruned
         commitSession()
         textView?.tableDidChange(block)
@@ -436,8 +482,11 @@ final class TableView: NSView {
                 commitSession()
             }
         }
+        if let selection = cellSelection {
+            cellSelection = clamped(selection)
+        }
         // Undo or redo can bring back empty rows or columns the cursor isn't in.
-        if active == nil { pruneEmptyEdges() }
+        if active == nil && cellSelection == nil { pruneEmptyEdges() }
         setScrollX(scrollX)
         layoutEditor()
         needsDisplay = true
@@ -638,6 +687,12 @@ final class TableView: NSView {
             guard let direction = arrows[event.keyCode] else { return false }
             switch flags {
             case []: return arrowOutOfText(direction)
+            case [.shift]:
+                // With all of a cell's text selected (as when it's entered), Shift and an arrow
+                // select cells instead of text.
+                guard let cell = active, editor.selectedRange() == NSRange(location: 0, length: (editor.string as NSString).length)
+                else { return false }
+                extendCellSelection(from: CellRange(anchor: cell, head: cell), direction)
             case [.command]: navigate(direction, via: .arrow)
             case [.control, .option, .command]: moveActive(direction)
             case [.control, .command]: resizeActive(direction)
@@ -645,6 +700,202 @@ final class TableView: NSView {
             }
             return true
         }
+    }
+
+    // MARK: Selecting several cells
+
+    /// Keeps a selection within the table.
+    private func clamped(_ range: CellRange) -> CellRange {
+        func clamp(_ c: Cell) -> Cell {
+            Cell(row: min(max(0, c.row), content.rowCount - 1), column: min(max(0, c.column), content.columnCount - 1))
+        }
+        return CellRange(anchor: clamp(range.anchor), head: clamp(range.head))
+    }
+
+    /// Selects a rectangle of cells, ending any cell's editing.
+    func selectCells(_ range: CellRange) {
+        guard let textView, textView.isEditable else { return }
+        textView.tableWillActivate(self)
+        // Set first, so the rows and columns it covers aren't pruned as the editing ends.
+        cellSelection = clamped(range)
+        deactivate()
+        if let window, window.firstResponder !== self { window.makeFirstResponder(self) }
+        if let head = cellSelection?.head { reveal(head) }
+        needsDisplay = true
+    }
+
+    /// Selects a whole row or column; extending, from the row or column selected (or edited) before.
+    func selectLine(isColumn: Bool, index: Int, extending: Bool) {
+        let lastRow = content.rowCount - 1, lastColumn = content.columnCount - 1
+        var from = index
+        if extending {
+            if let selection = cellSelection {
+                from = isColumn ? selection.anchor.column : selection.anchor.row
+            } else if let cell = active {
+                from = isColumn ? cell.column : cell.row
+            }
+        }
+        if isColumn {
+            selectCells(CellRange(anchor: Cell(row: 0, column: from), head: Cell(row: lastRow, column: index)))
+        } else {
+            selectCells(CellRange(anchor: Cell(row: from, column: 0), head: Cell(row: index, column: lastColumn)))
+        }
+    }
+
+    /// Ends the selection of cells (without editing one).
+    func clearCellSelection() {
+        guard cellSelection != nil else { return }
+        cellSelection = nil
+        needsDisplay = true
+        pruneEmptyEdges()
+    }
+
+    /// Moves the selection's head a cell, keeping its anchor.
+    func extendCellSelection(from range: CellRange, _ direction: Direction) {
+        var head = range.head
+        switch direction {
+        case .up: head.row -= 1
+        case .down: head.row += 1
+        case .left: head.column -= 1
+        case .right: head.column += 1
+        }
+        guard head.row >= 0, head.row < content.rowCount, head.column >= 0, head.column < content.columnCount else {
+            if cellSelection == nil { selectCells(range) }
+            return NSSound.beep()
+        }
+        selectCells(CellRange(anchor: range.anchor, head: head))
+    }
+
+    /// Pasted text split into cells: a row per line, a column per tab. Nil when it all fits in one
+    /// cell. A final line break doesn't make an extra row.
+    static func grid(from text: String) -> [[String]]? {
+        var lines = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+            .components(separatedBy: "\n")
+        while lines.count > 1, lines.last?.isEmpty == true { lines.removeLast() }
+        let rows = lines.map { $0.components(separatedBy: "\t") }
+        guard rows.count > 1 || rows[0].count > 1 else { return nil }
+        let width = rows.map(\.count).max() ?? 1
+        // Short rows are filled out, so the pasted cells make a rectangle.
+        return rows.map { $0 + Array(repeating: "", count: width - $0.count) }
+    }
+
+    /// Puts `grid` into the table with its first cell at `origin`, adding rows and columns where
+    /// it runs past the edge, as one undoable step, and selects the cells it filled.
+    func pasteCells(_ grid: [[String]], at origin: Cell) {
+        guard let width = grid.first?.count, width > 0 else { return }
+        let end = Cell(row: origin.row + grid.count - 1, column: origin.column + width - 1)
+        update("Paste") { content in
+            while content.rowCount <= end.row { content.insertRow(at: content.rowCount) }
+            while content.columnCount <= end.column { content.insertColumn(at: content.columnCount) }
+            for (r, row) in grid.enumerated() {
+                for (c, text) in row.enumerated() { content.cells[origin.row + r][origin.column + c] = text }
+            }
+        }
+        selectCells(CellRange(anchor: origin, head: end))
+    }
+
+    /// The selected cells' text, a row per line and a tab between columns.
+    var selectedCellsText: String? {
+        guard let selection = cellSelection else { return nil }
+        return selection.rows.map { row in
+            selection.columns.map { content.cells[row][$0] }.joined(separator: "\t")
+        }.joined(separator: "\n")
+    }
+
+    /// Empties the selected cells, as one undoable step.
+    func clearSelectedCells(_ actionName: String = "Clear Cells") {
+        guard let selection = cellSelection else { return }
+        update(actionName) { content in
+            for row in selection.rows where row < content.rowCount {
+                for column in selection.columns where column < content.columnCount { content.cells[row][column] = "" }
+            }
+        }
+        needsDisplay = true
+    }
+
+    override var acceptsFirstResponder: Bool { cellSelection != nil }
+
+    override func resignFirstResponder() -> Bool {
+        let resigned = super.resignFirstResponder()
+        if resigned { clearCellSelection() }
+        return resigned
+    }
+
+    override func keyDown(with event: NSEvent) {
+        guard cellSelection != nil else { return super.keyDown(with: event) }
+        interpretKeyEvents([event])
+    }
+
+    /// Only the commands below apply to selected cells; the rest mustn't reach the note's text.
+    override func doCommand(by selector: Selector) {
+        guard cellSelection != nil else { return super.doCommand(by: selector) }
+        if responds(to: selector) { perform(selector, with: nil) } else { NSSound.beep() }
+    }
+
+    /// Typing replaces the first selected cell's text.
+    override func insertText(_ insertString: Any) {
+        guard let selection = cellSelection else { return }
+        activate(selection.topLeft)
+        editor.insertText(insertString, replacementRange: editor.selectedRange())
+    }
+
+    @objc override func deleteBackward(_ sender: Any?) { clearSelectedCells() }
+    @objc override func deleteForward(_ sender: Any?) { clearSelectedCells() }
+    @objc func delete(_ sender: Any?) { clearSelectedCells() }
+    @objc override func cancelOperation(_ sender: Any?) { textView?.selectTable(self) }
+    @objc override func insertNewline(_ sender: Any?) { if let s = cellSelection { activate(s.topLeft) } }
+    @objc override func insertTab(_ sender: Any?) { if let s = cellSelection { activate(s.topLeft) } }
+
+    @objc override func moveUp(_ sender: Any?) { collapseSelection(.up) }
+    @objc override func moveDown(_ sender: Any?) { collapseSelection(.down) }
+    @objc override func moveLeft(_ sender: Any?) { collapseSelection(.left) }
+    @objc override func moveRight(_ sender: Any?) { collapseSelection(.right) }
+    @objc override func moveUpAndModifySelection(_ sender: Any?) { extendSelection(.up) }
+    @objc override func moveDownAndModifySelection(_ sender: Any?) { extendSelection(.down) }
+    @objc override func moveLeftAndModifySelection(_ sender: Any?) { extendSelection(.left) }
+    @objc override func moveRightAndModifySelection(_ sender: Any?) { extendSelection(.right) }
+
+    @objc override func selectAll(_ sender: Any?) {
+        selectCells(CellRange(anchor: Cell(row: 0, column: 0), head: Cell(row: content.rowCount - 1, column: content.columnCount - 1)))
+    }
+
+    @objc func copy(_ sender: Any?) {
+        guard let text = selectedCellsText else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    @objc func cut(_ sender: Any?) {
+        copy(sender)
+        clearSelectedCells("Cut")
+    }
+
+    /// Pasting starts at the first selected cell.
+    @objc func paste(_ sender: Any?) {
+        guard let selection = cellSelection else { return }
+        if let text = NSPasteboard.general.string(forType: .string), let grid = Self.grid(from: text) {
+            return pasteCells(grid, at: selection.topLeft)
+        }
+        activate(selection.topLeft)
+        editor.paste(sender)
+    }
+
+    private func extendSelection(_ direction: Direction) {
+        guard let selection = cellSelection else { return }
+        extendCellSelection(from: selection, direction)
+    }
+
+    /// An arrow on its own leaves the selection for the cell beside its head.
+    private func collapseSelection(_ direction: Direction) {
+        guard let head = cellSelection?.head else { return }
+        var cell = head
+        switch direction {
+        case .up: cell.row -= 1
+        case .down: cell.row += 1
+        case .left: cell.column -= 1
+        case .right: cell.column += 1
+        }
+        activate(cell)
     }
 
     // MARK: Mouse
@@ -687,7 +938,13 @@ final class TableView: NSView {
         guard textView.isEditable else { return }
         switch hit {
         case .cell(let cell):
-            activate(cell)
+            if event.modifierFlags.contains(.shift), let anchor = cellSelection?.anchor ?? active {
+                selectCells(CellRange(anchor: anchor, head: cell))
+                trackCellSelection(anchor: anchor, from: event)
+            } else {
+                activate(cell)
+                trackCellSelection(anchor: cell, from: event)
+            }
         case .columnEdge(let column):
             trackResize(column: column, row: nil, from: event)
         case .rowEdge(let row):
@@ -699,7 +956,22 @@ final class TableView: NSView {
         }
     }
 
-    /// Dragging a handle moves its row or column; clicking it goes to a cell in it.
+    /// Dragging from a cell into others selects them all.
+    private func trackCellSelection(anchor: Cell, from event: NSEvent) {
+        guard let window else { return }
+        while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]), next.type == .leftMouseDragged {
+            textView?.autoscroll(with: next)
+            let p = convert(next.locationInWindow, from: nil)
+            guard case .cell(let cell)? = hit(at: p) else { continue }
+            let range = CellRange(anchor: anchor, head: cell)
+            guard range != cellSelection, cell != anchor || cellSelection != nil else { continue }
+            selectCells(range)
+            displayIfNeeded()
+        }
+    }
+
+    /// Dragging a handle moves its row or column; clicking it selects the row or column, and
+    /// Shift-clicking selects the rows or columns from the one selected before.
     private func trackHandle(isColumn: Bool, index: Int, from event: NSEvent) {
         guard let window else { return }
         let origin = convert(event.locationInWindow, from: nil)
@@ -723,7 +995,7 @@ final class TableView: NSView {
         dropIndicator = nil
         needsDisplay = true
         guard dragging, let target else {
-            activate(isColumn ? Cell(row: active?.row ?? 0, column: index) : Cell(row: index, column: active?.column ?? 0))
+            selectLine(isColumn: isColumn, index: index, extending: event.modifierFlags.contains(.shift))
             return
         }
         guard target != index, target != index + 1 else { return }
@@ -1176,10 +1448,19 @@ final class TableCellEditor: NSTextView {
     @objc func moveLinesUp(_ sender: Any?) { moveToBeginningOfParagraph(sender) }
     @objc func moveLinesDown(_ sender: Any?) { moveToEndOfParagraph(sender) }
 
-    /// A cell holds one paragraph: pasted line breaks and tabs become spaces.
     override func paste(_ sender: Any?) {
         guard let text = NSPasteboard.general.string(forType: .string) else { return super.paste(sender) }
-        insertText(Self.singleLine(text), replacementRange: selectedRange())
+        paste(text: text)
+    }
+
+    /// Text with tabs or line breaks fills cells, a row per line and a column per tab, starting
+    /// at this one. Anything else goes into this cell's text as one line.
+    func paste(text: String) {
+        if let grid = TableView.grid(from: text), let table, let cell = table.active {
+            table.pasteCells(grid, at: cell)
+        } else {
+            insertText(Self.singleLine(text), replacementRange: selectedRange())
+        }
     }
 
     override func pasteAsPlainText(_ sender: Any?) { paste(sender) }

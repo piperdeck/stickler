@@ -210,8 +210,16 @@ final class LinkChipCell: NSTextAttachmentCell {
               let font = storage.attribute(.font, at: index, effectiveRange: nil) as? NSFont else {
             return .systemFont(ofSize: NSFont.systemFontSize)
         }
-        return font
+        // A chip keeps its own look: bold or italic text around it doesn't change its title.
+        return plainFaces.object(forKey: font) ?? {
+            let manager = NSFontManager.shared
+            let plain = manager.convert(manager.convert(font, toNotHaveTrait: .boldFontMask), toNotHaveTrait: .italicFontMask)
+            plainFaces.setObject(plain, forKey: font)
+            return plain
+        }()
     }
+
+    private static let plainFaces = NSCache<NSFont, NSFont>()
 
     private func titleAttributes(_ font: NSFont) -> [NSAttributedString.Key: Any] {
         let paragraph = NSMutableParagraphStyle()

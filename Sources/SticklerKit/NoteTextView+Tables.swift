@@ -32,9 +32,10 @@ extension NoteTextView {
         tableViews.values.first { !$0.isHidden && $0.frame.contains(point) && $0.tableArea.contains($0.convert(point, from: self)) }
     }
 
-    /// The table a cell of which is being edited.
+    /// The table a cell of which is being edited, or whose cells are selected.
     var editingTable: TableView? {
-        guard let table = (window?.firstResponder as? TableCellEditor)?.table, table.textView === self else { return nil }
+        let responder = window?.firstResponder
+        guard let table = (responder as? TableCellEditor)?.table ?? responder as? TableView, table.textView === self else { return nil }
         return table
     }
 

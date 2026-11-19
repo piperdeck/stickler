@@ -40,6 +40,22 @@ struct LinkChipTests {
         expect(e.text == "see " + Self.chip + " ok")
     }
 
+    func chipIgnoresBoldAndItalic() {
+        Self.stubLookups(["https://example.com/a": "Example Page"])
+        let e = Editor()
+        paste("https://example.com/a", into: e)
+        let cell = try! require((e.attribute(.attachment, at: 0) as? NSTextAttachment)?.attachmentCell as? NSTextAttachmentCell)
+        let container = try! require(e.view.textContainer)
+        let line = NSRect(x: 0, y: 0, width: 300, height: 20)
+        let plain = cell.cellFrame(for: container, proposedLineFragment: line, glyphPosition: .zero, characterIndex: 0)
+        e.select(0, 1)
+        e.event { e.view.toggleBold(nil) }
+        e.event { e.view.toggleItalic(nil) }
+        expect(e.attribute(.stBold, at: 0) != nil)
+        let styled = cell.cellFrame(for: container, proposedLineFragment: line, glyphPosition: .zero, characterIndex: 0)
+        expect(styled == plain)
+    }
+
     func addressInCodeOrProseStaysText() {
         Self.stubLookups()
         let e = Editor()
@@ -251,6 +267,7 @@ struct LinkChipTests {
 @MainActor
 let linkChecks: [(String, () throws -> Void)] = [
     ("LinkChipTests.pastedAddressBecomesChip", { LinkChipTests().pastedAddressBecomesChip() }),
+    ("LinkChipTests.chipIgnoresBoldAndItalic", { LinkChipTests().chipIgnoresBoldAndItalic() }),
     ("LinkChipTests.addressInCodeOrProseStaysText", { LinkChipTests().addressInCodeOrProseStaysText() }),
     ("LinkChipTests.markdownLinksBecomeChips", { LinkChipTests().markdownLinksBecomeChips() }),
     ("LinkChipTests.chipsSaveAndLoad", { try LinkChipTests().chipsSaveAndLoad() }),

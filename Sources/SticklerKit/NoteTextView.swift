@@ -42,6 +42,9 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     /// inside is expanded.
     var pendingFoldReveal = false
     let chevronView = FoldChevronView()
+    /// Draws the bold or italic caret, which would be clipped to the text's margins if the
+    /// text view drew it itself.
+    let caretOverlay = CaretOverlayView()
     /// The views laid over the note's tables, by table.
     var tableViews: [ObjectIdentifier: TableView] = [:]
     var hasTables = false
@@ -113,6 +116,9 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         chevronView.frame = bounds
         chevronView.autoresizingMask = [.width, .height]
         addSubview(chevronView)
+        caretOverlay.frame = bounds
+        caretOverlay.autoresizingMask = [.width, .height]
+        addSubview(caretOverlay)
         noteLayoutManager.onLayoutComplete = { [weak self] in self?.setNeedsTablePositioning() }
         refreshTypingAttributes()
     }
@@ -272,7 +278,10 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
                 attrs[.font] = style.font(bold: isBold, italic: isItalic)
                 if newValue[.stInlineCode] != nil { attrs[.foregroundColor] = Theme.text }
             }
+            let oldShape = caretShape
             super.typingAttributes = attrs
+            // Turning bold or italic on or off reshapes the caret straight away.
+            if window != nil, caretShape != oldShape { updateInsertionPointStateAndRestartTimer(true) }
         }
     }
 
@@ -281,6 +290,15 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         for key in [NSAttributedString.Key.stMarker, .stCodeBlock, .stInlineCode, .stAutoCloser, .attachment,
                     .stNumberHighlight, .stMathAnswer, .stCollapsed, .stFolded] { attrs[key] = nil }
         return attrs
+    }
+
+    /// Turns bold and italic off for whatever is typed next.
+    func clearInlineTypingFormatting() {
+        var attrs = typingAttributes
+        guard attrs[.stBold] != nil || attrs[.stItalic] != nil else { return }
+        attrs[.stBold] = nil
+        attrs[.stItalic] = nil
+        typingAttributes = attrs
     }
 
     private func refreshTypingAttributes() {
@@ -527,6 +545,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     public override func resignFirstResponder() -> Bool {
         let resigned = super.resignFirstResponder()
         if resigned {
+            caretOverlay.caret = nil
             hideCompletionMenu()
             if selectedAnswer != nil { needsDisplay = true }
         }
@@ -538,6 +557,9 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     public override func insertNewline(_ sender: Any?) {
         let sel = selectedRange()
         guard !hasMarkedText(), selectedRanges.count == 1 else { return super.insertNewline(sender) }
+        // Bold and italic stay on the line they were used on: the new line starts plain.
+        clearInlineTypingFormatting()
+        defer { clearInlineTypingFormatting() }
         // Return on a selected table goes into it.
         if let (index, _) = selectedTable, let table = tableView(at: index) {
             table.activate(TableView.Cell(row: 0, column: 0))
@@ -560,8 +582,11 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             if end > 0, LineParser.isNewline(ns.character(at: end - 1)) { end -= 1 }
             var line = "\n" + String(repeating: "\t", count: prefix.indent)
             if let marker = prefix.marker { line += (marker == .checked ? Marker.unchecked : marker).text }
+            let inserted = NSRange(location: end, length: (line as NSString).length)
             applyEdits([(NSRange(location: end, length: 0), line)],
-                       selection: NSRange(location: end + (line as NSString).length, length: 0))
+                       selection: NSRange(location: NSMaxRange(inserted), length: 0))
+            ownedStorage.removeAttribute(.stBold, range: inserted)
+            ownedStorage.removeAttribute(.stItalic, range: inserted)
             return
         }
         guard prefix.length > 0, sel.location >= prefix.contentStart else { return super.insertNewline(sender) }
@@ -757,6 +782,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             }
         }
         if !isSelectingAnswer { selectedAnswer = nil }
+        // A moved caret is drawn afresh where it lands.
+        caretOverlay.caret = nil
         super.setSelectedRanges(adjusted, affinity: affinity, stillSelecting: stillSelecting)
         if !stillSelecting { updateWidgetCompletion(typing: false) }
         refreshTableSelection()
@@ -1286,9 +1313,43 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         pboard.setString(answer, forType: .string)
     }
 
-    /// The caret stays out of sight while an answer is selected.
+    /// The caret stays out of sight while an answer is selected. While bold is on it's thicker,
+    /// and while italic is on it leans like italic text does.
     public override func drawInsertionPoint(in rect: NSRect, color: NSColor, turnedOn flag: Bool) {
-        super.drawInsertionPoint(in: rect, color: color, turnedOn: flag && selectedAnswer == nil)
+        let on = flag && selectedAnswer == nil
+        let shape = caretShape
+        guard on, shape.bold || shape.italic else {
+            caretOverlay.caret = nil
+            return super.drawInsertionPoint(in: rect, color: color, turnedOn: on)
+        }
+        super.drawInsertionPoint(in: rect, color: color, turnedOn: false)
+        caretOverlay.caret = CaretOverlayView.Caret(rect: rect, color: color, bold: shape.bold, italic: shape.italic)
+    }
+
+    /// Whatever is typed next: bold, italic, or both.
+    var caretShape: (bold: Bool, italic: Bool) {
+        guard selectedRange().length == 0, selectedRanges.count == 1 else { return (false, false) }
+        let attrs = typingAttributes
+        return (attrs[.stBold] != nil, attrs[.stItalic] != nil)
+    }
+
+    /// How far an italic caret leans: about the slant of the system font's italic.
+    static let caretSlant: CGFloat = 0.2
+
+    /// The caret drawn in `rect` (a regular caret's rectangle, in this flipped view).
+    static func caretPath(in rect: NSRect, bold: Bool, italic: Bool) -> NSBezierPath {
+        let regular = max(rect.width, 1)
+        let width = bold ? regular + 1.5 : regular
+        // The lean pivots on the caret's middle, so it stays centred on the gap between letters.
+        let lean = italic ? rect.height * caretSlant / 2 : 0
+        let x = rect.midX - width / 2
+        let path = NSBezierPath()
+        path.move(to: NSPoint(x: x + lean, y: rect.minY))
+        path.line(to: NSPoint(x: x + lean + width, y: rect.minY))
+        path.line(to: NSPoint(x: x - lean + width, y: rect.maxY))
+        path.line(to: NSPoint(x: x - lean, y: rect.maxY))
+        path.close()
+        return path
     }
 
     private func validateFormatItem(_ item: NSValidatedUserInterfaceItem) -> Bool? {
@@ -1720,26 +1781,42 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     private var dragHandled = false
 
     private func beginDrag(of range: NSRange, event: NSEvent, picture: NSImage, frame: NSRect) {
-        guard let item = startDrag(of: range) else { return }
-        let dragging = NSDraggingItem(pasteboardWriter: item)
+        let items = startDrag(of: range)
+        guard let first = items.first else { return }
+        let dragging = NSDraggingItem(pasteboardWriter: first)
         dragging.setDraggingFrame(frame, contents: picture)
-        beginDraggingSession(with: [dragging], event: event, source: self)
+        // Each further image is an item of its own, so other apps get every one; their
+        // pictures stack up behind the first.
+        let blocks = Self.imageBlocks(in: ownedStorage.attributedSubstring(from: range))
+        var others: [NSDraggingItem] = []
+        for (n, item) in items.dropFirst().enumerated() {
+            let other = NSDraggingItem(pasteboardWriter: item)
+            let image = n + 1 < blocks.count ? blocks[n + 1].image : nil
+            let offset = CGFloat(min(n + 1, 4)) * 6
+            other.setDraggingFrame(frame.offsetBy(dx: offset, dy: -offset), contents: image ?? picture)
+            others.append(other)
+        }
+        beginDraggingSession(with: [dragging] + others, event: event, source: self)
     }
 
     /// Notes what's being dragged out of `range`, and returns what the drag carries.
-    func startDrag(of range: NSRange) -> NSPasteboardItem? {
+    @discardableResult
+    func startDrag(of range: NSRange) -> [NSPasteboardItem] {
         let fragment = ownedStorage.attributedSubstring(from: range)
-        guard let item = Self.dragItem(for: fragment, fontSize: style.fontSize) else { return nil }
+        let items = Self.dragItems(for: fragment, fontSize: style.fontSize)
+        guard !items.isEmpty else { return [] }
         dragSource = (range, fragment)
         dragHandled = false
         setImagesFaded(true, in: range)
-        return item
+        return items
     }
 
     /// What a drag out of a note carries: Stickler's own format for notes (text, bold, italic,
-    /// link chips, and images with their settings), and text, rich text or the image file for other apps.
-    static func dragItem(for fragment: NSAttributedString, fontSize: CGFloat) -> NSPasteboardItem? {
-        guard let data = NoteDocument.fragmentData(for: fragment) else { return nil }
+    /// link chips, and images with their settings), and text, rich text or the image files for
+    /// other apps. A drag of nothing but images (and the line breaks between them) carries each
+    /// image as an item of its own, the first one alongside the note's own format.
+    static func dragItems(for fragment: NSAttributedString, fontSize: CGFloat) -> [NSPasteboardItem] {
+        guard let data = NoteDocument.fragmentData(for: fragment) else { return [] }
         let item = NSPasteboardItem()
         item.setData(data, forType: NoteDocument.noteFragmentType)
         let text = NoteDocument.forOtherApps(fragment)
@@ -1749,10 +1826,36 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
                 item.setData(rtf, forType: .rtf)
             }
         }
-        if fragment.length == 1, let image = fragment.attribute(.attachment, at: 0, effectiveRange: nil) as? ImageAttachment {
-            for (type, data) in imageRepresentations(image.block) { item.setData(data, forType: type) }
+        let blocks = imageBlocks(in: fragment)
+        guard !blocks.isEmpty, isOnlyImages(fragment) else { return [item] }
+        var items = [item]
+        for (n, block) in blocks.enumerated() {
+            let target = n == 0 ? item : NSPasteboardItem()
+            for (type, data) in imageRepresentations(block) { target.setData(data, forType: type) }
+            if n > 0 { items.append(target) }
         }
-        return item
+        return items
+    }
+
+    /// The images in `s`, in order.
+    static func imageBlocks(in s: NSAttributedString) -> [ImageBlock] {
+        var blocks: [ImageBlock] = []
+        s.enumerateAttribute(.attachment, in: NSRange(location: 0, length: s.length), options: []) { value, range, _ in
+            guard let block = (value as? ImageAttachment)?.block else { return }
+            blocks.append(contentsOf: Array(repeating: block, count: range.length))
+        }
+        return blocks
+    }
+
+    /// Whether `s` is images and nothing else but whitespace.
+    static func isOnlyImages(_ s: NSAttributedString) -> Bool {
+        var only = true
+        s.enumerateAttribute(.attachment, in: NSRange(location: 0, length: s.length), options: []) { value, range, stop in
+            guard !(value is ImageAttachment) else { return }
+            let text = (s.string as NSString).substring(with: range)
+            if !text.allSatisfy({ $0.isWhitespace }) { only = false; stop.pointee = true }
+        }
+        return only
     }
 
     public override func draggingSession(_ session: NSDraggingSession,
@@ -2404,5 +2507,38 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             }
         }
         return menu
+    }
+}
+
+/// Draws the caret while bold or italic is on, over the text and its margins. The text view
+/// says where and when (as the caret blinks); this view just shows it.
+final class CaretOverlayView: NSView {
+    struct Caret: Equatable {
+        var rect: NSRect
+        var color: NSColor
+        var bold: Bool
+        var italic: Bool
+    }
+
+    var caret: Caret? {
+        didSet {
+            guard caret != oldValue else { return }
+            if let old = oldValue { setNeedsDisplay(area(of: old)) }
+            if let caret { setNeedsDisplay(area(of: caret)) }
+        }
+    }
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    private func area(of caret: Caret) -> NSRect {
+        NoteTextView.caretPath(in: caret.rect, bold: caret.bold, italic: caret.italic).bounds.insetBy(dx: -2, dy: -2)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        // Only while the note's text has the keyboard, in case the caret stopped without saying so.
+        guard let caret, let window, window.isKeyWindow, window.firstResponder === superview else { return }
+        caret.color.setFill()
+        NoteTextView.caretPath(in: caret.rect, bold: caret.bold, italic: caret.italic).fill()
     }
 }
