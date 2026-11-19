@@ -766,6 +766,34 @@ final class TableView: NSView {
         selectCells(CellRange(anchor: range.anchor, head: head))
     }
 
+    /// Pasted text split into cells: a row per line, a column per tab. Nil when it all fits in one
+    /// cell. A final line break doesn't make an extra row.
+    static func grid(from text: String) -> [[String]]? {
+        var lines = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+            .components(separatedBy: "\n")
+        while lines.count > 1, lines.last?.isEmpty == true { lines.removeLast() }
+        let rows = lines.map { $0.components(separatedBy: "\t") }
+        guard rows.count > 1 || rows[0].count > 1 else { return nil }
+        let width = rows.map(\.count).max() ?? 1
+        // Short rows are filled out, so the pasted cells make a rectangle.
+        return rows.map { $0 + Array(repeating: "", count: width - $0.count) }
+    }
+
+    /// Puts `grid` into the table with its first cell at `origin`, adding rows and columns where
+    /// it runs past the edge, as one undoable step, and selects the cells it filled.
+    func pasteCells(_ grid: [[String]], at origin: Cell) {
+        guard let width = grid.first?.count, width > 0 else { return }
+        let end = Cell(row: origin.row + grid.count - 1, column: origin.column + width - 1)
+        update("Paste") { content in
+            while content.rowCount <= end.row { content.insertRow(at: content.rowCount) }
+            while content.columnCount <= end.column { content.insertColumn(at: content.columnCount) }
+            for (r, row) in grid.enumerated() {
+                for (c, text) in row.enumerated() { content.cells[origin.row + r][origin.column + c] = text }
+            }
+        }
+        selectCells(CellRange(anchor: origin, head: end))
+    }
+
     /// The selected cells' text, a row per line and a tab between columns.
     var selectedCellsText: String? {
         guard let selection = cellSelection else { return nil }
@@ -842,9 +870,12 @@ final class TableView: NSView {
         clearSelectedCells("Cut")
     }
 
-    /// Pasting goes into the first selected cell.
+    /// Pasting starts at the first selected cell.
     @objc func paste(_ sender: Any?) {
         guard let selection = cellSelection else { return }
+        if let text = NSPasteboard.general.string(forType: .string), let grid = Self.grid(from: text) {
+            return pasteCells(grid, at: selection.topLeft)
+        }
         activate(selection.topLeft)
         editor.paste(sender)
     }
@@ -1417,10 +1448,19 @@ final class TableCellEditor: NSTextView {
     @objc func moveLinesUp(_ sender: Any?) { moveToBeginningOfParagraph(sender) }
     @objc func moveLinesDown(_ sender: Any?) { moveToEndOfParagraph(sender) }
 
-    /// A cell holds one paragraph: pasted line breaks and tabs become spaces.
     override func paste(_ sender: Any?) {
         guard let text = NSPasteboard.general.string(forType: .string) else { return super.paste(sender) }
-        insertText(Self.singleLine(text), replacementRange: selectedRange())
+        paste(text: text)
+    }
+
+    /// Text with tabs or line breaks fills cells, a row per line and a column per tab, starting
+    /// at this one. Anything else goes into this cell's text as one line.
+    func paste(text: String) {
+        if let grid = TableView.grid(from: text), let table, let cell = table.active {
+            table.pasteCells(grid, at: cell)
+        } else {
+            insertText(Self.singleLine(text), replacementRange: selectedRange())
+        }
     }
 
     override func pasteAsPlainText(_ sender: Any?) { paste(sender) }

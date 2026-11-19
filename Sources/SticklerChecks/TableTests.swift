@@ -557,6 +557,26 @@ struct TableEditorTests {
     func pastedLineBreaksBecomeSpaces() {
         expect(TableCellEditor.singleLine("a\nb\tc\n\nd") == "a b c d")
     }
+
+    func pastedTabsAndLinesFillCells() throws {
+        expect(TableView.grid(from: "plain text") == nil)
+        expect(TableView.grid(from: "one line\n") == nil)
+        expect(TableView.grid(from: "a\tb\r\nc\n") == [["a", "b"], ["c", ""]])
+        let e = Editor()
+        e.loadWithTable("@table", cells: [["x", "y"], ["z", "w"]])
+        let table = try require(e.table)
+        table.activate(e.cell(1, 1))
+        e.event { table.editor.paste(text: "1\t2\n3\t4\n") }
+        // It runs past the edge, so a row and a column are added.
+        expect(e.cells == [["x", "y", ""], ["z", "1", "2"], ["", "3", "4"]])
+        expect(table.cellSelection == TableView.CellRange(anchor: e.cell(1, 1), head: e.cell(2, 2)))
+        e.undo.undo()
+        expect(e.cells == [["x", "y"], ["z", "w"]])
+        // Text without tabs or line breaks stays in the cell.
+        table.activate(e.cell(0, 0))
+        e.event { table.editor.paste(text: "just this") }
+        expect(e.cells[0][0] == "just this" && e.active == e.cell(0, 0))
+    }
 }
 
 /// Selecting several cells, rows or columns at once.
@@ -629,6 +649,7 @@ struct TableSelectionTests {
 
 @MainActor
 let tableChecks: [(String, () throws -> Void)] = [
+    ("TableEditorTests.pastedTabsAndLinesFillCells", { try TableEditorTests().pastedTabsAndLinesFillCells() }),
     ("TableSelectionTests.deleteClearsSelectedCells", { try TableSelectionTests().deleteClearsSelectedCells() }),
     ("TableSelectionTests.shiftArrowsSelectFromACell", { try TableSelectionTests().shiftArrowsSelectFromACell() }),
     ("TableSelectionTests.rowsAndColumnsSelectWhole", { try TableSelectionTests().rowsAndColumnsSelectWhole() }),
