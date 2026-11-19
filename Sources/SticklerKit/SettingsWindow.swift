@@ -97,7 +97,6 @@ struct SettingsView: View {
                     }
                 } label: {
                     Text("Size")
-                    Text("Width × height, in points")
                 }
                 Picker("Color", selection: $settings.defaultColor) {
                     ForEach(NoteColor.allCases, id: \.self) { color in
@@ -136,8 +135,9 @@ struct SettingsView: View {
         HStack(spacing: 2) {
             TextField(title, value: value, format: .number.grouping(.never).precision(.fractionLength(0)))
                 .labelsHidden()
+                .textFieldStyle(.roundedBorder)
                 .multilineTextAlignment(.trailing)
-                .frame(width: 48)
+                .frame(width: 52)
                 .accessibilityLabel(title)
             Stepper(title, value: value, in: range, step: 10)
                 .labelsHidden()
