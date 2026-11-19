@@ -9,6 +9,7 @@ final class ShortcutRecorder: NSObject {
     @objc func makeTextStandardSize(_ sender: Any?) { fired.append("standard") }
     @objc func toggleBold(_ sender: Any?) { fired.append("bold") }
     @objc func toggleItalic(_ sender: Any?) { fired.append("italic") }
+    @objc func toggleStrikethrough(_ sender: Any?) { fired.append("strikethrough") }
     @objc func indentLines(_ sender: Any?) { fired.append("indent") }
     @objc func outdentLines(_ sender: Any?) { fired.append("outdent") }
     @objc func toggleChecklist(_ sender: Any?) { fired.append("checklist") }
@@ -201,6 +202,7 @@ struct AppTests {
         expect(press(29, .maskCommand) == "standard")                        // ⌘0
         expect(press(11, .maskCommand) == "bold")                            // ⌘B
         expect(press(34, .maskCommand) == "italic")                          // ⌘I
+        expect(press(7, [.maskCommand, .maskShift]) == "strikethrough")      // ⇧⌘X
         expect(press(30, .maskCommand) == "indent")                          // ⌘]
         expect(press(33, .maskCommand) == "outdent")                         // ⌘[
         expect(press(37, [.maskCommand, .maskShift]) == "checklist")         // ⇧⌘L
