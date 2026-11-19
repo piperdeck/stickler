@@ -92,7 +92,7 @@ extension NoteTextView {
         if selectedAnswer != nil { selectedAnswer = nil }
         let results = WidgetEngine.evaluate(ns, widgets: found.map {
             WidgetEngine.Widget(location: $0.0, kind: $0.1.block.kind, direction: $0.1.block.direction, color: $0.1.block.color,
-                                count: $0.1.block.count)
+                                count: $0.1.block.count, math: $0.1.block.math)
         })
 
         var changed: [Int] = []
@@ -204,10 +204,46 @@ extension NoteTextView {
         return chip.contains(point) ? (index, attachment.block, chip) : nil
     }
 
-    /// The `:wc` chip under `point` (but not its arrow), which opens its count options when clicked.
+    /// The `:wc` or `:math` chip under `point` (but not its arrow), which opens its options when clicked.
+    func optionsChip(at point: NSPoint) -> (index: Int, kind: NoteWidget.Kind, rect: NSRect)? {
+        guard isEditable, widgetArrow(at: point) == nil, let hit = widgetChip(at: point),
+              hit.block.kind == .wc || hit.block.kind == .math else { return nil }
+        return (hit.index, hit.block.kind, hit.rect)
+    }
+
+    /// The `:wc` chip under `point` (but not its arrow).
     func countChip(at point: NSPoint) -> (index: Int, rect: NSRect)? {
-        guard isEditable, widgetArrow(at: point) == nil, let hit = widgetChip(at: point), hit.block.kind == .wc else { return nil }
-        return (hit.index, hit.rect)
+        optionsChip(at: point).flatMap { $0.kind == .wc ? ($0.index, $0.rect) : nil }
+    }
+
+    /// Opens the options of the `:wc` or `:math` chip at `index`.
+    func showWidgetOptions(at index: Int, rect: NSRect) {
+        guard index < ownedStorage.length,
+              let attachment = ownedStorage.attribute(.attachment, at: index, effectiveRange: nil) as? WidgetAttachment
+        else { return }
+        switch attachment.block.kind {
+        case .wc: showCountOptions(at: index, rect: rect)
+        case .math:
+            Self.presentMathOptions(self, attachment.block.math, rect) { [weak self] options in
+                self?.setMathOptions(options, forWidgetAt: index)
+            }
+        default: break
+        }
+    }
+
+    /// Shows the math options popover. Checks swap it out so no popover appears.
+    nonisolated(unsafe) static var presentMathOptions: (NoteTextView, NoteWidget.MathOptions, NSRect,
+                                                        @escaping (NoteWidget.MathOptions) -> Void) -> Void = { view, options, rect, change in
+        MathOptionsEditor.show(options, relativeTo: rect, of: view, onChange: change)
+    }
+
+    /// Changes how the `:math` at `index` shows answers, as one undoable step.
+    func setMathOptions(_ options: NoteWidget.MathOptions, forWidgetAt index: Int) {
+        replaceWidget(at: index, actionName: "Change Math") { block in
+            guard block.kind == .math, block.math != options else { return false }
+            block.math = options
+            return true
+        }
     }
 
     /// Shows what the `:wc` at `index` counts, for changing.
@@ -728,6 +764,64 @@ final class CountOptionsEditor: NSViewController, NSPopoverDelegate {
         options.whitespace = whitespace.state == .on
         options.widgets = widgets.state == .on
         refresh()
+        onChange(options)
+    }
+}
+
+/// The popover for a `:math`: whether answers that are fractions show as one.
+final class MathOptionsEditor: NSViewController, NSPopoverDelegate {
+    private var options: NoteWidget.MathOptions
+    private let onChange: (NoteWidget.MathOptions) -> Void
+    private let fractions = NSButton(checkboxWithTitle: "Show fractions", target: nil, action: nil)
+
+    init(options: NoteWidget.MathOptions, onChange: @escaping (NoteWidget.MathOptions) -> Void) {
+        self.options = options
+        self.onChange = onChange
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    static func show(_ options: NoteWidget.MathOptions, relativeTo rect: NSRect, of view: NSView,
+                     onChange: @escaping (NoteWidget.MathOptions) -> Void) {
+        let editor = MathOptionsEditor(options: options, onChange: onChange)
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentViewController = editor
+        popover.delegate = editor
+        popover.show(relativeTo: rect, of: view, preferredEdge: .maxY)
+    }
+
+    override func loadView() {
+        fractions.target = self
+        fractions.action = #selector(changed(_:))
+        fractions.state = options.fractions ? .on : .off
+        let detail = NSTextField(wrappingLabelWithString: "Answers that are fractions show as one too, beside the decimal: 3/4 (0.75)")
+        detail.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        detail.textColor = .secondaryLabelColor
+        detail.preferredMaxLayoutWidth = 220
+        let stack = NSStackView(views: [fractions, detail])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 6
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        let container = NSView()
+        container.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: container.topAnchor, constant: 16),
+            stack.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -16),
+            stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 18),
+            stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -18),
+            detail.widthAnchor.constraint(equalToConstant: 220),
+        ])
+        view = container
+        container.layoutSubtreeIfNeeded()
+        preferredContentSize = container.fittingSize
+        container.setFrameSize(container.fittingSize)
+    }
+
+    @objc private func changed(_ sender: Any?) {
+        options.fractions = fractions.state == .on
         onChange(options)
     }
 }

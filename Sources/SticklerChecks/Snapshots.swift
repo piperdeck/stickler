@@ -246,6 +246,11 @@ enum Snapshots {
             countsWindow.appearance = NSAppearance(named: appearance)
             try capture(countsWindow, to: out.appendingPathComponent("count-options-\(name).png"))
 
+            let mathOptions = MathOptionsEditor(options: .init(fractions: true)) { _ in }
+            let mathWindow = NSWindow(contentViewController: mathOptions)
+            mathWindow.appearance = NSAppearance(named: appearance)
+            try capture(mathWindow, to: out.appendingPathComponent("math-options-\(name).png"))
+
             let format = ExportFormatView()
             format.select("text")
             let formatWindow = NSWindow(contentRect: format.frame, styleMask: [.titled], backing: .buffered, defer: false)

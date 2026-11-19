@@ -55,6 +55,16 @@ public struct NoteWidget: Codable, Equatable {
         public static let words = CountOptions()
     }
 
+    /// How a `:math` shows its answers.
+    public struct MathOptions: Codable, Equatable {
+        /// Answers that are fractions show as one too, with the decimal beside it: `3/4 (0.75)`.
+        public var fractions: Bool
+
+        public init(fractions: Bool = false) {
+            self.fractions = fractions
+        }
+    }
+
     public var location: Int
     public var kind: Kind
     public var direction: Direction
@@ -62,13 +72,17 @@ public struct NoteWidget: Codable, Equatable {
     public var color: Int?
     /// What a `:wc` counts; nil for words.
     public var count: CountOptions?
+    /// How a `:math` shows answers; nil for the defaults.
+    public var math: MathOptions?
 
-    public init(location: Int, kind: Kind, direction: Direction = .down, color: Int? = nil, count: CountOptions? = nil) {
+    public init(location: Int, kind: Kind, direction: Direction = .down, color: Int? = nil, count: CountOptions? = nil,
+                math: MathOptions? = nil) {
         self.location = location
         self.kind = kind
         self.direction = direction
         self.color = color
         self.count = count
+        self.math = math
     }
 
     /// The widget as text, for other apps: `:sum`, or `:sum ↑` when it looks up.
@@ -133,28 +147,33 @@ final class WidgetBlock: NSObject {
     var color: Int?
     /// What a `:wc` counts.
     var count: NoteWidget.CountOptions
+    /// How a `:math` shows answers.
+    var math: NoteWidget.MathOptions
     /// What the chip shows: a sum or a word count.
     var value: String = ""
 
     init(kind: NoteWidget.Kind, direction: NoteWidget.Direction = .down, color: Int? = nil,
-         count: NoteWidget.CountOptions = .words) {
+         count: NoteWidget.CountOptions = .words, math: NoteWidget.MathOptions = .init()) {
         self.kind = kind
         self.direction = direction
         self.color = color
         self.count = count
+        self.math = math
     }
 
     convenience init(_ widget: NoteWidget) {
-        self.init(kind: widget.kind, direction: widget.direction, color: widget.color, count: widget.count ?? .words)
+        self.init(kind: widget.kind, direction: widget.direction, color: widget.color, count: widget.count ?? .words,
+                  math: widget.math ?? .init())
     }
 
     func noteWidget(at location: Int) -> NoteWidget {
         NoteWidget(location: location, kind: kind, direction: direction, color: kind == .sum ? color : nil,
-                   count: kind == .wc && count != .words ? count : nil)
+                   count: kind == .wc && count != .words ? count : nil,
+                   math: kind == .math && math != .init() ? math : nil)
     }
 
     func duplicate() -> WidgetBlock {
-        let copy = WidgetBlock(kind: kind, direction: direction, color: color, count: count)
+        let copy = WidgetBlock(kind: kind, direction: direction, color: color, count: count, math: math)
         copy.value = value
         return copy
     }

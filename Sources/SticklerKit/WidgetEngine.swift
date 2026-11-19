@@ -9,6 +9,7 @@ enum WidgetEngine {
         var direction: NoteWidget.Direction
         var color: Int?
         var count: NoteWidget.CountOptions = .words
+        var math: NoteWidget.MathOptions = .init()
     }
 
     struct Results: Equatable {
@@ -66,7 +67,7 @@ enum WidgetEngine {
                 let count = widget.count.characters ? characterCount(s, range, options: widget.count) : wordCount(s, range)
                 results.values[widget.location] = Numbers.grouped(count)
             case .math:
-                let area = MathArea.evaluate(s, range: range)
+                let area = MathArea.evaluate(s, range: range, options: widget.math)
                 results.answers += area.answers
                 results.variables += area.variables
             case .end:
@@ -213,6 +214,48 @@ enum Numbers {
     }
 
     static func grouped(_ n: Int) -> String { format(Double(n), decimals: 0) }
+
+    /// From here up, or below `scientificBelow`, a math answer is shown in scientific notation.
+    static let scientificFrom = 1e15
+    static let scientificBelow = 1e-5
+
+    /// A math answer: written out in full, or as `1.2346 × 10^20` when it's so big or so small
+    /// that the full number would be a wall of zeros (or round to 0). Math can read either back.
+    static func formatAnswer(_ value: Double) -> String {
+        let magnitude = Swift.abs(value)
+        guard magnitude >= scientificFrom || (magnitude > 0 && magnitude < scientificBelow) else { return format(value) }
+        var exponent = Int(Foundation.floor(Foundation.log10(magnitude)))
+        var mantissa = value / Foundation.pow(10, Double(exponent))
+        // Rounding the mantissa can carry it to 10.
+        if Swift.abs((mantissa * 10_000).rounded() / 10_000) >= 10 {
+            mantissa /= 10
+            exponent += 1
+        }
+        return format(mantissa, maxDecimals: 4) + " × 10^" + String(exponent)
+    }
+
+    /// `value` as a fraction n/d in lowest terms, when it is one (to within rounding error)
+    /// with a denominator from 2 to `maxDenominator`. Whole numbers aren't fractions.
+    static func fraction(_ value: Double, maxDenominator: Int = 10_000) -> (Int, Int)? {
+        guard value.isFinite, Swift.abs(value) < 1e12, value != value.rounded() else { return nil }
+        // Continued fraction convergents of |value|.
+        let x = Swift.abs(value)
+        var (h0, h1) = (0, 1), (k0, k1) = (1, 0)
+        var rest = x
+        for _ in 0..<40 {
+            let a = Int(Foundation.floor(rest))
+            let (h2, k2) = (a * h1 + h0, a * k1 + k0)
+            guard k2 <= maxDenominator else { break }
+            (h0, h1, k0, k1) = (h1, h2, k1, k2)
+            if Swift.abs(Double(h1) / Double(k1) - x) <= 1e-9 * Swift.max(1, x) {
+                return k1 > 1 ? (value < 0 ? -h1 : h1, k1) : nil
+            }
+            let frac = rest - Double(a)
+            guard frac > 1e-12 else { break }
+            rest = 1 / frac
+        }
+        return nil
+    }
 }
 
 // MARK: - Math
@@ -221,7 +264,8 @@ enum MathArea {
     /// Walks the lines a math widget can see, top to bottom. `name = expression` sets a
     /// variable; a line ending in `=` gets its answer drawn after it (`name = expression =`
     /// does both).
-    static func evaluate(_ s: NSString, range: NSRange) -> (answers: [WidgetEngine.Answer], variables: [WidgetEngine.Variable]) {
+    static func evaluate(_ s: NSString, range: NSRange,
+                         options: NoteWidget.MathOptions = .init()) -> (answers: [WidgetEngine.Answer], variables: [WidgetEngine.Variable]) {
         var answers: [WidgetEngine.Answer] = []
         var defined: [WidgetEngine.Variable] = []
         var variables: [String: Double] = [:]
@@ -257,15 +301,23 @@ enum MathArea {
                 guard asks else { continue }
             }
             if asks {
-                let text = value.map { Numbers.format($0) } ?? "err"
+                let text = value.map { answer($0, options: options) } ?? "err"
                 answers.append(WidgetEngine.Answer(location: prefix.contentEnd - 1, text: text))
             }
         }
         return (answers, defined)
     }
+
+    /// How an answer is shown: in full, in scientific notation when it's too big or too small
+    /// for that to say anything, and with its fraction first when asked for and there is one.
+    static func answer(_ value: Double, options: NoteWidget.MathOptions) -> String {
+        let decimal = Numbers.formatAnswer(value)
+        guard options.fractions, let (n, d) = Numbers.fraction(value) else { return decimal }
+        return "\(n)/\(d) (\(decimal))"
+    }
 }
 
-/// Arithmetic: + − × ÷ (or * and /), ^, %, parentheses, variables, a few functions
+/// Arithmetic: + − × ÷ (or * and /), ^, %, ! (factorial), parentheses, variables, a few functions
 /// (sqrt, abs, round, floor, ceil, ln, log, exp, sin, cos, tan) and pi.
 enum MathExpression {
     enum Token: Equatable {
@@ -282,6 +334,15 @@ enum MathExpression {
     ]
 
     static let constants: [String: Double] = ["pi": .pi, "π": .pi]
+
+    /// n! for a whole number from 0 up (past 170! it's too big to hold, so nil).
+    static func factorial(_ n: Double) -> Double? {
+        guard n >= 0, n == n.rounded(), n <= 170 else { return nil }
+        var product = 1.0
+        var i = 2.0
+        while i <= n { product *= i; i += 1 }
+        return product
+    }
 
     /// A variable's name in its canonical form (lowercased, single spaces), if `text` is one:
     /// words of letters, digits and underscores, starting with a letter.
@@ -329,7 +390,7 @@ enum MathExpression {
                 continue
             }
             switch c {
-            case "+", "^", "%": tokens.append(.op(c))
+            case "+", "^", "%", "!": tokens.append(.op(c))
             case "-", "−", "–": tokens.append(.op("-"))
             case "*", "×", "·": tokens.append(.op("*"))
             case "/", "÷": tokens.append(.op("/"))
@@ -397,9 +458,14 @@ enum MathExpression {
 
         mutating func postfix() -> Double? {
             guard var value = primary() else { return nil }
-            while case .op("%")? = next {
+            while case .op(let c)? = next, c == "%" || c == "!" {
                 index += 1
-                value /= 100
+                if c == "%" {
+                    value /= 100
+                } else {
+                    guard let product = MathExpression.factorial(value) else { return nil }
+                    value = product
+                }
             }
             return value
         }

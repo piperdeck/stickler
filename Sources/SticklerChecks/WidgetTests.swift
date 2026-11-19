@@ -108,6 +108,47 @@ struct WidgetEngineTests {
         expect(Numbers.format(2.5, decimals: 2) == "2.50")
         expect(Numbers.format(-0.0001, decimals: 2) == "0.00")
     }
+
+    func factorials() {
+        expect(MathExpression.evaluate("5!") == 120)
+        expect(MathExpression.evaluate("0!") == 1)
+        expect(MathExpression.evaluate("3! + 1") == 7)
+        expect(MathExpression.evaluate("(2+1)!") == 6)
+        expect(MathExpression.evaluate("2 * 3!^2") == 72)
+        expect(MathExpression.evaluate("-3!") == -6)
+        expect(MathExpression.evaluate("3!!") == 720)
+        expect(MathExpression.evaluate("2.5!") == nil)
+        expect(MathExpression.evaluate("(-1)!") == nil)
+        expect(MathExpression.evaluate("171!") == nil)
+    }
+
+    func hugeAndTinyAnswersAreScientific() {
+        expect(Numbers.formatAnswer(123456789) == "123,456,789")
+        expect(Numbers.formatAnswer(1e15) == "1 × 10^15")
+        expect(Numbers.formatAnswer(-2.5e20) == "-2.5 × 10^20")
+        expect(Numbers.formatAnswer(Double(MathExpression.factorial(25)!)) == "1.5511 × 10^25")
+        expect(Numbers.formatAnswer(0.0001) == "0.0001")
+        expect(Numbers.formatAnswer(0.000001234) == "1.234 × 10^-6")
+        expect(Numbers.formatAnswer(9.99999e20) == "1 × 10^21")
+        expect(Numbers.formatAnswer(0) == "0")
+        // Math reads the notation back.
+        expect(abs(MathExpression.evaluate("1.5 × 10^25 / 10^24")! - 15) < 1e-9)
+    }
+
+    func fractionsWhenTheyAreExact() {
+        expect(Numbers.fraction(0.75)! == (3, 4))
+        expect(Numbers.fraction(-7.0 / 3)! == (-7, 3))
+        expect(Numbers.fraction(0.1 + 0.2)! == (3, 10))
+        expect(Numbers.fraction(2) == nil)
+        expect(Numbers.fraction(.pi) == nil)
+        expect(Numbers.fraction(2.0.squareRoot()) == nil)
+        let (s, found) = widgets(":math\n3 / 4 =\n1/3 + 1/6 =\n6 / 3 =\nsqrt(2) =")
+        var withFractions = found
+        withFractions[0].math = .init(fractions: true)
+        expect(WidgetEngine.evaluate(s, widgets: found).answers.map(\.text) == ["0.75", "0.5", "2", "1.4142135624"])
+        expect(WidgetEngine.evaluate(s, widgets: withFractions).answers.map(\.text)
+               == ["3/4 (0.75)", "1/2 (0.5)", "2", "1.4142135624"])
+    }
 }
 
 /// Widgets in the editor: making them, what they show, and how they behave as text.
@@ -274,6 +315,29 @@ struct WidgetEditorTests {
         expect(e.widgetValues == ["10"])
     }
 
+    func clickingMathOpensItsOptions() throws {
+        let e = Editor()
+        e.loadWithWidgets(":math\n1 / 4 =")
+        var shown: NoteWidget.MathOptions?
+        var change: ((NoteWidget.MathOptions) -> Void)?
+        let saved = NoteTextView.presentMathOptions
+        NoteTextView.presentMathOptions = { _, options, _, onChange in shown = options; change = onChange }
+        defer { NoteTextView.presentMathOptions = saved }
+        e.view.layoutManager?.ensureLayout(for: e.view.textContainer!)
+        let hit = try require(e.view.widgetChip(at: NSPoint(x: e.view.textContainerOrigin.x + 6, y: e.view.rect(forCharacterAt: 0).midY)))
+        let chip = try require(e.view.optionsChip(at: NSPoint(x: hit.rect.minX + 4, y: hit.rect.midY)))
+        expect(chip.kind == .math)
+        e.view.showWidgetOptions(at: chip.index, rect: chip.rect)
+        expect(shown == NoteWidget.MathOptions())
+        let end = (e.text as NSString).length - 1
+        e.event { change?(.init(fractions: true)) }
+        expect(e.attribute(.stMathAnswer, at: end) as? String == "1/4 (0.25)")
+        expect(NoteDocument.widgets(in: e.view.textStorage!).first?.math == .init(fractions: true))
+        e.undo.undo()
+        expect(e.attribute(.stMathAnswer, at: end) as? String == "0.25")
+        expect(NoteDocument.widgets(in: e.view.textStorage!).first?.math == nil)
+    }
+
     func mathAnswersAreMarked() {
         let e = Editor()
         e.loadWithWidgets(":math\nx = 6\nx * 7 =")
@@ -412,6 +476,9 @@ let widgetChecks: [(String, () throws -> Void)] = [
     ("WidgetEngineTests.evaluatesExpressions", { WidgetEngineTests().evaluatesExpressions() }),
     ("WidgetEngineTests.mathAreaAnswersAndAssigns", { WidgetEngineTests().mathAreaAnswersAndAssigns() }),
     ("WidgetEngineTests.formatsNumbers", { WidgetEngineTests().formatsNumbers() }),
+    ("WidgetEngineTests.factorials", { WidgetEngineTests().factorials() }),
+    ("WidgetEngineTests.hugeAndTinyAnswersAreScientific", { WidgetEngineTests().hugeAndTinyAnswersAreScientific() }),
+    ("WidgetEngineTests.fractionsWhenTheyAreExact", { WidgetEngineTests().fractionsWhenTheyAreExact() }),
     ("WidgetEditorTests.typingColonOffersWidgets", { WidgetEditorTests().typingColonOffersWidgets() }),
     ("WidgetEditorTests.noOfferMidLineOrInCode", { WidgetEditorTests().noOfferMidLineOrInCode() }),
     ("WidgetEditorTests.returnChoosesHighlightedWidget", { WidgetEditorTests().returnChoosesHighlightedWidget() }),
@@ -424,6 +491,7 @@ let widgetChecks: [(String, () throws -> Void)] = [
     ("WidgetEditorTests.wordCountCanCountCharacters", { WidgetEditorTests().wordCountCanCountCharacters() }),
     ("WidgetEditorTests.countingWidgetsCountsEachAsOne", { WidgetEditorTests().countingWidgetsCountsEachAsOne() }),
     ("WidgetEditorTests.clickingAWordCountOpensItsOptions", { try WidgetEditorTests().clickingAWordCountOpensItsOptions() }),
+    ("WidgetEditorTests.clickingMathOpensItsOptions", { try WidgetEditorTests().clickingMathOpensItsOptions() }),
     ("WidgetEditorTests.mathAnswersAreMarked", { WidgetEditorTests().mathAnswersAreMarked() }),
     ("WidgetEditorTests.typingBesideWidgetStartsNewLine", { WidgetEditorTests().typingBesideWidgetStartsNewLine() }),
     ("WidgetEditorTests.backspaceAfterWidgetSelectsIt", { WidgetEditorTests().backspaceAfterWidgetSelectsIt() }),

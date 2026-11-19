@@ -866,8 +866,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             return
         }
         if event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty,
-           let chip = countChip(at: point) {
-            showCountOptions(at: chip.index, rect: chip.rect)
+           let chip = optionsChip(at: point) {
+            showWidgetOptions(at: chip.index, rect: chip.rect)
             return
         }
         if !event.modifierFlags.contains(.control), !event.modifierFlags.contains(.shift), let location = mathAnswer(at: point) {
@@ -963,7 +963,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         let hoveredChip = chip(at: point)
         setHoveredChip(hoveredChip?.0)
         setHoveredFold(foldableParagraph(at: point))
-        let overCheckbox = (isEditable && (checkboxParagraph(at: point) != nil || widgetArrow(at: point) != nil || countChip(at: point) != nil))
+        let overCheckbox = (isEditable && (checkboxParagraph(at: point) != nil || widgetArrow(at: point) != nil || optionsChip(at: point) != nil))
             || hoveredChip != nil || chevronParagraph(at: point) != nil
         var cursor: NSCursor? = overCheckbox ? .pointingHand : nil
         if let hit = image(at: point) {
