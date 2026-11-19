@@ -88,6 +88,9 @@ public struct Note: Codable, Identifiable, Equatable {
     public var frame: CGRect?
     /// Pinned notes float above other apps' windows.
     public var pinned: Bool
+    /// A collapsed note shows only a slim strip along its top edge (`frame` keeps its full
+    /// size), opening up while the pointer is over it.
+    public var collapsedToBar: Bool
     public var color: NoteColor
     public var font: NoteFont
     /// A title set by hand. When empty, the note's first line is its title.
@@ -98,7 +101,7 @@ public struct Note: Codable, Identifiable, Equatable {
     public var archivedAt: Date?
 
     public init(id: UUID = UUID(), text: String = "", bold: [Span] = [], italic: [Span] = [], links: [NoteLink] = [],
-                images: [NoteImage] = [], widgets: [NoteWidget] = [], tables: [NoteTable] = [], collapsed: [Int] = [], fontSize: Double = Note.defaultFontSize, frame: CGRect? = nil, pinned: Bool = false,
+                images: [NoteImage] = [], widgets: [NoteWidget] = [], tables: [NoteTable] = [], collapsed: [Int] = [], fontSize: Double = Note.defaultFontSize, frame: CGRect? = nil, pinned: Bool = false, collapsedToBar: Bool = false,
                 color: NoteColor = .yellow, font: NoteFont = .sans, customTitle: String = "",
                 createdAt: Date = Date(), modifiedAt: Date = Date(), archivedAt: Date? = nil) {
         self.id = id
@@ -113,6 +116,7 @@ public struct Note: Codable, Identifiable, Equatable {
         self.fontSize = fontSize
         self.frame = frame
         self.pinned = pinned
+        self.collapsedToBar = collapsedToBar
         self.color = color
         self.font = font
         self.customTitle = customTitle
@@ -137,6 +141,7 @@ public struct Note: Codable, Identifiable, Equatable {
         // Pinning used to be called floating.
         pinned = try c.decodeIfPresent(Bool.self, forKey: .pinned)
             ?? c.decodeIfPresent(Bool.self, forKey: .floating) ?? false
+        collapsedToBar = try c.decodeIfPresent(Bool.self, forKey: .collapsedToBar) ?? false
         color = (try? c.decodeIfPresent(NoteColor.self, forKey: .color)) ?? .yellow
         font = (try? c.decodeIfPresent(NoteFont.self, forKey: .font)) ?? .sans
         customTitle = try c.decodeIfPresent(String.self, forKey: .customTitle) ?? ""
@@ -146,7 +151,7 @@ public struct Note: Codable, Identifiable, Equatable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, text, bold, italic, links, images, widgets, tables, collapsed, fontSize, frame, pinned, floating, color, font, customTitle
+        case id, text, bold, italic, links, images, widgets, tables, collapsed, fontSize, frame, pinned, floating, collapsedToBar, color, font, customTitle
         case createdAt, modifiedAt, archivedAt
     }
 
@@ -164,6 +169,7 @@ public struct Note: Codable, Identifiable, Equatable {
         try c.encode(fontSize, forKey: .fontSize)
         try c.encodeIfPresent(frame, forKey: .frame)
         try c.encode(pinned, forKey: .pinned)
+        if collapsedToBar { try c.encode(collapsedToBar, forKey: .collapsedToBar) }
         try c.encode(color, forKey: .color)
         try c.encode(font, forKey: .font)
         if !customTitle.isEmpty { try c.encode(customTitle, forKey: .customTitle) }
