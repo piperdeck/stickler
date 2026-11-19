@@ -25,6 +25,26 @@ enum Snapshots {
         return note
     }
 
+    /// Quotes, one with a quote nested inside it, beside lists and plain text.
+    static func quotesNote() -> Note {
+        let text = """
+        Reading notes
+        > The best time to plant a tree was twenty years ago. The second best time is now.
+        > Proverb
+        Then a list:
+        • Before
+        > She wrote:
+        \t> nothing is ever finished, only abandoned
+        > and moved on.
+        After the quote
+        """
+        let ns = text as NSString
+        var note = Note(text: text)
+        note.italic = [Span(ns.range(of: "Proverb"))]
+        note.frame = NSRect(x: 200, y: 300, width: 300, height: 330)
+        return note
+    }
+
     /// Collapsed and open sections, with the pointer over an open one.
     static func foldsNote() -> Note {
         let text = """
@@ -216,6 +236,10 @@ enum Snapshots {
             let widgets = NoteWindowController(note: widgetsNote(), store: store)
             widgets.window?.appearance = NSAppearance(named: appearance)
             try capture(widgets.window!, to: out.appendingPathComponent("note-widgets-\(name).png"))
+
+            let quotes = NoteWindowController(note: quotesNote(), store: store)
+            quotes.window?.appearance = NSAppearance(named: appearance)
+            try capture(quotes.window!, to: out.appendingPathComponent("note-quotes-\(name).png"))
 
             let tables = NoteWindowController(note: tablesNote(), store: store)
             tables.window?.appearance = NSAppearance(named: appearance)
