@@ -661,6 +661,42 @@ struct TableSelectionTests {
         expect(e.cells == [["a", "b", "c"]])
     }
 
+    func sizesApplyToEverySelectedLine() throws {
+        let e = Editor()
+        e.loadWithTable("@table", cells: [["a", "b", "c"], ["d", "e", "f"]]) {
+            $0.columnWidths = [nil, 90, nil]
+            $0.rowHeights = [nil, 60]
+        }
+        let table = try require(e.table)
+        func menu(atHandle row: Int, _ column: Int) throws -> NSMenu {
+            let rect = table.element(row: row, column: column).rect
+            let p = table.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
+            let event = NSEvent.mouseEvent(with: .rightMouseDown, location: p, modifierFlags: [], timestamp: 0, windowNumber: 0,
+                                           context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+            return try require(table.menu(for: event))
+        }
+        func item(_ menu: NSMenu, _ title: String) throws -> NSMenuItem { try require(menu.item(withTitle: title)) }
+        // Column 0 alone has no maximum width to reset.
+        let alone = try item(menu(atHandle: -1, 0), "Reset Maximum Width")
+        expect(!alone.isEnabled)
+        // With columns 0 and 1 selected, one of them has a maximum, so they can be reset together.
+        table.selectLine(isColumn: true, index: 0, extending: false)
+        table.selectLine(isColumn: true, index: 1, extending: true)
+        let reset = try item(menu(atHandle: -1, 0), "Reset Maximum Width")
+        expect(reset.isEnabled)
+        e.event { _ = NSApp.sendAction(reset.action!, to: reset.target, from: reset) }
+        expect(table.content.columnWidths == [nil, nil, nil])
+        // A column outside the selection is just itself.
+        expect(table.selectedLines(isColumn: true, including: 2) == [2])
+        // Rows likewise.
+        table.selectLine(isColumn: false, index: 0, extending: false)
+        table.selectLine(isColumn: false, index: 1, extending: true)
+        let resetRows = try item(menu(atHandle: 0, -1), "Reset Maximum Height")
+        expect(resetRows.isEnabled)
+        e.event { _ = NSApp.sendAction(resetRows.action!, to: resetRows.target, from: resetRows) }
+        expect(table.content.rowHeights == [nil, nil])
+    }
+
     func typingReplacesTheFirstCell() throws {
         let e = Editor()
         e.loadWithTable("@table", cells: [["a", "b"], ["c", "d"]])
@@ -674,6 +710,7 @@ struct TableSelectionTests {
 
 @MainActor
 let tableChecks: [(String, () throws -> Void)] = [
+    ("TableSelectionTests.sizesApplyToEverySelectedLine", { try TableSelectionTests().sizesApplyToEverySelectedLine() }),
     ("TableEditorTests.returnGoesBackToTheStartingColumn", { try TableEditorTests().returnGoesBackToTheStartingColumn() }),
     ("TableEditorTests.pastedTabsAndLinesFillCells", { try TableEditorTests().pastedTabsAndLinesFillCells() }),
     ("TableSelectionTests.deleteClearsSelectedCells", { try TableSelectionTests().deleteClearsSelectedCells() }),
