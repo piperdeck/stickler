@@ -11,8 +11,11 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
 
     private var isDirty = false
     let chrome: NoteChromeView
-    /// Margin between the text and the note's edge, the same on all four sides.
-    static let margin: CGFloat = 14
+    /// Margin between the text and the note's edge, the same on all four sides, with room in
+    /// it for collapse chevrons.
+    static let margin: CGFloat = 18
+    /// Height of the strip along the top edge that brings up the title bar.
+    static let hotZoneHeight: CGFloat = 14
 
     init(note: Note, store: NoteStore) {
         self.note = note
@@ -38,7 +41,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         let contentSize = window.contentRect(forFrameRect: window.frame).size
         chrome = NoteChromeView(frame: NSRect(origin: .zero, size: contentSize))
         chrome.barHeight = max(window.frame.height - window.contentLayoutRect.height, 22)
-        chrome.hotZoneHeight = Self.margin
+        chrome.hotZoneHeight = Self.hotZoneHeight
 
         let scroll = NSScrollView(frame: chrome.bounds)
         scroll.autoresizingMask = [.width, .height]
