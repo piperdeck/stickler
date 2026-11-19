@@ -295,6 +295,86 @@ enum NoteDocument {
         return out
     }
 
+    // MARK: Export
+
+    /// The whole note as a Markdown text file: lists, headings, code, bold and italic,
+    /// links as `[title](address)`, widgets as their names and tables as Markdown tables.
+    /// Images are left out. Collapsed paragraphs are written out in full.
+    static func markdown(for note: Note) -> String {
+        let s = attributedString(text: note.text, bold: note.bold, italic: note.italic, links: note.links,
+                                 images: note.images, widgets: note.widgets, tables: note.tables)
+        var text = markdownExport(flatteningChips(forOtherApps(emphasizing(s)))).string
+        if !text.isEmpty, !text.hasSuffix("\n") { text += "\n" }
+        return text
+    }
+
+    /// Writes bold and italic as `**` and `*` around the text they cover, line by line (Markdown
+    /// emphasis can't span lines), keeping list markers, heading marks and the spaces at either
+    /// end of a run outside the marks.
+    static func emphasizing(_ s: NSAttributedString) -> NSAttributedString {
+        let ns = s.string as NSString
+        var inserts: [(Int, String)] = []
+        var loc = 0
+        while loc < ns.length {
+            let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
+            loc = NSMaxRange(para)
+            let prefix = LineParser.parse(ns, paragraphRange: para)
+            var start = prefix.contentStart
+            if let marks = HeadingParser.marksRange(ns, prefix) { start = NSMaxRange(marks) }
+            guard start < prefix.contentEnd else { continue }
+            // Each character's (bold, italic). Spaces take what both sides share, so marks hug words.
+            var flags: [(Bool, Bool)] = []
+            for i in start..<prefix.contentEnd {
+                let attachment = s.attribute(.attachment, at: i, effectiveRange: nil)
+                if attachment != nil && !(attachment is LinkChipAttachment) {
+                    flags.append((false, false))
+                } else {
+                    flags.append((s.attribute(.stBold, at: i, effectiveRange: nil) != nil,
+                                  s.attribute(.stItalic, at: i, effectiveRange: nil) != nil))
+                }
+            }
+            let isSpace = (start..<prefix.contentEnd).map { i -> Bool in
+                let c = ns.character(at: i)
+                return c == 0x20 || c == 0x09 || c == 0xA0
+            }
+            for i in flags.indices where isSpace[i] {
+                let before = flags[..<i].indices.last { !isSpace[$0] }.map { flags[$0] } ?? (false, false)
+                let after = flags[(i + 1)...].indices.first { !isSpace[$0] }.map { flags[$0] } ?? (false, false)
+                flags[i] = (before.0 && after.0, before.1 && after.1)
+            }
+            // Opens and closes marks at each change, closing in the reverse of the order opened.
+            var open: [String] = []
+            func transition(at index: Int, to next: (Bool, Bool)) {
+                var text = ""
+                let want = [(next.0, "**"), (next.1, "*")]
+                // Close down to the first open mark that should no longer be open.
+                if let firstWrong = open.firstIndex(where: { mark in !(want.first { $0.1 == mark }!.0) }) {
+                    for mark in open[firstWrong...].reversed() { text += mark }
+                    open.removeSubrange(firstWrong...)
+                }
+                for (on, mark) in want where on && !open.contains(mark) {
+                    text += mark
+                    open.append(mark)
+                }
+                if !text.isEmpty { inserts.append((index, text)) }
+            }
+            var current = (false, false)
+            for (offset, f) in flags.enumerated() where f != current {
+                transition(at: start + offset, to: f)
+                current = f
+            }
+            transition(at: prefix.contentEnd, to: (false, false))
+        }
+        guard !inserts.isEmpty else { return s }
+        let out = NSMutableAttributedString(attributedString: s)
+        for (index, text) in inserts.reversed() {
+            var attrs = index < out.length ? out.attributes(at: index, effectiveRange: nil) : [:]
+            attrs[.attachment] = nil
+            out.insert(NSAttributedString(string: text, attributes: attrs), at: index)
+        }
+        return out
+    }
+
     static func rtfData(for s: NSAttributedString, fontSize: CGFloat) -> Data? {
         let style = NoteStyle(fontSize: fontSize)
         let out = NSMutableAttributedString(string: s.string)

@@ -84,6 +84,7 @@ final class ArchiveWindowController: NSWindowController, NSWindowDelegate, NSToo
 
         let menu = NSMenu()
         menu.addItem(withTitle: "Put Back on Desktop", action: #selector(restoreSelection(_:)), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Export…", action: #selector(exportNote(_:)), keyEquivalent: "").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "Delete…", action: #selector(deleteSelection(_:)), keyEquivalent: "").target = self
         tableView.menu = menu
@@ -314,6 +315,13 @@ final class ArchiveWindowController: NSWindowController, NSWindowDelegate, NSToo
         }
     }
 
+    /// ⌘E or the Export button: one note to a file, several into a folder, named by their titles.
+    @objc func exportNote(_ sender: Any?) {
+        let targets = targetNotes
+        guard !targets.isEmpty else { return NSSound.beep() }
+        NoteExport.exportMany(targets, from: window)
+    }
+
     /// Edit ▸ Delete.
     @objc func delete(_ sender: Any?) { deleteSelection(sender) }
 
@@ -324,7 +332,7 @@ final class ArchiveWindowController: NSWindowController, NSWindowDelegate, NSToo
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
-        case #selector(restoreSelection(_:)), #selector(deleteSelection(_:)), #selector(delete(_:)):
+        case #selector(restoreSelection(_:)), #selector(deleteSelection(_:)), #selector(delete(_:)), #selector(exportNote(_:)):
             return !targetNotes.isEmpty
         case #selector(performTextFinderAction(_:)):
             return item.tag == NSTextFinder.Action.showFindInterface.rawValue
@@ -340,7 +348,7 @@ final class ArchiveWindowController: NSWindowController, NSWindowDelegate, NSToo
     // MARK: Toolbar
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.sidebarTrackingSeparator, .flexibleSpace, .archiveRestore, .archiveDelete, .archiveSearch]
+        [.sidebarTrackingSeparator, .flexibleSpace, .archiveRestore, .archiveExport, .archiveDelete, .archiveSearch]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -355,6 +363,9 @@ final class ArchiveWindowController: NSWindowController, NSWindowDelegate, NSToo
         case .archiveRestore:
             return makeItem(identifier, label: "Put Back", symbol: "arrow.uturn.backward",
                             tip: "Put the selected note back on the desktop", action: #selector(restoreSelection(_:)))
+        case .archiveExport:
+            return makeItem(identifier, label: "Export", symbol: "square.and.arrow.up",
+                            tip: "Export the selected notes as Markdown files", action: #selector(exportNote(_:)))
         case .archiveDelete:
             return makeItem(identifier, label: "Delete", symbol: "trash",
                             tip: "Delete the selected note permanently", action: #selector(deleteSelection(_:)))
@@ -379,6 +390,7 @@ final class ArchiveWindowController: NSWindowController, NSWindowDelegate, NSToo
 private extension NSToolbarItem.Identifier {
     static let archiveSearch = NSToolbarItem.Identifier("archiveSearch")
     static let archiveRestore = NSToolbarItem.Identifier("archiveRestore")
+    static let archiveExport = NSToolbarItem.Identifier("archiveExport")
     static let archiveDelete = NSToolbarItem.Identifier("archiveDelete")
 }
 

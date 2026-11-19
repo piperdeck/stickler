@@ -189,6 +189,35 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         if store.save(note) { isDirty = false }
     }
 
+    /// ⌘S: there's nothing to do but say so (and write any pending edits straight away).
+    @objc public func saveNote(_ sender: Any?) {
+        saveNow()
+        chrome.showToast("Stickler saves your notes automatically!")
+    }
+
+    /// The note as it stands, with any pending edits folded in.
+    func currentNote() -> Note {
+        syncNote()
+        return note
+    }
+
+    // MARK: Export and Finder
+
+    /// ⌘E: saves the note as a Markdown text file.
+    @objc public func exportNote(_ sender: Any?) {
+        if chrome.titleField.isEditing { commitTitleEdit() }
+        NoteExport.exportOne(currentNote(), from: window)
+    }
+
+    /// Shows the note's own file in the Finder, writing it first if it hasn't been yet.
+    @objc public func showInFinder(_ sender: Any?) {
+        syncNote()
+        if store.save(note) { isDirty = false }
+        let url = store.fileURL(for: note.id)
+        guard FileManager.default.fileExists(atPath: url.path) else { return NSSound.beep() }
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
     /// Final state for archiving, with any pending edits folded in.
     func finalNote() -> Note {
         NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(saveNow), object: nil)
@@ -551,9 +580,12 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
             }
         }
         if !menu.items.isEmpty { menu.addItem(.separator()) }
-        let title = NSMenuItem(title: "Set Title…", action: #selector(editTitle(_:)), keyEquivalent: "")
-        title.target = self
-        menu.addItem(title)
+        for (name, action) in [("Set Title…", #selector(editTitle(_:))), ("Export…", #selector(exportNote(_:))),
+                               ("Show in Finder", #selector(showInFinder(_:)))] {
+            let entry = NSMenuItem(title: name, action: action, keyEquivalent: "")
+            entry.target = self
+            menu.addItem(entry)
+        }
         return menu
     }
 
@@ -659,6 +691,7 @@ final class NoteChromeView: NSView {
             if scroll.frame != frame { scroll.frame = frame }
         }
         layoutTitle()
+        layoutToast()
         let pin = convert(bar.pinButton.frame, from: bar)
         let size = pinBadge.image?.size ?? NSSize(width: 12, height: 12)
         pinBadge.frame = NSRect(x: (pin.midX - size.width / 2).rounded(), y: (pin.midY - size.height / 2).rounded(),
@@ -718,6 +751,41 @@ final class NoteChromeView: NSView {
         }, completionHandler: finish)
     }
 
+    // MARK: Toast
+
+    private(set) var toast: ToastView?
+
+    /// Shows `message` in a small rounded label near the bottom of the note for a moment.
+    func showToast(_ message: String) {
+        toast?.removeFromSuperview()
+        let toast = ToastView(message: message)
+        self.toast = toast
+        addSubview(toast)
+        layoutToast()
+        toast.alphaValue = 0
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.15
+            toast.animator().alphaValue = 1
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { [weak self, weak toast] in
+            guard let toast else { return }
+            NSAnimationContext.runAnimationGroup({ context in
+                context.duration = 0.4
+                toast.animator().alphaValue = 0
+            }, completionHandler: {
+                toast.removeFromSuperview()
+                if self?.toast === toast { self?.toast = nil }
+            })
+        }
+    }
+
+    private func layoutToast() {
+        guard let toast else { return }
+        let size = toast.fittingSize(maxWidth: bounds.width - 24)
+        toast.frame = NSRect(x: ((bounds.width - size.width) / 2).rounded(), y: 16,
+                             width: size.width, height: size.height)
+    }
+
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         areas.forEach(removeTrackingArea)
@@ -762,6 +830,41 @@ final class NoteChromeView: NSView {
         }
         if event.trackingArea?.userInfo?["zone"] as? String == "bar", !holdsBar { onHoverChange?(false) }
     }
+}
+
+/// A short message in a dark rounded label, shown over the note for a moment.
+final class ToastView: NSView {
+    let label: NSTextField
+    private static let pad = NSSize(width: 12, height: 6)
+
+    init(message: String) {
+        label = NSTextField(wrappingLabelWithString: message)
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = 9
+        layer?.backgroundColor = NSColor.black.withAlphaComponent(0.72).cgColor
+        label.font = .systemFont(ofSize: 12, weight: .medium)
+        label.textColor = .white
+        label.alignment = .center
+        label.isSelectable = false
+        addSubview(label)
+        setAccessibilityRole(.staticText)
+        setAccessibilityLabel(message)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    func fittingSize(maxWidth: CGFloat) -> NSSize {
+        let room = max(40, maxWidth - 2 * Self.pad.width)
+        label.preferredMaxLayoutWidth = room
+        let text = label.attributedStringValue.boundingRect(with: NSSize(width: room, height: .greatestFiniteMagnitude),
+                                                            options: [.usesLineFragmentOrigin, .usesFontLeading])
+        let size = NSSize(width: ceil(text.width) + 4, height: ceil(text.height))
+        label.frame = NSRect(x: Self.pad.width, y: Self.pad.height, width: size.width, height: size.height)
+        return NSSize(width: size.width + 2 * Self.pad.width, height: size.height + 2 * Self.pad.height)
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 /// The hover bar: the close button's strip on the left, free space to drag the note by,

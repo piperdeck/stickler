@@ -97,6 +97,9 @@ public final class NoteStore {
         NotificationCenter.default.post(name: .noteStoreDidChange, object: self, userInfo: ["id": id])
     }
 
+    /// The JSON file a note is kept in.
+    public func fileURL(for id: UUID) -> URL { url(for: id) }
+
     private func url(for id: UUID) -> URL {
         directory.appendingPathComponent("\(id.uuidString).json")
     }
