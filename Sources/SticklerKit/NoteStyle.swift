@@ -123,6 +123,57 @@ public struct NotePalette {
     }
 }
 
+extension HighlightColor {
+    /// The pen's ink. In light mode it's laid down by multiplying with the paper, like a real
+    /// highlighter, so it deepens whatever color the note is (yellow on yellow paper still
+    /// shows); in dark mode it's a translucent wash that keeps light text readable.
+    var ink: (light: UInt32, dark: UInt32) {
+        switch self {
+        case .yellow: return (0xFFE135, 0xC9A400)
+        case .green: return (0x9BEA8C, 0x3FA34D)
+        case .blue: return (0x9DD4FF, 0x3A86D6)
+        case .pink: return (0xFFA8CF, 0xC9508A)
+        case .purple: return (0xCDB4FF, 0x8A63D2)
+        }
+    }
+
+    /// How strongly the dark-mode wash covers the paper.
+    static let darkAlpha: CGFloat = 0.5
+
+    /// What's drawn behind highlighted text, adapting to light and dark mode.
+    var fill: NSColor {
+        let (light, dark) = ink
+        let lightInk = NotePalette.rgb(light), darkInk = NotePalette.rgb(dark).withAlphaComponent(Self.darkAlpha)
+        return NSColor(name: "SticklerHighlight-\(rawValue)") { Theme.isDark($0) ? darkInk : lightInk }
+    }
+
+    /// The highlight as other apps get it in rich text: a plain background color.
+    var richTextColor: NSColor { NotePalette.rgb(ink.light) }
+
+    /// A round swatch of the highlight, for menus.
+    public static func swatch(_ color: HighlightColor?, diameter: CGFloat = 14) -> NSImage {
+        NSImage(size: NSSize(width: diameter, height: diameter), flipped: false) { rect in
+            let circle = NSBezierPath(ovalIn: rect.insetBy(dx: 0.75, dy: 0.75))
+            if let color {
+                color.fill.setFill()
+                circle.fill()
+            } else {
+                // No highlight: an empty circle with a slash through it.
+                let slash = NSBezierPath()
+                slash.move(to: NSPoint(x: rect.minX + 3, y: rect.minY + 3))
+                slash.line(to: NSPoint(x: rect.maxX - 3, y: rect.maxY - 3))
+                slash.lineWidth = 1.25
+                NSColor.secondaryLabelColor.setStroke()
+                slash.stroke()
+            }
+            NSColor.tertiaryLabelColor.setStroke()
+            circle.lineWidth = 1
+            circle.stroke()
+            return true
+        }
+    }
+}
+
 /// Fonts and metrics for one note at one font size. Every display attribute in a note
 /// is derived from its text plus this style, so changing the size is just a restyle.
 public final class NoteStyle {
@@ -279,13 +330,13 @@ public final class NoteStyle {
     }
 }
 
-/// Derives every display attribute from the text, the persisted bold/italic flags, and a `NoteStyle`.
+/// Derives every display attribute from the text, the persisted bold/italic/highlight flags, and a `NoteStyle`.
 /// Anything else (pasted colors, fonts, links…) is stripped, which is what keeps notes plain.
 /// Link chips' attachments are kept: they are part of the text.
 enum NoteStyler {
     /// Attributes that survive a restyle. Underline is kept only so input-method marked text renders.
     static let preservedKeys: [NSAttributedString.Key] = [
-        .stBold, .stItalic, .stAutoCloser, .stCollapsed, .stFolded, .attachment, .underlineStyle, .underlineColor, .markedClauseSegment, .textAlternatives,
+        .stBold, .stItalic, .stHighlight, .stAutoCloser, .stCollapsed, .stFolded, .attachment, .underlineStyle, .underlineColor, .markedClauseSegment, .textAlternatives,
     ]
 
     static func restyleAll(_ storage: NSTextStorage, style: NoteStyle) {

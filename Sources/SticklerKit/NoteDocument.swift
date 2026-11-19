@@ -5,8 +5,8 @@ enum NoteDocument {
     // MARK: Note <-> attributed string
 
     static func attributedString(_ note: Note) -> NSMutableAttributedString {
-        let s = attributedString(text: note.text, bold: note.bold, italic: note.italic, links: note.links, images: note.images,
-                                 widgets: note.widgets, tables: note.tables)
+        let s = attributedString(text: note.text, bold: note.bold, italic: note.italic, highlights: note.highlights,
+                                 links: note.links, images: note.images, widgets: note.widgets, tables: note.tables)
         let ns = s.string as NSString
         for start in note.collapsed where start >= 0 && start < ns.length {
             let para = ns.paragraphRange(for: NSRange(location: start, length: 0))
@@ -16,11 +16,12 @@ enum NoteDocument {
         return s
     }
 
-    static func attributedString(text: String, bold: [Span], italic: [Span], links: [NoteLink] = [],
+    static func attributedString(text: String, bold: [Span], italic: [Span], highlights: [Highlight] = [], links: [NoteLink] = [],
                                  images: [NoteImage] = [], widgets: [NoteWidget] = [], tables: [NoteTable] = []) -> NSMutableAttributedString {
         let s = NSMutableAttributedString(string: text)
         apply(.stBold, spans: bold, to: s)
         apply(.stItalic, spans: italic, to: s)
+        apply(highlights, to: s)
         let ns = s.string as NSString
         for link in links where link.location >= 0 && link.location < ns.length && ns.character(at: link.location) == 0xFFFC {
             s.addAttribute(.attachment, value: LinkChipAttachment(LinkChip(link)), range: NSRange(location: link.location, length: 1))
@@ -57,6 +58,7 @@ enum NoteDocument {
             attrs[.attachment] = nil
             attrs[.stBold] = nil
             attrs[.stItalic] = nil
+            attrs[.stHighlight] = nil
             out.replaceCharacters(in: NSRange(location: table.location, length: 1),
                                   with: NSAttributedString(string: table.content.markdown, attributes: attrs))
         }
@@ -93,6 +95,7 @@ enum NoteDocument {
             var attrs = s.attributes(at: range.location, effectiveRange: nil)
             attrs[.stBold] = nil
             attrs[.stItalic] = nil
+            attrs[.stHighlight] = nil
             s.replaceCharacters(in: range, with: TableAttachment.string(for: TableBlock(content), attributes: attrs))
         }
     }
@@ -212,6 +215,31 @@ enum NoteDocument {
         }
     }
 
+    private static func apply(_ highlights: [Highlight], to s: NSMutableAttributedString) {
+        for highlight in highlights {
+            let start = max(0, min(highlight.location, s.length))
+            let end = max(start, min(highlight.location + highlight.length, s.length))
+            if end > start {
+                s.addAttribute(.stHighlight, value: highlight.color.rawValue, range: NSRange(location: start, length: end - start))
+            }
+        }
+    }
+
+    /// The highlighted ranges in `s`, each run of one color as one highlight.
+    static func highlights(in s: NSAttributedString) -> [Highlight] {
+        var highlights: [Highlight] = []
+        s.enumerateAttribute(.stHighlight, in: NSRange(location: 0, length: s.length), options: []) { value, range, _ in
+            guard let raw = value as? String else { return }
+            let color = HighlightColor(rawValue: raw) ?? .yellow
+            if let last = highlights.last, last.color == color, last.location + last.length == range.location {
+                highlights[highlights.count - 1].length += range.length
+            } else {
+                highlights.append(Highlight(range.location, range.length, color))
+            }
+        }
+        return highlights
+    }
+
     static func spans(of key: NSAttributedString.Key, in s: NSAttributedString) -> [Span] {
         var spans: [Span] = []
         s.enumerateAttribute(key, in: NSRange(location: 0, length: s.length), options: []) { value, range, _ in
@@ -227,12 +255,13 @@ enum NoteDocument {
 
     // MARK: Pasteboard
 
-    /// Stickler's own format: text, bold, italic, link chips and images, so they survive copy and paste.
+    /// Stickler's own format: text, bold, italic, highlights, link chips and images, so they survive copy and paste.
     static let noteFragmentType = NSPasteboard.PasteboardType("app.stickler.note-fragment")
     static let readableTypes: [NSPasteboard.PasteboardType] = [noteFragmentType, .rtf, .rtfd, .string]
 
     static func fragmentData(for s: NSAttributedString) -> Data? {
         let note = Note(text: s.string, bold: spans(of: .stBold, in: s), italic: spans(of: .stItalic, in: s),
+                        highlights: highlights(in: s),
                         links: links(in: s), images: images(in: s), widgets: widgets(in: s), tables: tables(in: s))
         return try? JSONEncoder().encode(note)
     }
@@ -310,21 +339,30 @@ enum NoteDocument {
 
     // MARK: Export
 
-    /// The whole note as a Markdown text file: lists, headings, code, bold and italic,
-    /// links as `[title](address)`, widgets as their names and tables as Markdown tables.
-    /// Images are left out. Collapsed paragraphs are written out in full.
+    /// The whole note as a Markdown text file: lists, headings, code, bold, italic and
+    /// highlights (`==…==`), links as `[title](address)`, widgets as their names and tables as
+    /// Markdown tables. Images are left out. Collapsed paragraphs are written out in full.
     static func markdown(for note: Note) -> String {
-        let s = attributedString(text: note.text, bold: note.bold, italic: note.italic, links: note.links,
-                                 images: note.images, widgets: note.widgets, tables: note.tables)
+        let s = attributedString(text: note.text, bold: note.bold, italic: note.italic, highlights: note.highlights,
+                                 links: note.links, images: note.images, widgets: note.widgets, tables: note.tables)
         var text = markdownExport(flatteningChips(forOtherApps(emphasizing(s)))).string
         if !text.isEmpty, !text.hasSuffix("\n") { text += "\n" }
         return text
     }
 
-    /// Writes bold and italic as `**` and `*` around the text they cover, line by line (Markdown
-    /// emphasis can't span lines), keeping list markers, heading marks and the spaces at either
-    /// end of a run outside the marks.
-    static func emphasizing(_ s: NSAttributedString) -> NSAttributedString {
+    /// Writes highlights as `==` around the text they cover (and nothing else), for plain text
+    /// in other apps, which gets bold and italic from the rich text alongside it.
+    static func markingHighlights(_ s: NSAttributedString) -> NSAttributedString {
+        emphasizing(s, marks: [(.stHighlight, "==")])
+    }
+
+    /// Writes highlights, bold and italic as `==`, `**` and `*` around the text they cover, line
+    /// by line (Markdown emphasis can't span lines), keeping list markers, heading marks and the
+    /// spaces at either end of a run outside the marks. Highlights go outermost.
+    static func emphasizing(_ s: NSAttributedString,
+                            marks: [(NSAttributedString.Key, String)] = [(.stHighlight, "=="), (.stBold, "**"), (.stItalic, "*")])
+        -> NSAttributedString {
+        let none = [Bool](repeating: false, count: marks.count)
         let ns = s.string as NSString
         var inserts: [(Int, String)] = []
         var loc = 0
@@ -335,15 +373,14 @@ enum NoteDocument {
             var start = prefix.contentStart
             if let marks = HeadingParser.marksRange(ns, prefix) { start = NSMaxRange(marks) }
             guard start < prefix.contentEnd else { continue }
-            // Each character's (bold, italic). Spaces take what both sides share, so marks hug words.
-            var flags: [(Bool, Bool)] = []
+            // Which marks each character has. Spaces take what both sides share, so marks hug words.
+            var flags: [[Bool]] = []
             for i in start..<prefix.contentEnd {
                 let attachment = s.attribute(.attachment, at: i, effectiveRange: nil)
                 if attachment != nil && !(attachment is LinkChipAttachment) {
-                    flags.append((false, false))
+                    flags.append(none)
                 } else {
-                    flags.append((s.attribute(.stBold, at: i, effectiveRange: nil) != nil,
-                                  s.attribute(.stItalic, at: i, effectiveRange: nil) != nil))
+                    flags.append(marks.map { s.attribute($0.0, at: i, effectiveRange: nil) != nil })
                 }
             }
             let isSpace = (start..<prefix.contentEnd).map { i -> Bool in
@@ -351,15 +388,15 @@ enum NoteDocument {
                 return c == 0x20 || c == 0x09 || c == 0xA0
             }
             for i in flags.indices where isSpace[i] {
-                let before = flags[..<i].indices.last { !isSpace[$0] }.map { flags[$0] } ?? (false, false)
-                let after = flags[(i + 1)...].indices.first { !isSpace[$0] }.map { flags[$0] } ?? (false, false)
-                flags[i] = (before.0 && after.0, before.1 && after.1)
+                let before = flags[..<i].indices.last { !isSpace[$0] }.map { flags[$0] } ?? none
+                let after = flags[(i + 1)...].indices.first { !isSpace[$0] }.map { flags[$0] } ?? none
+                flags[i] = zip(before, after).map { $0 && $1 }
             }
             // Opens and closes marks at each change, closing in the reverse of the order opened.
             var open: [String] = []
-            func transition(at index: Int, to next: (Bool, Bool)) {
+            func transition(at index: Int, to next: [Bool]) {
                 var text = ""
-                let want = [(next.0, "**"), (next.1, "*")]
+                let want = zip(next, marks.map(\.1)).map { ($0, $1) }
                 // Close down to the first open mark that should no longer be open.
                 if let firstWrong = open.firstIndex(where: { mark in !(want.first { $0.1 == mark }!.0) }) {
                     for mark in open[firstWrong...].reversed() { text += mark }
@@ -371,12 +408,12 @@ enum NoteDocument {
                 }
                 if !text.isEmpty { inserts.append((index, text)) }
             }
-            var current = (false, false)
+            var current = none
             for (offset, f) in flags.enumerated() where f != current {
                 transition(at: start + offset, to: f)
                 current = f
             }
-            transition(at: prefix.contentEnd, to: (false, false))
+            transition(at: prefix.contentEnd, to: none)
         }
         guard !inserts.isEmpty else { return s }
         let out = NSMutableAttributedString(attributedString: s)
@@ -394,6 +431,11 @@ enum NoteDocument {
         s.enumerateAttributes(in: NSRange(location: 0, length: s.length), options: []) { attrs, range, _ in
             out.addAttribute(.font, value: style.font(bold: attrs[.stBold] != nil, italic: attrs[.stItalic] != nil), range: range)
             if let link = attrs[.link] { out.addAttribute(.link, value: link, range: range) }
+            // Highlights are the one color that goes along, as a background behind the text.
+            if let raw = attrs[.stHighlight] as? String, let color = HighlightColor(rawValue: raw),
+               !(s.string as NSString).substring(with: range).allSatisfy(\.isNewline) {
+                out.addAttribute(.backgroundColor, value: color.richTextColor, range: range)
+            }
         }
         return out.rtf(from: NSRange(location: 0, length: out.length),
                        documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf])
@@ -437,6 +479,37 @@ enum NoteDocument {
                                     range: NSRange(location: 0, length: text.length))
         }
         return out
+    }
+
+    /// `==text==`, as some Markdown editors write highlighted text: two equals signs on either
+    /// side, hugging the text, all on one line, and not part of a longer run of `=`.
+    static let highlightPattern = try! NSRegularExpression(pattern: #"(?<![=\\])==(?=[^\s=])([^\n]*?[^\s=\\])==(?!=)"#)
+
+    /// Turns `==text==` into highlighted text (in the default color), e.g. in pasted text.
+    /// Code is left as it is.
+    static func makeHighlights(in s: NSMutableAttributedString) {
+        let ns = s.string as NSString
+        let code = CodeParser.fencedBlocks(ns) + paragraphs(of: ns).flatMap {
+            CodeParser.inlineSpans(ns, in: LineParser.parse(ns, paragraphRange: $0).contentRange)
+        }
+        let matches = highlightPattern.matches(in: s.string, range: NSRange(location: 0, length: ns.length))
+        for match in matches.reversed() where !code.contains(where: { NSIntersectionRange($0, match.range).length > 0 }) {
+            let inner = match.range(at: 1)
+            s.addAttribute(.stHighlight, value: HighlightColor.yellow.rawValue, range: inner)
+            s.deleteCharacters(in: NSRange(location: NSMaxRange(inner), length: 2))
+            s.deleteCharacters(in: NSRange(location: match.range.location, length: 2))
+        }
+    }
+
+    private static func paragraphs(of ns: NSString) -> [NSRange] {
+        var result: [NSRange] = []
+        var loc = 0
+        while loc < ns.length {
+            let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
+            result.append(para)
+            loc = NSMaxRange(para)
+        }
+        return result
     }
 
     /// Turns pasted web addresses into chips: a paste that is only an address, and any

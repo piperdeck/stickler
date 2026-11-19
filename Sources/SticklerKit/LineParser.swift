@@ -1,10 +1,12 @@
 import AppKit
 
 extension NSAttributedString.Key {
-    /// User-applied bold. The only persisted formatting besides italic.
+    /// User-applied bold. Bold, italic and highlight are the only persisted formatting.
     static let stBold = NSAttributedString.Key("app.stickler.bold")
     /// User-applied italic.
     static let stItalic = NSAttributedString.Key("app.stickler.italic")
+    /// User-applied highlight. Its value is the `HighlightColor`'s raw value.
+    static let stHighlight = NSAttributedString.Key("app.stickler.highlight")
     /// Display-only: marks the glyphs of a list marker that the layout manager draws itself.
     static let stMarker = NSAttributedString.Key("app.stickler.marker")
     /// Display-only: the paragraph is part of a fenced ``` code block (fence lines included).
