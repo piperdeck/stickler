@@ -595,6 +595,7 @@ extension NoteTextView {
         attrs[.stBold] = nil
         attrs[.stItalic] = nil
         attrs[.stHighlight] = nil
+        attrs[.stStrikethrough] = nil
         let out = WidgetAttachment.string(for: WidgetBlock(kind: kind), attributes: attrs)
         let end = NSMaxRange(range)
         let nextLine = end < ns.length ? LineParser.parse(ns, paragraphContaining: end + 1) : nil

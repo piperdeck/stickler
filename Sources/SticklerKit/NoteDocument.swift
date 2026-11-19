@@ -423,11 +423,12 @@ enum NoteDocument {
         emphasizing(s, marks: [(.stHighlight, "==")])
     }
 
-    /// Writes highlights, bold and italic as `==`, `**` and `*` around the text they cover, line
-    /// by line (Markdown emphasis can't span lines), keeping list markers, heading marks and the
-    /// spaces at either end of a run outside the marks. Highlights go outermost.
+    /// Writes highlights, bold, italic and strikethrough as `==`, `**`, `*` and `~~` around the
+    /// text they cover, line by line (Markdown emphasis can't span lines), keeping list markers,
+    /// heading marks and the spaces at either end of a run outside the marks. Highlights go outermost.
     static func emphasizing(_ s: NSAttributedString,
-                            marks: [(NSAttributedString.Key, String)] = [(.stHighlight, "=="), (.stBold, "**"), (.stItalic, "*")])
+                            marks: [(NSAttributedString.Key, String)] = [(.stHighlight, "=="), (.stBold, "**"), (.stItalic, "*"),
+                                                                  (.stStrikethrough, "~~")])
         -> NSAttributedString {
         let none = [Bool](repeating: false, count: marks.count)
         let ns = s.string as NSString
