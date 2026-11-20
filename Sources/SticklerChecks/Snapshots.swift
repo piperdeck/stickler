@@ -278,6 +278,16 @@ enum Snapshots {
             }
             try capture(folds.window!, to: out.appendingPathComponent("note-folds-\(name).png"))
 
+            var collapsedNote = styledNote(color: .mint, font: .sans, width: 280)
+            collapsedNote.collapsedToBar = true
+            collapsedNote.pinned = false
+            collapsedNote.customTitle = ""
+            let collapsed = NoteWindowController(note: collapsedNote, store: store)
+            collapsed.window?.appearance = NSAppearance(named: appearance)
+            try capture(collapsed.window!, to: out.appendingPathComponent("note-collapsed-\(name).png"))
+            collapsed.setTitleBarVisible(true, animated: false)
+            try capture(collapsed.window!, to: out.appendingPathComponent("note-collapsed-hover-\(name).png"))
+
             let code = NoteWindowController(note: codeNote(), store: store)
             code.window?.appearance = NSAppearance(named: appearance)
             code.setTitleBarVisible(true, animated: false)

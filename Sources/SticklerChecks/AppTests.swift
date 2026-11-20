@@ -24,6 +24,7 @@ final class ShortcutRecorder: NSObject {
     @objc func cycleWindowsBackwards(_ sender: Any?) { fired.append("cycleBack") }
     @objc func saveNote(_ sender: Any?) { fired.append("save") }
     @objc func exportNote(_ sender: Any?) { fired.append("export") }
+    @objc func toggleCollapsed(_ sender: Any?) { fired.append("collapse") }
 }
 
 @MainActor
@@ -218,6 +219,7 @@ struct AppTests {
         expect(press(50, [.maskCommand, .maskShift]) == "cycleBack")         // ⇧⌘`
         expect(press(1, .maskCommand) == "save")                             // ⌘S
         expect(press(14, .maskCommand) == "export")                          // ⌘E
+        expect(press(8, [.maskCommand, .maskControl]) == "collapse")         // ⌃⌘C
         expect(press(11, [.maskCommand, .maskShift]) == nil)                 // ⇧⌘B is unbound
     }
 

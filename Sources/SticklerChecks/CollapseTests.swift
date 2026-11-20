@@ -1,0 +1,197 @@
+import AppKit
+@testable import SticklerKit
+
+/// Collapsing a whole note down to the strip along its top edge.
+@MainActor
+struct CollapseTests {
+    let app = AppTests()
+
+    func collapsingKeepsTheTopEdgeAndIsRemembered() throws {
+        defer { app.cleanUp() }
+        let notes = app.makeNotes()
+        notes.store.load()
+        let controller = notes.newNote()
+        app.type("Groceries\nmilk", into: controller.textView)
+        let window = try require(controller.window)
+        let full = window.frame
+        controller.setCollapsed(true, animated: false)
+        expect(controller.isCollapsed && controller.isShowingStrip)
+        expect(window.frame.height == controller.collapsedHeight)
+        expect(window.frame.maxY == full.maxY && window.frame.minX == full.minX)
+        expect(controller.chrome.isShowingStrip)
+        expect(controller.chrome.subviews.contains { $0 is NSScrollView && $0.isHidden })
+        // The strip shows the title worked out from the text.
+        expect(!controller.chrome.stripLabel.isHidden && controller.chrome.stripLabel.stringValue == "Groceries")
+        expect(window.firstResponder !== controller.textView)
+        controller.saveNow()
+        let saved = try require(app.savedNote(controller.note.id))
+        expect(saved.collapsedToBar)
+        expect(saved.frame?.height == full.height && saved.frame?.maxY == full.maxY)
+
+        // Opened again, it comes back collapsed, and expands to its full size.
+        window.close()
+        let reopened = NoteWindowController(note: saved, store: notes.store)
+        let again = try require(reopened.window)
+        expect(reopened.isShowingStrip && again.frame.height == reopened.collapsedHeight)
+        reopened.setCollapsed(false, animated: false)
+        expect(!reopened.isCollapsed && again.frame == full)
+        expect(!reopened.chrome.isShowingStrip && reopened.chrome.stripLabel.isHidden)
+        again.close()
+    }
+
+    func peekingOpensAndShuts() throws {
+        defer { app.cleanUp() }
+        let notes = app.makeNotes()
+        notes.store.load()
+        let controller = notes.newNote()
+        let window = try require(controller.window)
+        let full = window.frame
+        controller.setCollapsed(true, animated: false)
+        controller.setPeeking(true, animated: false)
+        expect(controller.isPeeking && !controller.isShowingStrip && window.frame == full)
+        expect(!controller.chrome.isShowingStrip)
+        // Resized while open, it opens to the new size next time.
+        window.setFrame(NSRect(x: full.minX, y: full.maxY - 300, width: full.width, height: 300), display: false)
+        controller.setPeeking(false, animated: false)
+        expect(window.frame.height == controller.collapsedHeight && window.frame.maxY == full.maxY)
+        controller.setPeeking(true, animated: false)
+        expect(window.frame.height == 300)
+        // Expanding for good from an open note leaves it as it is.
+        controller.setCollapsed(false, animated: false)
+        expect(!controller.isCollapsed && !controller.isPeeking && window.frame.height == 300)
+        // An expanded note doesn't peek.
+        controller.setPeeking(true, animated: false)
+        expect(!controller.isPeeking)
+        window.close()
+    }
+
+    func titleBarButtonAndMenuToggle() throws {
+        defer { app.cleanUp() }
+        let notes = app.makeNotes()
+        notes.store.load()
+        let controller = notes.newNote()
+        let window = try require(controller.window)
+        controller.setTitleBarVisible(true, animated: false)
+        let bar = controller.chrome.bar
+        let button = bar.collapseButton
+        expect(!button.isHidden && button.symbolName == "chevron.down")
+        // Right of the close button, before the title.
+        let close = try require(window.standardWindowButton(.closeButton))
+        let buttonInWindow = button.convert(button.bounds, to: nil)
+        expect(buttonInWindow.minX >= close.convert(close.bounds, to: nil).maxX)
+        expect(buttonInWindow.maxX <= controller.chrome.titleField.convert(controller.chrome.titleField.bounds, to: nil).minX)
+        let item = NSMenuItem(title: "", action: #selector(NoteWindowController.toggleCollapsed(_:)), keyEquivalent: "")
+        expect(controller.validateMenuItem(item) && item.title == "Collapse Note")
+        button.performClick(nil)
+        expect(controller.isCollapsed && button.symbolName == "chevron.right")
+        expect(controller.validateMenuItem(item) && item.title == "Expand Note")
+        // Even open for a peek, a collapsed note's chevron points right.
+        controller.setPeeking(true, animated: false)
+        expect(button.symbolName == "chevron.right")
+        controller.setCollapsed(false, animated: false)
+        expect(button.symbolName == "chevron.down")
+        // However narrow the note, the button stays put rather than moving into the ⋯ menu.
+        window.setContentSize(NSSize(width: 150, height: 250))
+        window.contentView?.layoutSubtreeIfNeeded()
+        expect(!button.isHidden)
+        window.close()
+    }
+
+    /// A pinned, collapsed note gone discreet shows no text at all, not even its title.
+    func discreetCollapsedNoteHidesItsTitle() throws {
+        defer { app.cleanUp() }
+        let notes = app.makeNotes()
+        notes.store.load()
+        let controller = notes.newNote()
+        let window = try require(controller.window)
+        app.type("secret plans", into: controller.textView)
+        controller.togglePinned(nil)
+        controller.setCollapsed(true, animated: false)
+        controller.updateDiscreet()
+        controller.completePaperFade()
+        let chrome = controller.chrome
+        // The checks run without activating, so Stickler counts as in the background.
+        if controller.isDiscreet {
+            expect(chrome.stripLabel.isHidden && chrome.titleField.isHidden)
+            controller.setTitle("Plans")
+            expect(chrome.stripLabel.isHidden && chrome.titleField.isHidden)
+            // Expanded, a discreet note keeps its title, as before.
+            controller.setCollapsed(false, animated: false)
+            expect(!chrome.titleField.isHidden)
+        }
+        controller.togglePinned(nil)
+        controller.updateDiscreet()
+        controller.setCollapsed(true, animated: false)
+        expect(!controller.isDiscreet)
+        expect(!chrome.titleField.isHidden || !chrome.stripLabel.isHidden)
+        window.close()
+    }
+
+    /// Like the pin, a collapsed note keeps a faint chevron where the collapse button is while
+    /// the bar is hidden.
+    func collapsedNoteKeepsAChevronBadge() throws {
+        defer { app.cleanUp() }
+        let notes = app.makeNotes()
+        notes.store.load()
+        let controller = notes.newNote()
+        let window = try require(controller.window)
+        let chrome = controller.chrome
+        controller.setTitleBarVisible(false, animated: false)
+        expect(!chrome.isCollapseBadgeShowing)
+        controller.setCollapsed(true, animated: false)
+        if !controller.isDiscreet { expect(chrome.isCollapseBadgeShowing) }
+        // With the bar up, the real button takes its place.
+        controller.setTitleBarVisible(true, animated: false)
+        expect(!chrome.isCollapseBadgeShowing)
+        controller.setTitleBarVisible(false, animated: false)
+        if !controller.isDiscreet { expect(chrome.isCollapseBadgeShowing) }
+        // Open for a peek without a title, the text is right under where it would sit, so it
+        // goes until the note is back down to its strip.
+        controller.setPeeking(true, animated: false)
+        expect(!chrome.isCollapseBadgeShowing)
+        controller.setPeeking(false, animated: false)
+        if !controller.isDiscreet { expect(chrome.isCollapseBadgeShowing) }
+        // With a title, it stays while open for a peek too.
+        controller.setTitle("Trip")
+        controller.setPeeking(true, animated: false)
+        if !controller.isDiscreet { expect(chrome.isCollapseBadgeShowing) }
+        controller.setCollapsed(false, animated: false)
+        expect(!chrome.isCollapseBadgeShowing)
+        window.close()
+    }
+
+    /// A collapsed note opening under a pointer at its top edge grows downward, and its
+    /// tracking areas briefly lag, sending exits for a pointer still over the bar. Those are
+    /// ignored, so the bar doesn't flash off and on.
+    func staleExitsDontHideTheBar() {
+        let bounds = NSRect(x: 0, y: 0, width: 240, height: 300)
+        let bar = NSRect(x: 0, y: 270, width: 240, height: 30)
+        let atTop = NSPoint(x: 100, y: 290)
+        expect(NoteChromeView.mouseExitIsStale(zone: "bar", pointer: atTop, bounds: bounds, barFrame: bar))
+        expect(NoteChromeView.mouseExitIsStale(zone: "all", pointer: atTop, bounds: bounds, barFrame: bar))
+        // Really gone: below the bar, or off the note.
+        expect(!NoteChromeView.mouseExitIsStale(zone: "bar", pointer: NSPoint(x: 100, y: 200), bounds: bounds, barFrame: bar))
+        expect(!NoteChromeView.mouseExitIsStale(zone: "all", pointer: NSPoint(x: 100, y: 310), bounds: bounds, barFrame: bar))
+    }
+
+    func collapsedStateRoundTrips() throws {
+        let note = Note(text: "x", collapsedToBar: true)
+        let decoded = try JSONDecoder().decode(Note.self, from: JSONEncoder().encode(note))
+        expect(decoded.collapsedToBar)
+        let plain = try JSONEncoder().encode(Note(text: "x"))
+        expect(!(String(data: plain, encoding: .utf8) ?? "").contains("collapsedToBar"))
+        let decodedPlain = try JSONDecoder().decode(Note.self, from: plain)
+        expect(!decodedPlain.collapsedToBar)
+    }
+}
+
+@MainActor
+let collapseChecks: [(String, () throws -> Void)] = [
+    ("CollapseTests.collapsingKeepsTheTopEdgeAndIsRemembered", { try CollapseTests().collapsingKeepsTheTopEdgeAndIsRemembered() }),
+    ("CollapseTests.peekingOpensAndShuts", { try CollapseTests().peekingOpensAndShuts() }),
+    ("CollapseTests.titleBarButtonAndMenuToggle", { try CollapseTests().titleBarButtonAndMenuToggle() }),
+    ("CollapseTests.collapsedNoteKeepsAChevronBadge", { try CollapseTests().collapsedNoteKeepsAChevronBadge() }),
+    ("CollapseTests.staleExitsDontHideTheBar", { CollapseTests().staleExitsDontHideTheBar() }),
+    ("CollapseTests.discreetCollapsedNoteHidesItsTitle", { try CollapseTests().discreetCollapsedNoteHidesItsTitle() }),
+    ("CollapseTests.collapsedStateRoundTrips", { try CollapseTests().collapsedStateRoundTrips() }),
+]

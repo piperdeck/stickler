@@ -56,11 +56,14 @@ scripts/build.sh install    # also copies it to /Applications
 | Search the archive | ⇧⌘A |
 | Switch to the next or previous window | ⌘\` / ⇧⌘\` |
 | Pin a note above other apps' windows | The pin at the right of the title bar, or ⌥⌘P |
+| Collapse a note down to a slim strip | The chevron beside the close button (it points down while the note stays open and right while it's collapsed), Note ▸ Collapse Note, or ⌃⌘C (the same again expands it) |
 | Change a note's color or font | The color and Aa buttons in the title bar, or Note ▸ Color, Format ▸ Font |
 | Give a note a title | Double-click the title bar, or ⌥⌘T |
 | Change fonts, new-note defaults, behavior and widget aliases | Stickler ▸ Settings… (⌘,) |
 
-The title bar, which appears when the pointer reaches the top edge of a note, holds bold, italic, code, text style, font and color buttons, a ⋯ menu (Set Title…, Export…, Show in Finder), and the pin. As a note gets narrower the buttons move into the ⋯ menu, so there is always free bar to drag the note by. A pinned note floats above other windows, and keeps a faint pin in its corner while the bar is hidden. While you work in Stickler, the window you are using comes in front of pinned notes.
+The title bar, which appears when the pointer reaches the top edge of a note, holds the close button and the collapse chevron on the left, then bold, italic, code, text style, font and color buttons, a ⋯ menu (Set Title…, Export…, Show in Finder), and the pin. As a note gets narrower the buttons move into the ⋯ menu, so there is always free bar to drag the note by. A pinned note floats above other windows, and keeps a faint pin in its corner while the bar is hidden. A collapsed note likewise keeps a faint chevron by its close button (while it's open for a peek, only if it has a title, since otherwise the chevron would sit on its text). While you work in Stickler, the window you are using comes in front of pinned notes.
+
+A collapsed note shrinks to a strip the height of its title bar, showing just its title (its own, or its first line), and keeps its top edge where it was. Rest the pointer on it and it opens to its full size, and shuts again a moment after the pointer leaves; once you click or type in it, it stays open until you move to another window. Reaching it with ⌘\` opens it too. Pinned notes can be collapsed like any other, and a collapsed note gone discreet shows no text at all, title included, just the faint strip of paper. A note remembers whether it's collapsed, and how tall it is open.
 
 Code is never bold or italic: bold and italic skip any code in the selection, and turning text into code removes them. Headings keep their `#` marks in the text, shown dimmed, like the backticks around code.
 
@@ -76,7 +79,7 @@ Stickler ▸ Settings… (⌘,) has two sections. **General** holds:
 
 - **Fonts**: the families used for sans-serif, serif and monospaced notes, and for code. Each defaults to the system face.
 - **New Notes**: the font, size and color a new note starts with. ⌘0 resets a note to this size.
-- **Discreet floating** (on by default): while Stickler is in the background, pinned notes slowly fade down to a faint wash of paper behind their text. They come back when you switch to Stickler or point at them.
+- **Discreet floating** (on by default): while Stickler is in the background, pinned notes slowly fade down to a faint wash of paper behind their text. They come back when you switch to Stickler or point at them. A collapsed one keeps even its title hidden.
 - **Auto-hide title bars** (on by default): turned off, every note keeps its title bar showing, with the text starting below it.
 - **Smart quotes and brackets** (on by default): brackets, quotes and backticks close themselves as you type.
 - **Allow spell checking** (on by default): spelling is checked, and corrected if macOS is set to, as you type.

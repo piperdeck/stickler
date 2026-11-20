@@ -251,6 +251,7 @@ enum MainMenu {
         menu.addItem(submenu(colorMenu()))
         menu.addItem(.separator())
         menu.addItem(item("Pin on Top", #selector(NoteWindowController.togglePinned(_:)), "p", [.command, .option]))
+        menu.addItem(item("Collapse Note", #selector(NoteWindowController.toggleCollapsed(_:)), "c", [.command, .control]))
         return menu
     }
 
