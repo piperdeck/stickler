@@ -97,36 +97,6 @@ struct CollapseTests {
         window.close()
     }
 
-    /// A pinned, collapsed note gone discreet shows no text at all, not even its title.
-    func discreetCollapsedNoteHidesItsTitle() throws {
-        defer { app.cleanUp() }
-        let notes = app.makeNotes()
-        notes.store.load()
-        let controller = notes.newNote()
-        let window = try require(controller.window)
-        app.type("secret plans", into: controller.textView)
-        controller.togglePinned(nil)
-        controller.setCollapsed(true, animated: false)
-        controller.updateDiscreet()
-        controller.completePaperFade()
-        let chrome = controller.chrome
-        // The checks run without activating, so Stickler counts as in the background.
-        if controller.isDiscreet {
-            expect(chrome.stripLabel.isHidden && chrome.titleField.isHidden)
-            controller.setTitle("Plans")
-            expect(chrome.stripLabel.isHidden && chrome.titleField.isHidden)
-            // Expanded, a discreet note keeps its title, as before.
-            controller.setCollapsed(false, animated: false)
-            expect(!chrome.titleField.isHidden)
-        }
-        controller.togglePinned(nil)
-        controller.updateDiscreet()
-        controller.setCollapsed(true, animated: false)
-        expect(!controller.isDiscreet)
-        expect(!chrome.titleField.isHidden || !chrome.stripLabel.isHidden)
-        window.close()
-    }
-
     /// Like the pin, a collapsed note keeps a faint chevron where the collapse button is while
     /// the bar is hidden.
     func collapsedNoteKeepsAChevronBadge() throws {
@@ -139,22 +109,22 @@ struct CollapseTests {
         controller.setTitleBarVisible(false, animated: false)
         expect(!chrome.isCollapseBadgeShowing)
         controller.setCollapsed(true, animated: false)
-        if !controller.isDiscreet { expect(chrome.isCollapseBadgeShowing) }
+        expect(chrome.isCollapseBadgeShowing)
         // With the bar up, the real button takes its place.
         controller.setTitleBarVisible(true, animated: false)
         expect(!chrome.isCollapseBadgeShowing)
         controller.setTitleBarVisible(false, animated: false)
-        if !controller.isDiscreet { expect(chrome.isCollapseBadgeShowing) }
+        expect(chrome.isCollapseBadgeShowing)
         // Open for a peek without a title, the text is right under where it would sit, so it
         // goes until the note is back down to its strip.
         controller.setPeeking(true, animated: false)
         expect(!chrome.isCollapseBadgeShowing)
         controller.setPeeking(false, animated: false)
-        if !controller.isDiscreet { expect(chrome.isCollapseBadgeShowing) }
+        expect(chrome.isCollapseBadgeShowing)
         // With a title, it stays while open for a peek too.
         controller.setTitle("Trip")
         controller.setPeeking(true, animated: false)
-        if !controller.isDiscreet { expect(chrome.isCollapseBadgeShowing) }
+        expect(chrome.isCollapseBadgeShowing)
         controller.setCollapsed(false, animated: false)
         expect(!chrome.isCollapseBadgeShowing)
         window.close()
@@ -192,6 +162,5 @@ let collapseChecks: [(String, () throws -> Void)] = [
     ("CollapseTests.titleBarButtonAndMenuToggle", { try CollapseTests().titleBarButtonAndMenuToggle() }),
     ("CollapseTests.collapsedNoteKeepsAChevronBadge", { try CollapseTests().collapsedNoteKeepsAChevronBadge() }),
     ("CollapseTests.staleExitsDontHideTheBar", { CollapseTests().staleExitsDontHideTheBar() }),
-    ("CollapseTests.discreetCollapsedNoteHidesItsTitle", { try CollapseTests().discreetCollapsedNoteHidesItsTitle() }),
     ("CollapseTests.collapsedStateRoundTrips", { try CollapseTests().collapsedStateRoundTrips() }),
 ]

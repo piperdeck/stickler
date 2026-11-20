@@ -95,19 +95,6 @@ public struct NotePalette {
                 blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
     }
 
-    /// How much paper a discreet note keeps.
-    static let discreetAlpha: CGFloat = 0.3
-
-    /// The paper, see-through.
-    func paper(alpha: CGFloat) -> NSColor {
-        let paper = self.paper
-        return NSColor(name: nil) { appearance in
-            var resolved = paper
-            appearance.performAsCurrentDrawingAppearance { resolved = paper.usingColorSpace(.sRGB) ?? paper }
-            return resolved.withAlphaComponent(alpha)
-        }
-    }
-
     /// A round swatch of the paper color, for menus and the color button.
     public static func swatch(_ color: NoteColor, diameter: CGFloat = 14) -> NSImage {
         let palette = NotePalette.of(color)

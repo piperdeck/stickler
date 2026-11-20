@@ -371,14 +371,6 @@ enum Snapshots {
         let settings = SettingsWindowController.shared
         settings.window?.orderFront(nil)
 
-        // Pinned, with Stickler in the background: faded down to its text.
-        var pinnedNote = styledNote(color: .sage, font: .sans, width: 280)
-        pinnedNote.frame = NSRect(x: 560, y: 300, width: 280, height: 260)
-        let discreet = NoteWindowController(note: pinnedNote, store: store)
-        discreet.window?.orderFront(nil)
-        discreet.updateDiscreet()
-        discreet.completePaperFade()
-
         // `live <dir> focused` activates the app and focuses the archive, whose toolbar and
         // sidebar only show their real look in the key window.
         if CommandLine.arguments.dropFirst(3).first == "focused" {
@@ -404,8 +396,7 @@ enum Snapshots {
             task.waitUntilExit()
         }
         for (name, window) in [("live-archive", archive.window), ("live-archive-search", searching.window),
-                               ("live-note-hover", hovered.window), ("live-settings", settings.window),
-                               ("live-note-discreet", discreet.window)] {
+                               ("live-note-hover", hovered.window), ("live-settings", settings.window)] {
             try shoot(name, window)
         }
         settings.show(tab: "Widgets")

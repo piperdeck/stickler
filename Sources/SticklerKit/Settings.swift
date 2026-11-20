@@ -17,7 +17,6 @@ public final class Settings: ObservableObject {
             Key.defaultFont: NoteFont.sans.rawValue,
             Key.defaultNoteWidth: Double(NoteWindowController.defaultSize.width),
             Key.defaultNoteHeight: Double(NoteWindowController.defaultSize.height),
-            Key.discreetFloating: true,
             Key.autoHideTitleBars: true,
             Key.autoPairs: true,
             Key.disableSpellcheck: false,
@@ -34,7 +33,6 @@ public final class Settings: ObservableObject {
         static let defaultFont = "defaultFont"
         static let defaultNoteWidth = "defaultNoteWidth"
         static let defaultNoteHeight = "defaultNoteHeight"
-        static let discreetFloating = "discreetFloating"
         static let autoHideTitleBars = "autoHideTitleBars"
         static let autoPairs = "autoPairs"
         static let disableSpellcheck = "disableSpellcheck"
@@ -154,12 +152,6 @@ public final class Settings: ObservableObject {
     }
 
     // MARK: Behavior
-
-    /// Pinned notes fade to their text while Stickler isn't the active app.
-    public var discreetFloating: Bool {
-        get { defaults.bool(forKey: Key.discreetFloating) }
-        set { set(newValue, Key.discreetFloating) }
-    }
 
     /// The title bar hides until the pointer reaches a note's top edge. When off, it always shows.
     public var autoHideTitleBars: Bool {
