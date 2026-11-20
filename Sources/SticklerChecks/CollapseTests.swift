@@ -127,6 +127,32 @@ struct CollapseTests {
         window.close()
     }
 
+    /// Like the pin, a collapsed note keeps a faint chevron where the collapse button is while
+    /// the bar is hidden.
+    func collapsedNoteKeepsAChevronBadge() throws {
+        defer { app.cleanUp() }
+        let notes = app.makeNotes()
+        notes.store.load()
+        let controller = notes.newNote()
+        let window = try require(controller.window)
+        let chrome = controller.chrome
+        controller.setTitleBarVisible(false, animated: false)
+        expect(!chrome.isCollapseBadgeShowing)
+        controller.setCollapsed(true, animated: false)
+        if !controller.isDiscreet { expect(chrome.isCollapseBadgeShowing) }
+        // With the bar up, the real button takes its place.
+        controller.setTitleBarVisible(true, animated: false)
+        expect(!chrome.isCollapseBadgeShowing)
+        controller.setTitleBarVisible(false, animated: false)
+        if !controller.isDiscreet { expect(chrome.isCollapseBadgeShowing) }
+        // Open for a peek, it's still collapsed, so the chevron stays.
+        controller.setPeeking(true, animated: false)
+        if !controller.isDiscreet { expect(chrome.isCollapseBadgeShowing) }
+        controller.setCollapsed(false, animated: false)
+        expect(!chrome.isCollapseBadgeShowing)
+        window.close()
+    }
+
     func collapsedStateRoundTrips() throws {
         let note = Note(text: "x", collapsedToBar: true)
         let decoded = try JSONDecoder().decode(Note.self, from: JSONEncoder().encode(note))
@@ -143,6 +169,7 @@ let collapseChecks: [(String, () throws -> Void)] = [
     ("CollapseTests.collapsingKeepsTheTopEdgeAndIsRemembered", { try CollapseTests().collapsingKeepsTheTopEdgeAndIsRemembered() }),
     ("CollapseTests.peekingOpensAndShuts", { try CollapseTests().peekingOpensAndShuts() }),
     ("CollapseTests.titleBarButtonAndMenuToggle", { try CollapseTests().titleBarButtonAndMenuToggle() }),
+    ("CollapseTests.collapsedNoteKeepsAChevronBadge", { try CollapseTests().collapsedNoteKeepsAChevronBadge() }),
     ("CollapseTests.discreetCollapsedNoteHidesItsTitle", { try CollapseTests().discreetCollapsedNoteHidesItsTitle() }),
     ("CollapseTests.collapsedStateRoundTrips", { try CollapseTests().collapsedStateRoundTrips() }),
 ]

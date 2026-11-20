@@ -156,6 +156,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
     func refreshBar() {
         chrome.bar.refresh(pinned: isPinned, collapsed: isCollapsed, color: note.color)
         chrome.setPinBadgeVisible(isPinned)
+        chrome.setCollapseBadgeVisible(isCollapsed)
     }
 
     private func updateTitle() {
@@ -827,10 +828,10 @@ final class NoteChromeView: NSView {
     private(set) var isBarVisible = false
     /// With title bars set not to auto-hide, room is kept for the bar above the text.
     var barAlwaysShown = false
-    /// A discreet note hides its pin badge along with its paper (and, collapsed, its title).
+    /// A discreet note hides its badges along with its paper (and, collapsed, its title).
     var isDiscreet = false {
         didSet {
-            pinBadge.isHidden = !pinned || isBarVisible || isDiscreet
+            refreshBadges()
             refreshTitleVisibility()
         }
     }
@@ -850,13 +851,17 @@ final class NoteChromeView: NSView {
     /// The note's title as worked out from its text, shown in a collapsed note's strip when
     /// it has no title of its own.
     let stripLabel = NSTextField(labelWithString: "")
+    /// While the bar is hidden, a faint pin stays where the pin button is on a pinned note, and
+    /// a faint chevron where the collapse button is on a collapsed one.
     private let pinBadge = NSImageView()
+    private let collapseBadge = NSImageView()
     private var hasTitle = false
     private var scroll: NSScrollView?
     private var areas: [NSTrackingArea] = []
     /// Height reserved above the text for the note's title, 0 when it has none.
     private(set) var titleStripHeight: CGFloat = 0
     private var pinned = false
+    private var collapsed = false
 
     var palette = NotePalette.of(.yellow) {
         didSet { bar.palette = palette }
@@ -889,12 +894,14 @@ final class NoteChromeView: NSView {
         stripLabel.isHidden = true
         addSubview(stripLabel)
 
-        pinBadge.image = NSImage(systemSymbolName: "pin.fill", accessibilityDescription: "Pinned")?
-            .withSymbolConfiguration(.init(pointSize: 11, weight: .regular))
-        pinBadge.contentTintColor = .secondaryLabelColor
-        pinBadge.alphaValue = 0.45
-        pinBadge.isHidden = true
-        addSubview(pinBadge)
+        for (badge, symbol, label) in [(pinBadge, "pin.fill", "Pinned"), (collapseBadge, "chevron.right", "Collapsed")] {
+            badge.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)?
+                .withSymbolConfiguration(.init(pointSize: 11, weight: .regular))
+            badge.contentTintColor = .secondaryLabelColor
+            badge.alphaValue = 0.45
+            badge.isHidden = true
+            addSubview(badge)
+        }
         needsLayout = true
     }
 
@@ -908,10 +915,12 @@ final class NoteChromeView: NSView {
         }
         layoutTitle()
         layoutToast()
-        let pin = convert(bar.pinButton.frame, from: bar)
-        let size = pinBadge.image?.size ?? NSSize(width: 12, height: 12)
-        pinBadge.frame = NSRect(x: (pin.midX - size.width / 2).rounded(), y: (pin.midY - size.height / 2).rounded(),
-                                width: size.width, height: size.height)
+        for (badge, button) in [(pinBadge, bar.pinButton), (collapseBadge, bar.collapseButton)] {
+            let spot = convert(button.frame, from: bar)
+            let size = badge.image?.size ?? NSSize(width: 12, height: 12)
+            badge.frame = NSRect(x: (spot.midX - size.width / 2).rounded(), y: (spot.midY - size.height / 2).rounded(),
+                                 width: size.width, height: size.height)
+        }
     }
 
     /// The title starts beside the close button. With the bar up it keeps to the bar's free
@@ -959,8 +968,21 @@ final class NoteChromeView: NSView {
 
     func setPinBadgeVisible(_ visible: Bool) {
         pinned = visible
-        pinBadge.isHidden = !visible || isBarVisible || isDiscreet
+        refreshBadges()
     }
+
+    func setCollapseBadgeVisible(_ visible: Bool) {
+        collapsed = visible
+        refreshBadges()
+    }
+
+    /// The badges show while the bar, which has the real buttons, is hidden.
+    private func refreshBadges() {
+        pinBadge.isHidden = !pinned || isBarVisible || isDiscreet
+        collapseBadge.isHidden = !collapsed || isBarVisible || isDiscreet
+    }
+
+    var isCollapseBadgeShowing: Bool { !collapseBadge.isHidden }
 
     func setBarVisible(_ visible: Bool, animated: Bool) {
         guard visible != isBarVisible else { return }
@@ -969,12 +991,12 @@ final class NoteChromeView: NSView {
         if visible {
             bar.isHidden = false
             bar.refreshFormatting()
-            pinBadge.isHidden = true
+            refreshBadges()
         }
         let finish = { [weak self] in
             guard let self, !self.isBarVisible else { return }
             self.bar.isHidden = true
-            self.pinBadge.isHidden = !self.pinned || self.isDiscreet
+            self.refreshBadges()
         }
         guard animated else {
             bar.alphaValue = visible ? 1 : 0
