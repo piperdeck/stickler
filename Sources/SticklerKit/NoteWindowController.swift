@@ -1080,13 +1080,34 @@ final class NoteChromeView: NSView {
         }
     }
 
+    /// Where the pointer is now, in this view's coordinates.
+    private var pointerLocation: NSPoint? {
+        window.map { convert($0.mouseLocationOutsideOfEventStream, from: nil) }
+    }
+
     override func mouseExited(with event: NSEvent) {
+        // When the window grows or shrinks under the pointer (a collapsed note opening), the
+        // tracking areas lag behind its new size for a moment and send an exit for a pointer
+        // that never left. Going by where the pointer really is keeps the bar from flashing.
+        if let p = pointerLocation, Self.mouseExitIsStale(zone: event.trackingArea?.userInfo?["zone"] as? String,
+                                                          pointer: p, bounds: bounds, barFrame: barFrame) {
+            return
+        }
         if event.trackingArea?.userInfo?["zone"] as? String == "all" {
             isPointerInside = false
             onPointerInsideChange?(false)
             return
         }
         if event.trackingArea?.userInfo?["zone"] as? String == "bar", !holdsBar { onHoverChange?(false) }
+    }
+
+    /// An exit from a zone the pointer is in fact still inside.
+    static func mouseExitIsStale(zone: String?, pointer: NSPoint, bounds: NSRect, barFrame: NSRect) -> Bool {
+        switch zone {
+        case "all": return bounds.contains(pointer)
+        case "bar": return barFrame.contains(pointer)
+        default: return false
+        }
     }
 }
 

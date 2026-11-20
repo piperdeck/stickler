@@ -153,6 +153,20 @@ struct CollapseTests {
         window.close()
     }
 
+    /// A collapsed note opening under a pointer at its top edge grows downward, and its
+    /// tracking areas briefly lag, sending exits for a pointer still over the bar. Those are
+    /// ignored, so the bar doesn't flash off and on.
+    func staleExitsDontHideTheBar() {
+        let bounds = NSRect(x: 0, y: 0, width: 240, height: 300)
+        let bar = NSRect(x: 0, y: 270, width: 240, height: 30)
+        let atTop = NSPoint(x: 100, y: 290)
+        expect(NoteChromeView.mouseExitIsStale(zone: "bar", pointer: atTop, bounds: bounds, barFrame: bar))
+        expect(NoteChromeView.mouseExitIsStale(zone: "all", pointer: atTop, bounds: bounds, barFrame: bar))
+        // Really gone: below the bar, or off the note.
+        expect(!NoteChromeView.mouseExitIsStale(zone: "bar", pointer: NSPoint(x: 100, y: 200), bounds: bounds, barFrame: bar))
+        expect(!NoteChromeView.mouseExitIsStale(zone: "all", pointer: NSPoint(x: 100, y: 310), bounds: bounds, barFrame: bar))
+    }
+
     func collapsedStateRoundTrips() throws {
         let note = Note(text: "x", collapsedToBar: true)
         let decoded = try JSONDecoder().decode(Note.self, from: JSONEncoder().encode(note))
@@ -170,6 +184,7 @@ let collapseChecks: [(String, () throws -> Void)] = [
     ("CollapseTests.peekingOpensAndShuts", { try CollapseTests().peekingOpensAndShuts() }),
     ("CollapseTests.titleBarButtonAndMenuToggle", { try CollapseTests().titleBarButtonAndMenuToggle() }),
     ("CollapseTests.collapsedNoteKeepsAChevronBadge", { try CollapseTests().collapsedNoteKeepsAChevronBadge() }),
+    ("CollapseTests.staleExitsDontHideTheBar", { CollapseTests().staleExitsDontHideTheBar() }),
     ("CollapseTests.discreetCollapsedNoteHidesItsTitle", { try CollapseTests().discreetCollapsedNoteHidesItsTitle() }),
     ("CollapseTests.collapsedStateRoundTrips", { try CollapseTests().collapsedStateRoundTrips() }),
 ]
