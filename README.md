@@ -22,7 +22,7 @@ scripts/build.sh install    # also copies it to /Applications
 | Start a bullet list | Type `*` or `-`, then a space, at the start of a line |
 | Start a checklist | Type `-[` (or `- [`) at the start of a line |
 | Inline code | Type `` ` `` around the text, or select it and type `` ` `` |
-| Tag a note | Type `#` and a word, with no space: `#garden`. The tags already used in any note are offered as you type (↑/↓ and Return or Tab, or click; Escape puts the list away) |
+| Tag a note | Type `#` and a word, with no space: `#garden`. The tags already used in any note are offered from the moment you type the `#`, narrowing as you go (↑/↓ and Return or Tab, or click; Escape puts the list away) |
 | Insert a link | Paste a web address (it becomes a chip with the page's icon and title), or ⌘K. ⌘K starts from the address on the clipboard, and uses any selected text as the title |
 | Open a link | Click its chip |
 | Edit a link's title, address or icon | Right-click its chip (or select it and press ⌘K). Return keeps the changes, Escape discards them |
@@ -66,7 +66,7 @@ The title bar, which appears when the pointer reaches the top edge of a note, ho
 
 Code is never bold or italic: bold and italic skip any code in the selection, and turning text into code removes them. Headings keep their `#` marks in the text, shown dimmed, like the backticks around code.
 
-A tag is `#` followed by letters, digits, `_` or `-`, at the start of a line or after a space or an opening bracket or quote, with at least one letter in it: `#garden` and `#to-buy` are tags, but `# Heading` (with a space), `C#`, `issue #42` and anything in code aren't. Tags sit on a faint, deeper shade of the note's own color. They ignore case, and are only text: copied or exported, a tag is just `#garden`. In the archive's search field, a word starting with `#` finds notes with a tag that starts with the rest (`#gard` finds `#garden`), and the # menu in the toolbar lists every tag in the archive, with how many notes use it; picking one adds it to the search, or takes it out again.
+A tag is `#` followed by letters, digits, `_` or `-`, at the start of a line or after a space or an opening bracket or quote, with at least one letter in it: `#garden` and `#to-buy` are tags, but `# Heading` (with a space), `C#`, `issue #42` and anything in code aren't. Tags sit on a faint, deeper shade of the note's own color. They ignore case, and are only text: copied or exported, a tag is just `#garden`. In the archive's search field, a word starting with `#` finds notes with a tag that starts with the rest (`#gard` finds `#garden`), and the # menu in the toolbar lists every tag in the archive, with how many notes use it; picking one adds it to the search, or takes it out again. The menu is greyed out while no archived note has a tag.
 
 Links are shown as chips. A pasted web address, or a Markdown link like `[title](https://…)`, becomes a chip, and Stickler looks up the page's title and icon. A chip with no title shows the site's name. Addresses pasted into code, or in the middle of other text, stay as text. Copying a chip into another app gives its address, or `[title](address)` along with the text around it. Archive search matches link titles and addresses.
 
