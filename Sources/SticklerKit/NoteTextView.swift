@@ -22,7 +22,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     var variableCompletion: VariableCompletion?
     /// Put away with Escape; it stays away until a different name is typed.
     var dismissedVariableCompletion: VariableCompletion?
-    /// The math operations on offer after `@` (or ⌥⌘=) in a math area.
+    /// The math operations on offer after `@` (or ⌘.) in a math area.
     var operationCompletion: OperationCompletion?
     /// Put away with Escape; it stays away until another `@` is typed.
     var dismissedOperationCompletion: OperationCompletion?
@@ -2333,7 +2333,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     }
 
     /// Where the caret is drawn at `index`, in view coordinates.
-    private func caretRect(at index: Int) -> NSRect {
+    func caretRect(at index: Int) -> NSRect {
         guard let container = textContainer else { return .zero }
         let layout = noteLayoutManager
         let font = style.regular

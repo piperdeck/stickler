@@ -352,7 +352,7 @@ extension NoteTextView {
             }
         }
         if !typing && operationCompletion == nil { nextOperations = nil }
-        // The list opened with ⌥⌘= stays while the selection does.
+        // The list opened with ⌘. stays while the selection does.
         if nextOperations == nil, next == nil, let current = operationCompletion, current.explicit,
            selectedRanges.count == 1, selectedRange() == current.range {
             nextOperations = current
@@ -466,7 +466,7 @@ extension NoteTextView {
         if let completion = operationCompletion {
             return CompletionMenu.Content(
                 rows: completion.matches.map { CompletionMenu.Row(title: $0.template, detail: $0.name) },
-                selected: completion.selected, anchor: completion.range.location)
+                selected: completion.selected, anchor: completion.range.location, atCaret: completion.explicit)
         }
         if let completion = variableCompletion {
             return CompletionMenu.Content(
@@ -643,6 +643,8 @@ final class CompletionMenu: NSViewController {
         var selected: Int
         /// The character the popover points at.
         var anchor: Int
+        /// Points at the caret just before `anchor`, rather than at the character there.
+        var atCaret = false
     }
 
     private static var shown: (popover: NSPopover, menu: CompletionMenu, view: NoteTextView)?
@@ -667,7 +669,7 @@ final class CompletionMenu: NSViewController {
             }
             return
         }
-        let anchor = view.rect(forCharacterAt: content.anchor)
+        let anchor = content.atCaret ? view.caretRect(at: content.anchor) : view.rect(forCharacterAt: content.anchor)
         // Moving the highlight redraws the list in place; a different list gets a popover of its own size.
         if let shown, shown.view === view, shown.menu.content.rows == content.rows, shown.menu.content.anchor == content.anchor {
             shown.menu.content = content

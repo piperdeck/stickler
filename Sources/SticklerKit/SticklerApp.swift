@@ -180,7 +180,7 @@ enum MainMenu {
         menu.addItem(item("Italic", #selector(NoteTextView.toggleItalic(_:)), "i"))
         menu.addItem(item("Code", #selector(NoteTextView.toggleCode(_:)), "c", [.command, .option]))
         menu.addItem(item("Insert Link…", #selector(NoteTextView.insertLink(_:)), "k"))
-        menu.addItem(item("Insert Math Operation…", #selector(NoteTextView.showMathOperations(_:)), "=", [.command, .option]))
+        menu.addItem(item("Insert Math Operation…", #selector(NoteTextView.showMathOperations(_:)), "."))
         menu.addItem(.separator())
         let styles = NSMenu(title: "Text Style")
         for (title, level) in headingLevels {

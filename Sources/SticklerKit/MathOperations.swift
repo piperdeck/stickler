@@ -5,7 +5,7 @@ extension NSAttributedString.Key {
     static let stMathTerm = NSAttributedString.Key("app.stickler.mathTerm")
 }
 
-/// Something math can do, offered in a list in math areas (type `@`, or ⌥⌘=) and pasted in
+/// Something math can do, offered in a list in math areas (type `@`, or ⌘.) and pasted in
 /// with an empty slot (`□`) for each number it needs.
 struct MathOperation: Equatable {
     /// What's pasted in, with `□` for each number.
@@ -161,7 +161,7 @@ extension NoteTextView {
                                    query: query, matches: matches, selected: 0)
     }
 
-    /// Opens the list of math operations at the caret (⌥⌘=). Anything selected goes in the
+    /// Opens the list of math operations at the caret (⌘.). Anything selected goes in the
     /// chosen operation's first slot.
     @objc func showMathOperations(_ sender: Any?) {
         guard let sel = mathOperationTarget else { return NSSound.beep() }
@@ -172,7 +172,7 @@ extension NoteTextView {
         showCompletionMenu()
     }
 
-    /// Where an operation chosen with ⌥⌘= would go: the selection, if it's in a math area and
+    /// Where an operation chosen with ⌘. would go: the selection, if it's in a math area and
     /// on one line.
     var mathOperationTarget: NSRange? {
         let sel = selectedRange()
