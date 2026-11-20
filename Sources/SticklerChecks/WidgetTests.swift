@@ -211,7 +211,7 @@ struct WidgetEditorTests {
 
         let e = Editor()
         e.type(":to")
-        expect(e.view.widgetCompletion?.matches == [.widget(.sum)])
+        expect(e.view.widgetCompletion?.matches == [.widget(.sum), .stamp(.today)])
         expect(e.view.completionMenuContent?.rows.first?.title == ":total")
         e.type("tal 3")
         expect(e.widget(at: 0)?.kind == .sum)

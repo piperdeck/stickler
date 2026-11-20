@@ -111,6 +111,8 @@ struct SettingsView: View {
                 }
                 Toggle("Disable spell checking", isOn: $settings.disableSpellcheck)
             }
+
+            StampFormatSection(settings: settings)
         }
         .formStyle(.grouped)
         .frame(width: 460)
@@ -157,7 +159,6 @@ struct WidgetSettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            StampFormatSection(settings: settings)
         }
         .formStyle(.grouped)
         .frame(width: 460)
@@ -170,7 +171,7 @@ struct WidgetSettingsView: View {
     }
 }
 
-/// Settings ▸ Widgets ▸ Date Stamps: how `:now` and `:today` are written for other apps.
+/// Settings ▸ General ▸ Date Stamps: how `:now` and `:today` are written for other apps.
 struct StampFormatSection: View {
     @ObservedObject var settings: Settings
     /// The example every format is shown with.

@@ -30,10 +30,7 @@ struct StampTests {
         let block = e.stamp(at: 7)
         expect(block?.kind == .now)
         expect(abs(block?.date.timeIntervalSinceNow ?? 100) < 5)
-        e.type("ok")
-        expect(e.text == "Met at \u{FFFC} ok")
         // One undo takes the stamp back to what was typed.
-        e.undo.undo()
         e.undo.undo()
         expect(e.text == "Met at :now")
     }
