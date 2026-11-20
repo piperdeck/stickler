@@ -242,12 +242,23 @@ public final class NoteStyle {
         monoFaces[(isBold ? 1 : 0) + (isItalic ? 2 : 0)]
     }
 
+    /// Between a tag's text and its border.
+    static let tagPadding: CGFloat = 3
+    /// The border around a tag.
+    static let tagBorderWidth: CGFloat = 2
+    /// The room a tag takes on each side beyond its text: its padding, its border, and a
+    /// little clear space beyond, so the caret beside a tag stays clear of the border.
+    static let tagSpace: CGFloat = tagPadding + tagBorderWidth + 1.5
+
     /// Inset of code from the edges of its block's background.
     var codePadding: CGFloat { (fontSize * 0.6).rounded() }
 
+    /// `startsWithTag`: the paragraph's first line opens with a tag, so it starts in by the
+    /// room the tag takes to its left.
     func paragraphStyle(indent: Int, hasMarker: Bool, inCodeBlock: Bool = false, heading: Int = 0,
-                        endsCodeBlock: Bool = false) -> NSParagraphStyle {
-        let key = ((indent * 4 + (hasMarker ? 1 : 0) + (inCodeBlock ? 2 : 0)) * 8 + heading) * 2 + (endsCodeBlock ? 1 : 0)
+                        endsCodeBlock: Bool = false, startsWithTag: Bool = false) -> NSParagraphStyle {
+        let key = (((indent * 4 + (hasMarker ? 1 : 0) + (inCodeBlock ? 2 : 0)) * 8 + heading) * 2 + (endsCodeBlock ? 1 : 0)) * 2
+            + (startsWithTag ? 1 : 0)
         if let cached = paragraphStyles[key] { return cached }
         let style = NSMutableParagraphStyle()
         style.lineSpacing = lineSpacing
@@ -260,7 +271,7 @@ public final class NoteStyle {
         // Inline code is set in a smaller monospaced face, so a line holding nothing else
         // would otherwise come out shorter than its neighbours.
         if !inCodeBlock && heading == 0 { style.minimumLineHeight = textLineHeight }
-        style.firstLineHeadIndent = pad
+        style.firstLineHeadIndent = pad + (startsWithTag ? NoteStyle.tagSpace : 0)
         style.headIndent = CGFloat(indent) * indentWidth + (hasMarker ? markerWidth : 0) + pad
         style.tailIndent = -pad
         style.lineBreakMode = .byWordWrapping
@@ -335,9 +346,13 @@ enum NoteStyler {
                                        style: NoteStyle, inCodeBlock: Bool, endsCodeBlock: Bool) {
         let prefix = LineParser.parse(ns, paragraphRange: para)
         let heading = inCodeBlock ? 0 : HeadingParser.level(ns, prefix)
+        let codeSpans = inCodeBlock ? [] : CodeParser.inlineSpans(ns, in: prefix.contentRange)
+        let tags = inCodeBlock ? [] : TagParser.spans(ns, in: prefix.contentRange, skipping: codeSpans)
+        let tagAtContentStart = tags.first?.location == prefix.contentStart
         let paragraphStyle = style.paragraphStyle(indent: prefix.indent, hasMarker: prefix.marker != nil,
                                                   inCodeBlock: inCodeBlock, heading: heading,
-                                                  endsCodeBlock: endsCodeBlock)
+                                                  endsCodeBlock: endsCodeBlock,
+                                                  startsWithTag: tagAtContentStart && prefix.length == 0)
         let isFence = inCodeBlock && CodeParser.isFence(ns, prefix)
         let color = isFence ? Theme.codeDelimiter : prefix.marker == .checked ? Theme.checkedText : Theme.text
 
@@ -364,9 +379,15 @@ enum NoteStyler {
         }
 
         if !inCodeBlock {
-            let codeSpans = CodeParser.inlineSpans(ns, in: prefix.contentRange)
-            for tag in TagParser.spans(ns, in: prefix.contentRange, skipping: codeSpans) {
+            for tag in tags {
                 storage.addAttribute(.stTag, value: true, range: tag)
+                // Tags take room on each side for their border: after their last character, and
+                // after the one before them. One opening the line's text gets its room before
+                // it from the paragraph's indent, or from the indent or marker before it, below.
+                storage.addAttribute(.kern, value: NoteStyle.tagSpace, range: NSRange(location: NSMaxRange(tag) - 1, length: 1))
+                if tag.location > prefix.contentStart {
+                    storage.addAttribute(.kern, value: NoteStyle.tagSpace, range: NSRange(location: tag.location - 1, length: 1))
+                }
                 // On a checked item the whole line is faded already.
                 if prefix.marker != .checked {
                     storage.addAttribute(.foregroundColor, value: Theme.tagHash, range: NSRange(location: tag.location, length: 1))
@@ -399,6 +420,11 @@ enum NoteStyler {
                                   range: glyphs)
             storage.addAttribute(.kern, value: style.kern(for: marker),
                                  range: NSRange(location: NSMaxRange(glyphs), length: 1))
+        }
+        if tagAtContentStart {
+            let before = NSRange(location: prefix.contentStart - 1, length: 1)
+            let kern = storage.attribute(.kern, at: before.location, effectiveRange: nil) as? CGFloat ?? 0
+            storage.addAttribute(.kern, value: kern + NoteStyle.tagSpace, range: before)
         }
     }
 }

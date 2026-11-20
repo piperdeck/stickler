@@ -48,11 +48,25 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         return glyphRange.length
     }
 
-    /// …and its lines take up no room.
+    /// …and its lines take up no room. A line that a tag wraps onto the start of moves over by
+    /// the room the tag keeps to its left (which, on the line before, went to the space it
+    /// wrapped at), if there's room for it.
     func layoutManager(_ layoutManager: NSLayoutManager, shouldSetLineFragmentRect lineFragmentRect: UnsafeMutablePointer<NSRect>,
                        lineFragmentUsedRect: UnsafeMutablePointer<NSRect>, baselineOffset: UnsafeMutablePointer<CGFloat>,
                        in textContainer: NSTextContainer, forGlyphRange glyphRange: NSRange) -> Bool {
-        guard glyphRange.length > 0, isFolded(characterIndexForGlyph(at: glyphRange.location)) else { return false }
+        guard glyphRange.length > 0 else { return false }
+        let first = characterIndexForGlyph(at: glyphRange.location)
+        guard isFolded(first) else {
+            guard let storage = textStorage, first > 0, storage.attribute(.stTag, at: first, effectiveRange: nil) != nil,
+                  storage.attribute(.stTag, at: first - 1, effectiveRange: nil) == nil,
+                  (storage.string as NSString).character(at: first - 1) != 0x0A,
+                  lineFragmentUsedRect.pointee.maxX + NoteStyle.tagSpace <= lineFragmentRect.pointee.maxX
+            else { return false }
+            lineFragmentUsedRect.pointee.origin.x += NoteStyle.tagSpace
+            lineFragmentRect.pointee.origin.x += NoteStyle.tagSpace
+            lineFragmentRect.pointee.size.width -= NoteStyle.tagSpace
+            return true
+        }
         lineFragmentRect.pointee.size.height = 0
         lineFragmentUsedRect.pointee.size.height = 0
         baselineOffset.pointee = 0
@@ -144,9 +158,12 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         }
         Theme.tagBorder.setStroke()
         for box in spanBoxes(of: .stTag, in: charRange, at: origin) {
-            // Inset half a point, so the line lies on whole pixels, inside the box.
-            let border = NSBezierPath(roundedRect: box.insetBy(dx: 0.5, dy: 0.5), xRadius: 3.5, yRadius: 3.5)
-            border.lineWidth = 1
+            // Grown by the tag's padding and inset by half the line's width, so the line lies
+            // in the room the tag keeps beside its text.
+            let width = NoteStyle.tagBorderWidth
+            let rect = box.insetBy(dx: 2 - NoteStyle.tagPadding - width / 2, dy: width / 2)
+            let border = NSBezierPath(roundedRect: rect, xRadius: 4, yRadius: 4)
+            border.lineWidth = width
             border.stroke()
         }
     }
@@ -168,10 +185,16 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
             enumerateLineFragments(forGlyphRange: spanGlyphs) { line, _, container, lineGlyphs, _ in
                 let onLine = NSIntersectionRange(spanGlyphs, lineGlyphs)
                 guard onLine.length > 0 else { return }
-                let bounds = self.boundingRect(forGlyphRange: onLine, in: container)
+                // From the first glyph to the end of the last one's own advance, leaving out any
+                // room kept after it.
+                let last = NSMaxRange(onLine) - 1
+                let lastChar = self.characterIndexForGlyph(at: last)
+                let lastFont = storage.attribute(.font, at: lastChar, effectiveRange: nil) as? NSFont ?? font
+                let minX = line.minX + self.location(forGlyphAt: onLine.location).x
+                let maxX = line.minX + self.location(forGlyphAt: last).x + lastFont.advancement(forCGGlyph: self.cgGlyph(at: last)).width
                 let baseline = line.minY + self.location(forGlyphAt: onLine.location).y
-                let box = NSRect(x: bounds.minX - 2, y: baseline - font.ascender,
-                                 width: bounds.width + 4, height: font.ascender - font.descender)
+                let box = NSRect(x: minX - 2, y: baseline - font.ascender,
+                                 width: maxX - minX + 4, height: font.ascender - font.descender)
                 boxes.append(box.offsetBy(dx: origin.x, dy: origin.y))
             }
         }

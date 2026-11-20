@@ -39,6 +39,27 @@ struct TagTests {
         expect(e.view.typingAttributes[.stTag] == nil)
     }
 
+    /// A tag keeps room beside it for its border: after it, after the character before it,
+    /// or, opening a paragraph, in the paragraph's first-line indent.
+    func tagsKeepRoomForTheirBorder() {
+        let e = Editor()
+        e.type("a #tag b\n#first\n• #item")
+        let ns = e.text as NSString
+        expect(e.attribute(.kern, at: 1) as? CGFloat == NoteStyle.tagSpace)
+        expect(e.attribute(.kern, at: 5) as? CGFloat == NoteStyle.tagSpace)
+        expect(e.attribute(.kern, at: 6) == nil)
+        let first = ns.range(of: "#first").location
+        let style = e.attribute(.paragraphStyle, at: first) as? NSParagraphStyle
+        expect(style?.firstLineHeadIndent == NoteStyle.tagSpace)
+        expect(e.attribute(.kern, at: first) == nil)
+        // After a marker, its own room and the tag's add up.
+        let item = ns.range(of: "#item").location
+        let markerKern = e.view.style.kern(for: .bullet)
+        expect(e.attribute(.kern, at: item - 1) as? CGFloat == markerKern + NoteStyle.tagSpace)
+        // None of it is typed on with the next character.
+        expect(e.view.typingAttributes[.kern] == nil)
+    }
+
     func tagHashIsFaded() {
         let e = Editor()
         e.type("a #tag\n[x] done #tag")
@@ -192,6 +213,7 @@ let tagChecks: [(String, () throws -> Void)] = [
     ("TagTests.findsTagsButNotHeadingsOrCode", { TagTests().findsTagsButNotHeadingsOrCode() }),
     ("TagTests.tagsAreMarkedForDisplay", { TagTests().tagsAreMarkedForDisplay() }),
     ("TagTests.tagHashIsFaded", { TagTests().tagHashIsFaded() }),
+    ("TagTests.tagsKeepRoomForTheirBorder", { TagTests().tagsKeepRoomForTheirBorder() }),
     ("TagTests.countsTagsAcrossNotes", { TagTests().countsTagsAcrossNotes() }),
     ("TagTests.typingATagOffersKnownTags", { TagTests().typingATagOffersKnownTags() }),
     ("TagTests.tagsInThisNoteAreOfferedToo", { TagTests().tagsInThisNoteAreOfferedToo() }),
