@@ -73,7 +73,7 @@ enum WidgetEngine {
                 results.mathAreas.append(range)
                 results.answers += area.answers
                 results.variables += area.variables
-            case .end:
+            case .end, .hr:
                 break
             }
         }

@@ -575,6 +575,12 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             setSelectedRange(NSRange(location: sel.location + 1 + prefix.indent, length: 0))
             return
         }
+        // Return at the end of a `---` line makes it a horizontal rule, as in Markdown.
+        if sel.length == 0, sel.location == prefix.contentEnd, prefix.marker == nil, !isInCodeBlock(prefix),
+           NoteWidget.isMarkdownRule(ns.substring(with: prefix.contentRange)) {
+            insertWidget(.hr, replacing: NSRange(location: prefix.start, length: prefix.contentEnd - prefix.start))
+            return
+        }
         if sel.length == 0, sel.location == prefix.contentEnd, isCollapsed(prefix.paragraphRange),
            let hidden = FoldParser.hiddenRange(ofParagraph: prefix.paragraphRange, in: ownedStorage) {
             // Return at the end of a collapsed line starts the next line after what it hides.

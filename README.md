@@ -29,7 +29,7 @@ scripts/build.sh install    # also copies it to /Applications
 | Move text or images | Drag a selection (text, images or both), or an image on its own, to another place in the note or into another note. Hold ⌥ to copy instead. Bold, italic, links and image settings come along. Images go between paragraphs, shown by a line; text goes where the caret shows. Dropped into another app, it's always a copy |
 | Resize an image | Drag its edge or corner to set its maximum width. Double-click it to make it fill the note's width |
 | Change an image | Right-click it: maximum width, fill width, alignment, a background color behind transparent images, Copy Image, Save Image… |
-| Add a widget (sum, word count, math, end) | Type `:` at the start of an empty line and pick one from the list (↑/↓ and Return, or click), or type its whole name and a space, like `:sum ` |
+| Add a widget (sum, word count, math, end, rule) | Type `:` at the start of an empty line and pick one from the list (↑/↓ and Return, or click), or type its whole name and a space, like `:sum ` |
 | Make a widget look the other way | Click the arrow on its right |
 | Count characters instead of words | Click a `:wc` |
 | Show math answers as fractions | Click a `:math` |
@@ -43,6 +43,7 @@ scripts/build.sh install    # also copies it to /Applications
 | Move a row or column | ⌃⌥⌘ and an arrow, or drag its grab handle |
 | Resize a column or row | Drag the right edge of a column's handle or the lower edge of a row's, or ⌃⌘ and an arrow |
 | Freeze rows or columns, insert or delete them, set a maximum size | Right-click a grab handle |
+| Horizontal rule | Type `---` on its own line and press Return (or type `:hr`) |
 | Code block | Type ```` ``` ```` on its own line and press Return, or select whole lines and type `` ` `` |
 | Wrap a selection in brackets or quotes | Select it and type `(`, `[`, `{`, `"`, `'` or `` ` `` |
 | Check an item off | Click its circle, or ⇧⌘U. Hold ⌥ (⌥-click, or ⌥⇧⌘U) to set the items nested under it the same way |
@@ -94,7 +95,7 @@ In the archive, double-click a note (or press Return) to put it back on the desk
 
 ## Exporting
 
-An exported note is plain text in Markdown, whichever extension it's given: headings keep their `#` marks, lists become `- `, `- [ ] ` and `- [x] `, bold and italic are written as `**` and `*`, links as `[title](address)`, widgets as their names and tables as Markdown tables (a line break in a cell as `<br>`). Images are left out. Use Selection for Find is ⌥⌘E, since ⌘E exports.
+An exported note is plain text in Markdown, whichever extension it's given: headings keep their `#` marks, lists become `- `, `- [ ] ` and `- [x] `, bold and italic are written as `**` and `*`, links as `[title](address)`, widgets as their names, rules as `---` and tables as Markdown tables (a line break in a cell as `<br>`). Images are left out. Use Selection for Find is ⌥⌘E, since ⌘E exports.
 
 ## Note widgets
 
@@ -104,8 +105,9 @@ A widget sits on a line of its own and works on the text below it (or above it, 
 - **`:wc`** counts the words it can see. Click it to count characters instead, with or without spaces, and with or without widgets (each widget, table, image or link then counts as one). Indentation, list markers, heading marks and line breaks never count.
 - **`:math`** works things out in the lines it can see. A line ending in `=` gets its answer shown after it (`3 + 4 =`), and `carrots = 4` sets a variable for the lines after it (`carrots × 2 =`); `total = carrots + 1 =` does both. It knows `+ − × ÷ * / ^ %`, factorials (`5!`), parentheses, `pi`, and `sqrt abs round floor ceil ln log exp sin cos tan`. Variable names can be more than one word and ignore case, and while you type one, the variables set on earlier lines that match are offered in a list (↑/↓ and Return or Tab, or click; Escape puts it away). An answer it can't work out (dividing by zero, an unknown name, a mistyped expression) shows as `err`. Answers of 10^15 and up, or under 0.00001, are shown in scientific notation (`1.5511 × 10^25`), which math can read back. Click the `:math` chip to turn on fractions: an answer that is a fraction (with a denominator up to 10,000) then shows as one, beside its decimal (`3/4 (0.75)`). Answers are shown in the system accent color; click one to select it whole, and ⌘C copies it.
 - **`:end`** blocks the view of every widget that can see it.
+- **`:hr`** is a plain horizontal rule across the note, with room above and below it. Typing `---` (or `***`, `___`) on a line of its own and pressing Return makes one too. Other widgets see straight past it. Like any widget, Backspace on the line below selects it and Delete removes it.
 
-Answers and highlights are only shown, never written into the text. Copied to another app, a widget becomes its name (`:sum`, or `:sum ↑` when it looks up), and pasting a line like that into a note makes the widget again.
+Answers and highlights are only shown, never written into the text. Copied to another app, a widget becomes its name (`:sum`, or `:sum ↑` when it looks up), and a rule becomes `---`; pasting a line like that into a note makes the widget again (a Markdown rule of three or more `-`, `*` or `_` makes a rule), except inside a code block.
 
 ## Tables
 
