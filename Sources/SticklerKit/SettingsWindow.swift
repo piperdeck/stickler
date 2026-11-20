@@ -109,11 +109,6 @@ struct SettingsView: View {
             }
 
             Section("Behavior") {
-                Toggle(isOn: $settings.discreetFloating) {
-                    Text("Discreet floating")
-                    Text("While Stickler is in the background, pinned notes fade to just their text. "
-                        + "They come back when you switch to Stickler or point at them.")
-                }
                 Toggle(isOn: $settings.autoHideTitleBars) {
                     Text("Auto-hide title bars")
                     Text("Show a note's title bar only when the pointer reaches its top edge.")

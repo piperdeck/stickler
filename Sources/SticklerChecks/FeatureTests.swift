@@ -272,9 +272,7 @@ struct NoteChromeTests {
     }
 
     func pinningFloatsAndLeavesABadge() {
-        // The checks run with Stickler in the background, where a pinned note would go discreet.
-        Settings.shared.discreetFloating = false
-        defer { Settings.shared.discreetFloating = true; app.cleanUp() }
+        defer { app.cleanUp() }
         let notes = app.makeNotes()
         notes.store.load()
         let controller = notes.newNote()
@@ -395,7 +393,6 @@ struct SettingsTests {
         settings.defaultFontSize = Note.defaultFontSize
         settings.defaultColor = .yellow
         settings.defaultFont = .sans
-        settings.discreetFloating = true
         settings.autoHideTitleBars = true
         settings.autoPairs = true
         settings.allowSpellcheck = true
@@ -463,30 +460,6 @@ struct SettingsTests {
         controller.applySettings()
         expect(controller.chrome.titleStripHeight == 0)
         controller.window?.close()
-    }
-
-    func pinnedNotesGoDiscreetInBackground() {
-        defer { reset(); app.cleanUp() }
-        let notes = app.makeNotes()
-        notes.store.load()
-        let controller = notes.newNote()
-        let window = controller.window!
-        controller.updateDiscreet()
-        expect(!controller.isDiscreet)
-        controller.togglePinned(nil)
-        controller.completePaperFade()
-        // The checks run without activating, so Stickler counts as in the background.
-        expect(controller.isDiscreet == !NSApp.isActive)
-        if controller.isDiscreet {
-            expect(!window.hasShadow)
-            settings.discreetFloating = false
-            controller.applySettings()
-            controller.completePaperFade()
-            expect(!controller.isDiscreet && window.hasShadow)
-        }
-        controller.togglePinned(nil)
-        expect(!controller.isDiscreet)
-        window.close()
     }
 
     func editingTogglesApply() {
@@ -649,7 +622,6 @@ let featureChecks: [(String, () throws -> Void)] = [
     ("SettingsTests.fontFamiliesFollowSettings", { SettingsTests().fontFamiliesFollowSettings() }),
     ("SettingsTests.openNotesRestyleWhenFontsChange", { SettingsTests().openNotesRestyleWhenFontsChange() }),
     ("SettingsTests.titleBarCanStayUp", { SettingsTests().titleBarCanStayUp() }),
-    ("SettingsTests.pinnedNotesGoDiscreetInBackground", { SettingsTests().pinnedNotesGoDiscreetInBackground() }),
     ("SettingsTests.editingTogglesApply", { SettingsTests().editingTogglesApply() }),
     ("SettingsTests.newNotesUseDefaultSize", { SettingsTests().newNotesUseDefaultSize() }),
     ("SettingsTests.sizingNoteSetsDefaultSize", { SettingsTests().sizingNoteSetsDefaultSize() }),

@@ -89,7 +89,6 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         refreshBar()
         applySettings()
         chrome.onPointerInsideChange = { [weak self] inside in
-            self?.updateDiscreet()
             self?.pointerInsideChanged(inside)
         }
         window.onInteraction = { [weak self] in self?.peekInteraction() }
@@ -125,8 +124,8 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
     public var isTitleBarVisible: Bool { chrome.isBarVisible }
 
     func setTitleBarVisible(_ visible: Bool, animated: Bool = true) {
-        // With auto-hide off the bar always shows, except while the note is discreet.
-        let visible = (visible || !Settings.shared.autoHideTitleBars) && !isDiscreet
+        // With auto-hide off the bar always shows.
+        let visible = visible || !Settings.shared.autoHideTitleBars
         chrome.setBarVisible(visible, animated: animated)
         updateCoveredTop()
         guard let closeButton else { return }
@@ -329,7 +328,6 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         note.pinned.toggle()
         applyLevel()
         refreshBar()
-        updateDiscreet()
         scheduleSave()
     }
 
@@ -522,97 +520,17 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
             && NSSpellChecker.isAutomaticSpellingCorrectionEnabled
         chrome.barAlwaysShown = !settings.autoHideTitleBars
         chrome.updateTitleStrip(hasTitle: !note.customTitle.isEmpty || chrome.titleField.isEditing)
-        updateDiscreet()
         setTitleBarVisible(chrome.isPointerInHotZone, animated: false)
     }
 
-    // MARK: Discreet floating
-
-    /// Whether the note is faded down to its text: pinned, with Stickler in the background
-    /// and the pointer elsewhere.
-    public private(set) var isDiscreet = false
-
     @objc private func appActivationChanged(_ notification: Notification) {
-        updateDiscreet()
         updatePeekEnd()
     }
 
-    func updateDiscreet() {
-        guard let window else { return }
-        let discreet = Settings.shared.discreetFloating && isPinned && !NSApp.isActive && !chrome.isPointerInside
-        guard discreet != isDiscreet else { return }
-        isDiscreet = discreet
-        // A collapsed note shuts at once, so going discreet never shows its text.
-        if discreet, isPeeking { setPeeking(false) }
-        chrome.isDiscreet = discreet
-        fadePaper(to: discreet ? NotePalette.discreetAlpha : 1)
-        if discreet {
-            setTitleBarVisible(false)
-        } else {
-            setTitleBarVisible(chrome.isPointerInHotZone)
-        }
-    }
-
-    // MARK: Paper fade
-
-    /// How much of the paper shows: 1 normally, `NotePalette.discreetAlpha` while discreet.
-    private var paperAlpha: CGFloat = 1
-    private var paperFade: (from: CGFloat, to: CGFloat, start: CFTimeInterval, duration: CFTimeInterval)?
-    private var paperLink: CADisplayLink?
-
-    /// Fades the paper (not the text) to `alpha`, easing in and out, in step with the display.
-    private func fadePaper(to alpha: CGFloat) {
-        guard let window else { return }
-        guard window.isVisible, alpha != paperAlpha else {
-            paperLink?.invalidate(); paperLink = nil; paperFade = nil
-            paperAlpha = alpha
-            finishPaperFade()
-            return
-        }
-        // Fading out lingers a little; coming back is quicker, since the pointer is waiting.
-        let duration: CFTimeInterval = alpha < paperAlpha ? 0.2 : 0.2
-        paperFade = (paperAlpha, alpha, CACurrentMediaTime(), duration)
-        window.hasShadow = true
-        if paperLink == nil {
-            let link = window.displayLink(target: self, selector: #selector(paperFadeStep(_:)))
-            link.add(to: .main, forMode: .common)
-            paperLink = link
-        }
-    }
-
-    @objc private func paperFadeStep(_ link: CADisplayLink) {
-        guard let fade = paperFade else { link.invalidate(); paperLink = nil; return }
-        let t = min(max((CACurrentMediaTime() - fade.start) / fade.duration, 0), 1)
-        // Ease in and out, like Core Animation's default timing curve.
-        let eased = t * t * (3 - 2 * t)
-        paperAlpha = fade.from + (fade.to - fade.from) * CGFloat(eased)
-        applyPaper()
-        window?.invalidateShadow()
-        if t >= 1 {
-            link.invalidate(); paperLink = nil; paperFade = nil
-            finishPaperFade()
-        }
-    }
-
-    /// Jumps a running fade to its end.
-    public func completePaperFade() {
-        guard let fade = paperFade else { return }
-        paperLink?.invalidate(); paperLink = nil; paperFade = nil
-        paperAlpha = fade.to
-        finishPaperFade()
-    }
-
-    /// Settles the window once the paper is fully shown or fully discreet.
-    private func finishPaperFade() {
-        guard let window else { return }
-        applyPaper()
-        window.hasShadow = paperAlpha >= 1
-        window.invalidateShadow()
-    }
+    // MARK: Paper
 
     private func applyPaper() {
-        let palette = NotePalette.of(note.color)
-        window?.backgroundColor = paperAlpha >= 1 ? palette.paper : palette.paper(alpha: paperAlpha)
+        window?.backgroundColor = NotePalette.of(note.color).paper
     }
 
     // MARK: Color
@@ -828,13 +746,6 @@ final class NoteChromeView: NSView {
     private(set) var isBarVisible = false
     /// With title bars set not to auto-hide, room is kept for the bar above the text.
     var barAlwaysShown = false
-    /// A discreet note hides its badges along with its paper (and, collapsed, its title).
-    var isDiscreet = false {
-        didSet {
-            refreshBadges()
-            refreshTitleVisibility()
-        }
-    }
     /// A collapsed note at rest: only the strip along the top shows, with the note's title
     /// in it, and the text is hidden.
     var isShowingStrip = false {
@@ -937,11 +848,10 @@ final class NoteChromeView: NSView {
     }
 
     /// The title shows when the note has one; a collapsed note at rest shows the title from
-    /// its text otherwise. A discreet collapsed note shows no text at all.
+    /// its text otherwise.
     private func refreshTitleVisibility() {
-        let veiled = isShowingStrip && isDiscreet
-        titleField.isHidden = !hasTitle || veiled
-        stripLabel.isHidden = hasTitle || !isShowingStrip || veiled
+        titleField.isHidden = !hasTitle
+        stripLabel.isHidden = hasTitle || !isShowingStrip
     }
 
     /// Re-reads whether the pointer is over the note, for when the window changed size under
@@ -986,7 +896,7 @@ final class NoteChromeView: NSView {
         // would sit on top of it; there it shows only while the note is down to its strip.
         let chevron = collapsed && (hasTitle || isShowingStrip)
         for (badge, wanted) in [(pinBadge, pinned), (collapseBadge, chevron)] {
-            let show = wanted && !isDiscreet
+            let show = wanted
             let alpha: CGFloat = isBarVisible ? 0 : Self.badgeAlpha
             if show && badge.isHidden {
                 // Coming in from nothing: start from clear.
@@ -1004,7 +914,7 @@ final class NoteChromeView: NSView {
 
     /// Whether the faint chevron is showing (or fading in).
     var isCollapseBadgeShowing: Bool {
-        collapsed && (hasTitle || isShowingStrip) && !isDiscreet && !isBarVisible && !collapseBadge.isHidden
+        collapsed && (hasTitle || isShowingStrip) && !isBarVisible && !collapseBadge.isHidden
     }
 
     func setBarVisible(_ visible: Bool, animated: Bool) {
