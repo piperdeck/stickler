@@ -54,7 +54,7 @@ scripts/build.sh install    # also copies it to /Applications
 | Export a note as a Markdown text file | ⌘E, or Export… in the ⋯ menu. Pick .md, .txt or an extension of your own |
 | Show a note's file in the Finder | Show in Finder in the ⋯ menu |
 | Search the archive | ⇧⌘A |
-| Switch to the next or previous window | ⌘\` / ⇧⌘\` |
+| Switch to the window you used before, or the one used longest ago | ⌘\` / ⇧⌘\` (keep pressing to go through them all; closing a note likewise returns you to the one you used before, pinned or not) |
 | Pin a note above other apps' windows | The pin at the right of the title bar, or ⌥⌘P |
 | Collapse a note down to a slim strip | The chevron beside the close button (it points down while the note stays open and right while it's collapsed), Note ▸ Collapse Note, or ⌃⌘C (the same again expands it) |
 | Change a note's color or font | The color and Aa buttons in the title bar, or Note ▸ Color, Format ▸ Font |

@@ -17,9 +17,19 @@ enum WindowLevels {
         let center = NotificationCenter.default
         let names: [Notification.Name] = [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
                                           NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification]
-        observers = names.map { center.addObserver(forName: $0, object: nil, queue: .main) { _ in
-            MainActor.assumeIsolated { updateAll() }
+        observers = names.map { center.addObserver(forName: $0, object: nil, queue: .main) { note in
+            MainActor.assumeIsolated {
+                if note.name == NSWindow.didBecomeKeyNotification, let window = note.object as? NSWindow {
+                    WindowCycle.used(window)
+                }
+                updateAll()
+            }
         } }
+        observers.append(center.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { note in
+            MainActor.assumeIsolated {
+                if let window = note.object as? NSWindow { WindowCycle.closing(window) }
+            }
+        })
     }
 
     @MainActor static func updateAll() {
@@ -46,32 +56,77 @@ enum WindowLevels {
     }
 }
 
-/// ⌘` and ⇧⌘`: move to the next or previous window.
+/// ⌘` and ⇧⌘`: move to the next or previous window, and which window takes over when the
+/// one in use closes.
 ///
-/// AppKit's own cycling follows the windows' front-to-back order, which `WindowLevels` changes
-/// whenever focus moves (the window in use floats), so it would bounce between two windows.
-/// Stickler cycles in a fixed order instead, the order the windows were first shown in.
+/// Both go by how recently each window was used, not by where it sits front to back: pinned
+/// notes float above the rest, so AppKit's own choice would always fall to a pinned note
+/// first. ⌘` goes to the window used before this one and sends this one to the back of the
+/// line, so pressing it again works through every window in turn (as macOS's own ⌘` does);
+/// ⇧⌘` goes the other way.
 enum WindowCycle {
-    /// The window after `current` in `windows` (or before it, `reversed`), wrapping round.
-    static func next<W: AnyObject>(after current: W?, in windows: [W], reversed: Bool = false) -> W? {
-        guard !windows.isEmpty else { return nil }
-        guard let current, let index = windows.firstIndex(where: { $0 === current }) else {
-            return reversed ? windows.last : windows.first
-        }
-        let step = reversed ? windows.count - 1 : 1
-        return windows[(index + step) % windows.count]
+    private final class Weak {
+        weak var window: NSWindow?
+        init(_ window: NSWindow) { self.window = window }
     }
 
-    /// Notes, the archive and Settings, if they're on screen.
+    /// Windows most recently used first.
+    @MainActor private static var recent: [Weak] = []
+
+    /// `windows` sorted by `recent` (most recent first); ones never used keep their order,
+    /// after the rest.
+    static func ordered<W: AnyObject>(_ windows: [W], byRecency recent: [W]) -> [W] {
+        let rank = { (w: W) in recent.firstIndex { $0 === w } ?? Int.max }
+        return windows.enumerated().sorted { a, b in
+            let (ra, rb) = (rank(a.element), rank(b.element))
+            return ra != rb ? ra < rb : a.offset < b.offset
+        }.map(\.element)
+    }
+
+    /// Where ⌘` (or ⇧⌘`, `reversed`) goes from `current`, with `windows` most recent first.
+    static func target<W: AnyObject>(from current: W?, in windows: [W], reversed: Bool = false) -> W? {
+        let others = windows.filter { $0 !== current }
+        return reversed ? others.last : others.first
+    }
+
+    /// The line after leaving `current` with ⌘`: it goes to the back.
+    static func rotated<W: AnyObject>(_ line: [W], leaving current: W) -> [W] {
+        line.filter { $0 !== current } + (line.contains { $0 === current } ? [current] : [])
+    }
+
+    /// Notes, the archive and Settings, if they're on screen, most recently used first.
     @MainActor static var candidates: [NSWindow] {
-        NSApp.windows
+        let open = NSApp.windows
             .filter { $0.isVisible && !$0.isMiniaturized && $0.canBecomeKey && WindowLevels.manages($0) }
             .sorted { $0.windowNumber < $1.windowNumber }
+        return ordered(open, byRecency: recent.compactMap(\.window))
+    }
+
+    /// Moves `window` to the front of the line, as it becomes key.
+    @MainActor static func used(_ window: NSWindow) {
+        guard WindowLevels.manages(window) else { return }
+        recent.removeAll { $0.window == nil || $0.window === window }
+        recent.insert(Weak(window), at: 0)
     }
 
     @MainActor static func advance(reversed: Bool) {
-        guard let target = next(after: NSApp.keyWindow, in: candidates, reversed: reversed),
-              target !== NSApp.keyWindow else { return }
+        let current = NSApp.keyWindow
+        let line = candidates
+        guard let target = target(from: current, in: line, reversed: reversed) else { return }
+        // Going forward, the window left goes to the back of the line (behind windows never
+        // used too), so the next ⌘` moves on rather than bouncing back to it.
+        if !reversed, let current, WindowLevels.manages(current) {
+            recent = rotated(line, leaving: current).map(Weak.init)
+        }
         target.makeKeyAndOrderFront(nil)
+    }
+
+    /// When the window in use closes, the one used before it takes over (rather than whichever
+    /// is frontmost, which would be a pinned note).
+    @MainActor static func closing(_ window: NSWindow) {
+        recent.removeAll { $0.window == nil || $0.window === window }
+        guard NSApp.isActive, window.isKeyWindow,
+              let next = candidates.first(where: { $0 !== window }) else { return }
+        next.makeKeyAndOrderFront(nil)
     }
 }

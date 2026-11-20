@@ -223,18 +223,48 @@ struct AppTests {
         expect(press(11, [.maskCommand, .maskShift]) == nil)                 // ⇧⌘B is unbound
     }
 
+    /// ⌘` follows how recently windows were used, not the order they opened in, and keeps
+    /// going round rather than bouncing between two.
     func windowCycleVisitsEveryWindowInTurn() {
-        let a = NSObject(), b = NSObject(), c = NSObject()
-        let windows = [a, b, c]
-        var current: NSObject? = c
+        let a = NSObject(), b = NSObject(), c = NSObject(), d = NSObject()
+        let windows = [a, b, c, d]
+        // Used most recently: c, then a, then d; b never.
+        var recent: [NSObject] = [c, a, d]
+        expect(WindowCycle.ordered(windows, byRecency: recent) == [c, a, d, b])
+        // From c, ⌘` goes to a, the one used before it, and c goes to the back of the line.
         var visited: [NSObject] = []
-        for _ in 0..<3 { current = WindowCycle.next(after: current, in: windows); visited.append(current!) }
-        expect(visited == [a, b, c])
-        expect(WindowCycle.next(after: a, in: windows, reversed: true) === c)
-        expect(WindowCycle.next(after: b, in: windows, reversed: true) === a)
-        expect(WindowCycle.next(after: nil, in: windows) === a)
-        expect(WindowCycle.next(after: NSObject(), in: windows, reversed: true) === c)
-        expect(WindowCycle.next(after: a, in: [NSObject]()) == nil)
+        var current = c
+        for _ in 0..<4 {
+            let line = WindowCycle.ordered(windows, byRecency: recent)
+            let next = WindowCycle.target(from: current, in: line)!
+            recent = WindowCycle.rotated(line, leaving: current)
+            recent.removeAll { $0 === next }
+            recent.insert(next, at: 0)
+            visited.append(next)
+            current = next
+        }
+        expect(visited == [a, d, b, c])
+        // ⇧⌘` goes to the least recently used.
+        expect(WindowCycle.target(from: c, in: [c, a, d, b], reversed: true) === b)
+        expect(WindowCycle.target(from: nil, in: [c, a]) === c)
+        expect(WindowCycle.target(from: a, in: [a]) == nil)
+    }
+
+    /// Closing the note in use hands focus to the note used before it, even when a pinned note
+    /// floats in front.
+    func closingANoteFocusesTheOneUsedBefore() {
+        defer { cleanUp() }
+        let notes = makeNotes()
+        notes.store.load()
+        let pinned = notes.newNote()
+        pinned.togglePinned(nil)
+        let older = notes.newNote()
+        let newest = notes.newNote()
+        for controller in [pinned, older, newest] { WindowCycle.used(controller.window!) }
+        expect(WindowCycle.candidates.prefix(3).map { $0 } == [newest.window!, older.window!, pinned.window!])
+        // The pinned note floats, so it's frontmost, but it isn't next in line.
+        expect(WindowCycle.target(from: newest.window, in: WindowCycle.candidates) === older.window)
+        pinned.togglePinned(nil)
     }
 
     func settingsWindowOpensFullyOnScreen() {
@@ -451,6 +481,7 @@ let appChecks: [(String, () throws -> Void)] = [
     ("AppTests.notesReopenWhereTheyWere", { AppTests().notesReopenWhereTheyWere() }),
     ("AppTests.shortcutsReachTheRightActions", { AppTests().shortcutsReachTheRightActions() }),
     ("AppTests.windowCycleVisitsEveryWindowInTurn", { AppTests().windowCycleVisitsEveryWindowInTurn() }),
+    ("AppTests.closingANoteFocusesTheOneUsedBefore", { AppTests().closingANoteFocusesTheOneUsedBefore() }),
     ("AppTests.settingsWindowOpensFullyOnScreen", { AppTests().settingsWindowOpensFullyOnScreen() }),
     ("AppTests.clickingCircleTogglesCheckbox", { AppTests().clickingCircleTogglesCheckbox() }),
     ("AppTests.undoStepsThroughRealEventGroups", { AppTests().undoStepsThroughRealEventGroups() }),
