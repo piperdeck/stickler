@@ -17,6 +17,9 @@ public struct NoteWidget: Codable, Equatable {
         case hr
         /// Writes out whatever is copied to the clipboard, moving on a line each time.
         case paste
+        /// An item in a numbered list. Unlike the others it's a list marker, at the start of a
+        /// line of text, rather than a line of its own.
+        case numlist
 
         /// What the widget is typed as, after the colon.
         public var name: String { rawValue }
@@ -30,11 +33,12 @@ public struct NoteWidget: Codable, Equatable {
             case .end: return "Stops other widgets looking further"
             case .hr: return "A horizontal rule"
             case .paste: return "Writes out what you copy"
+            case .numlist: return "An item in a numbered list"
             }
         }
 
         /// Whether it looks up or down the note.
-        public var hasDirection: Bool { self != .end && self != .hr }
+        public var hasDirection: Bool { self != .end && self != .hr && self != .numlist }
     }
 
     public enum Direction: String, Codable {
@@ -92,9 +96,11 @@ public struct NoteWidget: Codable, Equatable {
     public var math: MathOptions?
     /// How a `:paste` writes; nil for the defaults.
     public var paste: PasteOptions?
+    /// Where a `:numlist` item's count comes from and how it looks; nil for the defaults.
+    public var numlist: NumlistOptions?
 
     public init(location: Int, kind: Kind, direction: Direction = .down, color: Int? = nil, count: CountOptions? = nil,
-                math: MathOptions? = nil, paste: PasteOptions? = nil) {
+                math: MathOptions? = nil, paste: PasteOptions? = nil, numlist: NumlistOptions? = nil) {
         self.location = location
         self.kind = kind
         self.direction = direction
@@ -102,6 +108,7 @@ public struct NoteWidget: Codable, Equatable {
         self.count = count
         self.math = math
         self.paste = paste
+        self.numlist = numlist
     }
 
     /// The widget as text, for other apps: `:sum`, or `:sum ↑` when it looks up. A rule is
@@ -299,6 +306,8 @@ final class WidgetCell: NSTextAttachmentCell {
             s.append(NSAttributedString(string: "Paste  ", attributes: dim))
             s.append(NSAttributedString(string: block.value.isEmpty ? (block.paste.overwrite ? "overwrite" : "insert") : block.value,
                                         attributes: strong))
+        case .numlist:
+            break
         case .end:
             s.append(NSAttributedString(string: "end", attributes: [
                 .font: NSFont.systemFont(ofSize: (font.pointSize * 0.75).rounded()), .foregroundColor: NSColor.tertiaryLabelColor,

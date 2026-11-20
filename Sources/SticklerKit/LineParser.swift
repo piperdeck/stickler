@@ -25,6 +25,9 @@ public enum Marker: Int, Equatable {
     case checked = 3
     /// A quote line, stored just as Markdown writes it: "> ". Drawn as a bar in the margin.
     case quote = 4
+    /// An item in a numbered list: a `:numlist` attachment (U+FFFC) and an en space. The
+    /// attachment knows the item's options; its number is worked out from the lines around it.
+    case numbered = 5
 
     /// Canonical text, including the trailing space.
     public var text: String {
@@ -33,6 +36,7 @@ public enum Marker: Int, Equatable {
         case .unchecked: return "[ ] "
         case .checked: return "[x] "
         case .quote: return "> "
+        case .numbered: return "\u{FFFC}\u{2002}"
         }
     }
 
@@ -100,6 +104,9 @@ public enum LineParser {
         }
         if i + 2 <= end, s.character(at: i) == 0x2022, s.character(at: i + 1) == 0x20 {
             return .bullet
+        }
+        if i + 2 <= end, s.character(at: i) == 0xFFFC, s.character(at: i + 1) == 0x2002 {
+            return .numbered
         }
         if i + 4 <= end, s.character(at: i) == 0x5B, s.character(at: i + 2) == 0x5D, s.character(at: i + 3) == 0x20 {
             switch s.character(at: i + 1) {

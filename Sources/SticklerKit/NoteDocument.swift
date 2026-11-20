@@ -361,7 +361,8 @@ enum NoteDocument {
 
     /// Plain-text-plus-bold/italic RTF for other apps, at the note's size, with no colors.
     /// Rewrites list markers as Markdown for other apps: "• " → "- ", "[ ] " → "- [ ] ",
-    /// "[x] " → "- [x] ". Quote lines are already Markdown ("> "); one nested in another
+    /// "[x] " → "- [x] ", and a numbered item as its number, "3. " (as numbers, whatever the
+    /// list looks like). Quote lines are already Markdown ("> "); one nested in another
     /// (indented deeper) gets a "> " for each level in place of its tabs, as in "> > ".
     /// Pasting back into a note turns them into markers again.
     static func markdownExport(_ s: NSAttributedString) -> NSAttributedString {
@@ -385,6 +386,9 @@ enum NoteDocument {
                 case .unchecked: edits.append((range, "- [ ] "))
                 case .checked: edits.append((range, "- [x] "))
                 case .quote: break
+                case .numbered:
+                    let number = (s.attribute(.attachment, at: range.location, effectiveRange: nil) as? NumlistAttachment)?.block.number
+                    edits.append((range, "\(max(1, number ?? 1)). "))
                 }
             }
             loc = NSMaxRange(para)

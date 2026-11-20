@@ -318,11 +318,16 @@ public final class NoteStyle {
         return style
     }
 
-    /// Extra advance after a marker's trailing space so the item text lands exactly at `markerWidth`.
+    /// Extra advance after a marker's trailing space so the item text lands exactly at
+    /// `markerWidth`. (A numbered item's space takes back its own width instead.)
     func kern(for marker: Marker) -> CGFloat {
         if let k = kerns[marker] { return k }
-        let width = (marker.text as NSString).size(withAttributes: [.font: regular]).width
-        let k = markerWidth - width
+        let k: CGFloat
+        if marker == .numbered {
+            k = -("\u{2002}" as NSString).size(withAttributes: [.font: regular]).width
+        } else {
+            k = markerWidth - (marker.text as NSString).size(withAttributes: [.font: regular]).width
+        }
         kerns[marker] = k
         return k
     }
@@ -438,7 +443,12 @@ enum NoteStyler {
         guard prefix.length > 0 else { return }
         storage.addAttributes([.font: style.regular, .foregroundColor: Theme.text],
                               range: NSRange(location: prefix.start, length: prefix.length))
-        if let marker = prefix.marker {
+        if prefix.marker == .numbered {
+            // The item's attachment draws its own label and sets how far in its text starts;
+            // the en space after it takes up no room.
+            storage.addAttribute(.kern, value: style.kern(for: .numbered),
+                                 range: NSRange(location: prefix.markerLocation + 1, length: 1))
+        } else if let marker = prefix.marker {
             let glyphs = NSRange(location: prefix.markerLocation, length: marker.length - 1)
             storage.addAttributes([.foregroundColor: NSColor.clear, .stMarker: marker.rawValue | (prefix.indent << 4)],
                                   range: glyphs)
