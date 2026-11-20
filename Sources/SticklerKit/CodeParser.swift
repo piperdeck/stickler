@@ -92,3 +92,56 @@ public enum HeadingParser {
         return level > 0 ? ns.substring(from: level + 1) : line
     }
 }
+
+/// Quote lines: "> " after any indentation, stored just as Markdown writes it. Consecutive
+/// quote lines make one quote, and a line indented deeper than the shallowest line of its
+/// quote is quoted inside it, the way Markdown writes "> > ". In code, "> " is just text.
+public enum QuoteParser {
+    public struct Run {
+        /// The run's lines, in order.
+        public var lines: [LinePrefix]
+        /// The shallowest indent among them: the outer quote's level.
+        public var base: Int
+    }
+
+    /// Every run of consecutive quote lines that touches `range`, whole. `isCode` says whether
+    /// the paragraph starting at a location is inside a fenced code block.
+    public static func runs(_ s: NSString, touching range: NSRange, isCode: (Int) -> Bool) -> [Run] {
+        guard s.length > 0 else { return [] }
+        func quote(at location: Int) -> LinePrefix? {
+            let line = LineParser.parse(s, paragraphContaining: location)
+            guard line.isQuote, line.paragraphRange.length > 0, !isCode(line.start) else { return nil }
+            return line
+        }
+        var location = s.paragraphRange(for: NSRange(location: min(range.location, s.length), length: 0)).location
+        while location > 0, quote(at: location - 1) != nil {
+            location = s.paragraphRange(for: NSRange(location: location - 1, length: 0)).location
+        }
+        let end = NSMaxRange(range)
+        var runs: [Run] = []
+        var current: [LinePrefix] = []
+        func finish() {
+            if !current.isEmpty { runs.append(Run(lines: current, base: current.map(\.indent).min() ?? 0)) }
+            current = []
+        }
+        while location < s.length {
+            let para = s.paragraphRange(for: NSRange(location: location, length: 0))
+            guard para.length > 0 else { break }
+            if let line = quote(at: location) {
+                current.append(line)
+            } else {
+                finish()
+                if location > end { break }
+            }
+            location = NSMaxRange(para)
+        }
+        finish()
+        return runs
+    }
+
+    /// Whether the paragraph at a location of `s` is in a fenced code block.
+    public static func codeTest(_ s: NSString) -> (Int) -> Bool {
+        let blocks = CodeParser.fencedBlocks(s)
+        return { location in blocks.contains { NSLocationInRange(location, $0) } }
+    }
+}

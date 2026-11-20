@@ -191,6 +191,7 @@ enum MainMenu {
         menu.addItem(.separator())
         menu.addItem(item("Bulleted List", #selector(NoteTextView.toggleBulletList(_:)), "7", [.command, .shift]))
         menu.addItem(item("Checklist", #selector(NoteTextView.toggleChecklist(_:)), "l", [.command, .shift]))
+        menu.addItem(item("Quote", #selector(NoteTextView.toggleQuote(_:)), "'"))
         menu.addItem(item("Mark as Checked", #selector(NoteTextView.toggleChecked(_:)), "u", [.command, .shift]))
         let withChildren = item("Mark as Checked with Children", #selector(NoteTextView.toggleCheckedWithChildren(_:)),
                                 "u", [.command, .shift, .option])

@@ -732,6 +732,10 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
             item.target = textView
             menu.addItem(item)
         }
+        menu.addItem(.separator())
+        let quote = NSMenuItem(title: "Quote", action: #selector(NoteTextView.toggleQuote(_:)), keyEquivalent: "")
+        quote.target = textView
+        menu.addItem(quote)
         return menu
     }
 

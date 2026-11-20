@@ -227,7 +227,15 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         let around = ns.paragraphRange(for: range)
         let before = around.location > 0 ? ns.paragraphRange(for: NSRange(location: around.location - 1, length: 0)).location : 0
         let after = NSMaxRange(around) < ns.length ? NSMaxRange(ns.paragraphRange(for: NSRange(location: NSMaxRange(around), length: 0))) : ns.length
-        layoutManager?.invalidateDisplay(forCharacterRange: NSRange(location: before, length: after - before))
+        var redraw = NSRange(location: before, length: after - before)
+        // So do whole quotes beside it: a line can change which bars every line of its quote gets.
+        let storage = ownedStorage
+        for run in QuoteParser.runs(ns, touching: redraw, isCode: { storage.attribute(.stCodeBlock, at: $0, effectiveRange: nil) != nil }) {
+            if let first = run.lines.first, let last = run.lines.last {
+                redraw = NSUnionRange(redraw, NSUnionRange(first.paragraphRange, last.paragraphRange))
+            }
+        }
+        layoutManager?.invalidateDisplay(forCharacterRange: redraw)
         // What's collapsible, and what collapsing hides, depends on the lines around the edit.
         hoveredFold = nil
         refreshFolds()
@@ -406,6 +414,12 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         prefix.paragraphRange.length > 0 && ownedStorage.attribute(.stCodeBlock, at: prefix.start, effectiveRange: nil) != nil
     }
 
+    /// The line's prefix as the editor treats it: in code, "> " is text, not a quote.
+    func linePrefix(containing location: Int) -> LinePrefix {
+        let prefix = LineParser.parse(ns, paragraphContaining: location)
+        return prefix.isQuote && isInCodeBlock(prefix) ? prefix.droppingQuote : prefix
+    }
+
     private func applyListShortcut(after typed: String, dashBullet: Int?) {
         let caret = selectedRange()
         guard caret.length == 0, selectedRanges.count == 1 else { return }
@@ -415,8 +429,12 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
         var marker: Marker?
         switch lead {
+        // A quote holds text, not lists: "- " in one stays as typed.
+        case _ where prefix.isQuote: break
         case "* ", "- ": marker = .bullet
         case "-[", "- [": marker = .unchecked
+        // "> " at the start of an item makes it a quote line instead.
+        case "> " where prefix.marker != nil: marker = .quote
         case "[" where prefix.marker == .bullet && dashBullet == prefix.contentStart: marker = .unchecked
         default: break
         }
@@ -565,7 +583,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             table.activate(TableView.Cell(row: 0, column: 0))
             return
         }
-        let prefix = LineParser.parse(ns, paragraphContaining: sel.location)
+        let prefix = linePrefix(containing: sel.location)
 
         // Return at the end of an opening ``` line adds the closing fence below.
         if sel.length == 0, sel.location == prefix.contentEnd, CodeParser.isFence(ns, prefix),
@@ -789,7 +807,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
                 return super.deleteBackward(sender)
             }
             if selectWidgetBeforeLine() { return }
-            let prefix = LineParser.parse(ns, paragraphContaining: sel.location)
+            let prefix = linePrefix(containing: sel.location)
             if prefix.length > 0, sel.location == prefix.contentStart {
                 if let range = prefix.markerRange {
                     applyEdits([(range, "")], selection: NSRange(location: range.location, length: 0))
@@ -806,10 +824,10 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         if selectedAnswer != nil { selectedAnswer = nil; return }
         let sel = selectedRange()
         if sel.length == 0, selectedRanges.count == 1, !hasMarkedText() {
-            let prefix = LineParser.parse(ns, paragraphContaining: sel.location)
+            let prefix = linePrefix(containing: sel.location)
             let paraEnd = NSMaxRange(prefix.paragraphRange)
             if sel.location == prefix.contentEnd, paraEnd > prefix.contentEnd, paraEnd < ns.length {
-                let next = LineParser.parse(ns, paragraphContaining: paraEnd)
+                let next = linePrefix(containing: paraEnd)
                 if next.length > 0 {
                     let range = NSRange(location: sel.location, length: paraEnd - sel.location + next.length)
                     applyEdits([(range, "")], selection: NSRange(location: sel.location, length: 0))
@@ -834,7 +852,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         }
         adjusted = adjustingForFolds(adjusted, from: selectedRange())
         if adjusted.count == 1, let r = adjusted.first?.rangeValue, r.length == 0, r.location <= ns.length {
-            let prefix = LineParser.parse(ns, paragraphContaining: r.location)
+            let prefix = linePrefix(containing: r.location)
             if prefix.length > 0, r.location >= prefix.start, r.location < prefix.contentStart {
                 adjusted = [NSValue(range: NSRange(location: prefix.contentStart, length: 0))]
             }
@@ -852,7 +870,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     private func moveBackOverPrefix() -> Bool {
         let sel = selectedRange()
         guard sel.length == 0, selectedRanges.count == 1 else { return false }
-        let prefix = LineParser.parse(ns, paragraphContaining: sel.location)
+        let prefix = linePrefix(containing: sel.location)
         guard prefix.length > 0, sel.location == prefix.contentStart else { return false }
         if prefix.start > 0 {
             setSelectedRange(NSRange(location: prefix.start - 1, length: 0))
@@ -1107,10 +1125,16 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     @objc public func toggleBulletList(_ sender: Any?) { toggleList(.bullet) }
     @objc public func toggleChecklist(_ sender: Any?) { toggleList(.unchecked) }
 
+    /// Makes the selected lines quote lines, or plain lines again if they all are already.
+    @objc public func toggleQuote(_ sender: Any?) { toggleList(.quote) }
+
     private func toggleList(_ kind: Marker) {
         guard isEditable else { return }
-        let prefixes = selectedPrefixes
-        let matches: (LinePrefix) -> Bool = { kind == .bullet ? $0.marker == .bullet : $0.marker?.isCheckbox == true }
+        var prefixes = selectedPrefixes
+        // Lines of code stay as they are.
+        if kind == .quote { prefixes = prefixes.filter { !isInCodeBlock($0) } }
+        guard !prefixes.isEmpty else { NSSound.beep(); return }
+        let matches: (LinePrefix) -> Bool = { kind.isCheckbox ? $0.marker?.isCheckbox == true : $0.marker == kind }
         let removing = prefixes.allSatisfy(matches)
         var edits: [(NSRange, String)] = []
         for prefix in prefixes {
@@ -1121,7 +1145,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
                 edits.append((range, kind.text))
             }
         }
-        applyEdits(edits, actionName: kind == .bullet ? "Bulleted List" : "Checklist")
+        applyEdits(edits, actionName: kind == .bullet ? "Bulleted List" : kind == .quote ? "Quote" : "Checklist")
     }
 
     @objc public func toggleBold(_ sender: Any?) { toggle(.stBold, actionName: "Bold") }
@@ -1442,6 +1466,10 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             return isEditable && !isSelectionInCode
         case #selector(paste(_:)) where isEditable && ImagePasteboard.hasImages(Self.imagePasteboard):
             return true
+        case #selector(toggleQuote(_:)):
+            (item as? NSMenuItem)?.state = isEditable && !selectedPrefixes.isEmpty
+                && selectedPrefixes.allSatisfy { $0.isQuote && !isInCodeBlock($0) } ? .on : .off
+            return isEditable
         case #selector(toggleBulletList(_:)), #selector(toggleChecklist(_:)),
              #selector(indentLines(_:)), #selector(outdentLines(_:)),
              #selector(moveLinesUp(_:)), #selector(moveLinesDown(_:)):

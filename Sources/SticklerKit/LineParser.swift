@@ -16,11 +16,13 @@ extension NSAttributedString.Key {
     static let stAutoCloser = NSAttributedString.Key("app.stickler.autoCloser")
 }
 
-/// A list marker at the start of a line (after any indentation tabs).
+/// A list marker or quote mark at the start of a line (after any indentation tabs).
 public enum Marker: Int, Equatable {
     case bullet = 1
     case unchecked = 2
     case checked = 3
+    /// A quote line, stored just as Markdown writes it: "> ". Drawn as a bar in the margin.
+    case quote = 4
 
     /// Canonical text, including the trailing space.
     public var text: String {
@@ -28,11 +30,12 @@ public enum Marker: Int, Equatable {
         case .bullet: return "• "
         case .unchecked: return "[ ] "
         case .checked: return "[x] "
+        case .quote: return "> "
         }
     }
 
     public var length: Int { (text as NSString).length }
-    public var isCheckbox: Bool { self != .bullet }
+    public var isCheckbox: Bool { self == .unchecked || self == .checked }
 }
 
 /// The structural prefix of one paragraph: `\t* (marker)?`.
@@ -53,6 +56,16 @@ public struct LinePrefix: Equatable {
     public var isContentEmpty: Bool { contentEnd <= contentStart }
     public var markerRange: NSRange? {
         marker.map { NSRange(location: markerLocation, length: $0.length) }
+    }
+    public var isQuote: Bool { marker == .quote }
+
+    /// The same line with a quote mark read as plain text, as it is in code, where "> " is
+    /// far more likely to be a prompt or an arrow than a quote.
+    public var droppingQuote: LinePrefix {
+        guard marker == .quote else { return self }
+        var plain = self
+        plain.marker = nil
+        return plain
     }
 }
 
@@ -80,6 +93,9 @@ public enum LineParser {
     }
 
     static func markerAt(_ s: NSString, _ i: Int, _ end: Int) -> Marker? {
+        if i + 2 <= end, s.character(at: i) == 0x3E, s.character(at: i + 1) == 0x20 {  // "> "
+            return .quote
+        }
         if i + 2 <= end, s.character(at: i) == 0x2022, s.character(at: i + 1) == 0x20 {
             return .bullet
         }

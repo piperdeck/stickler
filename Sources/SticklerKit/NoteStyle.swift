@@ -20,6 +20,14 @@ enum Theme {
     static let threadLine = NSColor(name: "SticklerThreadLine") { appearance in
         isDark(appearance) ? NSColor(white: 1, alpha: 0.16) : NSColor(white: 0, alpha: 0.14)
     }
+    /// The text of quote lines: a little quieter than the rest.
+    static let quoteText = NSColor(name: "SticklerQuoteText") { appearance in
+        isDark(appearance) ? NSColor(white: 1, alpha: 0.66) : NSColor(white: 0, alpha: 0.64)
+    }
+    /// The bar beside quote lines.
+    static let quoteBar = NSColor(name: "SticklerQuoteBar") { appearance in
+        isDark(appearance) ? NSColor(white: 1, alpha: 0.30) : NSColor(white: 0, alpha: 0.24)
+    }
     /// Backticks and ``` fence lines.
     static let codeDelimiter = NSColor.tertiaryLabelColor
     /// The `#` marks of headings: strongly faded.
@@ -323,13 +331,15 @@ enum NoteStyler {
 
     private static func styleParagraph(_ storage: NSTextStorage, ns: NSString, paragraph para: NSRange,
                                        style: NoteStyle, inCodeBlock: Bool, endsCodeBlock: Bool) {
-        let prefix = LineParser.parse(ns, paragraphRange: para)
+        var prefix = LineParser.parse(ns, paragraphRange: para)
+        if inCodeBlock { prefix = prefix.droppingQuote }
         let heading = inCodeBlock ? 0 : HeadingParser.level(ns, prefix)
         let paragraphStyle = style.paragraphStyle(indent: prefix.indent, hasMarker: prefix.marker != nil,
                                                   inCodeBlock: inCodeBlock, heading: heading,
                                                   endsCodeBlock: endsCodeBlock)
         let isFence = inCodeBlock && CodeParser.isFence(ns, prefix)
-        let color = isFence ? Theme.codeDelimiter : prefix.marker == .checked ? Theme.checkedText : Theme.text
+        let color = isFence ? Theme.codeDelimiter
+            : prefix.marker == .checked ? Theme.checkedText : prefix.isQuote ? Theme.quoteText : Theme.text
 
         var runs: [(NSRange, [NSAttributedString.Key: Any])] = []
         storage.enumerateAttributes(in: para, options: []) { attrs, run, _ in
