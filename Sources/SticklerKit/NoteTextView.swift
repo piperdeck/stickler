@@ -1465,7 +1465,6 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         let pboard = Self.answerPasteboard
         pboard.clearContents()
         pboard.setString(answer, forType: .string)
-        noteOwnCopy(to: pboard)
     }
 
     public override func viewDidMoveToWindow() {
@@ -2583,7 +2582,6 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     @objc func copyImage(_ sender: Any?) {
         guard let (_, attachment) = imageIndex(sender) else { return }
         guard writeImage(attachment.block, to: Self.imagePasteboard, clearing: true) else { NSSound.beep(); return }
-        noteOwnCopy(to: Self.imagePasteboard)
         Toast.show("Image Copied", in: window)
     }
 
@@ -2643,7 +2641,6 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     /// A lone image copied as part of the text is also put on the pasteboard as itself.
     public override func writeSelection(to pboard: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
         guard super.writeSelection(to: pboard, types: types) else { return false }
-        defer { noteOwnCopy(to: pboard) }
         if let (_, attachment) = selectedImage {
             writeImage(attachment.block, to: pboard, clearing: false)
         } else if selectedRanges.count == 1, case let fragment = ownedStorage.attributedSubstring(from: selectedRange()),

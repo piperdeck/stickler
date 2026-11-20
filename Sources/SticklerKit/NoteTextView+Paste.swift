@@ -6,8 +6,6 @@ final class ClipboardWatch {
     var timer: Timer?
     /// The clipboard's change count when it was last looked at.
     var lastChangeCount = 0
-    /// The change count after this note last copied something itself, which is never pasted back.
-    var ownChangeCount: Int?
 
     var isRunning: Bool { timer != nil }
 
@@ -64,12 +62,6 @@ extension NoteTextView {
         checkClipboard()
     }
 
-    /// Notes that this note just put something on `pboard`, so the widgets don't paste it back.
-    func noteOwnCopy(to pboard: NSPasteboard) {
-        guard pboard.name == Self.clipboard.name else { return }
-        clipboardWatch.ownChangeCount = pboard.changeCount
-    }
-
     /// Pastes whatever's been copied since the last look into every `:paste` in the note.
     /// Returns whether anything was written.
     @discardableResult
@@ -78,7 +70,7 @@ extension NoteTextView {
         let count = pboard.changeCount
         guard count != clipboardWatch.lastChangeCount else { return false }
         clipboardWatch.lastChangeCount = count
-        guard count != clipboardWatch.ownChangeCount, isEditable, !hasMarkedText() else { return false }
+        guard isEditable, !hasMarkedText() else { return false }
         // Each widget is found again by its block after the one before it has written, since
         // writing moves things about.
         let blocks = widgetAttachments.filter { $0.1.block.kind == .paste }.map(\.1.block)

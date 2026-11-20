@@ -84,19 +84,18 @@ struct PasteWidgetTests {
         expect(shown(e) == "<w>\nZ\nY\n<w>\nX")
     }
 
-    func ignoresCopiesFromTheSameNote() {
+    func writesCopiesFromTheSameNote() {
         let c = Clipboard()
         defer { c.restore() }
         let e = editor(":paste\nhello", c)
         e.select(2, 5)
         c.pb.clearContents()
         expect(e.view.writeSelection(to: c.pb, types: [.string]))
-        var wrote = true
+        var wrote = false
         e.event { wrote = e.view.checkClipboard() }
-        expect(!wrote && shown(e) == "<w>\nhello")
-        // Another app's copy is written.
-        c.copy("there", into: e)
-        expect(shown(e) == "there\n<w>\nhello")
+        expect(wrote && shown(e) == "hello\n<w>\nhello")
+        // The copied text stays selected where it was.
+        expect(e.view.selectedRange() == NSRange(location: 8, length: 5))
     }
 
     func optionsSaveAndOpenOnClick() throws {
@@ -130,6 +129,6 @@ let pasteChecks: [(String, () throws -> Void)] = [
     ("PasteWidgetTests.insertsLinesGoingUp", { PasteWidgetTests().insertsLinesGoingUp() }),
     ("PasteWidgetTests.overwritesUntilEnd", { PasteWidgetTests().overwritesUntilEnd() }),
     ("PasteWidgetTests.overwritingHopsOverBlocksAndAddsLinesAtTheEnd", { PasteWidgetTests().overwritingHopsOverBlocksAndAddsLinesAtTheEnd() }),
-    ("PasteWidgetTests.ignoresCopiesFromTheSameNote", { PasteWidgetTests().ignoresCopiesFromTheSameNote() }),
+    ("PasteWidgetTests.writesCopiesFromTheSameNote", { PasteWidgetTests().writesCopiesFromTheSameNote() }),
     ("PasteWidgetTests.optionsSaveAndOpenOnClick", { try PasteWidgetTests().optionsSaveAndOpenOnClick() }),
 ]
