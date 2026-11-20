@@ -296,7 +296,8 @@ extension NoteTextView {
         default:
             break
         }
-        if name.hasPrefix("scroll") { return false }
+        // Scrolling leaves the cursors be, and so does a key that does nothing (it just beeps).
+        if name.hasPrefix("scroll") || name == "noop:" { return false }
         if name.hasPrefix("move") || name.hasPrefix("page") {
             if name.hasSuffix("AndModifySelection:") {
                 let base = Selector(String(name.dropLast("AndModifySelection:".count)) + ":")
