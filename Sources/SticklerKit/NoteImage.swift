@@ -35,6 +35,34 @@ public struct NoteImage: Codable, Equatable {
         }
     }
 
+    /// The part of the image that's shown, as fractions of its full width and height measured
+    /// from its top-left corner. The file itself is never changed, so a crop can always be
+    /// widened again or removed.
+    public struct Crop: Codable, Equatable {
+        public var x: Double
+        public var y: Double
+        public var width: Double
+        public var height: Double
+
+        public init(x: Double, y: Double, width: Double, height: Double) {
+            self.x = x
+            self.y = y
+            self.width = width
+            self.height = height
+        }
+
+        init(_ rect: NSRect) {
+            self.init(x: Double(rect.minX), y: Double(rect.minY), width: Double(rect.width), height: Double(rect.height))
+        }
+
+        /// As a rect in the unit square, kept inside it; nil when it's empty or not a number.
+        var rect: NSRect? {
+            guard [x, y, width, height].allSatisfy(\.isFinite) else { return nil }
+            let r = NSRect(x: x, y: y, width: width, height: height).intersection(NSRect(x: 0, y: 0, width: 1, height: 1))
+            return r.width > 0 && r.height > 0 ? r : nil
+        }
+    }
+
     public var location: Int
     /// The image's file name in the `ImageStore`.
     public var file: String
@@ -42,14 +70,17 @@ public struct NoteImage: Codable, Equatable {
     public var maxWidth: Double?
     public var alignment: Alignment
     public var background: Background?
+    /// Nil: the whole image is shown.
+    public var crop: Crop?
 
     public init(location: Int, file: String, maxWidth: Double? = nil, alignment: Alignment = .left,
-                background: Background? = nil) {
+                background: Background? = nil, crop: Crop? = nil) {
         self.location = location
         self.file = file
         self.maxWidth = maxWidth
         self.alignment = alignment
         self.background = background
+        self.crop = crop
     }
 
     public init(from decoder: Decoder) throws {
@@ -59,9 +90,10 @@ public struct NoteImage: Codable, Equatable {
         maxWidth = try c.decodeIfPresent(Double.self, forKey: .maxWidth)
         alignment = (try? c.decodeIfPresent(Alignment.self, forKey: .alignment)) ?? .left
         background = try? c.decodeIfPresent(Background.self, forKey: .background)
+        crop = (try? c.decodeIfPresent(Crop.self, forKey: .crop))?.flatMap { $0.rect.flatMap(ImageBlock.normalized).map(Crop.init) }
     }
 
-    enum CodingKeys: String, CodingKey { case location, file, maxWidth, alignment, background }
+    enum CodingKeys: String, CodingKey { case location, file, maxWidth, alignment, background, crop }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
@@ -70,6 +102,7 @@ public struct NoteImage: Codable, Equatable {
         try c.encodeIfPresent(maxWidth, forKey: .maxWidth)
         try c.encode(alignment, forKey: .alignment)
         try c.encodeIfPresent(background, forKey: .background)
+        try c.encodeIfPresent(crop, forKey: .crop)
     }
 }
 
@@ -245,40 +278,121 @@ final class ImageBlock: NSObject {
     var maxWidth: CGFloat?
     var alignment: NoteImage.Alignment
     var background: NoteImage.Background?
+    /// The part of the image shown, in the unit square from the top left (see `NoteImage.Crop`).
+    /// Nil: all of it.
+    var crop: NSRect? {
+        didSet { if crop != oldValue { croppedCache = nil } }
+    }
     let image: NSImage?
     /// Set while the image is being dragged somewhere else in the note.
     var isBeingMoved = false
+    /// Set while it's being cropped, when the crop overlay draws it instead.
+    var isBeingCropped = false
+    /// While it's being cropped: the crop being dragged and the width it shows at (nil: it fills
+    /// the width), so the note lays it out as it will be once the crop is done.
+    var cropPreview: (crop: NSRect, width: CGFloat?)?
+    private var croppedCache: NSImage?
 
     init(file: String, maxWidth: CGFloat? = nil, alignment: NoteImage.Alignment = .left,
-         background: NoteImage.Background? = nil, store: ImageStore = .shared) {
+         background: NoteImage.Background? = nil, crop: NSRect? = nil, store: ImageStore = .shared) {
         self.file = file
         self.maxWidth = maxWidth
         self.alignment = alignment
         self.background = background
+        self.crop = crop.flatMap(Self.normalized)
         image = store.image(for: file)
     }
 
     convenience init(_ image: NoteImage) {
         self.init(file: image.file, maxWidth: image.maxWidth.map { CGFloat($0) }, alignment: image.alignment,
-                  background: image.background)
+                  background: image.background, crop: image.crop?.rect)
     }
 
     func noteImage(at location: Int) -> NoteImage {
         NoteImage(location: location, file: file, maxWidth: maxWidth.map { Double($0) }, alignment: alignment,
-                  background: background)
+                  background: background, crop: crop.map(NoteImage.Crop.init))
     }
 
     func duplicate() -> ImageBlock {
-        ImageBlock(file: file, maxWidth: maxWidth, alignment: alignment, background: background)
+        ImageBlock(file: file, maxWidth: maxWidth, alignment: alignment, background: background, crop: crop)
     }
 
-    /// The image's own size in points; a stand-in for a missing file.
-    var naturalSize: NSSize {
+    /// A crop kept inside the unit square, or nil when it shows (all but a hair of) the whole image.
+    static func normalized(_ crop: NSRect) -> NSRect? {
+        let r = crop.intersection(NSRect(x: 0, y: 0, width: 1, height: 1))
+        guard r.width > 0, r.height > 0 else { return nil }
+        let whole: CGFloat = 0.0005
+        return r.minX < whole && r.minY < whole && r.maxX > 1 - whole && r.maxY > 1 - whole ? nil : r
+    }
+
+    /// The whole image's own size in points; a stand-in for a missing file.
+    var fullSize: NSSize {
         guard let size = image?.size, size.width > 0, size.height > 0 else { return NSSize(width: 160, height: 90) }
         return size
     }
 
-    var aspect: CGFloat { naturalSize.height / naturalSize.width }
+    /// The size in points of the part that's shown.
+    var naturalSize: NSSize {
+        let full = fullSize
+        guard let crop else { return full }
+        return NSSize(width: max(1, full.width * crop.width), height: max(1, full.height * crop.height))
+    }
+
+    /// The part of the image to draw, in the image's own (unflipped) coordinates; `.zero` for all of it.
+    var sourceRect: NSRect { sourceRect(for: crop) }
+
+    func sourceRect(for crop: NSRect?) -> NSRect {
+        guard let crop, let size = image?.size else { return .zero }
+        return NSRect(x: crop.minX * size.width, y: (1 - crop.maxY) * size.height,
+                      width: crop.width * size.width, height: crop.height * size.height)
+    }
+
+    /// The image as it's shown: cropped, when it is. Bitmaps keep their pixels exactly; vectors
+    /// are drawn at twice their size.
+    var shownImage: NSImage? {
+        guard let image else { return nil }
+        guard let crop else { return image }
+        if let croppedCache { return croppedCache }
+        var result: NSImage?
+        if image.representations.allSatisfy({ $0 is NSBitmapImageRep }),
+           let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            let w = CGFloat(cg.width), h = CGFloat(cg.height)
+            let pixels = NSRect(x: crop.minX * w, y: crop.minY * h, width: crop.width * w, height: crop.height * h).integral
+                .intersection(NSRect(x: 0, y: 0, width: w, height: h))
+            if !pixels.isEmpty, let cropped = cg.cropping(to: pixels) { result = NSImage(cgImage: cropped, size: naturalSize) }
+        }
+        if result == nil {
+            let size = naturalSize
+            let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int((size.width * 2).rounded()),
+                                       pixelsHigh: Int((size.height * 2).rounded()), bitsPerSample: 8, samplesPerPixel: 4,
+                                       hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
+            if let rep {
+                rep.size = size
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+                image.draw(in: NSRect(origin: .zero, size: size), from: sourceRect, operation: .copy, fraction: 1)
+                NSGraphicsContext.restoreGraphicsState()
+                let out = NSImage(size: size)
+                out.addRepresentation(rep)
+                result = out
+            }
+        }
+        croppedCache = result
+        return result
+    }
+
+    /// The cropped image as PNG, for copying and saving; nil when it isn't cropped.
+    var croppedPNG: Data? {
+        guard crop != nil, let shown = shownImage, let tiff = shown.tiffRepresentation,
+              let rep = NSBitmapImageRep(data: tiff) else { return nil }
+        return rep.representation(using: .png, properties: [:])
+    }
+
+    var aspect: CGFloat {
+        guard let preview = cropPreview else { return naturalSize.height / naturalSize.width }
+        let full = fullSize
+        return (full.height * preview.crop.height) / max(0.0001, full.width * preview.crop.width)
+    }
 
     // MARK: Geometry
 
@@ -294,7 +408,7 @@ final class ImageBlock: NSObject {
 
     func imageSize(cellWidth: CGFloat) -> NSSize {
         let room = Self.contentWidth(inCellWidth: cellWidth)
-        let width = max(Self.minWidth, min(maxWidth ?? room, room)).rounded()
+        let width = max(Self.minWidth, min((cropPreview.map(\.width) ?? maxWidth) ?? room, room)).rounded()
         return NSSize(width: width, height: (width * aspect).rounded())
     }
 
@@ -377,6 +491,8 @@ final class ImageCell: NSTextAttachmentCell {
 
     override func draw(withFrame cellFrame: NSRect, in controlView: NSView?, characterIndex charIndex: Int,
                        layoutManager: NSLayoutManager) {
+        // The crop overlay shows it while it's being cropped.
+        guard !block.isBeingCropped else { return }
         var selected = false
         if let view = controlView as? NSTextView, view.window?.firstResponder === view {
             // Outlined whenever it's selected, alone or with other images and text.
@@ -417,7 +533,7 @@ final class ImageCell: NSTextAttachmentCell {
             NSShadow().set()
         }
         if let image = block.image {
-            image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true,
+            image.draw(in: rect, from: block.sourceRect, operation: .sourceOver, fraction: 1, respectFlipped: true,
                        hints: [.interpolation: NSImageInterpolation.high.rawValue])
         } else {
             NSColor.labelColor.withAlphaComponent(0.06).setFill()
@@ -450,8 +566,7 @@ struct ImageEdge: Equatable {
     static let tolerance: CGFloat = 5
 
     /// The edge of `rect` under `point` (both in a flipped view), if any.
-    static func at(_ point: NSPoint, of rect: NSRect) -> ImageEdge? {
-        let t = tolerance
+    static func at(_ point: NSPoint, of rect: NSRect, tolerance t: CGFloat = tolerance) -> ImageEdge? {
         guard rect.insetBy(dx: -t, dy: -t).contains(point) else { return nil }
         let h = abs(point.x - rect.minX) <= t ? -1 : abs(point.x - rect.maxX) <= t ? 1 : 0
         let v = abs(point.y - rect.minY) <= t ? -1 : abs(point.y - rect.maxY) <= t ? 1 : 0

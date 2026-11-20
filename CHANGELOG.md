@@ -19,6 +19,11 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …).
   - Each copy goes where the widget is, and the widget moves on the way its arrow points. Text keeps its formatting, web addresses become chips and images come in as images.
   - Click it to choose between inserting new lines (the default) and overwriting the lines in its way. Overwriting keeps each line's indentation, list marker and heading marks and hops over images, tables and other widgets; at an `:end` it switches to inserting.
   - A dot in your accent color pulses on its chip while it watches, and a menu bar icon says how many are watching, brings Stickler forward, or deletes them all. "Pasted from your clipboard" shows briefly under the icon each time something is written.
+- Images can be cropped, and the original is kept, so a crop can always be widened again or removed:
+  - Right-click an image and choose Crop: the whole image shows faded around the part that's kept, over a faded note. Drag the crop's edges or corners, or drag inside it to move the image under it, then click Done (or press Return; Escape cancels).
+  - Or hold ⌘ and drag an image's edge or corner to crop it in one go.
+  - The note lays the image out as it'll be while you drag, so the edge you drag stays put and the image moves around it. An image that fills the width keeps filling it.
+  - Remove Crop, or ⌘-double-clicking the image, shows the whole image again. Copying or saving a cropped image gives other apps just the part that's shown.
 
 ## 0.3.1 - 2026-11-20
 

@@ -32,7 +32,8 @@ scripts/build.sh install    # also copies it to /Applications
 | Add an image | Paste it (a screenshot, an image copied from a browser, or image files copied in the Finder), or drag it in from the Finder, a browser or Photos. PNG, JPEG, GIF, HEIC, WebP, TIFF, PDF and SVG all work |
 | Move text or images | Drag a selection (text, images or both), or an image on its own, to another place in the note or into another note. Hold ⌥ to copy instead. Bold, italic, links and image settings come along. Images go between paragraphs, shown by a line; text goes where the caret shows. Dropped into another app, it's always a copy |
 | Resize an image | Drag its edge or corner to set its maximum width. Double-click it to make it fill the note's width |
-| Change an image | Right-click it: maximum width, fill width, alignment, a background color behind transparent images, Copy Image, Save Image… |
+| Crop an image | Right-click it and choose Crop, drag the crop's edges or corners (or drag inside it to move the image under it), then click Done (or press Return; Escape cancels). Or hold ⌘ and drag the image's edge or corner to crop it in one go. Remove Crop, or ⌘-double-clicking the image, shows the whole image again |
+| Change an image | Right-click it: maximum width, fill width, crop, alignment, a background color behind transparent images, Copy Image, Save Image… |
 | Add a widget (sum, word count, math, paste, end, rule) | Type `:` at the start of an empty line and pick one from the list (↑/↓ and Return, or click), or type its whole name and a space, like `:sum ` |
 | Make a widget look the other way | Click the arrow on its right |
 | Count characters instead of words | Click a `:wc` |
@@ -86,6 +87,8 @@ Links are shown as chips. A pasted web address, or a Markdown link like `[title]
 
 Images sit on lines of their own, never beside text. A pasted image is shown at its own size, or narrower to fit the note; one set to fill the width grows and shrinks with the note. Click an image to select it (Delete removes it, ⌘C copies it). Save Image… writes out the file exactly as it was pasted, in its original format.
 
+Cropping never changes the image's file: the note remembers which part to show, so a crop can be widened again, or removed, at any time. While cropping, the note fades and the whole image shows faintly around the part that's kept, even where it spreads over the text, and the image stays at the same scale, so it gets smaller as it's cropped (an image set to fill the width fills it again when you're done). A cropped image copied or dragged into another app, or saved with Save Image…, is just the part that's shown, as a PNG; copied into another note, it keeps the whole image and its crop.
+
 Brackets, quotes and backticks close themselves as you type; typing the closing character steps over the one that was added for you, and Backspace on an empty pair removes both. The title bar stays out of sight until the pointer reaches the top edge of a note.
 
 ## Settings
@@ -137,7 +140,7 @@ A table wider than the note runs on under the note's edge; scroll sideways over 
 
 ## Where notes live
 
-Each note is one JSON file in `~/Library/Application Support/Stickler/Notes/`. Bold and italic are stored as `[location, length]` ranges, and highlights as `[location, length, "color"]`. The text is stored as-is: leading tabs are indentation, a line starting with `• `, `[ ] `, `[x] ` or `> ` is a bullet, checklist item or quote line, and one starting with `# `, `## ` or `### ` is a heading. A tag is saved as its text, `#garden`. Link chips, images, note widgets and tables are each one U+FFFC character in the text, described in the note's `links`, `images`, `widgets` and `tables` lists by position. Pasted images are kept, unchanged, in `Images/` inside that folder, named by a hash of their contents; an image no note uses any more is deleted the next time Stickler starts.
+Each note is one JSON file in `~/Library/Application Support/Stickler/Notes/`. Bold and italic are stored as `[location, length]` ranges, and highlights as `[location, length, "color"]`. The text is stored as-is: leading tabs are indentation, a line starting with `• `, `[ ] `, `[x] ` or `> ` is a bullet, checklist item or quote line, and one starting with `# `, `## ` or `### ` is a heading. A tag is saved as its text, `#garden`. Link chips, images, note widgets and tables are each one U+FFFC character in the text, described in the note's `links`, `images`, `widgets` and `tables` lists by position. A cropped image has a `crop` with the part shown as fractions of the whole image (`x`, `y`, `width`, `height`, from its top-left corner). Pasted images are kept, unchanged, in `Images/` inside that folder, named by a hash of their contents; an image no note uses any more is deleted the next time Stickler starts.
 
 ## Development
 

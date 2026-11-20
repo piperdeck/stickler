@@ -333,6 +333,22 @@ enum Snapshots {
             pictured.window?.appearance = NSAppearance(named: appearance)
             try capture(pictured.window!, to: out.appendingPathComponent("note-images-\(name).png"))
 
+            // A cropped image, then the same image in crop mode with the crop being changed.
+            var croppedNote = imagesNote()
+            croppedNote.images[0].crop = NoteImage.Crop(x: 0.55, y: 0.3, width: 0.4, height: 0.6)
+            croppedNote.images[0].maxWidth = 120
+            let cropped = NoteWindowController(note: croppedNote, store: store)
+            cropped.window?.appearance = NSAppearance(named: appearance)
+            try capture(cropped.window!, to: out.appendingPathComponent("note-image-cropped-\(name).png"))
+            if let view = cropped.window?.contentView?.firstDescendant(of: NoteTextView.self),
+               let image = view.images.first, let attachment = view.textStorage?.attribute(.attachment, at: image.location, effectiveRange: nil) as? ImageAttachment,
+               let session = view.beginCrop(attachment, at: image.location, quick: false) {
+                session.crop = NSRect(x: 0.45, y: 0.15, width: 0.5, height: 0.7)
+                session.overlay.updateDoneButton()
+                try capture(cropped.window!, to: out.appendingPathComponent("note-image-cropping-\(name).png"))
+                view.endCrop(commit: false)
+            }
+
             let widgets = NoteWindowController(note: widgetsNote(), store: store)
             widgets.window?.appearance = NSAppearance(named: appearance)
             try capture(widgets.window!, to: out.appendingPathComponent("note-widgets-\(name).png"))
