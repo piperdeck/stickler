@@ -246,6 +246,40 @@ enum Snapshots {
         return note
     }
 
+    /// The caret while typing would highlight: plain, bold, italic and bold italic, each after
+    /// a word, on the given paper, drawn four times over so the dot's shape can be seen.
+    static func highlightCarets(paper color: NoteColor, dark: Bool) -> NSImage {
+        let scale: CGFloat = 4
+        let size = NSSize(width: 300, height: 34)
+        let paper = NotePalette.of(color).paper
+        let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)!
+        let image = NSImage(size: NSSize(width: size.width * scale, height: size.height * scale), flipped: true) { _ in
+            appearance.performAsCurrentDrawingAppearance {
+                paper.setFill()
+                NSRect(x: 0, y: 0, width: size.width * scale, height: size.height * scale).fill()
+                let transform = NSAffineTransform()
+                transform.scale(by: scale)
+                transform.concat()
+                let shapes: [(Bool, Bool, HighlightColor)] = [(false, false, .yellow), (true, false, .green),
+                                                               (false, true, .blue), (true, true, .pink)]
+                var x: CGFloat = 8
+                for (bold, italic, highlight) in shapes {
+                    let font = NSFontManager.shared.convert(.systemFont(ofSize: 14),
+                                                            toHaveTrait: [bold ? .boldFontMask : [], italic ? .italicFontMask : []])
+                    let word = NSAttributedString(string: "Ink", attributes: [.font: font, .foregroundColor: Theme.text])
+                    word.draw(at: NSPoint(x: x, y: 4))
+                    x += word.size().width + 1
+                    let caret = CaretOverlayView.Caret(rect: NSRect(x: x, y: 5, width: 1, height: 17), color: Theme.text,
+                                                       bold: bold, italic: italic, highlight: highlight)
+                    CaretOverlayView.draw(caret, paper: paper, dark: dark)
+                    x += 44
+                }
+            }
+            return true
+        }
+        return image
+    }
+
     static func run(directory: String) throws {
         let out = URL(fileURLWithPath: directory, isDirectory: true)
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
@@ -278,6 +312,13 @@ enum Snapshots {
             tagMenuWindow.appearance = NSAppearance(named: appearance)
             try capture(tagMenuWindow, to: out.appendingPathComponent("tag-menu-\(name).png"))
 
+            for paper in [NoteColor.yellow, .storm, .chalk] {
+                let carets = highlightCarets(paper: paper, dark: name == "dark")
+                if let tiff = carets.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) {
+                    try rep.representation(using: .png, properties: [:])?
+                        .write(to: out.appendingPathComponent("caret-highlight-\(paper.rawValue)-\(name).png"))
+                }
+            }
             for paper in [NoteColor.yellow, .coral, .sage, .storm, .dusk, .chalk] {
                 let lit = NoteWindowController(note: highlightsNote(paper), store: store)
                 lit.window?.appearance = NSAppearance(named: appearance)

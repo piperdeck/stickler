@@ -74,6 +74,31 @@ struct HighlightTests {
         expect(e.view.highlightSpans == [Highlight(0, 4)])
     }
 
+    func caretShowsTheComingHighlight() {
+        let e = Editor()
+        e.type("plain ")
+        expect(e.view.caretShape.highlight == nil)
+        e.event { e.view.toggleHighlight(nil) }
+        expect(e.view.caretShape.highlight == NoteTextView.highlightColor)
+        e.type("lit")
+        e.select(9)
+        expect(e.view.caretShape.highlight != nil)
+        // Not with a selection, and not once a new line starts plain.
+        e.select(6, 3)
+        expect(e.view.caretShape.highlight == nil)
+        e.select(9)
+        e.type("\n")
+        expect(e.view.caretShape.highlight == nil)
+        // The dot hangs from the caret's foot: under its middle, or under where an italic one leans to.
+        let rect = NSRect(x: 20, y: 10, width: 1, height: 20)
+        let upright = NoteTextView.caretDotRect(in: rect, italic: false)
+        expect(abs(upright.midX - rect.midX) < 0.01 && upright.minY < rect.maxY && upright.maxY > rect.maxY)
+        let italic = NoteTextView.caretDotRect(in: rect, italic: true)
+        let foot = NoteTextView.caretPath(in: rect, bold: false, italic: true).bounds.minX + 0.5
+        expect(abs(italic.midX - foot) < 0.01)
+        expect(NoteTextView.caretDotRect(in: rect, italic: false).width == NoteTextView.caretDotDiameter)
+    }
+
     func colorsChangeAndTheLastOneIsRemembered() {
         let e = Editor()
         e.type("one two")
@@ -248,6 +273,7 @@ let highlightChecks: [(String, () throws -> Void)] = [
     ("HighlightTests.highlightsAreSavedWithTheirColors", { try HighlightTests().highlightsAreSavedWithTheirColors() }),
     ("HighlightTests.shortcutTogglesTheSelectionsHighlight", { HighlightTests().shortcutTogglesTheSelectionsHighlight() }),
     ("HighlightTests.typingCarriesOnAndNewLinesStartPlain", { HighlightTests().typingCarriesOnAndNewLinesStartPlain() }),
+    ("HighlightTests.caretShowsTheComingHighlight", { HighlightTests().caretShowsTheComingHighlight() }),
     ("HighlightTests.colorsChangeAndTheLastOneIsRemembered", { HighlightTests().colorsChangeAndTheLastOneIsRemembered() }),
     ("HighlightTests.rightClickRecolorsOrRemovesTheWholeHighlight", { try HighlightTests().rightClickRecolorsOrRemovesTheWholeHighlight() }),
     ("HighlightTests.markdownWritesDoubleEquals", { HighlightTests().markdownWritesDoubleEquals() }),

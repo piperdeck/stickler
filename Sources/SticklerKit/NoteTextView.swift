@@ -313,7 +313,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             }
             let oldShape = caretShape
             super.typingAttributes = attrs
-            // Turning bold or italic on or off reshapes the caret straight away.
+            // Turning bold, italic or highlighting on or off reshapes the caret straight away.
             if window != nil, caretShape != oldShape { updateInsertionPointStateAndRestartTimer(true) }
         }
     }
@@ -1466,23 +1466,32 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     }
 
     /// The caret stays out of sight while an answer is selected. While bold is on it's thicker,
-    /// and while italic is on it leans like italic text does.
+    /// while italic is on it leans like italic text does, and while highlighting is on a dot of
+    /// the highlight's color hangs from its foot.
     public override func drawInsertionPoint(in rect: NSRect, color: NSColor, turnedOn flag: Bool) {
         let on = flag && selectedAnswer == nil
         let shape = caretShape
-        guard on, shape.bold || shape.italic else {
+        guard on, shape.bold || shape.italic || shape.highlight != nil else {
             caretOverlay.caret = nil
             return super.drawInsertionPoint(in: rect, color: color, turnedOn: on)
         }
         super.drawInsertionPoint(in: rect, color: color, turnedOn: false)
-        caretOverlay.caret = CaretOverlayView.Caret(rect: rect, color: color, bold: shape.bold, italic: shape.italic)
+        caretOverlay.caret = CaretOverlayView.Caret(rect: rect, color: color, bold: shape.bold, italic: shape.italic,
+                                                    highlight: shape.highlight)
     }
 
-    /// Whatever is typed next: bold, italic, or both.
-    var caretShape: (bold: Bool, italic: Bool) {
-        guard selectedRange().length == 0, selectedRanges.count == 1 else { return (false, false) }
+    /// Whatever is typed next: bold, italic, highlighted, or any mix.
+    struct CaretShape: Equatable {
+        var bold = false
+        var italic = false
+        var highlight: HighlightColor?
+    }
+
+    var caretShape: CaretShape {
+        guard selectedRange().length == 0, selectedRanges.count == 1 else { return CaretShape() }
         let attrs = typingAttributes
-        return (attrs[.stBold] != nil, attrs[.stItalic] != nil)
+        return CaretShape(bold: attrs[.stBold] != nil, italic: attrs[.stItalic] != nil,
+                          highlight: (attrs[.stHighlight] as? String).flatMap(HighlightColor.init(rawValue:)))
     }
 
     /// How far an italic caret leans: about the slant of the system font's italic.
@@ -1502,6 +1511,18 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         path.line(to: NSPoint(x: x - lean, y: rect.maxY))
         path.close()
         return path
+    }
+
+    /// How wide the dot under a highlighting caret is, border included.
+    static let caretDotDiameter: CGFloat = 7
+
+    /// The dot under a highlighting caret in `rect`: centred under the caret's foot (which an
+    /// italic caret's lean moves left), its top border running into the caret so they read as one.
+    static func caretDotRect(in rect: NSRect, italic: Bool) -> NSRect {
+        let lean = italic ? rect.height * caretSlant / 2 : 0
+        let border = max(rect.width, 1)
+        let d = caretDotDiameter
+        return NSRect(x: rect.midX - lean - d / 2, y: rect.maxY - border, width: d, height: d)
     }
 
     private func validateFormatItem(_ item: NSValidatedUserInterfaceItem) -> Bool? {
@@ -2721,7 +2742,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     }
 }
 
-/// Draws the caret while bold or italic is on, over the text and its margins. The text view
+/// Draws the caret while bold, italic or highlighting is on, over the text and its margins. The text view
 /// says where and when (as the caret blinks); this view just shows it.
 final class CaretOverlayView: NSView {
     struct Caret: Equatable {
@@ -2729,6 +2750,7 @@ final class CaretOverlayView: NSView {
         var color: NSColor
         var bold: Bool
         var italic: Bool
+        var highlight: HighlightColor?
     }
 
     var caret: Caret? {
@@ -2743,13 +2765,37 @@ final class CaretOverlayView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     private func area(of caret: Caret) -> NSRect {
-        NoteTextView.caretPath(in: caret.rect, bold: caret.bold, italic: caret.italic).bounds.insetBy(dx: -2, dy: -2)
+        var area = NoteTextView.caretPath(in: caret.rect, bold: caret.bold, italic: caret.italic).bounds
+        if caret.highlight != nil { area = area.union(NoteTextView.caretDotRect(in: caret.rect, italic: caret.italic)) }
+        return area.insetBy(dx: -2, dy: -2)
     }
 
     override func draw(_ dirtyRect: NSRect) {
         // Only while the note's text has the keyboard, in case the caret stopped without saying so.
         guard let caret, let window, window.isKeyWindow, window.firstResponder === superview else { return }
+        Self.draw(caret, paper: (superview as? NoteTextView)?.palette.paper ?? Theme.paper,
+                  dark: Theme.isDark(effectiveAppearance))
+    }
+
+    /// Draws `caret` into the current context, on a note of color `paper`.
+    static func draw(_ caret: Caret, paper: NSColor, dark: Bool) {
         caret.color.setFill()
         NoteTextView.caretPath(in: caret.rect, bold: caret.bold, italic: caret.italic).fill()
+        guard let highlight = caret.highlight, let context = NSGraphicsContext.current else { return }
+        // Bordered at a regular caret's width, even when the caret itself is bold.
+        let border = max(caret.rect.width, 1)
+        let dot = NSBezierPath(ovalIn: NoteTextView.caretDotRect(in: caret.rect, italic: caret.italic)
+            .insetBy(dx: border / 2, dy: border / 2))
+        // Inked onto paper as highlights are, rather than over whatever's under the dot.
+        paper.setFill()
+        dot.fill()
+        context.saveGraphicsState()
+        if !dark { context.compositingOperation = .multiply }
+        highlight.fill.setFill()
+        dot.fill()
+        context.restoreGraphicsState()
+        dot.lineWidth = border
+        caret.color.setStroke()
+        dot.stroke()
     }
 }
