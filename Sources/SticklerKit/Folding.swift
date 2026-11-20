@@ -97,7 +97,10 @@ extension NoteTextView {
     var foldedRanges: [NSRange] { NoteDocument.spans(of: .stFolded, in: ownedStorage).map(\.range) }
 
     /// The paragraphs that are collapsed and have something under them, by start offset.
-    var collapsedParagraphs: [Int] { FoldParser.sections(in: ownedStorage).map(\.paragraph.location) }
+    /// Where the collapsed paragraphs start, in the note as it's saved.
+    var collapsedParagraphs: [Int] {
+        FoldParser.sections(in: ownedStorage).map { NoteDocument.expandedLocation($0.paragraph.location, in: ownedStorage) }
+    }
 
     func isCollapsed(_ para: NSRange) -> Bool {
         var found = false

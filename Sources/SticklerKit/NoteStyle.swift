@@ -26,18 +26,14 @@ enum Theme {
     static let headingMark = NSColor(name: "SticklerHeadingMark") { appearance in
         isDark(appearance) ? NSColor(white: 1, alpha: 0.10) : NSColor(white: 0, alpha: 0.10)
     }
-    /// The thin rounded border around `#tags`: the accent color chosen in System Settings,
-    /// faded. It's read each time, so a change of accent shows at the next redraw.
-    static let tagBorder = NSColor(name: "SticklerTagBorder") { appearance in
-        let accent = NSColor.controlAccentColor.usingColorSpace(.sRGB) ?? .controlAccentColor
-        return accent.withAlphaComponent(isDark(appearance) ? 0.42 : 0.35)
-    }
-    /// The `#` of a tag: faded, so the name stands out.
-    static let tagHash = NSColor(name: "SticklerTagHash") { appearance in
-        isDark(appearance) ? NSColor(white: 1, alpha: 0.4) : NSColor(white: 0, alpha: 0.38)
-    }
     /// Answers worked out by a math widget: the accent color chosen in System Settings.
     static var mathAnswer: NSColor { .controlAccentColor }
+    /// Behind a tag: the accent color chosen in System Settings, lightened so the dark text
+    /// on it reads. It's read each time, so a change of accent shows at the next redraw.
+    static let tagFill = NSColor(name: "SticklerTagFill") { appearance in
+        let accent = NSColor.controlAccentColor.usingColorSpace(.sRGB) ?? .controlAccentColor
+        return accent.blended(withFraction: isDark(appearance) ? 0.42 : 0.55, of: .white) ?? accent
+    }
     static func isDark(_ appearance: NSAppearance) -> Bool {
         appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
     }
@@ -49,6 +45,9 @@ public struct NotePalette {
     public let paper: NSColor
     let titleBar: NSColor
     let codeBackground: NSColor
+    /// A tag's text: a deep shade of the note's own color, the same in light and dark mode,
+    /// since it sits on the tag's light fill either way.
+    let tagText: NSColor
 
     private static var cache: [NoteColor: NotePalette] = [:]
 
@@ -73,6 +72,9 @@ public struct NotePalette {
         codeBackground = NSColor(name: "SticklerCodeBackground-\(color.rawValue)") {
             Theme.isDark($0) ? NSColor(white: 1, alpha: 0.08) : lightCode
         }
+        var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        (lightPaper.usingColorSpace(.sRGB) ?? lightPaper).getHue(&h, saturation: &s, brightness: &b, alpha: &a)
+        tagText = NSColor(hue: h, saturation: min(1, s * 2.4), brightness: 0.28, alpha: 1)
     }
 
     /// Light and dark paper, in the spirit of Google Keep's palette.
@@ -242,23 +244,12 @@ public final class NoteStyle {
         monoFaces[(isBold ? 1 : 0) + (isItalic ? 2 : 0)]
     }
 
-    /// Between a tag's text and its border.
-    static let tagPadding: CGFloat = 3
-    /// The border around a tag.
-    static let tagBorderWidth: CGFloat = 2
-    /// The room a tag takes on each side beyond its text: its padding, its border, and a
-    /// little clear space beyond, so the caret beside a tag stays clear of the border.
-    static let tagSpace: CGFloat = tagPadding + tagBorderWidth + 1.5
-
     /// Inset of code from the edges of its block's background.
     var codePadding: CGFloat { (fontSize * 0.6).rounded() }
 
-    /// `startsWithTag`: the paragraph's first line opens with a tag, so it starts in by the
-    /// room the tag takes to its left.
     func paragraphStyle(indent: Int, hasMarker: Bool, inCodeBlock: Bool = false, heading: Int = 0,
-                        endsCodeBlock: Bool = false, startsWithTag: Bool = false) -> NSParagraphStyle {
-        let key = (((indent * 4 + (hasMarker ? 1 : 0) + (inCodeBlock ? 2 : 0)) * 8 + heading) * 2 + (endsCodeBlock ? 1 : 0)) * 2
-            + (startsWithTag ? 1 : 0)
+                        endsCodeBlock: Bool = false) -> NSParagraphStyle {
+        let key = ((indent * 4 + (hasMarker ? 1 : 0) + (inCodeBlock ? 2 : 0)) * 8 + heading) * 2 + (endsCodeBlock ? 1 : 0)
         if let cached = paragraphStyles[key] { return cached }
         let style = NSMutableParagraphStyle()
         style.lineSpacing = lineSpacing
@@ -271,7 +262,7 @@ public final class NoteStyle {
         // Inline code is set in a smaller monospaced face, so a line holding nothing else
         // would otherwise come out shorter than its neighbours.
         if !inCodeBlock && heading == 0 { style.minimumLineHeight = textLineHeight }
-        style.firstLineHeadIndent = pad + (startsWithTag ? NoteStyle.tagSpace : 0)
+        style.firstLineHeadIndent = pad
         style.headIndent = CGFloat(indent) * indentWidth + (hasMarker ? markerWidth : 0) + pad
         style.tailIndent = -pad
         style.lineBreakMode = .byWordWrapping
@@ -346,13 +337,9 @@ enum NoteStyler {
                                        style: NoteStyle, inCodeBlock: Bool, endsCodeBlock: Bool) {
         let prefix = LineParser.parse(ns, paragraphRange: para)
         let heading = inCodeBlock ? 0 : HeadingParser.level(ns, prefix)
-        let codeSpans = inCodeBlock ? [] : CodeParser.inlineSpans(ns, in: prefix.contentRange)
-        let tags = inCodeBlock ? [] : TagParser.spans(ns, in: prefix.contentRange, skipping: codeSpans)
-        let tagAtContentStart = tags.first?.location == prefix.contentStart
         let paragraphStyle = style.paragraphStyle(indent: prefix.indent, hasMarker: prefix.marker != nil,
                                                   inCodeBlock: inCodeBlock, heading: heading,
-                                                  endsCodeBlock: endsCodeBlock,
-                                                  startsWithTag: tagAtContentStart && prefix.length == 0)
+                                                  endsCodeBlock: endsCodeBlock)
         let isFence = inCodeBlock && CodeParser.isFence(ns, prefix)
         let color = isFence ? Theme.codeDelimiter : prefix.marker == .checked ? Theme.checkedText : Theme.text
 
@@ -379,20 +366,7 @@ enum NoteStyler {
         }
 
         if !inCodeBlock {
-            for tag in tags {
-                storage.addAttribute(.stTag, value: true, range: tag)
-                // Tags take room on each side for their border: after their last character, and
-                // after the one before them. One opening the line's text gets its room before
-                // it from the paragraph's indent, or from the indent or marker before it, below.
-                storage.addAttribute(.kern, value: NoteStyle.tagSpace, range: NSRange(location: NSMaxRange(tag) - 1, length: 1))
-                if tag.location > prefix.contentStart {
-                    storage.addAttribute(.kern, value: NoteStyle.tagSpace, range: NSRange(location: tag.location - 1, length: 1))
-                }
-                // On a checked item the whole line is faded already.
-                if prefix.marker != .checked {
-                    storage.addAttribute(.foregroundColor, value: Theme.tagHash, range: NSRange(location: tag.location, length: 1))
-                }
-            }
+            let codeSpans = CodeParser.inlineSpans(ns, in: prefix.contentRange)
             for span in codeSpans {
                 storage.addAttribute(.stInlineCode, value: true, range: span)
                 storage.addAttribute(.font, value: style.monoFont(bold: false, italic: false), range: span)
@@ -420,11 +394,6 @@ enum NoteStyler {
                                   range: glyphs)
             storage.addAttribute(.kern, value: style.kern(for: marker),
                                  range: NSRange(location: NSMaxRange(glyphs), length: 1))
-        }
-        if tagAtContentStart {
-            let before = NSRange(location: prefix.contentStart - 1, length: 1)
-            let kern = storage.attribute(.kern, at: before.location, effectiveRange: nil) as? CGFloat ?? 0
-            storage.addAttribute(.kern, value: kern + NoteStyle.tagSpace, range: before)
         }
     }
 }

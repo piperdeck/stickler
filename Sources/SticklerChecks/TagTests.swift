@@ -4,15 +4,9 @@ import AppKit
 /// `#tags`: what counts as one, how they're shown, offered, searched and copied.
 @MainActor
 struct TagTests {
-    private func tagTexts(_ text: String) -> [String] {
-        let e = Editor()
-        e.view.setContent(NoteDocument.attributedString(text: text, bold: [], italic: []))
-        let ns = e.text as NSString
-        var found: [String] = []
-        e.view.textStorage!.enumerateAttribute(.stTag, in: NSRange(location: 0, length: ns.length)) { value, range, _ in
-            if value != nil { found.append(ns.substring(with: range)) }
-        }
-        return found
+    /// The names of the tag objects in an editor, in order.
+    private func tagNames(_ e: Editor) -> [String] {
+        NoteDocument.tagAttachments(in: e.view.textStorage!).map(\.1.name)
     }
 
     func findsTagsButNotHeadingsOrCode() {
@@ -28,46 +22,90 @@ struct TagTests {
         expect(Note(text: "a #Trip\nb").tags == ["Trip"])
     }
 
-    func tagsAreMarkedForDisplay() {
-        expect(tagTexts("Plan #trip today\n# Title #ideas\n`#nope` #yes-") == ["#trip", "#ideas", "#yes"])
+    /// A typed tag stays text while it's being typed, and becomes one object when it's finished.
+    func typedTagsBecomeObjects() {
         let e = Editor()
         e.type("a #tag")
-        expect(e.attribute(.stTag, at: 2) != nil)
-        // Typing on after a tag isn't part of it once there's a space.
-        e.type(" more")
-        expect(e.attribute(.stTag, at: e.text.utf16.count - 1) == nil)
-        expect(e.view.typingAttributes[.stTag] == nil)
+        expect(e.text == "a #tag" && tagNames(e).isEmpty)
+        e.type(" b")
+        expect(e.text == "a \u{FFFC} b" && tagNames(e) == ["tag"])
+        // Saved, it's text again.
+        expect(e.view.plainText == "a #tag b")
+        // Punctuation and Return finish a tag too.
+        e.type(" #x.\n#y\n")
+        expect(tagNames(e) == ["tag", "x", "y"])
+        expect(e.view.plainText == "a #tag b #x.\n#y\n")
+        // Not in code, and not a heading or a number.
+        e.type("`#code` # head #42 ")
+        expect(tagNames(e) == ["tag", "x", "y"])
     }
 
-    /// A tag keeps room beside it for its border: after it, after the character before it,
-    /// or, opening a paragraph, in the paragraph's first-line indent.
-    func tagsKeepRoomForTheirBorder() {
+    /// Undo after finishing a tag goes back to typing it, as text.
+    func undoingATagLeavesItsText() {
         let e = Editor()
-        e.type("a #tag b\n#first\n• #item")
-        let ns = e.text as NSString
-        expect(e.attribute(.kern, at: 1) as? CGFloat == NoteStyle.tagSpace)
-        expect(e.attribute(.kern, at: 5) as? CGFloat == NoteStyle.tagSpace)
-        expect(e.attribute(.kern, at: 6) == nil)
-        let first = ns.range(of: "#first").location
-        let style = e.attribute(.paragraphStyle, at: first) as? NSParagraphStyle
-        expect(style?.firstLineHeadIndent == NoteStyle.tagSpace)
-        expect(e.attribute(.kern, at: first) == nil)
-        // After a marker, its own room and the tag's add up.
-        let item = ns.range(of: "#item").location
-        let markerKern = e.view.style.kern(for: .bullet)
-        expect(e.attribute(.kern, at: item - 1) as? CGFloat == markerKern + NoteStyle.tagSpace)
-        // None of it is typed on with the next character.
-        expect(e.view.typingAttributes[.kern] == nil)
+        e.type("a #tag ")
+        expect(tagNames(e) == ["tag"])
+        e.undo.undo()
+        expect(e.text == "a #tag" && tagNames(e).isEmpty)
+        // And it isn't made again straight away.
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        expect(tagNames(e).isEmpty)
     }
 
-    func tagHashIsFaded() {
+    /// Moving the caret away from a tag being typed finishes it, once the move has settled.
+    func movingAwayFinishesATag() {
         let e = Editor()
-        e.type("a #tag\n[x] done #tag")
-        expect(e.attribute(.foregroundColor, at: 2) as? NSColor == Theme.tagHash)
-        expect(e.attribute(.foregroundColor, at: 3) as? NSColor != Theme.tagHash)
-        // A checked item is faded all over, its tags included.
-        let checked = (e.text as NSString).range(of: "#tag", options: .backwards).location
-        expect(e.attribute(.foregroundColor, at: checked) as? NSColor != Theme.tagHash)
+        e.type("one\ntwo #tag")
+        e.select(1)
+        expect(tagNames(e).isEmpty)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        expect(tagNames(e) == ["tag"])
+        expect(e.caret == 1)
+    }
+
+    /// A tag is one character: it's deleted whole, and can't be bold or italic.
+    func tagsAreWhole() {
+        let e = Editor()
+        e.type("x #tag ")
+        e.backspace()
+        e.backspace()
+        expect(e.text == "x " && tagNames(e).isEmpty)
+        e.type("#tag more")
+        e.select(0, (e.text as NSString).length)
+        e.event { e.view.toggleBold(nil) }
+        expect(e.view.plainText == "x #tag more")
+        expect(e.view.boldSpans == [Span(0, 2), Span(6, 5)])
+    }
+
+    /// Loaded, a note's `#tags` are tag objects (not in code), and everything saved, with
+    /// every location in it, is as it was.
+    func tagsLoadAndSaveAsText() {
+        let mark = "\u{FFFC}"
+        let text = "#trip ideas \(mark)\n```\n#code\n```\nmore #x"
+        let note = Note(text: text, bold: [Span(0, 5), Span(6, 5)],
+                        links: [NoteLink(location: 12, url: "https://example.com", title: "Example")])
+        let e = Editor()
+        e.view.setContent(NoteDocument.attributedString(note))
+        expect(tagNames(e) == ["trip", "x"])
+        expect(e.view.plainText == text)
+        // The tag drops the bold it had as text.
+        expect(e.view.boldSpans == [Span(6, 5)])
+        expect(e.view.links.map(\.location) == [12])
+        expect(NoteDocument.expandedLocation(3, in: e.view.textStorage!) == 7)
+    }
+
+    /// Pasted `#tags` become tags, except into code.
+    func pastedTagsBecomeTags() {
+        let e = Editor()
+        let pb = NSPasteboard(name: NSPasteboard.Name("stickler-test-\(UUID().uuidString)"))
+        defer { pb.releaseGlobally() }
+        pb.declareTypes([.string], owner: nil)
+        pb.setString("see #home and `#code`", forType: .string)
+        var pasted = false
+        e.event { pasted = e.view.readSelection(from: pb, type: .string) }
+        expect(pasted)
+        expect(tagNames(e) == ["home"])
+        expect(e.view.plainText == "see #home and `#code`")
     }
 
     func countsTagsAcrossNotes() {
@@ -85,7 +123,8 @@ struct TagTests {
         e.type("e")
         expect(e.view.tagCompletion?.matches.map(\.name) == ["weekend"])
         e.returnKey()
-        expect(e.text == "Plan #weekend")
+        // Completing makes the tag.
+        expect(e.view.plainText == "Plan #weekend" && tagNames(e) == ["weekend"])
         expect(e.view.tagCompletion == nil)
         // A tag typed out in full needs no completing.
         e.type(" #home")
@@ -211,9 +250,12 @@ struct TagTests {
 @MainActor
 let tagChecks: [(String, () throws -> Void)] = [
     ("TagTests.findsTagsButNotHeadingsOrCode", { TagTests().findsTagsButNotHeadingsOrCode() }),
-    ("TagTests.tagsAreMarkedForDisplay", { TagTests().tagsAreMarkedForDisplay() }),
-    ("TagTests.tagHashIsFaded", { TagTests().tagHashIsFaded() }),
-    ("TagTests.tagsKeepRoomForTheirBorder", { TagTests().tagsKeepRoomForTheirBorder() }),
+    ("TagTests.typedTagsBecomeObjects", { TagTests().typedTagsBecomeObjects() }),
+    ("TagTests.undoingATagLeavesItsText", { TagTests().undoingATagLeavesItsText() }),
+    ("TagTests.movingAwayFinishesATag", { TagTests().movingAwayFinishesATag() }),
+    ("TagTests.tagsAreWhole", { TagTests().tagsAreWhole() }),
+    ("TagTests.tagsLoadAndSaveAsText", { TagTests().tagsLoadAndSaveAsText() }),
+    ("TagTests.pastedTagsBecomeTags", { TagTests().pastedTagsBecomeTags() }),
     ("TagTests.countsTagsAcrossNotes", { TagTests().countsTagsAcrossNotes() }),
     ("TagTests.typingATagOffersKnownTags", { TagTests().typingATagOffersKnownTags() }),
     ("TagTests.tagsInThisNoteAreOfferedToo", { TagTests().tagsInThisNoteAreOfferedToo() }),

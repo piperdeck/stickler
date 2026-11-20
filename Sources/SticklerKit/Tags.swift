@@ -1,15 +1,10 @@
 import Foundation
 
-extension NSAttributedString.Key {
-    /// Display-only: a `#tag`, `#` included.
-    static let stTag = NSAttributedString.Key("app.stickler.tag")
-}
-
-/// Finds `#tags` in a note: a `#` straight after the start of a line, a space or an opening
+/// Finds `#tags` in text: a `#` straight after the start of a line, a space or an opening
 /// bracket or quote, followed by letters, digits, `_` and `-`, with at least one letter
 /// (so `#1` and `issue #42` aren't tags). `# ` with a space is a heading, never a tag, and
-/// nothing in code is a tag. Like code, a tag is only text: this decides how it's displayed,
-/// what the archive filters by, and what's offered while one is typed.
+/// nothing in code is a tag. In a saved note a tag is this text; in the editor it's a single
+/// object (`TagAttachment`), made from the text as it's loaded, pasted or typed.
 public enum TagParser {
     /// Whether `c` can be part of a tag's name.
     static func isNameCharacter(_ c: unichar) -> Bool {
@@ -63,24 +58,42 @@ public enum TagParser {
         return spans
     }
 
+    /// The tags in the paragraphs `range` touches, `#` included, skipping inline code and any
+    /// paragraph `inCodeBlock` says is in a code block.
+    static func spans(_ ns: NSString, inParagraphsOf range: NSRange, inCodeBlock: (NSRange) -> Bool) -> [NSRange] {
+        guard ns.length > 0 else { return [] }
+        let start = min(range.location, ns.length)
+        let all = ns.paragraphRange(for: NSRange(location: start, length: min(range.length, ns.length - start)))
+        var found: [NSRange] = []
+        var loc = all.location
+        while loc < NSMaxRange(all) {
+            let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
+            guard para.length > 0 else { break }
+            loc = NSMaxRange(para)
+            guard !inCodeBlock(para) else { continue }
+            let prefix = LineParser.parse(ns, paragraphRange: para)
+            found += spans(ns, in: prefix.contentRange, skipping: CodeParser.inlineSpans(ns, in: prefix.contentRange))
+        }
+        return found
+    }
+
+    /// Every tag in `ns`, `#` included, outside code.
+    static func allSpans(_ ns: NSString) -> [NSRange] {
+        let blocks = CodeParser.fencedBlocks(ns)
+        return spans(ns, inParagraphsOf: NSRange(location: 0, length: ns.length)) { para in
+            blocks.contains { NSLocationInRange(para.location, $0) }
+        }
+    }
+
     /// Every tag in a note's text, without its `#`, in order, each spelling once. Code blocks
     /// and inline code are skipped.
     public static func tags(in text: String) -> [String] {
         let ns = text as NSString
-        let blocks = CodeParser.fencedBlocks(ns)
         var seen = Set<String>()
         var tags: [String] = []
-        var loc = 0
-        while loc < ns.length {
-            let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
-            loc = NSMaxRange(para)
-            guard !blocks.contains(where: { NSLocationInRange(para.location, $0) }) else { continue }
-            let prefix = LineParser.parse(ns, paragraphRange: para)
-            let code = CodeParser.inlineSpans(ns, in: prefix.contentRange)
-            for span in spans(ns, in: prefix.contentRange, skipping: code) {
-                let name = ns.substring(with: NSRange(location: span.location + 1, length: span.length - 1))
-                if seen.insert(name).inserted { tags.append(name) }
-            }
+        for span in allSpans(ns) {
+            let name = ns.substring(with: NSRange(location: span.location + 1, length: span.length - 1))
+            if seen.insert(name).inserted { tags.append(name) }
         }
         return tags
     }

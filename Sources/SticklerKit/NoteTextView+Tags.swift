@@ -42,7 +42,9 @@ extension NoteTextView {
         let query = ns.substring(with: range)
         let key = TagParser.key(query)
         // This note's tags (bar the one being typed) come first, so their spelling wins.
-        let own = TagParser.tags(in: ns.replacingCharacters(in: NSRange(location: hash, length: range.length + 1), with: " "))
+        let others = NSMutableAttributedString(attributedString: ownedStorage)
+        others.replaceCharacters(in: NSRange(location: hash, length: range.length + 1), with: " ")
+        let own = TagParser.tags(in: NoteDocument.expandingTags(others).string)
         let matches = TagCount.counting([own] + otherNotesTags()).filter {
             let candidate = TagParser.key($0.name)
             return candidate.hasPrefix(key) && candidate != key
@@ -70,15 +72,77 @@ extension NoteTextView {
         return candidate
     }
 
-    /// Replaces the typed part of a tag with the whole tag.
+    /// Replaces the typed tag, `#` and all, with the chosen tag.
     func insertTag(_ tag: TagCount, replacing range: NSRange) {
         hideCompletionMenu()
-        let length = (tag.name as NSString).length
+        let typed = NSRange(location: range.location - 1, length: range.length + 1)
         asSeparateUndoStep {
-            applyEdits([(range, tag.name)], selection: NSRange(location: range.location + length, length: 0),
-                       actionName: "Complete Tag")
+            replaceWithTags([(typed, tag.name)], actionName: "Complete Tag")
         }
         // Completing never reopens the list for the same tag.
         hideCompletionMenu()
+    }
+
+    // MARK: Making tags from typing
+
+    /// Turns `#tag` text in the paragraphs `range` touches into tags, except one the caret is
+    /// at the end of, unless `finishing`: that one's still being typed. Each round of tags made
+    /// is an undo step of its own, like autocorrect.
+    func makeTypedTags(around range: NSRange, finishing: Bool = false) {
+        guard isEditable, !isMakingTags, !tagMakingPaused, !hasMarkedText(), ownedStorage.length > 0 else { return }
+        let sel = selectedRange()
+        let typing = selectedRanges.count == 1 && sel.length == 0 && !finishing ? sel.location : nil
+        let spans = TagParser.spans(ns, inParagraphsOf: range) { para in
+            self.ownedStorage.attribute(.stCodeBlock, at: para.location, effectiveRange: nil) != nil
+        }.filter { NSMaxRange($0) != typing }
+        guard !spans.isEmpty else { return }
+        let edits = spans.map { ($0, ns.substring(with: NSRange(location: $0.location + 1, length: $0.length - 1))) }
+        // Made after the caret moved, outside any event, the change needs a group of its own.
+        let undo = undoManager
+        let opened = undo.map { $0.groupingLevel == 0 } ?? false
+        if opened { undo?.beginUndoGrouping() }
+        asSeparateUndoStep { replaceWithTags(edits, actionName: "Make Tag") }
+        if opened { undo?.endUndoGrouping() }
+    }
+
+    /// Replaces each range with a tag of that name, as one undoable change, keeping the
+    /// selection where it was in the text around them.
+    func replaceWithTags(_ edits: [(NSRange, String)], actionName: String) {
+        let sorted = edits.sorted { $0.0.location < $1.0.location }
+        guard shouldChangeText(inRanges: sorted.map { NSValue(range: $0.0) },
+                               replacementStrings: sorted.map { _ in "\u{FFFC}" }) else { return }
+        isMakingTags = true
+        defer { isMakingTags = false }
+        let old = selectedRange()
+        ownedStorage.beginEditing()
+        for (range, name) in sorted.reversed() {
+            ownedStorage.replaceCharacters(in: range, with: TagAttachment.string(name: name, attributes: attributesForInsertion(at: range)))
+        }
+        ownedStorage.endEditing()
+        didChangeText()
+        undoManager?.setActionName(actionName)
+        let placed = sorted.map { ($0.0, "\u{FFFC}") }
+        let start = Self.map(old.location, through: placed)
+        let end = Self.map(NSMaxRange(old), through: placed)
+        setSelectedRange(NSRange(location: start, length: max(0, end - start)))
+    }
+
+    /// After the caret moves (a click, an arrow key), any tag it left behind is finished. Done
+    /// once the move has settled, outside whatever edit or event moved it.
+    func scheduleTagMaking(from old: Int) {
+        let now = selectedRange().location
+        // Every place the caret has been since the last round, so none is missed.
+        let low = min(old, now, tagMakingSpan?.lowerBound ?? .max)
+        let high = max(old, now, tagMakingSpan?.upperBound ?? 0)
+        tagMakingSpan = low...high
+        guard !tagMakingScheduled else { return }
+        tagMakingScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let span = self.tagMakingSpan else { return }
+            self.tagMakingScheduled = false
+            self.tagMakingSpan = nil
+            let low = min(span.lowerBound, self.ns.length), high = min(span.upperBound, self.ns.length)
+            self.makeTypedTags(around: NSRange(location: low, length: high - low))
+        }
     }
 }

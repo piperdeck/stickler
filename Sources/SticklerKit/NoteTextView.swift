@@ -28,6 +28,14 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     var dismissedTagCompletion: TagCompletion?
     /// The tags used in other notes, one list per note, offered while a tag is typed.
     public var otherNotesTags: () -> [[String]] = { [] }
+    /// Set while typed `#tag` text is being turned into tags.
+    var isMakingTags = false
+    var tagMakingScheduled = false
+    /// The stretch of text the caret has moved over since tags were last made.
+    var tagMakingSpan: ClosedRange<Int>?
+    /// After an undo or redo, typed tags aren't made again until the next key or click, so
+    /// undoing a tag leaves its text for now instead of making it again straight away.
+    var tagMakingPaused = false
     /// What the widgets worked out after the last edit.
     var widgetResults = WidgetEngine.Results()
     /// The math answer selected by clicking it: the location of the character it's drawn after.
@@ -88,6 +96,9 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         layout.addTextContainer(container)
         super.init(frame: frame, textContainer: container)
         ownedStorage.delegate = self
+        for name in [Notification.Name.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
+            NotificationCenter.default.addObserver(self, selector: #selector(undoneOrRedone(_:)), name: name, object: nil)
+        }
         configure()
         updateDragTypeRegistration()
     }
@@ -168,13 +179,16 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         needsDisplay = true
     }
 
-    var plainText: String { ownedStorage.string }
-    var boldSpans: [Span] { NoteDocument.spans(of: .stBold, in: ownedStorage) }
-    var italicSpans: [Span] { NoteDocument.spans(of: .stItalic, in: ownedStorage) }
-    var links: [NoteLink] { NoteDocument.links(in: ownedStorage) }
-    var images: [NoteImage] { NoteDocument.images(in: ownedStorage) }
-    var widgets: [NoteWidget] { NoteDocument.widgets(in: ownedStorage) }
-    var tables: [NoteTable] { NoteDocument.tables(in: ownedStorage) }
+    /// The note as it's saved: as it's shown, but with each tag written out as `#name`. What's
+    /// saved, and every location in it, is taken from this.
+    var storedForm: NSAttributedString { NoteDocument.expandingTags(ownedStorage) }
+    var plainText: String { storedForm.string }
+    var boldSpans: [Span] { NoteDocument.spans(of: .stBold, in: storedForm) }
+    var italicSpans: [Span] { NoteDocument.spans(of: .stItalic, in: storedForm) }
+    var links: [NoteLink] { NoteDocument.links(in: storedForm) }
+    var images: [NoteImage] { NoteDocument.images(in: storedForm) }
+    var widgets: [NoteWidget] { NoteDocument.widgets(in: storedForm) }
+    var tables: [NoteTable] { NoteDocument.tables(in: storedForm) }
 
     /// Called when a chip changes outside of an edit, e.g. when its page's title arrives.
     var onChipChange: (() -> Void)?
@@ -293,7 +307,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
     static func withoutDerivedKeys(_ attrs: [NSAttributedString.Key: Any]) -> [NSAttributedString.Key: Any] {
         var attrs = attrs
-        for key in [NSAttributedString.Key.stMarker, .stCodeBlock, .stInlineCode, .stTag, .stAutoCloser, .attachment,
+        for key in [NSAttributedString.Key.stMarker, .stCodeBlock, .stInlineCode, .stAutoCloser, .attachment,
                     .stNumberHighlight, .stMathAnswer, .stCollapsed, .stFolded, .kern] { attrs[key] = nil }
         return attrs
     }
@@ -400,6 +414,11 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         dashBulletCaret = nil
         if replacementRange.location == NSNotFound, !hasMarkedText(), completeWidget(onTyping: typed) { return }
         if replacementRange.location == NSNotFound, !hasMarkedText() { keepTypingOffWidgetLines() }
+        // A character that can't be part of a tag finishes the one before the caret.
+        if replacementRange.location == NSNotFound, !hasMarkedText(), let first = typed.utf16.first,
+           !TagParser.isNameCharacter(first) {
+            makeTypedTags(around: selectedRange(), finishing: true)
+        }
         if replacementRange.location == NSNotFound, !hasMarkedText(), insertPair(typed, dashBullet: dashBullet) { return }
         super.insertText(string, replacementRange: replacementRange)
         guard !hasMarkedText() else { return }
@@ -561,6 +580,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     // MARK: Return, Tab, Delete
 
     public override func insertNewline(_ sender: Any?) {
+        // Return finishes a tag being typed.
+        if !hasMarkedText(), selectedRanges.count == 1 { makeTypedTags(around: selectedRange(), finishing: true) }
         let sel = selectedRange()
         guard !hasMarkedText(), selectedRanges.count == 1 else { return super.insertNewline(sender) }
         // Bold and italic stay on the line they were used on: the new line starts plain.
@@ -790,7 +811,11 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         if !isSelectingAnswer { selectedAnswer = nil }
         // A moved caret is drawn afresh where it lands.
         caretOverlay.caret = nil
+        let old = selectedRange().location
         super.setSelectedRanges(adjusted, affinity: affinity, stillSelecting: stillSelecting)
+        if !stillSelecting, !isMakingTags, !(undoManager?.isUndoing ?? false), !(undoManager?.isRedoing ?? false) {
+            scheduleTagMaking(from: old)
+        }
         if !stillSelecting { updateWidgetCompletion(typing: false) }
         refreshTableSelection()
     }
@@ -859,7 +884,17 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         return box.insetBy(dx: -4, dy: -4).contains(p) ? prefix : nil
     }
 
+    @objc private func undoneOrRedone(_ notification: Notification) {
+        if let manager = notification.object as? UndoManager, manager === undoManager { tagMakingPaused = true }
+    }
+
+    public override func keyDown(with event: NSEvent) {
+        tagMakingPaused = false
+        super.keyDown(with: event)
+    }
+
     public override func mouseDown(with event: NSEvent) {
+        tagMakingPaused = false
         let point = convert(event.locationInWindow, from: nil)
         if !event.modifierFlags.contains(.control), handleImageMouseDown(event, at: point) { return }
         if event.modifierFlags.intersection([.shift, .command, .control]).isEmpty, let para = chevronParagraph(at: point) {
@@ -1849,7 +1884,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     /// link chips, and images with their settings), and text, rich text or the image files for
     /// other apps. A drag of nothing but images (and the line breaks between them) carries each
     /// image as an item of its own, the first one alongside the note's own format.
-    static func dragItems(for fragment: NSAttributedString, fontSize: CGFloat) -> [NSPasteboardItem] {
+    static func dragItems(for shown: NSAttributedString, fontSize: CGFloat) -> [NSPasteboardItem] {
+        let fragment = NoteDocument.expandingTags(shown)
         guard let data = NoteDocument.fragmentData(for: fragment) else { return [] }
         let item = NSPasteboardItem()
         item.setData(data, forType: NoteDocument.noteFragmentType)
@@ -2435,11 +2471,13 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     public override func writeSelection(to pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
         let ranges = selectedRanges.map(\.rangeValue).filter { $0.length > 0 }
         guard !ranges.isEmpty else { return false }
-        let selection = NSMutableAttributedString()
+        let joined = NSMutableAttributedString()
         for (i, range) in ranges.enumerated() {
-            if i > 0 { selection.append(NSAttributedString(string: "\n")) }
-            selection.append(ownedStorage.attributedSubstring(from: range))
+            if i > 0 { joined.append(NSAttributedString(string: "\n")) }
+            joined.append(ownedStorage.attributedSubstring(from: range))
         }
+        // Tags go out as their text; pasted back into a note, they're tags again.
+        let selection = NoteDocument.expandingTags(joined)
         switch type {
         case NoteDocument.noteFragmentType:
             guard let data = NoteDocument.fragmentData(for: selection) else { return false }
@@ -2506,6 +2544,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             NoteDocument.makeWidgets(in: incoming)
             NoteDocument.makeTables(in: incoming)
         }
+        // `#tags` become tags, from Stickler or anywhere else; in code they're just text.
+        if !isSelectionInCode { NoteDocument.makeTags(in: incoming) }
         insertPasted(incoming)
         for chip in chips { lookUp(chip, title: chip.title.isEmpty, icon: true) }
         return true

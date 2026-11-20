@@ -48,25 +48,11 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         return glyphRange.length
     }
 
-    /// …and its lines take up no room. A line that a tag wraps onto the start of moves over by
-    /// the room the tag keeps to its left (which, on the line before, went to the space it
-    /// wrapped at), if there's room for it.
+    /// …and its lines take up no room.
     func layoutManager(_ layoutManager: NSLayoutManager, shouldSetLineFragmentRect lineFragmentRect: UnsafeMutablePointer<NSRect>,
                        lineFragmentUsedRect: UnsafeMutablePointer<NSRect>, baselineOffset: UnsafeMutablePointer<CGFloat>,
                        in textContainer: NSTextContainer, forGlyphRange glyphRange: NSRange) -> Bool {
-        guard glyphRange.length > 0 else { return false }
-        let first = characterIndexForGlyph(at: glyphRange.location)
-        guard isFolded(first) else {
-            guard let storage = textStorage, first > 0, storage.attribute(.stTag, at: first, effectiveRange: nil) != nil,
-                  storage.attribute(.stTag, at: first - 1, effectiveRange: nil) == nil,
-                  (storage.string as NSString).character(at: first - 1) != 0x0A,
-                  lineFragmentUsedRect.pointee.maxX + NoteStyle.tagSpace <= lineFragmentRect.pointee.maxX
-            else { return false }
-            lineFragmentUsedRect.pointee.origin.x += NoteStyle.tagSpace
-            lineFragmentRect.pointee.origin.x += NoteStyle.tagSpace
-            lineFragmentRect.pointee.size.width -= NoteStyle.tagSpace
-            return true
-        }
+        guard glyphRange.length > 0, isFolded(characterIndexForGlyph(at: glyphRange.location)) else { return false }
         lineFragmentRect.pointee.size.height = 0
         lineFragmentUsedRect.pointee.size.height = 0
         baselineOffset.pointee = 0
@@ -141,30 +127,20 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
     }
 
-    /// The rounded backgrounds behind inline code, and borders around tags, in `rect` (the text view's
+    /// The rounded backgrounds behind inline code in `rect` (the text view's
     /// coordinates). The text view draws these itself, before the text: drawn here, a run at the
     /// start of a line would lose the left edge of its background, which reaches past the text
     /// and so past the container the text view clips the text's drawing to.
     func drawSpanBackgrounds(in rect: NSRect, origin: NSPoint) {
         guard let storage = textStorage, storage.length > 0, let container = textContainers.first else { return }
         // Widened by the padding the backgrounds reach past their text, so redrawing just
-        // beside a run (the caret blinking after a tag) still repaints its edge.
+        // beside a run (the caret blinking after it) still repaints its edge.
         let area = rect.insetBy(dx: -4, dy: 0).offsetBy(dx: -origin.x, dy: -origin.y)
         let glyphs = glyphRange(forBoundingRect: area, in: container)
         let charRange = characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
         palette.codeBackground.setFill()
         for box in spanBoxes(of: .stInlineCode, in: charRange, at: origin) {
             NSBezierPath(roundedRect: box, xRadius: 3.5, yRadius: 3.5).fill()
-        }
-        Theme.tagBorder.setStroke()
-        for box in spanBoxes(of: .stTag, in: charRange, at: origin) {
-            // Grown by the tag's padding and inset by half the line's width, so the line lies
-            // in the room the tag keeps beside its text.
-            let width = NoteStyle.tagBorderWidth
-            let rect = box.insetBy(dx: 2 - NoteStyle.tagPadding - width / 2, dy: width / 2)
-            let border = NSBezierPath(roundedRect: rect, xRadius: 4, yRadius: 4)
-            border.lineWidth = width
-            border.stroke()
         }
     }
 
