@@ -786,6 +786,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         caretOverlay.caret = nil
         super.setSelectedRanges(adjusted, affinity: affinity, stillSelecting: stillSelecting)
         if !stillSelecting { updateWidgetCompletion(typing: false) }
+        updateSystemMathCompletion()
         refreshTableSelection()
     }
 

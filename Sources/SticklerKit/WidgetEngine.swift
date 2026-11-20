@@ -23,6 +23,8 @@ enum WidgetEngine {
         var answers: [Answer] = []
         /// Every variable set in a math area, in the order they're set.
         var variables: [Variable] = []
+        /// The text each `:math` can see.
+        var mathAreas: [NSRange] = []
     }
 
     struct Variable: Equatable {
@@ -68,6 +70,7 @@ enum WidgetEngine {
                 results.values[widget.location] = Numbers.grouped(count)
             case .math:
                 let area = MathArea.evaluate(s, range: range, options: widget.math)
+                results.mathAreas.append(range)
                 results.answers += area.answers
                 results.variables += area.variables
             case .end:

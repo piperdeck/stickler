@@ -267,6 +267,9 @@ extension NoteTextView {
 
     // MARK: Chevrons
 
+    static let chevronSize: CGFloat = 9
+    static let chevronGap: CGFloat = 4
+
     /// The chevron of the paragraph at `para`, in view coordinates, if it's laid out.
     func chevronRect(forParagraph para: NSRange) -> NSRect? {
         let prefix = LineParser.parse(ns, paragraphRange: para)
@@ -278,9 +281,10 @@ extension NoteTextView {
         let at = lm.location(forGlyphAt: glyph)
         let font = ownedStorage.attribute(.font, at: min(prefix.contentStart, ownedStorage.length - 1), effectiveRange: nil) as? NSFont
             ?? style.regular
-        let size = max(7, (style.regular.capHeight * 0.95).rounded())
+        // The chevron is the same size at every text size, so it always fits in the margin.
+        let size = Self.chevronSize
         let centerY = line.minY + at.y - font.capHeight / 2
-        let x = line.minX + at.x - size - max(3, (style.fontSize * 0.25).rounded())
+        let x = line.minX + at.x - size - Self.chevronGap
         return NSRect(x: x, y: (centerY - size / 2).rounded(), width: size, height: size)
             .offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
     }
@@ -334,7 +338,7 @@ extension NoteTextView {
                 path.line(to: NSPoint(x: r.midX, y: r.maxY - r.height * 0.1))
                 path.line(to: NSPoint(x: r.maxX, y: r.minY + r.height * 0.25))
             }
-            path.lineWidth = max(1.4, style.fontSize / 10)
+            path.lineWidth = 1.4
             path.lineCapStyle = .round
             path.lineJoinStyle = .round
             (collapsed ? Theme.checkboxStroke : Theme.codeDelimiter).setStroke()

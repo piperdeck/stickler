@@ -122,6 +122,7 @@ extension NoteTextView {
         isRestyling = false
         hasWidgetDecorations = !found.isEmpty
         widgetResults = results
+        updateSystemMathCompletion()
 
         // A chip whose value changed may have changed width.
         for location in changed {
@@ -357,6 +358,26 @@ extension NoteTextView {
         widgetCompletion = next
         variableCompletion = nextVariables
         showCompletionMenu()
+    }
+
+    /// Whether the caret (or any part of the selection) is in the text a `:math` can see.
+    var selectionIsInMathArea: Bool {
+        let areas = widgetResults.mathAreas
+        guard !areas.isEmpty else { return false }
+        return selectedRanges.map(\.rangeValue).contains { sel in
+            areas.contains { area in
+                sel.location >= area.location && sel.location <= NSMaxRange(area)
+                    || NSIntersectionRange(sel, area).length > 0
+            }
+        }
+    }
+
+    /// macOS offers its own answers to math typed in a text view (Math Results), which would
+    /// clash with a `:math`'s answers. It's turned off while the caret is in a math area.
+    func updateSystemMathCompletion() {
+        guard #available(macOS 15.0, *) else { return }
+        let wanted: NSTextInputTraitType = selectionIsInMathArea ? .no : .default
+        if mathExpressionCompletionType != wanted { mathExpressionCompletionType = wanted }
     }
 
     /// The variables set above the caret's line in the math area it's in, matching the name

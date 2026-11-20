@@ -409,6 +409,19 @@ struct WidgetEditorTests {
         expect(e.attribute(.stMathAnswer, at: end) as? String == "5")
     }
 
+    func systemMathResultsOffInMathAreas() {
+        guard #available(macOS 15.0, *) else { return }
+        let e = Editor()
+        e.loadWithWidgets("1 + 1\n:math\n2 + 2\n:end\n3 + 3")
+        let s = e.text as NSString
+        e.select(s.range(of: "1 + 1").location + 2)
+        expect(e.view.mathExpressionCompletionType == .default)
+        e.select(s.range(of: "2 + 2").location + 2)
+        expect(e.view.mathExpressionCompletionType == .no)
+        e.select(s.range(of: "3 + 3").location + 2)
+        expect(e.view.mathExpressionCompletionType == .default)
+    }
+
     func variablesOnlyFromEarlierLinesOfTheArea() {
         let e = Editor()
         e.loadWithWidgets("total = 3\n:math\nx = 1\n")
@@ -467,6 +480,7 @@ struct WidgetEditorTests {
 
 @MainActor
 let widgetChecks: [(String, () throws -> Void)] = [
+    ("WidgetEditorTests.systemMathResultsOffInMathAreas", { WidgetEditorTests().systemMathResultsOffInMathAreas() }),
     ("WidgetEngineTests.findsStandaloneNumbers", { WidgetEngineTests().findsStandaloneNumbers() }),
     ("WidgetEngineTests.sumLooksDownToEnd", { WidgetEngineTests().sumLooksDownToEnd() }),
     ("WidgetEngineTests.sumLooksUp", { WidgetEngineTests().sumLooksUp() }),
