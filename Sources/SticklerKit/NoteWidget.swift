@@ -15,6 +15,8 @@ public struct NoteWidget: Codable, Equatable {
         case end
         /// A horizontal rule, with room above and below it. Other widgets see past it.
         case hr
+        /// Writes out whatever is copied to the clipboard, moving on a line each time.
+        case paste
 
         /// What the widget is typed as, after the colon.
         public var name: String { rawValue }
@@ -27,6 +29,7 @@ public struct NoteWidget: Codable, Equatable {
             case .math: return "Works out sums like 3 + 4 ="
             case .end: return "Stops other widgets looking further"
             case .hr: return "A horizontal rule"
+            case .paste: return "Writes out what you copy"
             }
         }
 
@@ -68,6 +71,16 @@ public struct NoteWidget: Codable, Equatable {
         }
     }
 
+    /// How a `:paste` writes what's copied.
+    public struct PasteOptions: Codable, Equatable {
+        /// Each copy replaces the next line, rather than going on a new line of its own.
+        public var overwrite: Bool
+
+        public init(overwrite: Bool = false) {
+            self.overwrite = overwrite
+        }
+    }
+
     public var location: Int
     public var kind: Kind
     public var direction: Direction
@@ -77,15 +90,18 @@ public struct NoteWidget: Codable, Equatable {
     public var count: CountOptions?
     /// How a `:math` shows answers; nil for the defaults.
     public var math: MathOptions?
+    /// How a `:paste` writes; nil for the defaults.
+    public var paste: PasteOptions?
 
     public init(location: Int, kind: Kind, direction: Direction = .down, color: Int? = nil, count: CountOptions? = nil,
-                math: MathOptions? = nil) {
+                math: MathOptions? = nil, paste: PasteOptions? = nil) {
         self.location = location
         self.kind = kind
         self.direction = direction
         self.color = color
         self.count = count
         self.math = math
+        self.paste = paste
     }
 
     /// The widget as text, for other apps: `:sum`, or `:sum ↑` when it looks up. A rule is
@@ -164,31 +180,36 @@ final class WidgetBlock: NSObject {
     var count: NoteWidget.CountOptions
     /// How a `:math` shows answers.
     var math: NoteWidget.MathOptions
+    /// How a `:paste` writes.
+    var paste: NoteWidget.PasteOptions
     /// What the chip shows: a sum or a word count.
     var value: String = ""
 
     init(kind: NoteWidget.Kind, direction: NoteWidget.Direction = .down, color: Int? = nil,
-         count: NoteWidget.CountOptions = .words, math: NoteWidget.MathOptions = .init()) {
+         count: NoteWidget.CountOptions = .words, math: NoteWidget.MathOptions = .init(),
+         paste: NoteWidget.PasteOptions = .init()) {
         self.kind = kind
         self.direction = direction
         self.color = color
         self.count = count
         self.math = math
+        self.paste = paste
     }
 
     convenience init(_ widget: NoteWidget) {
         self.init(kind: widget.kind, direction: widget.direction, color: widget.color, count: widget.count ?? .words,
-                  math: widget.math ?? .init())
+                  math: widget.math ?? .init(), paste: widget.paste ?? .init())
     }
 
     func noteWidget(at location: Int) -> NoteWidget {
         NoteWidget(location: location, kind: kind, direction: direction, color: kind == .sum ? color : nil,
                    count: kind == .wc && count != .words ? count : nil,
-                   math: kind == .math && math != .init() ? math : nil)
+                   math: kind == .math && math != .init() ? math : nil,
+                   paste: kind == .paste && paste != .init() ? paste : nil)
     }
 
     func duplicate() -> WidgetBlock {
-        let copy = WidgetBlock(kind: kind, direction: direction, color: color, count: count, math: math)
+        let copy = WidgetBlock(kind: kind, direction: direction, color: color, count: count, math: math, paste: paste)
         copy.value = value
         return copy
     }
@@ -274,6 +295,10 @@ final class WidgetCell: NSTextAttachmentCell {
             s.append(NSAttributedString(string: "Math", attributes: dim))
         case .hr:
             break
+        case .paste:
+            s.append(NSAttributedString(string: "Paste  ", attributes: dim))
+            s.append(NSAttributedString(string: block.value.isEmpty ? (block.paste.overwrite ? "overwrite" : "insert") : block.value,
+                                        attributes: strong))
         case .end:
             s.append(NSAttributedString(string: "end", attributes: [
                 .font: NSFont.systemFont(ofSize: (font.pointSize * 0.75).rounded()), .foregroundColor: NSColor.tertiaryLabelColor,

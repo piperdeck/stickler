@@ -98,7 +98,7 @@ extension NoteTextView {
         var changed: [Int] = []
         for (location, attachment) in found {
             let block = attachment.block
-            let value = results.values[location] ?? ""
+            let value = block.kind == .paste ? pasteStatus(at: location, block: block) : results.values[location] ?? ""
             let color = block.kind == .sum ? results.colors[location] : nil
             if block.value != value || block.color != color {
                 block.value = value
@@ -127,6 +127,7 @@ extension NoteTextView {
         hasWidgetDecorations = !found.isEmpty
         widgetResults = results
         updateSystemMathCompletion()
+        updateClipboardWatch()
 
         // A chip whose value changed may have changed width.
         for location in changed {
@@ -209,10 +210,10 @@ extension NoteTextView {
         return chip.contains(point) ? (index, attachment.block, chip) : nil
     }
 
-    /// The `:wc` or `:math` chip under `point` (but not its arrow), which opens its options when clicked.
+    /// The `:wc`, `:math` or `:paste` chip under `point` (but not its arrow), which opens its options when clicked.
     func optionsChip(at point: NSPoint) -> (index: Int, kind: NoteWidget.Kind, rect: NSRect)? {
         guard isEditable, widgetArrow(at: point) == nil, let hit = widgetChip(at: point),
-              hit.block.kind == .wc || hit.block.kind == .math else { return nil }
+              [.wc, .math, .paste].contains(hit.block.kind) else { return nil }
         return (hit.index, hit.block.kind, hit.rect)
     }
 
@@ -232,6 +233,7 @@ extension NoteTextView {
             Self.presentMathOptions(self, attachment.block.math, rect) { [weak self] options in
                 self?.setMathOptions(options, forWidgetAt: index)
             }
+        case .paste: showPasteOptions(at: index, rect: rect)
         default: break
         }
     }
@@ -288,7 +290,7 @@ extension NoteTextView {
 
     /// Replaces the widget at `index` with a changed copy, as one undoable step. `change`
     /// returns false to leave it as it is.
-    private func replaceWidget(at index: Int, actionName: String, _ change: (WidgetBlock) -> Bool) {
+    func replaceWidget(at index: Int, actionName: String, _ change: (WidgetBlock) -> Bool) {
         guard isEditable, index < ownedStorage.length,
               let old = ownedStorage.attribute(.attachment, at: index, effectiveRange: nil) as? WidgetAttachment else { return }
         let block = old.block.duplicate()
