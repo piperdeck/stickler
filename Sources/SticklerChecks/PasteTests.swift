@@ -21,6 +21,13 @@ struct PasteWidgetTests {
     /// The editor's text with each widget shown as `<w>`.
     private func shown(_ e: Editor) -> String { e.text.replacingOccurrences(of: "\u{FFFC}", with: "<w>") }
 
+    /// Undoes the last copy written. Each simulated copy leaves an empty undo group in front of
+    /// its write (the write is a step of its own), which is skipped.
+    private func undoCopy(_ e: Editor) {
+        e.undo.undo()
+        while e.undo.canUndo, e.undo.undoActionName.isEmpty { e.undo.undo() }
+    }
+
     private func editor(_ text: String, _ clipboard: Clipboard) -> Editor {
         let e = Editor()
         e.loadWithWidgets(text)
@@ -52,7 +59,7 @@ struct PasteWidgetTests {
         expect(shown(e) == "top\n<w>\ntwo\none")
     }
 
-    func overwritesUntilEnd() {
+    func overwritesUntilEndThenInserts() {
         let c = Clipboard()
         defer { c.restore() }
         let e = editor(":paste\n[ ] a\n\t# b\n:end\nc", c)
@@ -60,12 +67,33 @@ struct PasteWidgetTests {
         expect(e.widgetValues == ["overwrite", ""])
         c.copy("X", into: e)
         expect(shown(e) == "[ ] X\n<w>\n\t# b\n<w>\nc")
-        // The line keeps its indentation and heading marks.
+        expect(e.widgetValues == ["overwrite", ""])
+        // The line keeps its indentation and heading marks, and reaching the `:end` makes the
+        // widget insert lines from then on.
         c.copy("Y", into: e)
         expect(shown(e) == "[ ] X\n\t# Y\n<w>\n<w>\nc")
-        expect(e.widgetValues == ["stopped at end", ""])
+        expect(e.widgetValues == ["insert", ""])
         c.copy("Z", into: e)
-        expect(shown(e) == "[ ] X\n\t# Y\n<w>\n<w>\nc")
+        expect(shown(e) == "[ ] X\n\t# Y\nZ\n<w>\n<w>\nc")
+        // Undoing the write that reached the `:end` makes it overwrite again.
+        undoCopy(e)
+        undoCopy(e)
+        expect(shown(e) == "[ ] X\n<w>\n\t# b\n<w>\nc")
+        expect(e.widgetValues == ["overwrite", ""])
+    }
+
+    func overwritingAgainstAnEndInserts() {
+        let c = Clipboard()
+        defer { c.restore() }
+        let e = editor("a\n:end\n:paste ↑\nb", c)
+        e.event { e.view.setPasteOptions(.init(overwrite: true), forWidgetAt: 4) }
+        expect(e.widgetValues == ["", "overwrite"])
+        c.copy("X", into: e)
+        expect(shown(e) == "a\n<w>\n<w>\nX\nb")
+        expect(e.widgetValues == ["", "insert"])
+        undoCopy(e)
+        expect(shown(e) == "a\n<w>\n<w>\nb")
+        expect(e.widgetValues == ["", "overwrite"])
     }
 
     func overwritingHopsOverBlocksAndAddsLinesAtTheEnd() {
@@ -127,7 +155,8 @@ struct PasteWidgetTests {
 let pasteChecks: [(String, () throws -> Void)] = [
     ("PasteWidgetTests.insertsLinesGoingDown", { PasteWidgetTests().insertsLinesGoingDown() }),
     ("PasteWidgetTests.insertsLinesGoingUp", { PasteWidgetTests().insertsLinesGoingUp() }),
-    ("PasteWidgetTests.overwritesUntilEnd", { PasteWidgetTests().overwritesUntilEnd() }),
+    ("PasteWidgetTests.overwritesUntilEndThenInserts", { PasteWidgetTests().overwritesUntilEndThenInserts() }),
+    ("PasteWidgetTests.overwritingAgainstAnEndInserts", { PasteWidgetTests().overwritingAgainstAnEndInserts() }),
     ("PasteWidgetTests.overwritingHopsOverBlocksAndAddsLinesAtTheEnd", { PasteWidgetTests().overwritingHopsOverBlocksAndAddsLinesAtTheEnd() }),
     ("PasteWidgetTests.writesCopiesFromTheSameNote", { PasteWidgetTests().writesCopiesFromTheSameNote() }),
     ("PasteWidgetTests.optionsSaveAndOpenOnClick", { try PasteWidgetTests().optionsSaveAndOpenOnClick() }),

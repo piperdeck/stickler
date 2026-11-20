@@ -25,8 +25,8 @@ enum PasteTarget: Equatable {
     /// The text line at `line` (a paragraph range) is overwritten, after the widget hops over
     /// the lines in `skipping` (images, tables and other widgets), which it leaves as they are.
     case overwrite(line: NSRange, skipping: NSRange?)
-    /// Overwriting, the widget has reached an `:end` and writes nothing more.
-    case stopped
+    /// Overwriting, the widget has reached an `:end`, so it turns into an insert widget.
+    case atEnd
 }
 
 extension NoteTextView {
@@ -71,12 +71,12 @@ extension NoteTextView {
         guard count != clipboardWatch.lastChangeCount else { return false }
         clipboardWatch.lastChangeCount = count
         guard isEditable, !hasMarkedText() else { return false }
-        // Each widget is found again by its block after the one before it has written, since
-        // writing moves things about.
-        let blocks = widgetAttachments.filter { $0.1.block.kind == .paste }.map(\.1.block)
+        // Each widget is found again by its attachment after the one before it has written,
+        // since writing moves things about.
+        let widgets = widgetAttachments.filter { $0.1.block.kind == .paste }.map(\.1)
         var wrote = false
-        for block in blocks {
-            guard let location = widgetAttachments.first(where: { $0.1.block === block })?.0,
+        for widget in widgets {
+            guard let location = widgetAttachments.first(where: { $0.1 === widget })?.0,
                   let entry = Self.clipboardEntry(from: pboard) else { continue }
             if pasteEntry(entry.text, forWidgetAt: location) {
                 wrote = true
@@ -84,9 +84,8 @@ extension NoteTextView {
             }
         }
         // A note being worked in keeps its place; one in the background shows what came in.
-        if wrote, window?.isKeyWindow != true, let location = blocks.compactMap({ block in
-            widgetAttachments.first { $0.1.block === block }?.0
-        }).first {
+        if wrote, window?.isKeyWindow != true,
+           let location = widgetAttachments.first(where: { $0.1.block.kind == .paste })?.0 {
             scrollRangeToVisible(NSRange(location: location, length: 1))
         }
         return wrote
@@ -159,7 +158,7 @@ extension NoteTextView {
                 guard para.location > 0 else { return .insert }
                 para = ns.paragraphRange(for: NSRange(location: para.location - 1, length: 0))
             }
-            if isEndLine(para) { return .stopped }
+            if isEndLine(para) { return .atEnd }
             if isBlockLine(para) {
                 skipped = skipped.map { NSUnionRange($0, para) } ?? para
                 continue
@@ -170,17 +169,56 @@ extension NoteTextView {
 
     /// What a `:paste` chip shows after its name.
     func pasteStatus(at location: Int, block: WidgetBlock) -> String {
-        guard block.paste.overwrite else { return "insert" }
-        return pasteTarget(forWidgetAt: location, block: block) == .stopped ? "stopped at end" : "overwrite"
+        block.paste.overwrite ? "overwrite" : "insert"
     }
 
     /// Writes `entry` where the `:paste` at `location` points, and moves the widget on past
-    /// it, as one undoable step. Returns false when the widget has stopped.
+    /// it, as one undoable step. An overwriting widget that reaches an `:end` turns into an
+    /// inserting one, in the same step. Returns whether anything was written.
     @discardableResult
     func pasteEntry(_ entry: NSMutableAttributedString, forWidgetAt location: Int) -> Bool {
         guard location < ownedStorage.length,
-              let block = (ownedStorage.attribute(.attachment, at: location, effectiveRange: nil) as? WidgetAttachment)?.block,
-              block.kind == .paste else { return false }
+              let attachment = ownedStorage.attribute(.attachment, at: location, effectiveRange: nil) as? WidgetAttachment,
+              attachment.block.kind == .paste else { return false }
+        var done = false
+        asSeparateUndoStep {
+            // One set to overwrite while already up against an `:end` inserts from the start.
+            var widget = attachment
+            if pasteTarget(forWidgetAt: location, block: widget.block) == .atEnd {
+                guard let switched = switchToInsert(at: location) else { return }
+                widget = switched
+            }
+            guard let (range, replacement) = pasteEdit(entry, forWidgetAt: location, block: widget.block) else { return }
+            let selection = selectedRange()
+            guard shouldChangeText(in: range, replacementString: replacement.string) else { return }
+            ownedStorage.replaceCharacters(in: range, with: replacement)
+            didChangeText()
+            let edit = [(range, replacement.string)]
+            let start = Self.map(selection.location, through: edit)
+            let end = Self.map(NSMaxRange(selection), through: edit)
+            setSelectedRange(NSRange(location: min(start, ns.length), length: max(0, min(end, ns.length) - min(start, ns.length))))
+            // The write carries the widget along, so it's found again by its attachment.
+            if widget.block.paste.overwrite, let moved = widgetAttachments.first(where: { $0.1 === widget })?.0,
+               pasteTarget(forWidgetAt: moved, block: widget.block) == .atEnd {
+                switchToInsert(at: moved)
+            }
+            undoManager?.setActionName("Paste Copied Item")
+            done = true
+        }
+        return done
+    }
+
+    /// Makes the `:paste` at `index` insert lines, and returns its new attachment.
+    @discardableResult
+    private func switchToInsert(at index: Int) -> WidgetAttachment? {
+        setPasteOptions(.init(overwrite: false), forWidgetAt: index)
+        return ownedStorage.attribute(.attachment, at: index, effectiveRange: nil) as? WidgetAttachment
+    }
+
+    /// The range to replace, and what with, to write `entry` where the `:paste` at `location`
+    /// points. Nil when there's nowhere to write.
+    private func pasteEdit(_ entry: NSMutableAttributedString, forWidgetAt location: Int,
+                           block: WidgetBlock) -> (NSRange, NSMutableAttributedString)? {
         let own = LineParser.parse(ns, paragraphContaining: location)
         var attrs = attributesForInsertion(at: NSRange(location: location, length: 1))
         attrs[.stBold] = nil
@@ -195,8 +233,8 @@ extension NoteTextView {
         let range: NSRange
         let replacement = NSMutableAttributedString()
         switch pasteTarget(forWidgetAt: location, block: block) {
-        case .stopped:
-            return false
+        case .atEnd:
+            return nil
         case .insert:
             // The new line keeps the widget's indentation.
             NoteDocument.normalizeLists(entry, firstLine: .convert)
@@ -241,22 +279,7 @@ extension NoteTextView {
                 replacement.append(newline)
             }
         }
-
-        let selection = selectedRange()
-        let edit = [(range, replacement.string)]
-        var done = false
-        asSeparateUndoStep {
-            guard shouldChangeText(in: range, replacementString: replacement.string) else { return }
-            ownedStorage.replaceCharacters(in: range, with: replacement)
-            didChangeText()
-            undoManager?.setActionName("Paste Copied Item")
-            done = true
-        }
-        guard done else { return false }
-        let start = Self.map(selection.location, through: edit)
-        let end = Self.map(NSMaxRange(selection), through: edit)
-        setSelectedRange(NSRange(location: min(start, ns.length), length: max(0, min(end, ns.length) - min(start, ns.length))))
-        return true
+        return (range, replacement)
     }
 
     /// The text of the lines in `para`, without the last line break.
@@ -322,7 +345,7 @@ final class PasteOptionsEditor: NSViewController, NSPopoverDelegate {
 
     static func explanation(_ options: NoteWidget.PasteOptions) -> String {
         options.overwrite
-            ? "Each thing you copy replaces the next line the arrow points at, and the widget moves past it. It stops at an :end."
+            ? "Each thing you copy replaces the next line the arrow points at, and the widget moves past it. At an :end it switches to inserting lines."
             : "Each thing you copy goes on a new line where the widget is, and the widget moves on the way the arrow points."
     }
 
