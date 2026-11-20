@@ -162,7 +162,7 @@ extension NoteTextView {
         block.cropPreview = nil
         session.onChange = nil
         let overlayHadKeyboard = window?.firstResponder === session.overlay
-        session.overlay.close()
+        session.overlay.removeFromSuperview()
         if overlayHadKeyboard { window?.makeFirstResponder(self) }
         guard let index = location(of: session.attachment) else { return needsDisplay = true }
         let crop = ImageBlock.normalized(session.crop)
@@ -224,9 +224,6 @@ final class ImageCropOverlay: NSView {
     let isQuick: Bool
     let doneButton = NSButton(title: "Done", target: nil, action: nil)
     private var hoverArea: NSTrackingArea?
-    /// Shows the parts of the whole image that reach past the note's window.
-    private var outside: ImageCropOutsideWindow?
-    private var observers: [NSObjectProtocol] = []
 
     init(textView: NoteTextView, isQuick: Bool) {
         self.textView = textView
@@ -243,72 +240,12 @@ final class ImageCropOverlay: NSView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    deinit {
-        observers.forEach(NotificationCenter.default.removeObserver)
-        outside?.orderOut(nil)
-    }
-
     override var isFlipped: Bool { true }
 
-    /// Redraws, after the crop changes or the note scrolls or resizes.
+    /// Redraws, after the crop changes.
     func refresh() {
         needsDisplay = true
         updateDoneButton()
-        updateOutside()
-    }
-
-    /// Takes the overlay, and what it shows outside the window, away.
-    func close() {
-        observers.forEach(NotificationCenter.default.removeObserver)
-        observers = []
-        if let outside {
-            outside.parent?.removeChildWindow(outside)
-            outside.orderOut(nil)
-        }
-        outside = nil
-        removeFromSuperview()
-    }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        observers.forEach(NotificationCenter.default.removeObserver)
-        observers = []
-        guard window != nil, let clip = textView?.enclosingScrollView?.contentView else { return }
-        clip.postsBoundsChangedNotifications = true
-        clip.postsFrameChangedNotifications = true
-        for name in [NSView.boundsDidChangeNotification, NSView.frameDidChangeNotification] {
-            observers.append(NotificationCenter.default.addObserver(forName: name, object: clip, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.refresh() }
-            })
-        }
-        refresh()
-    }
-
-    /// The whole image is drawn past the note's edges by a borderless window above it that
-    /// mouse clicks pass through; inside the note, the overlay draws it.
-    private func updateOutside() {
-        guard let textView, let window, window.isVisible, let session, let image = session.attachment.block.image,
-              let frames = textView.cropFrames() else {
-            outside?.orderOut(nil)
-            return
-        }
-        let inNote = textView.convert(textView.visibleRect, to: nil)
-        let full = window.convertToScreen(textView.convert(frames.full, to: nil))
-        let visible = window.convertToScreen(inNote)
-        var area = full.insetBy(dx: -1, dy: -1)
-        if let screen = window.screen?.frame { area = area.intersection(screen) }
-        guard !area.isEmpty, !visible.contains(full) else {
-            outside?.orderOut(nil)
-            return
-        }
-        let panel = outside ?? ImageCropOutsideWindow()
-        outside = panel
-        panel.show(image: image, background: session.attachment.block.background?.color, full: full, hole: visible, frame: area)
-        if panel.parent !== window {
-            panel.parent?.removeChildWindow(panel)
-            window.addChildWindow(panel, ordered: .above)
-        }
-        panel.orderFront(nil)
     }
 
     override var acceptsFirstResponder: Bool { !isQuick }
@@ -498,65 +435,6 @@ final class ImageCropOverlay: NSView {
         }
         handles.fill()
         NSGraphicsContext.restoreGraphicsState()
-    }
-}
-
-// MARK: - Outside the note
-
-/// A borderless, see-through window that shows the faded whole image where it reaches past the
-/// note's window, leaving a hole where the note shows it.
-final class ImageCropOutsideWindow: NSPanel {
-    private let canvas = Canvas()
-
-    init() {
-        super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
-        isOpaque = false
-        backgroundColor = .clear
-        hasShadow = false
-        ignoresMouseEvents = true
-        isReleasedWhenClosed = false
-        animationBehavior = .none
-        collectionBehavior = [.transient, .ignoresCycle, .fullScreenAuxiliary]
-        contentView = canvas
-    }
-
-    override var canBecomeKey: Bool { false }
-    override var canBecomeMain: Bool { false }
-
-    /// Shows `image` filling `full`, outside `hole`; all in screen coordinates.
-    func show(image: NSImage, background: NSColor?, full: NSRect, hole: NSRect, frame: NSRect) {
-        setFrame(frame, display: false)
-        canvas.image = image
-        canvas.background = background
-        canvas.full = full.offsetBy(dx: -frame.minX, dy: -frame.minY)
-        canvas.hole = hole.offsetBy(dx: -frame.minX, dy: -frame.minY)
-        canvas.needsDisplay = true
-    }
-
-    private final class Canvas: NSView {
-        var image: NSImage?
-        var background: NSColor?
-        var full = NSRect.zero
-        var hole = NSRect.zero
-
-        override func draw(_ dirtyRect: NSRect) {
-            guard let image, let context = NSGraphicsContext.current?.cgContext else { return }
-            context.saveGState()
-            let clip = NSBezierPath(rect: bounds)
-            clip.append(NSBezierPath(rect: hole))
-            clip.windingRule = .evenOdd
-            clip.addClip()
-            context.setAlpha(0.38)
-            context.beginTransparencyLayer(auxiliaryInfo: nil)
-            if let background {
-                background.setFill()
-                full.fill()
-            }
-            image.draw(in: full, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true,
-                       hints: [.interpolation: NSImageInterpolation.high.rawValue])
-            context.endTransparencyLayer()
-            context.restoreGState()
-        }
     }
 }
 
