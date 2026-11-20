@@ -348,8 +348,8 @@ final class NumlistCell: NSTextAttachmentCell {
         let labelFont = boxed ? NSFont(descriptor: font.fontDescriptor, size: (size * 0.82).rounded()) ?? font : font
         let boxHeight = style?.checkboxDiameter ?? (font.capHeight * 1.45).rounded()
         return Metrics(font: font, labelFont: Self.tabularDigits(labelFont), boxHeight: boxHeight,
-                       padX: boxed ? max(3, (size * 0.3).rounded()) : 0,
-                       gap: (size * 0.4).rounded(), markerWidth: style?.markerWidth ?? (boxHeight + size * 0.5).rounded())
+                       padX: boxed ? max(2, (size * 0.22).rounded()) : 0,
+                       gap: (size * 0.3).rounded(), markerWidth: style?.markerWidth ?? (boxHeight + size * 0.5).rounded())
     }
 
     private static func tabularDigits(_ font: NSFont) -> NSFont {
