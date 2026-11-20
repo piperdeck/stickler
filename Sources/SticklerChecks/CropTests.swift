@@ -63,10 +63,18 @@ struct CropTests {
         let frames = try require(e.view.cropFrames())
         let before = try shownRect(e)
         expect(frames.full == frames.crop && frames.full == before)
-        // Keep the right half.
+        // Keep the right half. The note lays it out as it'll be, so its left edge stays put
+        // and the whole image moves left around it.
         session.crop = NSRect(x: 0.5, y: 0, width: 0.5, height: 1)
         let during = try require(e.view.cropFrames())
-        expect(during.full == frames.full && abs(during.crop.minX - frames.full.midX) < 0.01)
+        expect(during.crop.minX == frames.crop.minX && during.crop.width == 50)
+        expect(during.full.width == frames.full.width && abs(during.full.midX - frames.full.minX) < 0.01)
+        // Taking off the top keeps the top edge where it was too.
+        session.crop = NSRect(x: 0.5, y: 0.5, width: 0.5, height: 0.5)
+        let lower = try require(e.view.cropFrames())
+        expect(lower.crop.minY == frames.crop.minY && lower.crop.height == 25)
+        expect(abs(lower.full.minY - (frames.crop.minY - 25)) < 0.01)
+        session.crop = NSRect(x: 0.5, y: 0, width: 0.5, height: 1)
         e.event { e.view.endCrop(commit: true) }
         expect(e.view.cropSession == nil && !e.view.subviews.contains { $0 === session.overlay })
         let image = try require(e.view.images.first)
@@ -197,11 +205,11 @@ struct CropTests {
         expect(e.view.images.first?.crop == NoteImage.Crop(x: 0, y: 0, width: 0.6, height: 1))
         expect(e.view.images.first?.maxWidth == 60)
 
-        // Crop mode: move the crop to the right, then click outside to finish.
+        // Crop mode: drag the image left under the crop, then click outside to finish.
         let attachment = try require(e.view.textStorage?.attribute(.attachment, at: 0, effectiveRange: nil) as? ImageAttachment)
         let session = try require(e.view.beginCrop(attachment, at: 0, quick: false))
         let crop = try require(e.view.cropFrames()).crop
-        try drag(from: NSPoint(x: crop.midX, y: crop.midY), to: NSPoint(x: crop.midX + 100, y: crop.midY), in: session.overlay)
+        try drag(from: NSPoint(x: crop.midX, y: crop.midY), to: NSPoint(x: crop.midX - 100, y: crop.midY), in: session.overlay)
         expect(e.view.cropSession === session)
         expect(abs(session.crop.minX - 0.4) < 0.001)
         let away = try require(mouse(.leftMouseDown, NSPoint(x: 300, y: 380)))

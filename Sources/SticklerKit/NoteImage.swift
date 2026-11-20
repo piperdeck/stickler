@@ -288,6 +288,9 @@ final class ImageBlock: NSObject {
     var isBeingMoved = false
     /// Set while it's being cropped, when the crop overlay draws it instead.
     var isBeingCropped = false
+    /// While it's being cropped: the crop being dragged and the width it shows at, so the note
+    /// lays it out as it will be once the crop is done.
+    var cropPreview: (crop: NSRect, width: CGFloat)?
     private var croppedCache: NSImage?
 
     init(file: String, maxWidth: CGFloat? = nil, alignment: NoteImage.Alignment = .left,
@@ -385,7 +388,11 @@ final class ImageBlock: NSObject {
         return rep.representation(using: .png, properties: [:])
     }
 
-    var aspect: CGFloat { naturalSize.height / naturalSize.width }
+    var aspect: CGFloat {
+        guard let preview = cropPreview else { return naturalSize.height / naturalSize.width }
+        let full = fullSize
+        return (full.height * preview.crop.height) / max(0.0001, full.width * preview.crop.width)
+    }
 
     // MARK: Geometry
 
@@ -401,7 +408,7 @@ final class ImageBlock: NSObject {
 
     func imageSize(cellWidth: CGFloat) -> NSSize {
         let room = Self.contentWidth(inCellWidth: cellWidth)
-        let width = max(Self.minWidth, min(maxWidth ?? room, room)).rounded()
+        let width = max(Self.minWidth, min(cropPreview?.width ?? maxWidth ?? room, room)).rounded()
         return NSSize(width: width, height: (width * aspect).rounded())
     }
 
