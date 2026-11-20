@@ -111,7 +111,7 @@ extension NoteTextView {
         cropSession = session
         setSelectedRange(NSRange(location: index, length: 1))
         attachment.block.isBeingCropped = true
-        // The image keeps its scale while it's cropped, and the note lays it out as it'll be.
+        // The note lays the image out as it'll be, at the scale it's shown at (or filling the width).
         if let container = textContainer { noteLayoutManager.ensureLayout(for: container) }
         let shown = attachment.block.imageRect(inCell: rect(forCharacterAt: index))
         session.fullWidth = shown.width / session.start.width
@@ -135,7 +135,9 @@ extension NoteTextView {
 
     /// Lays the image out as it'll be with the session's crop, at the scale it's shown at.
     func previewCrop(of session: ImageCropSession) {
-        session.attachment.block.cropPreview = (session.crop, session.fullWidth * session.crop.width)
+        // An image that fills the width keeps filling it, so it grows as the crop narrows.
+        let block = session.attachment.block
+        block.cropPreview = (session.crop, block.maxWidth == nil ? nil : session.fullWidth * session.crop.width)
         guard let index = location(of: session.attachment) else { return }
         relayoutImage(at: index)
         session.overlay.refresh()

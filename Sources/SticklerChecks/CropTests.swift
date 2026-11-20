@@ -134,7 +134,7 @@ struct CropTests {
 
     func copyingCroppedImages() throws {
         let (e, _) = try editorWithImage()
-        e.event { e.view.updateImage(at: 0, actionName: "Crop") { $0.crop = NSRect(x: 0.5, y: 0, width: 0.5, height: 0.5) } }
+        e.event { e.view.insertText("Some text under the image to see", replacementRange: NSRange(location: 1, length: 0)); e.view.updateImage(at: 0, actionName: "Crop") { $0.crop = NSRect(x: 0.5, y: 0, width: 0.5, height: 0.5) } }
         let pb = NSPasteboard(name: NSPasteboard.Name("stickler-test-\(UUID().uuidString)"))
         defer { pb.releaseGlobally() }
         let saved = NoteTextView.imagePasteboard
@@ -225,12 +225,33 @@ struct CropTests {
     }
 }
 
+extension CropTests {
+    /// An image that fills the width keeps filling it while it's cropped, growing as it narrows.
+    func fillWidthCrops() throws {
+        let (e, _) = try editorWithImage(ImageTests.png(width: 1000, height: 500))
+        e.event { e.view.updateImage(at: 0, actionName: "Fill") { $0.maxWidth = nil } }
+        let attachment = try require(e.view.textStorage?.attribute(.attachment, at: 0, effectiveRange: nil) as? ImageAttachment)
+        let session = try require(e.view.beginCrop(attachment, at: 0, quick: false))
+        let before = try require(e.view.cropFrames())
+        session.crop = NSRect(x: 0, y: 0, width: 0.5, height: 1)
+        let during = try require(e.view.cropFrames())
+        // Its edges stay where they were, and it's twice as tall.
+        expect(during.crop.minX == before.crop.minX && during.crop.maxX == before.crop.maxX)
+        expect(during.crop.height == 2 * before.crop.height && during.full.width == 2 * before.full.width)
+        e.event { e.view.endCrop(commit: true) }
+        expect(e.view.images.first?.maxWidth == nil)
+        let after = try shownRect(e)
+        expect(after == during.crop)
+    }
+}
+
 private extension NSRect {
     var center: NSPoint { NSPoint(x: midX, y: midY) }
 }
 
 @MainActor
 let cropChecks: [(String, () throws -> Void)] = [
+    ("CropTests.fillWidthCrops", { try CropTests().fillWidthCrops() }),
     ("CropTests.geometry", { CropTests().geometry() }),
     ("CropTests.croppingInCropMode", { try CropTests().croppingInCropMode() }),
     ("CropTests.removingAndSavingCrops", { try CropTests().removingAndSavingCrops() }),
