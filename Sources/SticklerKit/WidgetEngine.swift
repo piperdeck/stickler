@@ -23,8 +23,16 @@ enum WidgetEngine {
         var answers: [Answer] = []
         /// Every variable set in a math area, in the order they're set.
         var variables: [Variable] = []
+        /// The numbers math works with, and the empty slots waiting for one, in order.
+        var terms: [Term] = []
         /// The text each `:math` can see.
         var mathAreas: [NSRange] = []
+    }
+
+    /// A number a math line works with, or an empty slot (`□`) for one.
+    struct Term: Equatable {
+        var range: NSRange
+        var isPlaceholder: Bool
     }
 
     struct Variable: Equatable {
@@ -73,6 +81,7 @@ enum WidgetEngine {
                 results.mathAreas.append(range)
                 results.answers += area.answers
                 results.variables += area.variables
+                results.terms += area.terms
             case .end, .hr:
                 break
             }
@@ -80,6 +89,10 @@ enum WidgetEngine {
         results.highlights = seen.map { Highlight(range: $0.key, colors: $0.value) }
             .sorted { $0.range.location < $1.range.location }
         results.answers.sort { $0.location < $1.location }
+        // Two math areas can see the same line.
+        var termsSeen = Set<Int>()
+        results.terms = results.terms.sorted { $0.range.location < $1.range.location }
+            .filter { termsSeen.insert($0.range.location).inserted }
         return results
     }
 
@@ -264,13 +277,21 @@ enum Numbers {
 // MARK: - Math
 
 enum MathArea {
+    struct Result {
+        var answers: [WidgetEngine.Answer] = []
+        var variables: [WidgetEngine.Variable] = []
+        var terms: [WidgetEngine.Term] = []
+    }
+
+    /// An empty slot in a math line, left by a chosen operation for a number to be typed in.
+    static let placeholder = "\u{25A1}"
+    static let placeholderCharacter: unichar = 0x25A1
+
     /// Walks the lines a math widget can see, top to bottom. `name = expression` sets a
     /// variable; a line ending in `=` gets its answer drawn after it (`name = expression =`
-    /// does both).
-    static func evaluate(_ s: NSString, range: NSRange,
-                         options: NoteWidget.MathOptions = .init()) -> (answers: [WidgetEngine.Answer], variables: [WidgetEngine.Variable]) {
-        var answers: [WidgetEngine.Answer] = []
-        var defined: [WidgetEngine.Variable] = []
+    /// does both). A line with an empty slot still waiting for a number gets no answer yet.
+    static func evaluate(_ s: NSString, range: NSRange, options: NoteWidget.MathOptions = .init()) -> Result {
+        var result = Result()
         var variables: [String: Double] = [:]
         var loc = range.location
         while loc < NSMaxRange(range) {
@@ -279,6 +300,8 @@ enum MathArea {
             loc = NSMaxRange(para)
             let prefix = LineParser.parse(s, paragraphRange: para)
             guard !prefix.isContentEmpty else { continue }
+            let placeholders = placeholderRanges(s, in: prefix.contentRange)
+            result.terms += placeholders.map { WidgetEngine.Term(range: $0, isPlaceholder: true) }
             let content = HeadingParser.stripped(s.substring(with: prefix.contentRange))
             guard content.contains("=") else { continue }
             let trimmed = content.trimmingCharacters(in: .whitespaces)
@@ -296,19 +319,45 @@ enum MathArea {
                 if let name, let value {
                     variables[name] = value
                     let spelled = parts[0].split(whereSeparator: \.isWhitespace).joined(separator: " ")
-                    let first = defined.first { $0.key == name }?.name ?? spelled
-                    defined.append(WidgetEngine.Variable(name: first, value: value, line: para.location, area: range))
+                    let first = result.variables.first { $0.key == name }?.name ?? spelled
+                    result.variables.append(WidgetEngine.Variable(name: first, value: value, line: para.location, area: range))
                 }
                 if name == nil && asks { value = nil }
             default:
                 guard asks else { continue }
             }
-            if asks {
+            // The numbers in the expression (after a variable's name), on lines math works out.
+            if asks || value != nil {
+                let raw = s.substring(with: prefix.contentRange) as NSString
+                let firstEquals = raw.range(of: "=").location
+                var expression = NSRange(location: 0, length: raw.length)
+                if parts.count == 2, firstEquals != NSNotFound {
+                    expression = NSRange(location: firstEquals + 1, length: raw.length - firstEquals - 1)
+                }
+                result.terms += MathExpression.numberRanges(in: raw.substring(with: expression)).map {
+                    WidgetEngine.Term(range: NSRange(location: prefix.contentStart + expression.location + $0.location,
+                                                     length: $0.length), isPlaceholder: false)
+                }
+            }
+            if asks, placeholders.isEmpty {
                 let text = value.map { answer($0, options: options) } ?? "err"
-                answers.append(WidgetEngine.Answer(location: prefix.contentEnd - 1, text: text))
+                result.answers.append(WidgetEngine.Answer(location: prefix.contentEnd - 1, text: text))
             }
         }
-        return (answers, defined)
+        return result
+    }
+
+    /// Where the empty slots are in `range`.
+    static func placeholderRanges(_ s: NSString, in range: NSRange) -> [NSRange] {
+        var found: [NSRange] = []
+        var search = range
+        while search.length > 0 {
+            let hit = s.range(of: placeholder, options: .literal, range: search)
+            guard hit.location != NSNotFound else { break }
+            found.append(hit)
+            search = NSRange(location: NSMaxRange(hit), length: NSMaxRange(range) - NSMaxRange(hit))
+        }
+        return found
     }
 
     /// How an answer is shown: in full, in scientific notation when it's too big or too small
@@ -358,8 +407,25 @@ enum MathExpression {
     }
 
     static func tokenize(_ text: String) -> [Token]? {
-        var tokens: [Token] = []
+        scan(Array(text), lenient: false)?.map(\.token)
+    }
+
+    /// Where the numbers in `text` are, as math reads them (`1,200.5` is one number; the `2`
+    /// in `x2` is part of a name). Anything math can't read is skipped.
+    static func numberRanges(in text: String) -> [NSRange] {
         let chars = Array(text)
+        var offsets: [Int] = [0]  // the UTF-16 offset of each character
+        for c in chars { offsets.append(offsets[offsets.count - 1] + c.utf16.count) }
+        return (scan(chars, lenient: true) ?? []).compactMap { token, range in
+            guard case .number = token else { return nil }
+            return NSRange(location: offsets[range.lowerBound], length: offsets[range.upperBound] - offsets[range.lowerBound])
+        }
+    }
+
+    /// The tokens in `chars`, each with the characters it came from. A lenient scan skips
+    /// what it can't read rather than giving up.
+    private static func scan(_ chars: [Character], lenient: Bool) -> [(token: Token, range: Range<Int>)]? {
+        var tokens: [(token: Token, range: Range<Int>)] = []
         var i = 0
         while i < chars.count {
             let c = chars[i]
@@ -380,27 +446,35 @@ enum MathExpression {
                         break
                     }
                 }
-                guard let value = Double(digits) else { return nil }
-                tokens.append(.number(value))
+                if let value = Double(digits) {
+                    tokens.append((.number(value), i..<j))
+                } else if !lenient {
+                    return nil
+                }
                 i = j
                 continue
             }
             if c.isLetter || c == "_" {
                 var j = i
                 while j < chars.count, chars[j].isLetter || chars[j].isNumber || chars[j] == "_" { j += 1 }
-                tokens.append(.word(String(chars[i..<j]).lowercased()))
+                tokens.append((.word(String(chars[i..<j]).lowercased()), i..<j))
                 i = j
                 continue
             }
+            let token: Token
             switch c {
-            case "+", "^", "%", "!": tokens.append(.op(c))
-            case "-", "−", "–": tokens.append(.op("-"))
-            case "*", "×", "·": tokens.append(.op("*"))
-            case "/", "÷": tokens.append(.op("/"))
-            case "(": tokens.append(.open)
-            case ")": tokens.append(.close)
-            default: return nil
+            case "+", "^", "%", "!": token = .op(c)
+            case "-", "−", "–": token = .op("-")
+            case "*", "×", "·": token = .op("*")
+            case "/", "÷": token = .op("/")
+            case "(": token = .open
+            case ")": token = .close
+            default:
+                if !lenient { return nil }
+                i += 1
+                continue
             }
+            tokens.append((token, i..<(i + 1)))
             i += 1
         }
         return tokens
