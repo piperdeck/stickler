@@ -372,18 +372,58 @@ final class TableBlock: NSObject {
 
     private var cachedLayout: TableLayout?
 
-    /// Where everything goes, for cells set in `font`.
-    func layout(font: NSFont) -> TableLayout {
-        if let cached = cachedLayout, cached.metrics.font == font { return cached }
-        let layout = TableLayout(content: content, metrics: TableMetrics(font: font))
+    /// Where everything goes, for cells set in `fonts`.
+    func layout(fonts: CellFonts) -> TableLayout {
+        if let cached = cachedLayout, cached.metrics.fonts == fonts { return cached }
+        let layout = TableLayout(content: content, metrics: TableMetrics(fonts: fonts))
         cachedLayout = layout
         return layout
+    }
+
+    func layout(font: NSFont) -> TableLayout { layout(fonts: CellFonts(font)) }
+}
+
+/// The faces a table's cells are set in: the note's text face, its bold and italic, and the
+/// monospaced face of code.
+struct CellFonts: Equatable {
+    let regular: NSFont
+    let bold: NSFont
+    let italic: NSFont
+    let boldItalic: NSFont
+    let mono: NSFont
+
+    init(_ style: NoteStyle) {
+        regular = style.regular
+        bold = style.bold
+        italic = style.italic
+        boldItalic = style.boldItalic
+        mono = style.monoFont(bold: false, italic: false)
+    }
+
+    /// Faces derived from `font`, for a table outside a note.
+    init(_ font: NSFont) {
+        let manager = NSFontManager.shared
+        regular = font
+        bold = manager.convert(font, toHaveTrait: .boldFontMask)
+        italic = manager.convert(font, toHaveTrait: .italicFontMask)
+        boldItalic = manager.convert(bold, toHaveTrait: .italicFontMask)
+        mono = .monospacedSystemFont(ofSize: (font.pointSize * 0.9).rounded(), weight: .regular)
+    }
+
+    func font(bold isBold: Bool, italic isItalic: Bool) -> NSFont {
+        switch (isBold, isItalic) {
+        case (true, true): return boldItalic
+        case (true, false): return bold
+        case (false, true): return italic
+        case (false, false): return regular
+        }
     }
 }
 
 /// Sizes that depend on the cells' font.
 struct TableMetrics {
-    let font: NSFont
+    let fonts: CellFonts
+    var font: NSFont { fonts.regular }
     let padX: CGFloat
     let padY: CGFloat
     let lineHeight: CGFloat
@@ -397,15 +437,17 @@ struct TableMetrics {
     let defaultMaxColumnWidth: CGFloat
     var minRowHeight: CGFloat { lineHeight + 2 * padY }
 
-    init(font: NSFont) {
-        self.font = font
-        let size = font.pointSize
+    init(fonts: CellFonts) {
+        self.fonts = fonts
+        let size = fonts.regular.pointSize
         padX = (size * 0.45).rounded()
         padY = max(2, (size * 0.2).rounded())
-        lineHeight = CellText.lineHeight(font)
+        lineHeight = CellText.lineHeight(fonts.regular)
         minColumnWidth = (size * 3).rounded()
         defaultMaxColumnWidth = (size * 16).rounded()
     }
+
+    init(font: NSFont) { self.init(fonts: CellFonts(font)) }
 
     /// The widest a column can be set to.
     static let maxColumnWidth: CGFloat = 2000
@@ -425,25 +467,33 @@ struct TableLayout {
     let rowY: [CGFloat]
     /// Where the first cell's top-left corner is.
     let gridOrigin: NSPoint
+    /// Each cell's text, set in its fonts and colors, row by row.
+    let styledCells: [[NSAttributedString]]
 
     init(content: TableContent, metrics m: TableMetrics) {
         metrics = m
+        let styled = (0..<content.rowCount).map { r in
+            (0..<content.columnCount).map { c in
+                CellText.styled(content.attributedText(row: r, column: c), fonts: m.fonts)
+            }
+        }
         var widths: [CGFloat] = []
         for c in 0..<content.columnCount {
             let limit = content.columnWidths[c].map { CGFloat($0) } ?? m.defaultMaxColumnWidth
-            let widest = content.cells.map { CellText.size($0[c], font: m.font, width: nil).width }.max() ?? 0
+            let widest = styled.map { CellText.size($0[c], width: nil).width }.max() ?? 0
             widths.append(max(m.minColumnWidth, min(ceil(widest) + 2 * m.padX, max(limit, m.minColumnWidth))).rounded())
         }
         var heights: [CGFloat] = []
         for r in 0..<content.rowCount {
             var tallest = m.lineHeight
             for c in 0..<content.columnCount where !content.cells[r][c].isEmpty {
-                tallest = max(tallest, CellText.size(content.cells[r][c], font: m.font, width: widths[c] - 2 * m.padX).height)
+                tallest = max(tallest, CellText.size(styled[r][c], width: widths[c] - 2 * m.padX).height)
             }
             let natural = ceil(tallest) + 2 * m.padY
             let limit = content.rowHeights[r].map { max(CGFloat($0), m.minRowHeight) } ?? .greatestFiniteMagnitude
             heights.append(min(natural, limit).rounded())
         }
+        styledCells = styled
         columnWidths = widths
         rowHeights = heights
         columnX = widths.reduce(into: [0]) { $0.append($0.last! + $1) }
@@ -459,22 +509,22 @@ struct TableLayout {
         NSSize(width: gridOrigin.x + gridSize.width + 1, height: gridOrigin.y + gridSize.height + 1 + metrics.bottomPad)
     }
 
-    /// The natural height of a cell's text (without padding), wrapped at its column's width.
-    func contentHeight(_ text: String, column: Int) -> CGFloat {
-        guard !text.isEmpty else { return metrics.lineHeight }
-        return ceil(CellText.size(text, font: metrics.font, width: columnWidths[column] - 2 * metrics.padX).height)
+    /// The natural height of a cell's styled text (without padding), wrapped at its column's width.
+    func contentHeight(_ text: NSAttributedString, column: Int) -> CGFloat {
+        guard text.length > 0 else { return metrics.lineHeight }
+        return ceil(CellText.size(text, width: columnWidths[column] - 2 * metrics.padX).height)
     }
 }
 
-/// Measures and draws a cell's text exactly the way the cell editor lays it out.
+/// Measures, styles and draws a cell's text exactly the way the cell editor lays it out.
 enum CellText {
     /// A line break within a cell (Shift-Return): the Unicode line separator, so the cell
     /// stays one paragraph. In Markdown tables it's written as `<br>`.
     static let softBreak = "\u{2028}"
 
     nonisolated(unsafe) private static let storage = NSTextStorage()
-    nonisolated(unsafe) private static let layoutManager: NSLayoutManager = {
-        let layout = NSLayoutManager()
+    nonisolated(unsafe) private static let layoutManager: CellLayoutManager = {
+        let layout = CellLayoutManager()
         storage.addLayoutManager(layout)
         layout.addTextContainer(container)
         return layout
@@ -486,27 +536,82 @@ enum CellText {
     }()
 
     static func attributes(_ font: NSFont, color: NSColor = Theme.text) -> [NSAttributedString.Key: Any] {
-        [.font: font, .foregroundColor: color]
+        [.font: font, .foregroundColor: color, .paragraphStyle: paragraphStyle(font)]
     }
 
-    private static func set(_ text: String, font: NSFont, width: CGFloat?, color: NSColor = Theme.text) -> NSRange {
+    /// A cell's text (with its formatting flags) set in its fonts and colors.
+    static func styled(_ text: NSAttributedString, fonts: CellFonts) -> NSAttributedString {
+        let out = NSMutableAttributedString(attributedString: text)
+        restyle(out, fonts: fonts)
+        return out
+    }
+
+    nonisolated(unsafe) private static var paragraphStyles: [NSFont: NSParagraphStyle] = [:]
+
+    /// Every line at least as tall as a line of the regular face, so a line of nothing but
+    /// (smaller) code doesn't come out shorter.
+    private static func paragraphStyle(_ font: NSFont) -> NSParagraphStyle {
+        if let cached = paragraphStyles[font] { return cached }
+        let style = NSMutableParagraphStyle()
+        style.minimumLineHeight = lineHeight(font)
+        paragraphStyles[font] = style
+        return style
+    }
+
+    /// Derives the fonts and colors of a cell's text from its bold and italic flags and the
+    /// inline code in it, as a note's text does: code is monospaced, never bold or italic, with
+    /// its backticks dimmed. The flags themselves are left alone.
+    static func restyle(_ s: NSMutableAttributedString, fonts: CellFonts) {
+        let all = NSRange(location: 0, length: s.length)
+        guard all.length > 0 else { return }
+        var runs: [(NSRange, NSFont)] = []
+        s.enumerateAttributes(in: all, options: []) { attrs, range, _ in
+            runs.append((range, fonts.font(bold: attrs[.stBold] != nil, italic: attrs[.stItalic] != nil)))
+        }
+        s.beginEditing()
+        s.removeAttribute(.stInlineCode, range: all)
+        s.addAttributes([.foregroundColor: Theme.text, .paragraphStyle: paragraphStyle(fonts.regular)], range: all)
+        for (range, font) in runs { s.addAttribute(.font, value: font, range: range) }
+        let ns = s.string as NSString
+        for span in CodeParser.inlineSpans(ns, in: all) {
+            s.addAttributes([.stInlineCode: true, .font: fonts.mono], range: span)
+            var ticks = 0
+            while ticks < span.length, ns.character(at: span.location + ticks) == 0x60 { ticks += 1 }
+            s.addAttribute(.foregroundColor, value: Theme.codeDelimiter, range: NSRange(location: span.location, length: ticks))
+            s.addAttribute(.foregroundColor, value: Theme.codeDelimiter,
+                           range: NSRange(location: NSMaxRange(span) - ticks, length: ticks))
+        }
+        s.endEditing()
+    }
+
+    private static func set(_ text: NSAttributedString, width: CGFloat?) -> NSRange {
         _ = layoutManager
         container.size = NSSize(width: width.map { max($0, 1) } ?? .greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
-        storage.setAttributedString(NSAttributedString(string: text, attributes: attributes(font, color: color)))
+        storage.setAttributedString(text)
         layoutManager.ensureLayout(for: container)
         return layoutManager.glyphRange(for: container)
     }
 
-    /// The size of `text` set in `font`, wrapped at `width` (nil: on one line).
-    static func size(_ text: String, font: NSFont, width: CGFloat?) -> NSSize {
-        _ = set(text, font: font, width: width)
+    /// The size of styled `text`, wrapped at `width` (nil: on one line).
+    static func size(_ text: NSAttributedString, width: CGFloat?) -> NSSize {
+        _ = set(text, width: width)
         let used = layoutManager.usedRect(for: container)
-        return NSSize(width: used.width, height: max(used.height, lineHeight(font)))
+        let font = text.length > 0 ? text.attribute(.font, at: 0, effectiveRange: nil) as? NSFont : nil
+        return NSSize(width: used.width, height: max(used.height, font.map(lineHeight) ?? 0))
     }
 
-    static func draw(_ text: String, font: NSFont, color: NSColor, width: CGFloat, at point: NSPoint) {
-        guard !text.isEmpty else { return }
-        let glyphs = set(text, font: font, width: width, color: color)
+    /// The size of plain `text` set in `font`, wrapped at `width` (nil: on one line).
+    static func size(_ text: String, font: NSFont, width: CGFloat?) -> NSSize {
+        let size = size(NSAttributedString(string: text, attributes: attributes(font)), width: width)
+        return NSSize(width: size.width, height: max(size.height, lineHeight(font)))
+    }
+
+    /// Draws styled `text`, with a panel of `codeBackground` behind any code.
+    static func draw(_ text: NSAttributedString, width: CGFloat, at point: NSPoint, codeBackground: NSColor?) {
+        guard text.length > 0 else { return }
+        let glyphs = set(text, width: width)
+        layoutManager.codeBackground = codeBackground
+        layoutManager.drawBackground(forGlyphRange: glyphs, at: point)
         layoutManager.drawGlyphs(forGlyphRange: glyphs, at: point)
     }
 
@@ -517,6 +622,28 @@ enum CellText {
         let height = ceil(layoutManager.defaultLineHeight(for: font))
         lineHeights[font] = height
         return height
+    }
+}
+
+/// Lays out a cell's text, drawing the rounded panel behind inline code that a note's text has.
+final class CellLayoutManager: NSLayoutManager {
+    var codeBackground: NSColor?
+
+    override func drawBackground(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
+        if let storage = textStorage, let codeBackground, let container = textContainers.first {
+            let charRange = characterRange(forGlyphRange: glyphsToShow, actualGlyphRange: nil)
+            codeBackground.setFill()
+            storage.enumerateAttribute(.stInlineCode, in: charRange, options: []) { value, range, _ in
+                guard value != nil else { return }
+                let glyphs = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+                enumerateEnclosingRects(forGlyphRange: glyphs, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
+                                        in: container) { rect, _ in
+                    let box = rect.insetBy(dx: -2, dy: 0).offsetBy(dx: origin.x, dy: origin.y)
+                    NSBezierPath(roundedRect: box, xRadius: 3.5, yRadius: 3.5).fill()
+                }
+            }
+        }
+        super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
     }
 }
 
@@ -556,8 +683,9 @@ final class TableAttachmentCell: NSTextAttachmentCell {
 
     required init(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    static func font(in layoutManager: NSLayoutManager?) -> NSFont {
-        (layoutManager as? NoteLayoutManager)?.style.regular ?? .systemFont(ofSize: NSFont.systemFontSize)
+    static func fonts(in layoutManager: NSLayoutManager?) -> CellFonts {
+        guard let style = (layoutManager as? NoteLayoutManager)?.style else { return CellFonts(.systemFont(ofSize: NSFont.systemFontSize)) }
+        return CellFonts(style)
     }
 
     override func cellFrame(for textContainer: NSTextContainer, proposedLineFragment lineFrag: NSRect,
@@ -574,11 +702,11 @@ final class TableAttachmentCell: NSTextAttachmentCell {
             }
             if let font = storage.attribute(.font, at: charIndex, effectiveRange: nil) as? NSFont { descender = font.descender }
         }
-        let size = block.layout(font: Self.font(in: layoutManager)).size
+        let size = block.layout(fonts: Self.fonts(in: layoutManager)).size
         return NSRect(x: 0, y: descender.rounded(), width: max(40, available), height: size.height)
     }
 
-    override func cellSize() -> NSSize { block.layout(font: Self.font(in: nil)).size }
+    override func cellSize() -> NSSize { block.layout(fonts: Self.fonts(in: nil)).size }
     override func cellBaselineOffset() -> NSPoint { .zero }
     override func wantsToTrackMouse() -> Bool { false }
 

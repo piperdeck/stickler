@@ -51,14 +51,15 @@ final class TableView: NSView {
     /// How far the table has been scrolled sideways.
     private(set) var scrollX: CGFloat = 0
 
-    var font: NSFont = .systemFont(ofSize: NSFont.systemFontSize) {
+    var fonts = CellFonts(.systemFont(ofSize: NSFont.systemFontSize)) {
         didSet {
-            guard font != oldValue else { return }
-            editor.font = font
-            editor.typingAttributes = CellText.attributes(font)
+            guard fonts != oldValue else { return }
+            editor.fonts = fonts
             contentDidChange()
         }
     }
+
+    var font: NSFont { fonts.regular }
 
     /// Whether the table is the note's whole selection, selected as one thing.
     var isSelectedAsObject = false {
@@ -95,7 +96,7 @@ final class TableView: NSView {
     override var isFlipped: Bool { true }
 
     var content: TableContent { block.content }
-    var layout: TableLayout { block.layout(font: font) }
+    var layout: TableLayout { block.layout(fonts: fonts) }
 
     // MARK: Geometry
 
@@ -291,11 +292,12 @@ final class TableView: NSView {
     private func drawCell(_ element: Element, metrics m: TableMetrics) {
         // The cell being edited shows its editor instead.
         if let cell = active, cell.row == element.row, cell.column == element.column { return }
-        let text = content.cells[element.row][element.column]
-        guard !text.isEmpty else { return }
+        let text = layout.styledCells[element.row][element.column]
+        guard text.length > 0 else { return }
         element.rect.clip()
-        CellText.draw(text, font: font, color: Theme.text, width: element.rect.width - 2 * m.padX,
-                      at: NSPoint(x: element.rect.minX + m.padX, y: element.rect.minY + m.padY))
+        CellText.draw(text, width: element.rect.width - 2 * m.padX,
+                      at: NSPoint(x: element.rect.minX + m.padX, y: element.rect.minY + m.padY),
+                      codeBackground: textView?.palette.codeBackground)
     }
 
     private func drawHandle(_ element: Element, tableActive: Bool) {
@@ -370,7 +372,7 @@ final class TableView: NSView {
     private func editorFrame(for element: Element) -> NSRect {
         var rect = element.rect
         guard element.column >= 0, element.column < layout.columnWidths.count else { return rect }
-        let needed = layout.contentHeight(editor.string, column: element.column) + 2 * layout.metrics.padY
+        let needed = layout.contentHeight(editor.textStorage ?? NSAttributedString(), column: element.column) + 2 * layout.metrics.padY
         if needed > rect.height { rect.size.height = needed }
         return rect
     }
@@ -385,6 +387,7 @@ final class TableView: NSView {
         let frame = editorFrame(for: element)
         editor.drawsBackground = frame.height > element.rect.height
         editor.backgroundColor = textView?.palette.paper ?? Theme.paper
+        editor.codeBackground = textView?.palette.codeBackground
         let m = layout.metrics
         editor.textContainerInset = NSSize(width: m.padX, height: m.padY)
         editor.frame = frame.offsetBy(dx: -element.clip.minX, dy: -element.clip.minY)
@@ -458,16 +461,18 @@ final class TableView: NSView {
 
     private func loadEditor() {
         guard let cell = active else { return }
-        let text = content.cells[cell.row][cell.column]
-        guard editor.string != text || editor.font != font else { return }
-        editor.isLoading = true
-        editor.textStorage?.setAttributedString(NSAttributedString(string: text, attributes: CellText.attributes(font)))
-        editor.typingAttributes = CellText.attributes(font)
-        editor.isLoading = false
+        guard !editorMatchesCell else { return }
+        editor.load(content.attributedText(row: cell.row, column: cell.column))
+    }
+
+    /// Whether the editor holds the active cell's text and formatting.
+    private var editorMatchesCell: Bool {
+        guard let cell = active, cell.row < content.rowCount, cell.column < content.columnCount else { return true }
+        return editor.string == content.cells[cell.row][cell.column] && editor.formatting == content.formatting[cell.row][cell.column]
     }
 
     /// A new cell starts a new undoable edit.
-    private func commitSession() {
+    func commitSession() {
         sessionStart = content
         sessionRegistered = false
     }
@@ -478,7 +483,7 @@ final class TableView: NSView {
             textView.registerTableUndo(block, restoring: start, actionName: "Typing")
             sessionRegistered = true
         }
-        block.content.cells[cell.row][cell.column] = editor.string
+        block.content.setText(editor.string, formatting: editor.formatting, row: cell.row, column: cell.column)
         textView.tableDidChange(block)
     }
 
@@ -490,7 +495,7 @@ final class TableView: NSView {
             if cell.row >= content.rowCount || cell.column >= content.columnCount {
                 active = Cell(row: min(cell.row, content.rowCount - 1), column: min(cell.column, content.columnCount - 1))
             }
-            if let cell = active, editor.string != content.cells[cell.row][cell.column] {
+            if active != nil, !editorMatchesCell {
                 let selection = editor.selectedRange()
                 loadEditor()
                 let length = (editor.string as NSString).length
@@ -815,26 +820,24 @@ final class TableView: NSView {
     /// Pasted text split into cells: a row per line, a column per tab. Nil when it all fits in one
     /// cell. A final line break doesn't make an extra row.
     static func grid(from text: String) -> [[String]]? {
-        var lines = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
-            .components(separatedBy: "\n")
-        while lines.count > 1, lines.last?.isEmpty == true { lines.removeLast() }
-        let rows = lines.map { $0.components(separatedBy: "\t") }
-        guard rows.count > 1 || rows[0].count > 1 else { return nil }
-        let width = rows.map(\.count).max() ?? 1
-        // Short rows are filled out, so the pasted cells make a rectangle.
-        return rows.map { $0 + Array(repeating: "", count: width - $0.count) }
+        grid(from: NSAttributedString(string: text))?.map { $0.map(\.string) }
     }
 
-    /// Puts `grid` into the table with its first cell at `origin`, adding rows and columns where
-    /// it runs past the edge, as one undoable step, and selects the cells it filled.
     func pasteCells(_ grid: [[String]], at origin: Cell) {
+        pasteCells(grid.map { $0.map { NSAttributedString(string: $0) } }, at: origin)
+    }
+
+    /// Puts `grid` (text with its formatting) into the table with its first cell at `origin`,
+    /// adding rows and columns where it runs past the edge, as one undoable step, and selects the
+    /// cells it filled.
+    func pasteCells(_ grid: [[NSAttributedString]], at origin: Cell) {
         guard let width = grid.first?.count, width > 0 else { return }
         let end = Cell(row: origin.row + grid.count - 1, column: origin.column + width - 1)
         update("Paste") { content in
             while content.rowCount <= end.row { content.insertRow(at: content.rowCount) }
             while content.columnCount <= end.column { content.insertColumn(at: content.columnCount) }
             for (r, row) in grid.enumerated() {
-                for (c, text) in row.enumerated() { content.cells[origin.row + r][origin.column + c] = text }
+                for (c, text) in row.enumerated() { content.setText(text, row: origin.row + r, column: origin.column + c) }
             }
         }
         selectCells(CellRange(anchor: origin, head: end))
@@ -842,10 +845,7 @@ final class TableView: NSView {
 
     /// The selected cells' text, a row per line and a tab between columns.
     var selectedCellsText: String? {
-        guard let selection = cellSelection else { return nil }
-        return selection.rows.map { row in
-            selection.columns.map { content.cells[row][$0] }.joined(separator: "\t")
-        }.joined(separator: "\n")
+        selectedCells.map { TableClip.text(of: $0, softBreak: CellText.softBreak).string }
     }
 
     /// Empties the selected cells, as one undoable step.
@@ -853,7 +853,7 @@ final class TableView: NSView {
         guard let selection = cellSelection else { return }
         update(actionName) { content in
             for row in selection.rows where row < content.rowCount {
-                for column in selection.columns where column < content.columnCount { content.cells[row][column] = "" }
+                for column in selection.columns where column < content.columnCount { content.setText("", row: row, column: column) }
             }
         }
         needsDisplay = true
@@ -905,10 +905,10 @@ final class TableView: NSView {
         selectCells(CellRange(anchor: Cell(row: 0, column: 0), head: Cell(row: content.rowCount - 1, column: content.columnCount - 1)))
     }
 
+    /// Copies the selected cells with their formatting, as tab-separated text for other apps.
     @objc func copy(_ sender: Any?) {
-        guard let text = selectedCellsText else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+        guard let cells = selectedCells else { return }
+        TableClip.write(cells, to: .general, fontSize: font.pointSize)
     }
 
     @objc func cut(_ sender: Any?) {
@@ -919,8 +919,13 @@ final class TableView: NSView {
     /// Pasting starts at the first selected cell.
     @objc func paste(_ sender: Any?) {
         guard let selection = cellSelection else { return }
-        if let text = NSPasteboard.general.string(forType: .string), let grid = Self.grid(from: text) {
-            return pasteCells(grid, at: selection.topLeft)
+        switch TableClip.read(from: .general) {
+        case .cells(let cells)?:
+            return pasteCells(TableClip.grid(of: cells), at: selection.topLeft)
+        case .text(let text, _)?:
+            if let grid = Self.grid(from: text) { return pasteCells(grid, at: selection.topLeft) }
+        case nil:
+            return NSSound.beep()
         }
         activate(selection.topLeft)
         editor.paste(sender)
@@ -1423,16 +1428,42 @@ final class TableCellEditor: NSTextView {
     /// Set while the table loads a cell's text, which isn't an edit.
     var isLoading = false
 
+    /// The faces the cell is set in. The text keeps only its bold, italic and other formatting
+    /// flags; its fonts and colors are derived from them, and from the code in it.
+    var fonts = CellFonts(.systemFont(ofSize: NSFont.systemFontSize)) {
+        didSet {
+            guard fonts != oldValue else { return }
+            restyle()
+            typingAttributes = typingAttributes
+        }
+    }
+
+    /// The panel color behind inline code.
+    var codeBackground: NSColor? {
+        get { (layoutManager as? CellLayoutManager)?.codeBackground }
+        set {
+            (layoutManager as? CellLayoutManager)?.codeBackground = newValue
+            needsDisplay = true
+        }
+    }
+
+    /// The cell text's bold, italic and so on.
+    var formatting: CellFormatting { textStorage.map { CellFormatting(of: $0) } ?? CellFormatting() }
+
     init() {
         let storage = NSTextStorage()
-        let layout = NSLayoutManager()
+        let layout = CellLayoutManager()
         storage.addLayoutManager(layout)
         let container = NSTextContainer(size: NSSize(width: 100, height: CGFloat.greatestFiniteMagnitude))
         container.lineFragmentPadding = 0
         container.widthTracksTextView = false
         layout.addTextContainer(container)
         super.init(frame: NSRect(x: 0, y: 0, width: 100, height: 20), textContainer: container)
-        isRichText = false
+        // Rich, so parts of the text can be bold or italic; but only the formatting flags are
+        // ever kept, and pasted or dropped text is cleaned up the way a note's is.
+        isRichText = true
+        usesFontPanel = false
+        usesRuler = false
         importsGraphics = false
         allowsUndo = false
         drawsBackground = false
@@ -1487,8 +1518,60 @@ final class TableCellEditor: NSTextView {
     }
 
     override func didChangeText() {
+        restyle()
         super.didChangeText()
         if !isLoading { table?.editorTextDidChange() }
+    }
+
+    /// Puts a cell's text (with its formatting flags) in the editor. Loading isn't an edit.
+    func load(_ text: NSAttributedString) {
+        isLoading = true
+        textStorage?.setAttributedString(text)
+        restyle()
+        typingAttributes = [:]
+        isLoading = false
+    }
+
+    /// Derives the fonts and colors from the formatting flags and the code in the text.
+    func restyle() {
+        guard let textStorage else { return }
+        CellText.restyle(textStorage, fonts: fonts)
+    }
+
+    /// Only the formatting flags carry over into typed text; the font and color follow from
+    /// them. Typing inside code is never bold or italic.
+    override var typingAttributes: [NSAttributedString.Key: Any] {
+        get { super.typingAttributes }
+        set {
+            var flags: [NSAttributedString.Key: Any] = [:]
+            if newValue[.stInlineCode] == nil {
+                for key in CellFormatting.keys { flags[key] = newValue[key] }
+            }
+            var attrs = CellText.attributes(fonts.font(bold: flags[.stBold] != nil, italic: flags[.stItalic] != nil))
+            attrs.merge(flags) { $1 }
+            super.typingAttributes = attrs
+        }
+    }
+
+    override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool) {
+        super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
+        if !stillSelecting { refreshFormattingControls() }
+    }
+
+    /// Lights the note's bold, italic and code buttons up to match the cell.
+    func refreshFormattingControls() {
+        (window?.windowController as? NoteWindowController)?.chrome.bar.refreshFormatting()
+    }
+
+    /// Typing a backtick with text selected makes the text code, as in a note.
+    override func insertText(_ string: Any, replacementRange: NSRange) {
+        let text = (string as? String) ?? (string as? NSAttributedString)?.string
+        let sel = replacementRange.location == NSNotFound ? selectedRange() : replacementRange
+        if text == "`", sel.length > 0, !hasMarkedText(), !(textStorage?.string ?? "").isEmpty {
+            setSelectedRange(sel)
+            return makeSelectionCode()
+        }
+        super.insertText(string, replacementRange: replacementRange)
     }
 
     override func resignFirstResponder() -> Bool {
@@ -1525,13 +1608,38 @@ final class TableCellEditor: NSTextView {
     @objc func moveLinesUp(_ sender: Any?) { moveToBeginningOfParagraph(sender) }
     @objc func moveLinesDown(_ sender: Any?) { moveToEndOfParagraph(sender) }
 
-    override func paste(_ sender: Any?) {
-        guard let text = NSPasteboard.general.string(forType: .string) else { return super.paste(sender) }
+    override func paste(_ sender: Any?) { paste(from: .general) }
+
+    override func pasteAsPlainText(_ sender: Any?) {
+        guard let text = NSPasteboard.general.string(forType: .string) else { return }
         paste(text: text)
     }
 
-    /// Text with tabs or line breaks fills cells, a row per line and a column per tab, starting
-    /// at this one. Anything else goes into this cell's text as one line.
+    override func pasteAsRichText(_ sender: Any?) { paste(from: .general) }
+
+    /// Cells copied from a table go into this one and on from it. Other text with tabs or line
+    /// breaks fills cells, a row per line and a column per tab, starting at this one. Anything
+    /// else goes into this cell's text as one line, keeping its bold and italic.
+    func paste(from pboard: NSPasteboard) {
+        guard let clip = TableClip.read(from: pboard) else { return NSSound.beep() }
+        switch clip {
+        case .cells(let cells) where cells.rowCount == 1 && cells.columnCount == 1:
+            insertCellText(cells.attributedText(row: 0, column: 0))
+        case .cells(let cells):
+            if let table, let cell = table.active { table.pasteCells(TableClip.grid(of: cells), at: cell) }
+        case .text(let text, let plain):
+            if let grid = TableView.grid(from: text), let table, let cell = table.active {
+                table.pasteCells(grid, at: cell)
+            } else if plain {
+                insertText(Self.singleLine(text.string), replacementRange: selectedRange())
+            } else {
+                insertCellText(Self.singleLine(text))
+            }
+        }
+    }
+
+    /// Plain text with tabs or line breaks fills cells; anything else goes into this cell's text
+    /// as one line, picking up the current bold and italic like typing would.
     func paste(text: String) {
         if let grid = TableView.grid(from: text), let table, let cell = table.active {
             table.pasteCells(grid, at: cell)
@@ -1540,10 +1648,67 @@ final class TableCellEditor: NSTextView {
         }
     }
 
-    override func pasteAsPlainText(_ sender: Any?) { paste(sender) }
+    /// Inserts text with its own formatting flags (and no others) in place of the selection.
+    func insertCellText(_ text: NSAttributedString) {
+        let clean = NSMutableAttributedString(string: text.string)
+        CellFormatting(of: text).apply(to: clean)
+        insertText(clean, replacementRange: selectedRange())
+    }
 
     static func singleLine(_ text: String) -> String {
         text.components(separatedBy: .newlines).map { $0.replacingOccurrences(of: "\t", with: " ") }
             .filter { !$0.isEmpty }.joined(separator: " ")
+    }
+
+    /// The same, keeping the text's formatting.
+    static func singleLine(_ text: NSAttributedString) -> NSAttributedString {
+        let ns = text.string as NSString
+        let out = NSMutableAttributedString()
+        var start = 0
+        for i in 0...ns.length {
+            let isBreak = i < ns.length && Unicode.Scalar(ns.character(at: i)).map { CharacterSet.newlines.contains($0) } == true
+            guard i == ns.length || isBreak else { continue }
+            if i > start {
+                if out.length > 0 { out.append(NSAttributedString(string: " ")) }
+                out.append(text.attributedSubstring(from: NSRange(location: start, length: i - start)))
+            }
+            start = i + 1
+        }
+        out.mutableString.replaceOccurrences(of: "\t", with: " ", options: [.literal], range: NSRange(location: 0, length: out.length))
+        return out
+    }
+
+    // Copying (or dragging) text out of a cell takes its formatting along: back into a table,
+    // into a note, or into another app as rich text.
+    override var writablePasteboardTypes: [NSPasteboard.PasteboardType] {
+        [TableClip.type, NoteDocument.noteFragmentType, .rtf, .string]
+    }
+
+    override func writeSelection(to pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+        guard let textStorage, selectedRange().length > 0 else { return false }
+        let selection = textStorage.attributedSubstring(from: selectedRange())
+        return TableClip.write(TableContent(cells: [[selection.string]], formatting: [[CellFormatting(of: selection)]]),
+                               to: pboard, type: type, fontSize: fonts.regular.pointSize)
+    }
+
+    override var readablePasteboardTypes: [NSPasteboard.PasteboardType] { TableClip.readableTypes }
+
+    /// A drop goes into this cell's text as one line.
+    override func readSelection(from pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+        guard let clip = TableClip.read(from: pboard, types: [type]) else { return false }
+        switch clip {
+        case .cells(let cells):
+            let text = NSMutableAttributedString()
+            for row in 0..<cells.rowCount {
+                for column in 0..<cells.columnCount {
+                    if text.length > 0 { text.append(NSAttributedString(string: " ")) }
+                    text.append(cells.attributedText(row: row, column: column))
+                }
+            }
+            insertCellText(Self.singleLine(text))
+        case .text(let text, _):
+            insertCellText(Self.singleLine(text))
+        }
+        return true
     }
 }
