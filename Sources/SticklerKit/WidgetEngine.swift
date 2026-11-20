@@ -416,8 +416,12 @@ enum MathExpression {
         let chars = Array(text)
         var offsets: [Int] = [0]  // the UTF-16 offset of each character
         for c in chars { offsets.append(offsets[offsets.count - 1] + c.utf16.count) }
-        return (scan(chars, lenient: true) ?? []).compactMap { token, range in
-            guard case .number = token else { return nil }
+        let tokens = scan(chars, lenient: true) ?? []
+        return tokens.indices.compactMap { i in
+            guard case .number = tokens[i].token else { return nil }
+            // A number after a word is part of a name (`x 1`).
+            if i > 0, case .word = tokens[i - 1].token { return nil }
+            let range = tokens[i].range
             return NSRange(location: offsets[range.lowerBound], length: offsets[range.upperBound] - offsets[range.lowerBound])
         }
     }

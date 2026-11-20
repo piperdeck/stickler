@@ -1519,6 +1519,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             return isEditable && selectedPrefixes.contains { $0.marker?.isCheckbox == true }
         case #selector(insertLink(_:)):
             return isEditable && !isSelectionInCode
+        case #selector(showMathOperations(_:)):
+            return mathOperationTarget != nil
         case #selector(paste(_:)) where isEditable && ImagePasteboard.hasImages(Self.imagePasteboard):
             return true
         case #selector(toggleQuote(_:)):

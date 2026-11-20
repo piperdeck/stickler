@@ -69,7 +69,8 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         // text color) keeps selection and find highlighting from revealing "[ ]" or "•".
         var cursor = glyphsToShow.location
         storage.enumerateAttributes(in: charRange, options: []) { attrs, range, _ in
-            guard attrs[.stMarker] != nil || attrs[.stFolded] != nil else { return }
+            // An empty math slot is drawn as a box of its own.
+            guard attrs[.stMarker] != nil || attrs[.stFolded] != nil || attrs[.stMathTerm] as? Bool == true else { return }
             let glyphs = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
             if glyphs.location > cursor {
                 super.drawGlyphs(forGlyphRange: NSRange(location: cursor, length: glyphs.location - cursor), at: origin)
@@ -121,6 +122,7 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
             }
 
             drawNumberHighlights(in: charRange, container: container, at: origin)
+            drawMathTerms(in: charRange, container: container, at: origin)
             drawThreadLines(in: charRange, container: container, at: origin)
             drawQuoteBars(in: charRange, container: container, at: origin)
 
@@ -295,6 +297,36 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
                 } else {
                     NSGradient(colors: colors.map(WidgetColors.highlight))?.draw(in: path, angle: 0)
                 }
+            }
+        }
+    }
+
+    /// The numbers math lines work with: a faint outline in the answers' color. An empty slot
+    /// waiting for a number is a tinted box in its place.
+    private func drawMathTerms(in charRange: NSRange, container: NSTextContainer, at origin: NSPoint) {
+        guard let storage = textStorage else { return }
+        storage.enumerateAttribute(.stMathTerm, in: charRange, options: []) { value, range, _ in
+            guard let isSlot = value as? Bool, !isFolded(range.location) else { return }
+            let glyphs = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            enumerateEnclosingRects(forGlyphRange: glyphs, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
+                                    in: container) { rect, _ in
+                let font = storage.attribute(.font, at: range.location, effectiveRange: nil) as? NSFont ?? self.style.regular
+                let top = self.lineFragmentRect(forGlyphAt: glyphs.location, effectiveRange: nil).minY
+                    + self.location(forGlyphAt: glyphs.location).y - font.ascender
+                var box = NSRect(x: rect.minX - 2, y: top - 1, width: rect.width + 4, height: font.ascender - font.descender + 2)
+                    .offsetBy(dx: origin.x, dy: origin.y)
+                if isSlot { box = box.insetBy(dx: 1.5, dy: 1) }
+                let path = NSBezierPath(roundedRect: box.insetBy(dx: 0.5, dy: 0.5), xRadius: 3.5, yRadius: 3.5)
+                path.lineWidth = 1
+                if isSlot {
+                    Theme.mathAnswer.withAlphaComponent(0.12).setFill()
+                    path.fill()
+                    Theme.mathAnswer.withAlphaComponent(0.7).setStroke()
+                    path.setLineDash([2.5, 1.5], count: 2, phase: 0)
+                } else {
+                    Theme.mathAnswer.withAlphaComponent(0.35).setStroke()
+                }
+                path.stroke()
             }
         }
     }
