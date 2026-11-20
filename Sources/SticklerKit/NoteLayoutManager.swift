@@ -311,9 +311,11 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
             enumerateEnclosingRects(forGlyphRange: glyphs, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
                                     in: container) { rect, _ in
                 let font = storage.attribute(.font, at: range.location, effectiveRange: nil) as? NSFont ?? self.style.regular
-                let top = self.lineFragmentRect(forGlyphAt: glyphs.location, effectiveRange: nil).minY
-                    + self.location(forGlyphAt: glyphs.location).y - font.ascender
-                var box = NSRect(x: rect.minX - 2, y: top - 1, width: rect.width + 4, height: font.ascender - font.descender + 2)
+                let line = self.lineFragmentRect(forGlyphAt: glyphs.location, effectiveRange: nil)
+                let top = line.minY + self.location(forGlyphAt: glyphs.location).y - font.ascender
+                // Kept inside the text's left edge, where the note clips its drawing.
+                let left = max(rect.minX - 2, line.minX)
+                var box = NSRect(x: left, y: top - 1, width: rect.maxX + 2 - left, height: font.ascender - font.descender + 2)
                     .offsetBy(dx: origin.x, dy: origin.y)
                 if isSlot { box = box.insetBy(dx: 1.5, dy: 1) }
                 let path = NSBezierPath(roundedRect: box.insetBy(dx: 0.5, dy: 0.5), xRadius: 3.5, yRadius: 3.5)
