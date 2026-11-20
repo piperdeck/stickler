@@ -225,6 +225,7 @@ enum Snapshots {
         var lines = ["Highlights on \(color.displayName)"]
         lines += HighlightColor.allCases.map { "A \($0.displayName.lowercased()) highlight, and bold too" }
         lines.append("• this one wraps across a line break because it is long enough to wrap")
+        lines.append("Edge to edge, margin to margin, this line's highlight fills it")
         let text = lines.joined(separator: "\n")
         let ns = text as NSString
         var highlights = HighlightColor.allCases.map { c -> Highlight in
@@ -233,8 +234,11 @@ enum Snapshots {
         }
         let wrap = ns.range(of: "wraps across a line break because it is long")
         highlights.append(Highlight(wrap.location, wrap.length, .yellow))
+        // Starting and ending at the margins, where the strokes' rounded ends sit outside the text.
+        let edge = ns.range(of: "Edge to edge, margin to margin, this line's highlight fills it")
+        highlights.append(Highlight(edge.location, edge.length, .green))
         var note = Note(text: text, bold: [Span(ns.range(of: "bold"))], highlights: highlights, color: color)
-        note.frame = NSRect(x: 200, y: 300, width: 300, height: 220)
+        note.frame = NSRect(x: 200, y: 300, width: 300, height: 270)
         return note
     }
 

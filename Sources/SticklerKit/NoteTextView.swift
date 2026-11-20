@@ -1897,7 +1897,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         return slots.min { abs($0.y - point.y) < abs($1.y - point.y) }
     }
 
-    /// Inline code and tags get their backgrounds here, where they aren't clipped to the text
+    /// Inline code, tags and highlights get their backgrounds here, where they aren't clipped to the text
     /// container; see `NoteLayoutManager.drawSpanBackgrounds`.
     public override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)

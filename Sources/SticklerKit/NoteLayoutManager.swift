@@ -125,13 +125,11 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
             drawMathTerms(in: charRange, container: container, at: origin)
             drawThreadLines(in: charRange, container: container, at: origin)
             drawQuoteBars(in: charRange, container: container, at: origin)
-
-            drawHighlights(in: charRange, container: container, at: origin)
         }
         super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
     }
 
-    /// The rounded backgrounds behind inline code in `rect` (the text view's
+    /// The rounded backgrounds behind inline code, and the highlights, in `rect` (the text view's
     /// coordinates). The text view draws these itself, before the text: drawn here, a run at the
     /// start of a line would lose the left edge of its background, which reaches past the text
     /// and so past the container the text view clips the text's drawing to.
@@ -146,6 +144,7 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         for box in spanBoxes(of: .stInlineCode, in: charRange, at: origin) {
             NSBezierPath(roundedRect: box, xRadius: 3.5, yRadius: 3.5).fill()
         }
+        drawHighlights(in: charRange, container: container, at: origin)
     }
 
     /// The boxes around each run of text marked with `key`, one per line the run is on, in the
@@ -211,7 +210,8 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
     }
 
     /// Highlighted text gets a highlighter-pen stroke behind it. Code, line breaks and blocks (images,
-    /// widgets, tables) are never highlighted; link chips are.
+    /// widgets, tables) are never highlighted; link chips are. Like inline code, the strokes reach
+    /// past their text, so they're drawn with `drawSpanBackgrounds`, outside the container's clip.
     private func drawHighlights(in charRange: NSRange, container: NSTextContainer, at origin: NSPoint) {
         guard let storage = textStorage else { return }
         let ns = storage.string as NSString
