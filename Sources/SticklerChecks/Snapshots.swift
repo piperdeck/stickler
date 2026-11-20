@@ -196,6 +196,7 @@ enum Snapshots {
         per head = 14.45 / people =
         tip = 15% * 14.45 =
         (3 + 4) × 2 =
+        sqrt(□) + □ =
         :wc ↑
         """
         let s = NSMutableAttributedString(string: text)
@@ -290,6 +291,13 @@ enum Snapshots {
             let menuWindow = NSWindow(contentViewController: menu)
             menuWindow.appearance = NSAppearance(named: appearance)
             try capture(menuWindow, to: out.appendingPathComponent("widget-menu-\(name).png"))
+
+            let operations = MathOperation.all.map { CompletionMenu.Row(title: $0.template, detail: $0.name) }
+            let operationMenu = CompletionMenu(content: CompletionMenu.Content(rows: operations, selected: 0, anchor: 0),
+                                               textView: NoteTextView(frame: .zero))
+            let operationWindow = NSWindow(contentViewController: operationMenu)
+            operationWindow.appearance = NSAppearance(named: appearance)
+            try capture(operationWindow, to: out.appendingPathComponent("math-operations-\(name).png"))
 
             let counts = CountOptionsEditor(options: .init(characters: true, whitespace: true, widgets: false)) { _ in }
             let countsWindow = NSWindow(contentViewController: counts)

@@ -695,8 +695,10 @@ final class CompletionMenu: NSViewController {
 
     func reload() {
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        // The details line up in a column after the widest title.
+        let titleWidth = max(52, ceil(content.rows.map { CompletionMenuRow.titleWidth($0.title) }.max() ?? 0))
         let rows = content.rows.enumerated().map { i, row in
-            CompletionMenuRow(row, selected: i == content.selected) { [weak self] in self?.choose(i) }
+            CompletionMenuRow(row, selected: i == content.selected, titleWidth: titleWidth) { [weak self] in self?.choose(i) }
         }
         // Sized from the rows: the popover pins its view's frame, so the stack can't report a
         // smaller size by itself when the list gets shorter.
@@ -725,12 +727,20 @@ private final class CompletionMenuRow: NSView {
     private let onChoose: () -> Void
     private let selected: Bool
 
-    init(_ content: CompletionMenu.Row, selected: Bool, onChoose: @escaping () -> Void) {
+    static let titleFont = NSFont.monospacedSystemFont(ofSize: 13, weight: .semibold)
+
+    static func titleWidth(_ title: String) -> CGFloat {
+        let label = NSTextField(labelWithString: title)
+        label.font = titleFont
+        return label.fittingSize.width
+    }
+
+    init(_ content: CompletionMenu.Row, selected: Bool, titleWidth: CGFloat, onChoose: @escaping () -> Void) {
         self.onChoose = onChoose
         self.selected = selected
         super.init(frame: .zero)
         let name = NSTextField(labelWithString: content.title)
-        name.font = .monospacedSystemFont(ofSize: 13, weight: .semibold)
+        name.font = Self.titleFont
         let detail = NSTextField(labelWithString: content.detail)
         detail.font = .systemFont(ofSize: 12)
         detail.textColor = selected ? .alternateSelectedControlTextColor : .secondaryLabelColor
@@ -744,7 +754,7 @@ private final class CompletionMenuRow: NSView {
             row.leadingAnchor.constraint(equalTo: leadingAnchor), row.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
             row.topAnchor.constraint(equalTo: topAnchor), row.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
-        name.widthAnchor.constraint(greaterThanOrEqualToConstant: 52).isActive = true
+        name.widthAnchor.constraint(equalToConstant: titleWidth).isActive = true
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
