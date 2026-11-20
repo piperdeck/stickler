@@ -15,6 +15,8 @@ public struct NoteWidget: Codable, Equatable {
         case end
         /// A horizontal rule, with room above and below it. Other widgets see past it.
         case hr
+        /// Writes out whatever is copied to the clipboard, moving on a line each time.
+        case paste
 
         /// What the widget is typed as, after the colon.
         public var name: String { rawValue }
@@ -27,6 +29,7 @@ public struct NoteWidget: Codable, Equatable {
             case .math: return "Works out sums like 3 + 4 ="
             case .end: return "Stops other widgets looking further"
             case .hr: return "A horizontal rule"
+            case .paste: return "Writes out what you copy"
             }
         }
 
@@ -68,6 +71,16 @@ public struct NoteWidget: Codable, Equatable {
         }
     }
 
+    /// How a `:paste` writes what's copied.
+    public struct PasteOptions: Codable, Equatable {
+        /// Each copy replaces the next line, rather than going on a new line of its own.
+        public var overwrite: Bool
+
+        public init(overwrite: Bool = false) {
+            self.overwrite = overwrite
+        }
+    }
+
     public var location: Int
     public var kind: Kind
     public var direction: Direction
@@ -77,15 +90,18 @@ public struct NoteWidget: Codable, Equatable {
     public var count: CountOptions?
     /// How a `:math` shows answers; nil for the defaults.
     public var math: MathOptions?
+    /// How a `:paste` writes; nil for the defaults.
+    public var paste: PasteOptions?
 
     public init(location: Int, kind: Kind, direction: Direction = .down, color: Int? = nil, count: CountOptions? = nil,
-                math: MathOptions? = nil) {
+                math: MathOptions? = nil, paste: PasteOptions? = nil) {
         self.location = location
         self.kind = kind
         self.direction = direction
         self.color = color
         self.count = count
         self.math = math
+        self.paste = paste
     }
 
     /// The widget as text, for other apps: `:sum`, or `:sum ↑` when it looks up. A rule is
@@ -164,31 +180,36 @@ final class WidgetBlock: NSObject {
     var count: NoteWidget.CountOptions
     /// How a `:math` shows answers.
     var math: NoteWidget.MathOptions
+    /// How a `:paste` writes.
+    var paste: NoteWidget.PasteOptions
     /// What the chip shows: a sum or a word count.
     var value: String = ""
 
     init(kind: NoteWidget.Kind, direction: NoteWidget.Direction = .down, color: Int? = nil,
-         count: NoteWidget.CountOptions = .words, math: NoteWidget.MathOptions = .init()) {
+         count: NoteWidget.CountOptions = .words, math: NoteWidget.MathOptions = .init(),
+         paste: NoteWidget.PasteOptions = .init()) {
         self.kind = kind
         self.direction = direction
         self.color = color
         self.count = count
         self.math = math
+        self.paste = paste
     }
 
     convenience init(_ widget: NoteWidget) {
         self.init(kind: widget.kind, direction: widget.direction, color: widget.color, count: widget.count ?? .words,
-                  math: widget.math ?? .init())
+                  math: widget.math ?? .init(), paste: widget.paste ?? .init())
     }
 
     func noteWidget(at location: Int) -> NoteWidget {
         NoteWidget(location: location, kind: kind, direction: direction, color: kind == .sum ? color : nil,
                    count: kind == .wc && count != .words ? count : nil,
-                   math: kind == .math && math != .init() ? math : nil)
+                   math: kind == .math && math != .init() ? math : nil,
+                   paste: kind == .paste && paste != .init() ? paste : nil)
     }
 
     func duplicate() -> WidgetBlock {
-        let copy = WidgetBlock(kind: kind, direction: direction, color: color, count: count, math: math)
+        let copy = WidgetBlock(kind: kind, direction: direction, color: color, count: count, math: math, paste: paste)
         copy.value = value
         return copy
     }
@@ -274,12 +295,35 @@ final class WidgetCell: NSTextAttachmentCell {
             s.append(NSAttributedString(string: "Math", attributes: dim))
         case .hr:
             break
+        case .paste:
+            s.append(NSAttributedString(string: "Paste  ", attributes: dim))
+            s.append(NSAttributedString(string: block.value.isEmpty ? (block.paste.overwrite ? "overwrite" : "insert") : block.value,
+                                        attributes: strong))
         case .end:
             s.append(NSAttributedString(string: "end", attributes: [
                 .font: NSFont.systemFont(ofSize: (font.pointSize * 0.75).rounded()), .foregroundColor: NSColor.tertiaryLabelColor,
             ]))
         }
         return s
+    }
+
+    /// The width of what's drawn before the label: a `:paste`'s dot and the space after it.
+    func leading(_ font: NSFont) -> CGFloat {
+        guard block.kind == .paste else { return 0 }
+        let m = Self.metrics(for: font)
+        return Self.dotSide(for: font) + m.gap * 0.8
+    }
+
+    static func dotSide(for font: NSFont) -> CGFloat { (font.pointSize * 0.42).rounded() }
+
+    /// How long one pulse of a `:paste`'s dot takes.
+    static let pulsePeriod: TimeInterval = 1.6
+
+    /// The dot's opacity right now, while its note is watching the clipboard. Every dot
+    /// pulses together.
+    static func pulseAlpha(at time: TimeInterval = CACurrentMediaTime()) -> CGFloat {
+        let phase = (time.truncatingRemainder(dividingBy: pulsePeriod)) / pulsePeriod
+        return 0.3 + 0.7 * CGFloat(0.5 + 0.5 * cos(phase * 2 * .pi))
     }
 
     func frame(for font: NSFont, lineWidth: CGFloat) -> NSRect {
@@ -295,7 +339,7 @@ final class WidgetCell: NSTextAttachmentCell {
                           width: max(40, lineWidth - 1), height: ruleHeight)
         }
         let labelWidth = ceil(label(font).size().width)
-        let width = m.padX + labelWidth + m.gap + m.arrowSide + m.padX
+        let width = m.padX + leading(font) + labelWidth + m.gap + m.arrowSide + m.padX
         return NSRect(x: 0, y: y, width: min(width, max(40, lineWidth - 1)), height: height)
     }
 
@@ -328,15 +372,15 @@ final class WidgetCell: NSTextAttachmentCell {
     override func wantsToTrackMouse() -> Bool { false }
 
     override func draw(withFrame cellFrame: NSRect, in controlView: NSView?) {
-        draw(cellFrame, font: .systemFont(ofSize: NSFont.systemFontSize))
+        draw(cellFrame, font: .systemFont(ofSize: NSFont.systemFontSize), in: controlView)
     }
 
     override func draw(withFrame cellFrame: NSRect, in controlView: NSView?, characterIndex charIndex: Int,
                        layoutManager: NSLayoutManager) {
-        draw(cellFrame, font: Self.font(at: charIndex, in: layoutManager))
+        draw(cellFrame, font: Self.font(at: charIndex, in: layoutManager), in: controlView)
     }
 
-    private func draw(_ rect: NSRect, font: NSFont) {
+    private func draw(_ rect: NSRect, font: NSFont, in controlView: NSView?) {
         let m = Self.metrics(for: font)
         let text = label(font)
         let textSize = text.size()
@@ -383,9 +427,19 @@ final class WidgetCell: NSTextAttachmentCell {
         shape.lineWidth = 1
         shape.stroke()
 
+        if block.kind == .paste {
+            // The dot pulses while the note is watching the clipboard, and is still otherwise.
+            let side = Self.dotSide(for: font)
+            let watching = (controlView as? NoteTextView)?.clipboardWatch.isRunning == true
+            let dot = NSRect(x: rect.minX + m.padX, y: rect.midY - side / 2, width: side, height: side)
+            NSColor.controlAccentColor.withAlphaComponent(watching ? Self.pulseAlpha() : 1).setFill()
+            NSBezierPath(ovalIn: dot).fill()
+        }
+
         let lineHeight = ceil(font.ascender - font.descender)
-        let textRect = NSRect(x: rect.minX + m.padX, y: rect.minY + (rect.height - lineHeight) / 2,
-                              width: max(0, rect.width - m.padX * 2 - m.gap - m.arrowSide), height: lineHeight)
+        let lead = leading(font)
+        let textRect = NSRect(x: rect.minX + m.padX + lead, y: rect.minY + (rect.height - lineHeight) / 2,
+                              width: max(0, rect.width - m.padX * 2 - lead - m.gap - m.arrowSide), height: lineHeight)
         text.draw(with: textRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
 
         if let arrowRect = arrowRect(inCell: rect, font: font) {

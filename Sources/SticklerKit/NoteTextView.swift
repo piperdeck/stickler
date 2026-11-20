@@ -66,6 +66,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     /// The views laid over the note's tables, by table.
     var tableViews: [ObjectIdentifier: TableView] = [:]
     var hasTables = false
+    /// Watches the clipboard while the note holds a `:paste`.
+    let clipboardWatch = ClipboardWatch()
     var isPositioningTables = false
     var tablePositioningScheduled = false
 
@@ -1463,6 +1465,11 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         let pboard = Self.answerPasteboard
         pboard.clearContents()
         pboard.setString(answer, forType: .string)
+    }
+
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        updateClipboardWatch()
     }
 
     /// The caret stays out of sight while an answer is selected. While bold is on it's thicker,

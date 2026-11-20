@@ -82,7 +82,7 @@ enum WidgetEngine {
                 results.answers += area.answers
                 results.variables += area.variables
                 results.terms += area.terms
-            case .end, .hr:
+            case .end, .hr, .paste:
                 break
             }
         }

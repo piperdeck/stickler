@@ -15,6 +15,10 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …).
   - Right-click anywhere in highlighted text to recolor or remove the whole highlight, without selecting it first.
   - Like bold, highlighting carries on as you type after highlighted text, and a dot of its color hangs from the caret while it does. A new line starts without it.
   - Copied into other apps, highlights are `==Markdown==` in plain text and a background color in rich text; pasting `==text==` highlights it. Export writes them as `==` too.
+- The `:paste` widget writes out whatever you copy, in any app (its own note included), while its note is open:
+  - Each copy goes where the widget is, and the widget moves on the way its arrow points. Text keeps its formatting, web addresses become chips and images come in as images.
+  - Click it to choose between inserting new lines (the default) and overwriting the lines in its way. Overwriting keeps each line's indentation, list marker and heading marks and hops over images, tables and other widgets; at an `:end` it switches to inserting.
+  - A dot in your accent color pulses on its chip while it watches, and a menu bar icon says how many are watching, brings Stickler forward, or deletes them all. "Pasted from your clipboard" shows briefly under the icon each time something is written.
 
 ## 0.3.1 - 2026-11-20
 
