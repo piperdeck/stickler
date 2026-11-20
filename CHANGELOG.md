@@ -8,6 +8,14 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …).
 
 ## Unreleased
 
+### Features
+
+- Highlighting, in yellow, green, blue, pink or purple, each readable on every note color in light and dark mode:
+  - ⇧⌘H, Format ▸ Highlight Color, or the highlighter in the title bar (right-click it to pick a color). The last color picked is used next time.
+  - Right-click anywhere in highlighted text to recolor or remove the whole highlight, without selecting it first.
+  - Like bold, highlighting carries on as you type after highlighted text, and a dot of its color hangs from the caret while it does. A new line starts without it.
+  - Copied into other apps, highlights are `==Markdown==` in plain text and a background color in rich text; pasting `==text==` highlights it. Export writes them as `==` too.
+
 ## 0.3.1 - 2026-11-20
 
 ### Features
