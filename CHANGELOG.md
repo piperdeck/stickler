@@ -1,0 +1,59 @@
+# Changelog
+
+All notable changes to Stickler are recorded here. Each release's changes are sorted into
+bugs fixed, tweaks to how existing things work, and new features.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions
+are numbered by their version branch (`v0.2`, `v0.2.1`, …).
+
+## Unreleased
+
+## 0.3 - 2026-11-20
+
+### Bugs
+
+- Collapse chevrons stay the same size at every text size, so they always fit in the margin.
+- macOS's own Math Results are turned off while the caret is in a `:math` area, so they no longer clash with its answers.
+- Inline code at the start of a line keeps the left edge of its background, and inline code on a note's last line keeps its background's full height.
+
+### Tweaks
+
+- ⌥↑/⌥↓ and Tab/⇧Tab always bring a line's nested lines along, and moved lines hop over a neighbour's nested lines instead of landing among them.
+- The "Disable spell checking" setting is now "Allow spell checking", on by default.
+- Closing a note, and ⌘\`, go to the window you used before, rather than to pinned notes first.
+- Removed Discreet floating: pinned notes no longer fade while Stickler is in the background. Collapsing a note does the job instead.
+
+### Features
+
+- Collapse a note down to a slim strip showing just its title, with the chevron beside the close button, Note ▸ Collapse Note, or ⌃⌘C. Rest the pointer on it and it opens for as long as you're working in it. Pinned notes can be collapsed too, and a note remembers whether it's collapsed.
+- Set the size new notes start at, in Settings ▸ New Notes, by typing it or by sizing a sample note.
+- Horizontal rules: type `:hr`, or `---` and Return. They copy and export as Markdown rules, and pasted Markdown rules become rules.
+- Quote lines: start a line with `> `, or press ⌘', to quote it, with a bar in the margin. Quotes can nest, and they copy, export and paste as Markdown quotes.
+- Tags: type `#` and a word, like `#garden`.
+  - Once finished, a tag is a single object, drawn in bold on the system accent color. It can't be edited or formatted, only deleted whole.
+  - The tags already used in any note are offered as you type, from the moment you type the `#`.
+  - The archive's Tags menu filters by tag, and `#name` in the archive's search finds tagged notes.
+  - Tags are saved, copied and exported as plain `#name` text.
+
+## 0.2.1 - 2026-11-19
+
+### Bugs
+
+- Shift-click selects through an image.
+- Several images copied together paste whole.
+- The size items in a table's menu apply to every selected row or column, not just one.
+
+### Tweaks
+
+- ⌘S says notes save themselves, and saves any pending edits straight away.
+- Notes have a little more margin all round.
+- The Settings window eases to its new size when switching sections, instead of snapping.
+
+### Features
+
+- Export a note as a Markdown text file with ⌘E or the ⋯ menu, and export one or many notes from the archive.
+- Show a note's file in the Finder, from the ⋯ menu.
+- Clicking a `:wc` opens a popover to count words or characters, with or without spaces and widgets.
+- Settings is split into General and Widgets sections, and widgets can have aliases.
+- Math: factorials, scientific notation for huge and tiny answers, and a popover to show answers as fractions.
+- Tables: Shift-Return breaks the line within a cell, and Option-Return and Option-Tab add a row or column and move into it.
