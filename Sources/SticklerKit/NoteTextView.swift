@@ -22,6 +22,10 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     var variableCompletion: VariableCompletion?
     /// Put away with Escape; it stays away until a different name is typed.
     var dismissedVariableCompletion: VariableCompletion?
+    /// The math operations on offer after `@` (or ⌥⌘=) in a math area.
+    var operationCompletion: OperationCompletion?
+    /// Put away with Escape; it stays away until another `@` is typed.
+    var dismissedOperationCompletion: OperationCompletion?
     /// The tags on offer while a `#tag` is being typed.
     var tagCompletion: TagCompletion?
     /// Put away with Escape; it stays away until a different tag is typed.
@@ -316,7 +320,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     static func withoutDerivedKeys(_ attrs: [NSAttributedString.Key: Any]) -> [NSAttributedString.Key: Any] {
         var attrs = attrs
         for key in [NSAttributedString.Key.stMarker, .stCodeBlock, .stInlineCode, .stAutoCloser, .attachment,
-                    .stNumberHighlight, .stMathAnswer, .stCollapsed, .stFolded, .kern] { attrs[key] = nil }
+                    .stNumberHighlight, .stMathAnswer, .stMathTerm, .stCollapsed, .stFolded, .kern] { attrs[key] = nil }
         return attrs
     }
 
@@ -661,11 +665,13 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
     public override func insertTab(_ sender: Any?) {
         guard !hasMarkedText() else { return super.insertTab(sender) }
+        if moveToMathTerm(forward: true) { return }
         shiftIndent(by: 1)
     }
 
     public override func insertBacktab(_ sender: Any?) {
         guard !hasMarkedText() else { return super.insertBacktab(sender) }
+        if moveToMathTerm(forward: false) { return }
         shiftIndent(by: -1)
     }
 
@@ -1000,6 +1006,14 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         if !event.modifierFlags.contains(.control), event.clickCount == 1,
            let (_, attachment) = chip(at: point) {
             open(attachment.chip)
+            return
+        }
+        // A plain click on a number math works with selects it, ready to be typed over.
+        if isEditable, event.clickCount == 1, event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty,
+           let term = mathTerm(at: point) {
+            let before = selectedRange()
+            super.mouseDown(with: event)
+            selectClickedTerm(term, selectionBefore: before)
             return
         }
         super.mouseDown(with: event)
