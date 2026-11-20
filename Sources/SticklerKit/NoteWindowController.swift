@@ -898,7 +898,7 @@ final class NoteChromeView: NSView {
             badge.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)?
                 .withSymbolConfiguration(.init(pointSize: 11, weight: .regular))
             badge.contentTintColor = .secondaryLabelColor
-            badge.alphaValue = 0.45
+            badge.alphaValue = Self.badgeAlpha
             badge.isHidden = true
             addSubview(badge)
         }
@@ -977,12 +977,27 @@ final class NoteChromeView: NSView {
     }
 
     /// The badges show while the bar, which has the real buttons, is hidden.
-    private func refreshBadges() {
-        pinBadge.isHidden = !pinned || isBarVisible || isDiscreet
-        collapseBadge.isHidden = !collapsed || isBarVisible || isDiscreet
+    /// They crossfade with the bar's buttons, faint copy in as the button goes out and back,
+    /// rather than one vanishing before the other appears, which flashed.
+    private func refreshBadges(animated: Bool = false) {
+        for (badge, wanted) in [(pinBadge, pinned), (collapseBadge, collapsed)] {
+            let show = wanted && !isDiscreet
+            let alpha: CGFloat = isBarVisible ? 0 : Self.badgeAlpha
+            if show && badge.isHidden {
+                // Coming in from nothing: start from clear.
+                badge.alphaValue = animated ? 0 : alpha
+                badge.isHidden = false
+            } else if !show {
+                badge.isHidden = true
+                continue
+            }
+            if animated { badge.animator().alphaValue = alpha } else { badge.alphaValue = alpha }
+        }
     }
 
-    var isCollapseBadgeShowing: Bool { !collapseBadge.isHidden }
+    static let badgeAlpha: CGFloat = 0.45
+
+    var isCollapseBadgeShowing: Bool { !collapseBadge.isHidden && collapseBadge.alphaValue > 0 }
 
     func setBarVisible(_ visible: Bool, animated: Bool) {
         guard visible != isBarVisible else { return }
@@ -991,21 +1006,21 @@ final class NoteChromeView: NSView {
         if visible {
             bar.isHidden = false
             bar.refreshFormatting()
-            refreshBadges()
         }
         let finish = { [weak self] in
             guard let self, !self.isBarVisible else { return }
             self.bar.isHidden = true
-            self.refreshBadges()
         }
         guard animated else {
             bar.alphaValue = visible ? 1 : 0
+            refreshBadges()
             finish()
             return
         }
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = visible ? 0.12 : 0.25
             bar.animator().alphaValue = visible ? 1 : 0
+            refreshBadges(animated: true)
         }, completionHandler: finish)
     }
 

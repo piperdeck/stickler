@@ -284,10 +284,10 @@ struct NoteChromeTests {
         expect(controller.window?.level == .floating)
         expect(!badge.isHidden && badge.alphaValue < 1)
         controller.setTitleBarVisible(true, animated: false)
-        expect(badge.isHidden)  // the bar's own pin button takes over
+        expect(badge.isHidden || badge.alphaValue == 0)  // the bar's own pin button takes over
         expect(controller.chrome.bar.pinButton.isActive)
         controller.setTitleBarVisible(false, animated: false)
-        expect(!badge.isHidden)
+        expect(!badge.isHidden && badge.alphaValue > 0)
         controller.togglePinned(nil)
         expect(badge.isHidden && controller.window?.level == .normal)
     }
