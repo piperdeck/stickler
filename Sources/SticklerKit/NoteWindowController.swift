@@ -842,6 +842,7 @@ final class NoteChromeView: NSView {
             guard isShowingStrip != oldValue else { return }
             scroll?.isHidden = isShowingStrip
             refreshTitleVisibility()
+            refreshBadges(animated: true)
         }
     }
     var onPointerInsideChange: ((Bool) -> Void)?
@@ -957,6 +958,7 @@ final class NoteChromeView: NSView {
     func updateTitleStrip(hasTitle: Bool) {
         self.hasTitle = hasTitle
         refreshTitleVisibility()
+        refreshBadges()
         let strip: CGFloat = hasTitle || barAlwaysShown ? barHeight - 8 : 0
         guard strip != titleStripHeight else { return }
         titleStripHeight = strip
@@ -980,7 +982,10 @@ final class NoteChromeView: NSView {
     /// They crossfade with the bar's buttons, faint copy in as the button goes out and back,
     /// rather than one vanishing before the other appears, which flashed.
     private func refreshBadges(animated: Bool = false) {
-        for (badge, wanted) in [(pinBadge, pinned), (collapseBadge, collapsed)] {
+        // An open note without a title has its text right under the bar, where the chevron
+        // would sit on top of it; there it shows only while the note is down to its strip.
+        let chevron = collapsed && (hasTitle || isShowingStrip)
+        for (badge, wanted) in [(pinBadge, pinned), (collapseBadge, chevron)] {
             let show = wanted && !isDiscreet
             let alpha: CGFloat = isBarVisible ? 0 : Self.badgeAlpha
             if show && badge.isHidden {
@@ -997,7 +1002,10 @@ final class NoteChromeView: NSView {
 
     static let badgeAlpha: CGFloat = 0.45
 
-    var isCollapseBadgeShowing: Bool { !collapseBadge.isHidden && collapseBadge.alphaValue > 0 }
+    /// Whether the faint chevron is showing (or fading in).
+    var isCollapseBadgeShowing: Bool {
+        collapsed && (hasTitle || isShowingStrip) && !isDiscreet && !isBarVisible && !collapseBadge.isHidden
+    }
 
     func setBarVisible(_ visible: Bool, animated: Bool) {
         guard visible != isBarVisible else { return }

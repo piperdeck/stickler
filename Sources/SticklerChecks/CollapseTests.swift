@@ -145,7 +145,14 @@ struct CollapseTests {
         expect(!chrome.isCollapseBadgeShowing)
         controller.setTitleBarVisible(false, animated: false)
         if !controller.isDiscreet { expect(chrome.isCollapseBadgeShowing) }
-        // Open for a peek, it's still collapsed, so the chevron stays.
+        // Open for a peek without a title, the text is right under where it would sit, so it
+        // goes until the note is back down to its strip.
+        controller.setPeeking(true, animated: false)
+        expect(!chrome.isCollapseBadgeShowing)
+        controller.setPeeking(false, animated: false)
+        if !controller.isDiscreet { expect(chrome.isCollapseBadgeShowing) }
+        // With a title, it stays while open for a peek too.
+        controller.setTitle("Trip")
         controller.setPeeking(true, animated: false)
         if !controller.isDiscreet { expect(chrome.isCollapseBadgeShowing) }
         controller.setCollapsed(false, animated: false)
