@@ -112,6 +112,10 @@ extension NoteTextView {
         ownedStorage.beginEditing()
         ownedStorage.removeAttribute(.stNumberHighlight, range: all)
         ownedStorage.removeAttribute(.stMathAnswer, range: all)
+        ownedStorage.removeAttribute(.stMathTerm, range: all)
+        for term in results.terms where NSMaxRange(term.range) <= ownedStorage.length {
+            ownedStorage.addAttribute(.stMathTerm, value: term.isPlaceholder, range: term.range)
+        }
         for highlight in results.highlights {
             ownedStorage.addAttribute(.stNumberHighlight, value: highlight.colors, range: highlight.range)
         }
@@ -339,7 +343,27 @@ extension NoteTextView {
             next = candidate
         }
 
-        var nextVariables = next == nil ? variableCompletionCandidate() : nil
+        var nextOperations = next == nil ? operationCompletionCandidate() : nil
+        if let dismissed = dismissedOperationCompletion {
+            if let candidate = nextOperations, candidate.range.location == dismissed.range.location {
+                nextOperations = nil
+            } else {
+                dismissedOperationCompletion = nil
+            }
+        }
+        if !typing && operationCompletion == nil { nextOperations = nil }
+        // The list opened with ⌘. stays while the selection does.
+        if nextOperations == nil, next == nil, let current = operationCompletion, current.explicit,
+           selectedRanges.count == 1, selectedRange() == current.range {
+            nextOperations = current
+        }
+        if let current = operationCompletion, var candidate = nextOperations,
+           let kept = candidate.matches.firstIndex(of: current.selectedOperation) {
+            candidate.selected = kept
+            nextOperations = candidate
+        }
+
+        var nextVariables = next == nil && nextOperations == nil ? variableCompletionCandidate() : nil
         if let dismissed = dismissedVariableCompletion {
             if let candidate = nextVariables, candidate.range.location == dismissed.range.location {
                 nextVariables = nil
@@ -354,10 +378,14 @@ extension NoteTextView {
             nextVariables = candidate
         }
 
-        let nextTags = next == nil && nextVariables == nil ? nextTagCompletion(typing: typing) : nil
+        let nextTags = next == nil && nextOperations == nil && nextVariables == nil
+            ? nextTagCompletion(typing: typing) : nil
 
-        guard next != widgetCompletion || nextVariables != variableCompletion || nextTags != tagCompletion else { return }
+        guard next != widgetCompletion || nextVariables != variableCompletion
+                || nextOperations != operationCompletion || nextTags != tagCompletion
+        else { return }
         widgetCompletion = next
+        operationCompletion = nextOperations
         variableCompletion = nextVariables
         tagCompletion = nextTags
         showCompletionMenu()
@@ -435,6 +463,11 @@ extension NoteTextView {
                 },
                 selected: completion.selected, anchor: completion.range.location)
         }
+        if let completion = operationCompletion {
+            return CompletionMenu.Content(
+                rows: completion.matches.map { CompletionMenu.Row(title: $0.template, detail: $0.name) },
+                selected: completion.selected, anchor: completion.range.location, atCaret: completion.explicit)
+        }
         if let completion = variableCompletion {
             return CompletionMenu.Content(
                 rows: completion.matches.map { CompletionMenu.Row(title: $0.name, detail: "= " + Numbers.format($0.value)) },
@@ -452,9 +485,12 @@ extension NoteTextView {
     }
 
     func hideCompletionMenu() {
-        guard widgetCompletion != nil || variableCompletion != nil || tagCompletion != nil else { return }
+        guard widgetCompletion != nil || variableCompletion != nil || operationCompletion != nil
+                || tagCompletion != nil
+        else { return }
         widgetCompletion = nil
         variableCompletion = nil
+        operationCompletion = nil
         tagCompletion = nil
         showCompletionMenu()
     }
@@ -463,6 +499,8 @@ extension NoteTextView {
     func chooseCompletion(at index: Int) {
         if let completion = widgetCompletion, completion.matches.indices.contains(index) {
             insertMacro(completion.matches[index], replacing: completion.range)
+        } else if let completion = operationCompletion, completion.matches.indices.contains(index) {
+            insertOperation(completion.matches[index], completion: completion)
         } else if let completion = variableCompletion, completion.matches.indices.contains(index) {
             insertVariable(completion.matches[index], replacing: completion.range)
         } else if let completion = tagCompletion, completion.matches.indices.contains(index) {
@@ -486,6 +524,7 @@ extension NoteTextView {
         case #selector(cancelOperation(_:)), #selector(complete(_:)):
             dismissedWidgetCompletion = widgetCompletion
             dismissedVariableCompletion = variableCompletion
+            dismissedOperationCompletion = operationCompletion
             dismissedTagCompletion = tagCompletion
             hideCompletionMenu()
             return true
@@ -494,6 +533,7 @@ extension NoteTextView {
         }
         widgetCompletion?.selected = selected
         variableCompletion?.selected = selected
+        operationCompletion?.selected = selected
         tagCompletion?.selected = selected
         showCompletionMenu()
         return true
@@ -603,6 +643,8 @@ final class CompletionMenu: NSViewController {
         var selected: Int
         /// The character the popover points at.
         var anchor: Int
+        /// Points at the caret just before `anchor`, rather than at the character there.
+        var atCaret = false
     }
 
     private static var shown: (popover: NSPopover, menu: CompletionMenu, view: NoteTextView)?
@@ -627,7 +669,7 @@ final class CompletionMenu: NSViewController {
             }
             return
         }
-        let anchor = view.rect(forCharacterAt: content.anchor)
+        let anchor = content.atCaret ? view.caretRect(at: content.anchor) : view.rect(forCharacterAt: content.anchor)
         // Moving the highlight redraws the list in place; a different list gets a popover of its own size.
         if let shown, shown.view === view, shown.menu.content.rows == content.rows, shown.menu.content.anchor == content.anchor {
             shown.menu.content = content
@@ -655,8 +697,10 @@ final class CompletionMenu: NSViewController {
 
     func reload() {
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        // The details line up in a column after the widest title.
+        let titleWidth = max(52, ceil(content.rows.map { CompletionMenuRow.titleWidth($0.title) }.max() ?? 0))
         let rows = content.rows.enumerated().map { i, row in
-            CompletionMenuRow(row, selected: i == content.selected) { [weak self] in self?.choose(i) }
+            CompletionMenuRow(row, selected: i == content.selected, titleWidth: titleWidth) { [weak self] in self?.choose(i) }
         }
         // Sized from the rows: the popover pins its view's frame, so the stack can't report a
         // smaller size by itself when the list gets shorter.
@@ -685,12 +729,20 @@ private final class CompletionMenuRow: NSView {
     private let onChoose: () -> Void
     private let selected: Bool
 
-    init(_ content: CompletionMenu.Row, selected: Bool, onChoose: @escaping () -> Void) {
+    static let titleFont = NSFont.monospacedSystemFont(ofSize: 13, weight: .semibold)
+
+    static func titleWidth(_ title: String) -> CGFloat {
+        let label = NSTextField(labelWithString: title)
+        label.font = titleFont
+        return label.fittingSize.width
+    }
+
+    init(_ content: CompletionMenu.Row, selected: Bool, titleWidth: CGFloat, onChoose: @escaping () -> Void) {
         self.onChoose = onChoose
         self.selected = selected
         super.init(frame: .zero)
         let name = NSTextField(labelWithString: content.title)
-        name.font = .monospacedSystemFont(ofSize: 13, weight: .semibold)
+        name.font = Self.titleFont
         let detail = NSTextField(labelWithString: content.detail)
         detail.font = .systemFont(ofSize: 12)
         detail.textColor = selected ? .alternateSelectedControlTextColor : .secondaryLabelColor
@@ -704,7 +756,7 @@ private final class CompletionMenuRow: NSView {
             row.leadingAnchor.constraint(equalTo: leadingAnchor), row.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
             row.topAnchor.constraint(equalTo: topAnchor), row.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
-        name.widthAnchor.constraint(greaterThanOrEqualToConstant: 52).isActive = true
+        name.widthAnchor.constraint(equalToConstant: titleWidth).isActive = true
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }

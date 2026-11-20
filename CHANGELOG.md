@@ -8,6 +8,12 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …).
 
 ## Unreleased
 
+### Features
+
+- Math helpers in `:math` areas:
+  - Type `@`, or press ⌘., for a list of everything math can do. The chosen operation is pasted in with an empty box (`□`) for each number it needs, and gets parentheses when it's put in the middle of an expression that needs them.
+  - The numbers and variables a math line works with are faintly outlined. Click one to select it and type over it, and Tab / ⇧Tab move between them and the empty boxes.
+
 ## 0.3 - 2026-11-20
 
 ### Bugs
