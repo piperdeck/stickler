@@ -30,7 +30,9 @@ final class TagAttachment: NSTextAttachment {
 }
 
 /// Draws a tag: its name, `#` included, in bold in a deep shade of the note's color, on a
-/// rounded fill in the accent color. The `#` is fainter than the name.
+/// rounded fill in the accent color. The `#` is fainter than the name. The fill spans no more
+/// than the text around it does, from its ascender to its descender, with the name set a size
+/// smaller inside it, so a tag never makes its line taller.
 final class TagCell: NSTextAttachmentCell {
     let name: String
 
@@ -42,10 +44,12 @@ final class TagCell: NSTextAttachmentCell {
     required init(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     struct Metrics {
+        /// The face of the text around the tag, which sets the fill's height.
         var font: NSFont
+        /// The tag's own, smaller face.
+        var labelFont: NSFont
         /// Between the text and the edge of the fill.
         var padX: CGFloat
-        var padY: CGFloat
         /// Clear space outside the fill on each side, so a tag stands off from the margin and
         /// the text beside it, and the caret beside it is never on it.
         var margin: CGFloat
@@ -53,8 +57,8 @@ final class TagCell: NSTextAttachmentCell {
 
     static func metrics(for font: NSFont) -> Metrics {
         let size = font.pointSize
-        return Metrics(font: font, padX: (size * 0.35).rounded(), padY: max(1, (size * 0.08).rounded()),
-                       margin: max(2, (size * 0.15).rounded()))
+        let label = NSFont(descriptor: font.fontDescriptor, size: (size * 0.82).rounded()) ?? font
+        return Metrics(font: font, labelFont: label, padX: (size * 0.3).rounded(), margin: max(2, (size * 0.15).rounded()))
     }
 
     /// The bold, upright face of the text the tag sits in, whatever bold or italic is around it.
@@ -79,10 +83,11 @@ final class TagCell: NSTextAttachmentCell {
 
     func frame(for font: NSFont) -> NSRect {
         let m = Self.metrics(for: font)
-        let textWidth = ceil((text as NSString).size(withAttributes: [.font: font]).width)
-        let height = ceil(font.ascender - font.descender) + m.padY * 2
-        // Sits on the baseline like the text around it, dropping below by the descender.
-        return NSRect(x: 0, y: (font.descender - m.padY).rounded(), width: m.margin * 2 + m.padX * 2 + textWidth, height: height)
+        let textWidth = ceil((text as NSString).size(withAttributes: [.font: m.labelFont]).width)
+        // From the baseline, down no further than the descender and up no higher than the
+        // ascender of the text around it, rounded inward.
+        let bottom = font.descender.rounded(.up), top = font.ascender.rounded(.down)
+        return NSRect(x: 0, y: bottom, width: m.margin * 2 + m.padX * 2 + textWidth, height: top - bottom)
     }
 
     override func cellFrame(for textContainer: NSTextContainer, proposedLineFragment lineFrag: NSRect,
@@ -115,9 +120,9 @@ final class TagCell: NSTextAttachmentCell {
         Theme.tagFill.setFill()
         NSBezierPath(roundedRect: fill, xRadius: radius, yRadius: radius).fill()
 
-        let label = NSMutableAttributedString(string: text, attributes: [.font: font, .foregroundColor: textColor])
+        let label = NSMutableAttributedString(string: text, attributes: [.font: m.labelFont, .foregroundColor: textColor])
         label.addAttribute(.foregroundColor, value: textColor.withAlphaComponent(0.5), range: NSRange(location: 0, length: 1))
-        let lineHeight = ceil(font.ascender - font.descender)
+        let lineHeight = ceil(m.labelFont.ascender - m.labelFont.descender)
         let textRect = NSRect(x: fill.minX + m.padX, y: rect.minY + (rect.height - lineHeight) / 2,
                               width: fill.width - m.padX * 2 + 1, height: lineHeight)
         label.draw(with: textRect, options: [.usesLineFragmentOrigin])

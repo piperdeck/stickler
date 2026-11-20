@@ -40,6 +40,21 @@ struct TagTests {
         expect(tagNames(e) == ["tag", "x", "y"])
     }
 
+    /// A tag never makes its line taller, in body text or a heading.
+    func tagsKeepTheirLineHeight() {
+        let e = Editor()
+        e.type("plain\nwith #tag here\n# Head\n# Head #tag\nend")
+        let lm = e.view.layoutManager!
+        lm.ensureLayout(for: e.view.textContainer!)
+        let ns = e.text as NSString
+        func height(_ needle: String) -> CGFloat {
+            lm.lineFragmentRect(forGlyphAt: lm.glyphIndexForCharacter(at: ns.range(of: needle).location), effectiveRange: nil).height
+        }
+        expect(tagNames(e) == ["tag", "tag"])
+        expect(height("with") == height("plain"))
+        expect(height("# Head \u{FFFC}") == height("# Head\n"))
+    }
+
     /// Undo after finishing a tag goes back to typing it, as text.
     func undoingATagLeavesItsText() {
         let e = Editor()
@@ -251,6 +266,7 @@ struct TagTests {
 let tagChecks: [(String, () throws -> Void)] = [
     ("TagTests.findsTagsButNotHeadingsOrCode", { TagTests().findsTagsButNotHeadingsOrCode() }),
     ("TagTests.typedTagsBecomeObjects", { TagTests().typedTagsBecomeObjects() }),
+    ("TagTests.tagsKeepTheirLineHeight", { TagTests().tagsKeepTheirLineHeight() }),
     ("TagTests.undoingATagLeavesItsText", { TagTests().undoingATagLeavesItsText() }),
     ("TagTests.movingAwayFinishesATag", { TagTests().movingAwayFinishesATag() }),
     ("TagTests.tagsAreWhole", { TagTests().tagsAreWhole() }),
