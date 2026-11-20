@@ -1070,6 +1070,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
     private func toggle(_ key: NSAttributedString.Key, actionName: String) {
         guard isEditable else { return }
+        // In a table, it's the cell being edited, or the selected cells, that change.
+        if let table = editingTable { return table.toggleFormat(key, actionName: actionName) }
         let selected = selectedRanges.map(\.rangeValue).filter { $0.length > 0 }
         // Code can't be bold or italic, so those parts of the selection are left alone.
         let ranges = selected.flatMap(textOutsideCode)
@@ -1124,6 +1126,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     }
 
     func isActive(_ key: NSAttributedString.Key) -> Bool {
+        if let table = editingTable { return table.isFormatActive(key) }
         let selected = selectedRanges.map(\.rangeValue).filter { $0.length > 0 }
         if selected.isEmpty { return !isCaretInCode && typingAttributes[key] != nil }
         let ranges = selected.flatMap(textOutsideCode)
@@ -1132,6 +1135,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
     /// Whether bold and italic can apply to the selection: some of it is outside code.
     var canStyleSelection: Bool {
+        if let table = editingTable { return table.canFormatSelection }
         let selected = selectedRanges.map(\.rangeValue).filter { $0.length > 0 }
         return selected.isEmpty ? !isCaretInCode : !selected.flatMap(textOutsideCode).isEmpty
     }
@@ -1180,6 +1184,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
     /// Whether the selection is code: inside one inline span or one fenced block.
     var isSelectionCode: Bool {
+        if let table = editingTable { return table.isSelectionCode }
         let sel = selectedRange()
         guard let code = codeContaining(sel.location) ?? codeContaining(sel.location + 1) else { return false }
         return sel.location >= code.location && NSMaxRange(sel) <= NSMaxRange(code)
@@ -1189,6 +1194,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     /// from text that becomes code. A selection across lines becomes a fenced block, and
     /// inside a fenced block this removes the fences.
     @objc public func toggleCode(_ sender: Any?) {
+        if isEditable, let table = editingTable { return table.toggleCode() }
         guard isEditable, selectedRanges.count == 1 else { NSSound.beep(); return }
         let sel = selectedRange()
         let prefix = LineParser.parse(ns, paragraphContaining: sel.location)
@@ -1358,8 +1364,10 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     }
 
     private func validateFormatItem(_ item: NSValidatedUserInterfaceItem) -> Bool? {
+        // Bold, italic and code apply to the cell being edited, or the selected cells.
+        if let table = editingTable, let valid = table.validateFormatItem(item) { return valid }
         guard let valid = validateNoteFormatItem(item) else { return nil }
-        // While a table's cell is being edited, the note's own formatting doesn't apply.
+        // While a table's cell is being edited, the note's other formatting doesn't apply.
         return editingTable == nil && valid
     }
 
