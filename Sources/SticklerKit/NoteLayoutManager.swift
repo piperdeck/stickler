@@ -127,7 +127,7 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
     }
 
-    /// The rounded backgrounds behind inline code and tags in `rect` (the text view's
+    /// The rounded backgrounds behind inline code, and borders around tags, in `rect` (the text view's
     /// coordinates). The text view draws these itself, before the text: drawn here, a run at the
     /// start of a line would lose the left edge of its background, which reaches past the text
     /// and so past the container the text view clips the text's drawing to.
@@ -139,17 +139,25 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         let glyphs = glyphRange(forBoundingRect: area, in: container)
         let charRange = characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
         palette.codeBackground.setFill()
-        fillSpans(of: .stInlineCode, in: charRange, at: origin)
-        palette.tagBackground.setFill()
-        fillSpans(of: .stTag, in: charRange, at: origin)
+        for box in spanBoxes(of: .stInlineCode, in: charRange, at: origin) {
+            NSBezierPath(roundedRect: box, xRadius: 3.5, yRadius: 3.5).fill()
+        }
+        Theme.tagBorder.setStroke()
+        for box in spanBoxes(of: .stTag, in: charRange, at: origin) {
+            // Inset half a point, so the line lies on whole pixels, inside the box.
+            let border = NSBezierPath(roundedRect: box.insetBy(dx: 0.5, dy: 0.5), xRadius: 3.5, yRadius: 3.5)
+            border.lineWidth = 1
+            border.stroke()
+        }
     }
 
-    /// Rounded backgrounds behind each run of text marked with `key`, in the current fill
-    /// color, one per line the run is on. Each spans the run's font from ascender to descender
+    /// The boxes around each run of text marked with `key`, one per line the run is on, in the
+    /// text view's coordinates. Each spans the run's font from ascender to descender
     /// around the baseline, so it's the same height whatever space the line keeps above or
     /// below it (the last line of a note keeps none).
-    private func fillSpans(of key: NSAttributedString.Key, in charRange: NSRange, at origin: NSPoint) {
-        guard let storage = textStorage else { return }
+    private func spanBoxes(of key: NSAttributedString.Key, in charRange: NSRange, at origin: NSPoint) -> [NSRect] {
+        guard let storage = textStorage else { return [] }
+        var boxes: [NSRect] = []
         let all = NSRange(location: 0, length: storage.length)
         storage.enumerateAttribute(key, in: charRange, options: []) { value, range, _ in
             guard value != nil, !self.isFolded(range.location) else { return }
@@ -164,9 +172,10 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
                 let baseline = line.minY + self.location(forGlyphAt: onLine.location).y
                 let box = NSRect(x: bounds.minX - 2, y: baseline - font.ascender,
                                  width: bounds.width + 4, height: font.ascender - font.descender)
-                NSBezierPath(roundedRect: box.offsetBy(dx: origin.x, dy: origin.y), xRadius: 3.5, yRadius: 3.5).fill()
+                boxes.append(box.offsetBy(dx: origin.x, dy: origin.y))
             }
         }
+        return boxes
     }
 
     /// How many thread lines the paragraph at `range` gets: one per indent level, if it's an

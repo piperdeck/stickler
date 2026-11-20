@@ -26,6 +26,16 @@ enum Theme {
     static let headingMark = NSColor(name: "SticklerHeadingMark") { appearance in
         isDark(appearance) ? NSColor(white: 1, alpha: 0.10) : NSColor(white: 0, alpha: 0.10)
     }
+    /// The thin rounded border around `#tags`: the accent color chosen in System Settings,
+    /// faded. It's read each time, so a change of accent shows at the next redraw.
+    static let tagBorder = NSColor(name: "SticklerTagBorder") { appearance in
+        let accent = NSColor.controlAccentColor.usingColorSpace(.sRGB) ?? .controlAccentColor
+        return accent.withAlphaComponent(isDark(appearance) ? 0.42 : 0.35)
+    }
+    /// The `#` of a tag: faded, so the name stands out.
+    static let tagHash = NSColor(name: "SticklerTagHash") { appearance in
+        isDark(appearance) ? NSColor(white: 1, alpha: 0.4) : NSColor(white: 0, alpha: 0.38)
+    }
     /// Answers worked out by a math widget: the accent color chosen in System Settings.
     static var mathAnswer: NSColor { .controlAccentColor }
     static func isDark(_ appearance: NSAppearance) -> Bool {
@@ -39,8 +49,6 @@ public struct NotePalette {
     public let paper: NSColor
     let titleBar: NSColor
     let codeBackground: NSColor
-    /// Behind `#tags`: a faint, slightly deeper shade of the paper.
-    let tagBackground: NSColor
 
     private static var cache: [NoteColor: NotePalette] = [:]
 
@@ -65,26 +73,6 @@ public struct NotePalette {
         codeBackground = NSColor(name: "SticklerCodeBackground-\(color.rawValue)") {
             Theme.isDark($0) ? NSColor(white: 1, alpha: 0.08) : lightCode
         }
-        let lightTag = NotePalette.tint(lightPaper, saturation: 1.6, brightness: 0.62, alpha: 1)
-        let darkTag = NotePalette.tint(darkPaper, saturation: 0.9, brightness: 1.9, alpha: 1)
-        tagBackground = NSColor(name: "SticklerTagBackground-\(color.rawValue)") { appearance in
-            let dark = Theme.isDark(appearance)
-            // A deeper shade of the paper, leaning toward the system accent color. The accent
-            // is read each time, so a change in System Settings shows at the next redraw.
-            let accent = NSColor.controlAccentColor.usingColorSpace(.sRGB) ?? .controlAccentColor
-            let shade = (dark ? darkTag : lightTag).blended(withFraction: NotePalette.tagAccent, of: accent) ?? accent
-            return shade.withAlphaComponent(dark ? 0.42 : 0.32)
-        }
-    }
-
-    /// How far a tag's background leans from the paper's shade toward the accent color.
-    static let tagAccent: CGFloat = 0.35
-
-    /// `paper` with its saturation and brightness scaled, see-through.
-    static func tint(_ paper: NSColor, saturation: CGFloat, brightness: CGFloat, alpha: CGFloat) -> NSColor {
-        var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-        (paper.usingColorSpace(.sRGB) ?? paper).getHue(&h, saturation: &s, brightness: &b, alpha: &a)
-        return NSColor(hue: h, saturation: min(1, s * saturation), brightness: min(1, b * brightness), alpha: alpha)
     }
 
     /// Light and dark paper, in the spirit of Google Keep's palette.
@@ -379,6 +367,10 @@ enum NoteStyler {
             let codeSpans = CodeParser.inlineSpans(ns, in: prefix.contentRange)
             for tag in TagParser.spans(ns, in: prefix.contentRange, skipping: codeSpans) {
                 storage.addAttribute(.stTag, value: true, range: tag)
+                // On a checked item the whole line is faded already.
+                if prefix.marker != .checked {
+                    storage.addAttribute(.foregroundColor, value: Theme.tagHash, range: NSRange(location: tag.location, length: 1))
+                }
             }
             for span in codeSpans {
                 storage.addAttribute(.stInlineCode, value: true, range: span)

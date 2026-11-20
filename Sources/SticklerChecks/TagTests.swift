@@ -39,13 +39,14 @@ struct TagTests {
         expect(e.view.typingAttributes[.stTag] == nil)
     }
 
-    func tagBackgroundIsTintedFromThePaper() {
-        let yellow = NotePalette.of(.yellow).tagBackground.usingColorSpace(.sRGB)!
-        let fog = NotePalette.of(.fog).tagBackground.usingColorSpace(.sRGB)!
-        expect(yellow.alphaComponent > 0 && yellow.alphaComponent < 0.5)
-        // Whatever the system accent color mixed in, yellow paper's tag is warmer than blue
-        // paper's.
-        expect(yellow.redComponent - yellow.blueComponent > fog.redComponent - fog.blueComponent)
+    func tagHashIsFaded() {
+        let e = Editor()
+        e.type("a #tag\n[x] done #tag")
+        expect(e.attribute(.foregroundColor, at: 2) as? NSColor == Theme.tagHash)
+        expect(e.attribute(.foregroundColor, at: 3) as? NSColor != Theme.tagHash)
+        // A checked item is faded all over, its tags included.
+        let checked = (e.text as NSString).range(of: "#tag", options: .backwards).location
+        expect(e.attribute(.foregroundColor, at: checked) as? NSColor != Theme.tagHash)
     }
 
     func countsTagsAcrossNotes() {
@@ -190,7 +191,7 @@ struct TagTests {
 let tagChecks: [(String, () throws -> Void)] = [
     ("TagTests.findsTagsButNotHeadingsOrCode", { TagTests().findsTagsButNotHeadingsOrCode() }),
     ("TagTests.tagsAreMarkedForDisplay", { TagTests().tagsAreMarkedForDisplay() }),
-    ("TagTests.tagBackgroundIsTintedFromThePaper", { TagTests().tagBackgroundIsTintedFromThePaper() }),
+    ("TagTests.tagHashIsFaded", { TagTests().tagHashIsFaded() }),
     ("TagTests.countsTagsAcrossNotes", { TagTests().countsTagsAcrossNotes() }),
     ("TagTests.typingATagOffersKnownTags", { TagTests().typingATagOffersKnownTags() }),
     ("TagTests.tagsInThisNoteAreOfferedToo", { TagTests().tagsInThisNoteAreOfferedToo() }),
