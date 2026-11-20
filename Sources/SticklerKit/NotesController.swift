@@ -40,16 +40,17 @@ public final class NotesController {
     public func newNote() -> NoteWindowController {
         let settings = Settings.shared
         var note = Note(fontSize: settings.defaultFontSize, color: settings.defaultColor, font: settings.defaultFont)
-        let size = NoteWindowController.defaultSize
         let others = controllers.values.compactMap { $0.window?.frame }
         if let key = keyNoteController, let window = key.window {
             // Beside the note being used, or as near to it as there's room.
             let frame = window.frame
             let visible = (window.screen ?? NSScreen.main)?.visibleFrame ?? frame
+            let size = Self.fitting(settings.defaultNoteSize, in: visible)
             let preferred = NSPoint(x: frame.maxX + Self.noteGap, y: frame.maxY - size.height)
             note.frame = Self.freeSpot(for: size, near: preferred, in: visible, avoiding: others)
         } else {
             let visible = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
+            let size = Self.fitting(settings.defaultNoteSize, in: visible)
             let preferred = NSPoint(x: visible.midX - size.width / 2, y: visible.maxY - size.height - 120)
             note.frame = Self.freeSpot(for: size, near: preferred, in: visible, avoiding: others)
         }
@@ -64,7 +65,7 @@ public final class NotesController {
             return existing
         }
         var note = note
-        note.frame = Self.onScreen(note.frame ?? NSRect(origin: .zero, size: NoteWindowController.defaultSize))
+        note.frame = Self.onScreen(note.frame ?? NSRect(origin: .zero, size: Settings.shared.defaultNoteSize))
         let controller = NoteWindowController(note: note, store: store)
         controller.notes = self
         controllers[note.id] = controller
@@ -125,6 +126,13 @@ public final class NotesController {
     }
 
     /// Keeps a saved frame reachable if the display layout changed since it was stored.
+    /// `size`, made no bigger than the screen area it goes on (less a small margin).
+    static func fitting(_ size: NSSize, in visible: NSRect) -> NSSize {
+        let room = visible.insetBy(dx: 8, dy: 8).size
+        return NSSize(width: max(min(size.width, room.width), NoteWindowController.minContentSize.width),
+                      height: max(min(size.height, room.height), NoteWindowController.minContentSize.height))
+    }
+
     static func onScreen(_ frame: NSRect) -> NSRect {
         let screens = NSScreen.screens
         guard !screens.isEmpty else { return frame }

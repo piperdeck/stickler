@@ -78,7 +78,7 @@ Brackets, quotes and backticks close themselves as you type; typing the closing 
 Stickler ▸ Settings… (⌘,) has two sections. **General** holds:
 
 - **Fonts**: the families used for sans-serif, serif and monospaced notes, and for code. Each defaults to the system face.
-- **New Notes**: the font, size and color a new note starts with. ⌘0 resets a note to this size.
+- **New Notes**: the font, text size, size and color a new note starts with. ⌘0 resets a note's text to this size. The size is the note's width and height in points: type them, nudge them with the arrows (10 points a click), or click **Size by Dragging…** for a stand-in note in the new-note color that sets them as you drag its edges, showing its size as it goes. Done (or Return or Escape) puts it away. A new note never starts bigger than the screen it's on.
 - **Discreet floating** (on by default): while Stickler is in the background, pinned notes slowly fade down to a faint wash of paper behind their text. They come back when you switch to Stickler or point at them. A collapsed one keeps even its title hidden.
 - **Auto-hide title bars** (on by default): turned off, every note keeps its title bar showing, with the text starting below it.
 - **Smart quotes and brackets** (on by default): brackets, quotes and backticks close themselves as you type.

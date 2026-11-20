@@ -15,6 +15,8 @@ public final class Settings: ObservableObject {
             Key.defaultFontSize: Note.defaultFontSize,
             Key.defaultColor: NoteColor.yellow.rawValue,
             Key.defaultFont: NoteFont.sans.rawValue,
+            Key.defaultNoteWidth: Double(NoteWindowController.defaultSize.width),
+            Key.defaultNoteHeight: Double(NoteWindowController.defaultSize.height),
             Key.discreetFloating: true,
             Key.autoHideTitleBars: true,
             Key.autoPairs: true,
@@ -30,6 +32,8 @@ public final class Settings: ObservableObject {
         static let defaultFontSize = "defaultFontSize"
         static let defaultColor = "defaultColor"
         static let defaultFont = "defaultFont"
+        static let defaultNoteWidth = "defaultNoteWidth"
+        static let defaultNoteHeight = "defaultNoteHeight"
         static let discreetFloating = "discreetFloating"
         static let autoHideTitleBars = "autoHideTitleBars"
         static let autoPairs = "autoPairs"
@@ -109,6 +113,44 @@ public final class Settings: ObservableObject {
     public var defaultFont: NoteFont {
         get { string(Key.defaultFont).flatMap(NoteFont.init(rawValue:)) ?? .sans }
         set { set(newValue.rawValue, Key.defaultFont) }
+    }
+
+    /// The smallest and largest a new note's width and height can be set to.
+    public static let noteWidthRange = Double(NoteWindowController.minContentSize.width)...4000
+    public static let noteHeightRange = Double(NoteWindowController.minContentSize.height)...4000
+
+    /// Width of a new note's window, in points, kept within `noteWidthRange`.
+    public var defaultNoteWidth: Double {
+        get { Self.clamp(defaults.double(forKey: Key.defaultNoteWidth), Self.noteWidthRange,
+                         fallback: NoteWindowController.defaultSize.width) }
+        set { set(Self.clamp(newValue, Self.noteWidthRange, fallback: NoteWindowController.defaultSize.width),
+                  Key.defaultNoteWidth) }
+    }
+
+    /// Height of a new note's window, in points, kept within `noteHeightRange`.
+    public var defaultNoteHeight: Double {
+        get { Self.clamp(defaults.double(forKey: Key.defaultNoteHeight), Self.noteHeightRange,
+                         fallback: NoteWindowController.defaultSize.height) }
+        set { set(Self.clamp(newValue, Self.noteHeightRange, fallback: NoteWindowController.defaultSize.height),
+                  Key.defaultNoteHeight) }
+    }
+
+    /// The size a new note's window starts at.
+    public var defaultNoteSize: NSSize {
+        get { NSSize(width: defaultNoteWidth, height: defaultNoteHeight) }
+        set {
+            defaults.set(Self.clamp(newValue.width, Self.noteWidthRange, fallback: NoteWindowController.defaultSize.width),
+                         forKey: Key.defaultNoteWidth)
+            defaults.set(Self.clamp(newValue.height, Self.noteHeightRange, fallback: NoteWindowController.defaultSize.height),
+                         forKey: Key.defaultNoteHeight)
+            changed()
+        }
+    }
+
+    /// Whole points within `range`; `fallback` for nothing usable.
+    private static func clamp(_ value: Double, _ range: ClosedRange<Double>, fallback: CGFloat) -> Double {
+        guard value.isFinite, value > 0 else { return Double(fallback) }
+        return min(max(value.rounded(), range.lowerBound), range.upperBound)
     }
 
     // MARK: Behavior

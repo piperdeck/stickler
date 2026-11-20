@@ -82,8 +82,21 @@ struct SettingsView: View {
                 Picker("Font", selection: $settings.defaultFont) {
                     ForEach(NoteFont.allCases, id: \.self) { Text($0.displayName).tag($0) }
                 }
-                Picker("Size", selection: $settings.defaultFontSize) {
+                Picker("Text Size", selection: $settings.defaultFontSize) {
                     ForEach(NoteStyle.sizes, id: \.self) { Text("\(Int($0)) pt").tag(Double($0)) }
+                }
+                LabeledContent {
+                    HStack(spacing: 6) {
+                        dimensionField("Width", $settings.defaultNoteWidth, Settings.noteWidthRange)
+                        Text("×").foregroundStyle(.secondary)
+                        dimensionField("Height", $settings.defaultNoteHeight, Settings.noteHeightRange)
+                        Button("Size by Dragging…") {
+                            NoteSizeWindowController.shared.show(over: NSApp.keyWindow)
+                        }
+                        .padding(.leading, 4)
+                    }
+                } label: {
+                    Text("Size")
                 }
                 Picker("Color", selection: $settings.defaultColor) {
                     ForEach(NoteColor.allCases, id: \.self) { color in
@@ -115,6 +128,21 @@ struct SettingsView: View {
         .formStyle(.grouped)
         .frame(width: 460)
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// A number field with steppers beside it, for a new note's width or height.
+    private func dimensionField(_ title: String, _ value: Binding<Double>, _ range: ClosedRange<Double>) -> some View {
+        HStack(spacing: 2) {
+            TextField(title, value: value, format: .number.grouping(.never).precision(.fractionLength(0)))
+                .labelsHidden()
+                .textFieldStyle(.roundedBorder)
+                .multilineTextAlignment(.trailing)
+                .frame(width: 52)
+                .accessibilityLabel(title)
+            Stepper(title, value: value, in: range, step: 10)
+                .labelsHidden()
+                .accessibilityLabel(title)
+        }
     }
 
     private func familyPicker(_ title: String, _ options: [String],

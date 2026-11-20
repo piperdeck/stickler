@@ -387,6 +387,9 @@ enum Snapshots {
         settings.show(tab: "Widgets")
         RunLoop.main.run(until: Date().addingTimeInterval(1.0))
         try shoot("live-settings-widgets", settings.window)
+        NoteSizeWindowController.shared.show(over: settings.window)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.8))
+        try shoot("live-note-size", NoteSizeWindowController.shared.window)
         print("Live captures written to \(out.path)")
     }
 

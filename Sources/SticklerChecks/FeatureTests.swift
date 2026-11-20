@@ -399,6 +399,7 @@ struct SettingsTests {
         settings.autoHideTitleBars = true
         settings.autoPairs = true
         settings.allowSpellcheck = true
+        settings.defaultNoteSize = NoteWindowController.defaultSize
     }
 
     func newNotesUseDefaults() {
@@ -501,6 +502,60 @@ struct SettingsTests {
         expect(!controller.textView.isContinuousSpellCheckingEnabled)
         controller.window?.close()
     }
+
+    func newNotesUseDefaultSize() {
+        defer { reset(); app.cleanUp() }
+        expect(settings.defaultNoteSize == NoteWindowController.defaultSize)
+        let notes = app.makeNotes()
+        notes.store.load()
+        settings.defaultNoteWidth = 310
+        settings.defaultNoteHeight = 480
+        let controller = notes.newNote()
+        expect(controller.window?.frame.size == NSSize(width: 310, height: 480))
+        expect(notes.store.notes[controller.note.id]?.frame?.size == NSSize(width: 310, height: 480))
+        // Sizes are whole points, no smaller than a note can be, and never larger than the screen.
+        settings.defaultNoteSize = NSSize(width: 10, height: 99_999)
+        expect(settings.defaultNoteWidth == Settings.noteWidthRange.lowerBound)
+        expect(settings.defaultNoteHeight == Settings.noteHeightRange.upperBound)
+        settings.defaultNoteWidth = 250.6
+        expect(settings.defaultNoteWidth == 251)
+        settings.defaultNoteWidth = .nan
+        expect(settings.defaultNoteWidth == Double(NoteWindowController.defaultSize.width))
+        let tall = notes.newNote()
+        if let window = tall.window, let visible = window.screen?.visibleFrame {
+            expect(window.frame.height <= visible.height)
+            expect(visible.contains(window.frame))
+        }
+        tall.window?.close()
+        controller.window?.close()
+    }
+
+    func sizingNoteSetsDefaultSize() {
+        defer { reset(); NoteSizeWindowController.shared.window?.orderOut(nil) }
+        settings.defaultNoteSize = NSSize(width: 300, height: 260)
+        let sizer = NoteSizeWindowController.shared
+        sizer.show()
+        guard let window = sizer.window else { return expect(false) }
+        expect(window.isVisible)
+        expect(window.contentRect(forFrameRect: window.frame).size == NSSize(width: 300, height: 260))
+        // Resizing it sets the size, in whole points.
+        window.setContentSize(NSSize(width: 511.8, height: 333))
+        expect(settings.defaultNoteSize == NSSize(width: 512, height: 333))
+        // A size typed into Settings resizes it, keeping its top edge.
+        let top = window.frame.maxY
+        settings.defaultNoteHeight = 400
+        app.wait(0.1)
+        expect(window.contentRect(forFrameRect: window.frame).size == NSSize(width: 512, height: 400))
+        expect(window.frame.maxY == top)
+        expect(settings.defaultNoteSize == NSSize(width: 512, height: 400))
+        // It can't be made smaller than a note can.
+        window.setContentSize(NSSize(width: 20, height: 20))
+        expect(settings.defaultNoteWidth >= Settings.noteWidthRange.lowerBound)
+        expect(settings.defaultNoteHeight >= Settings.noteHeightRange.lowerBound)
+        // Done puts it away.
+        sizer.done(nil)
+        expect(!window.isVisible)
+    }
 }
 
 /// Where ⌘N puts a new note.
@@ -596,6 +651,8 @@ let featureChecks: [(String, () throws -> Void)] = [
     ("SettingsTests.titleBarCanStayUp", { SettingsTests().titleBarCanStayUp() }),
     ("SettingsTests.pinnedNotesGoDiscreetInBackground", { SettingsTests().pinnedNotesGoDiscreetInBackground() }),
     ("SettingsTests.editingTogglesApply", { SettingsTests().editingTogglesApply() }),
+    ("SettingsTests.newNotesUseDefaultSize", { SettingsTests().newNotesUseDefaultSize() }),
+    ("SettingsTests.sizingNoteSetsDefaultSize", { SettingsTests().sizingNoteSetsDefaultSize() }),
     ("PlacementTests.emptyScreenUsesPreferredSpot", { PlacementTests().emptyScreenUsesPreferredSpot() }),
     ("PlacementTests.newNoteAvoidsOthers", { PlacementTests().newNoteAvoidsOthers() }),
     ("PlacementTests.fullScreenStillPlacesOnScreen", { PlacementTests().fullScreenStillPlacesOnScreen() }),
