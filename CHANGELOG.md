@@ -8,6 +8,8 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …).
 
 ## Unreleased
 
+## 0.3.1 - 2026-11-20
+
 ### Features
 
 - Math helpers in `:math` areas:
