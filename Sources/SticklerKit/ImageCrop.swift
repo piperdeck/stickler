@@ -92,7 +92,13 @@ extension NoteTextView {
 
     /// Context menu: shows the whole image again, at the same scale.
     @objc func removeImageCrop(_ sender: Any?) {
-        guard let (index, attachment) = imageIndex(sender), let crop = attachment.block.crop else { return }
+        guard let (index, attachment) = imageIndex(sender) else { return }
+        resetCrop(attachment, at: index)
+    }
+
+    /// Shows the whole image `attachment` at `index` again, at the same scale (⌘-double-click).
+    func resetCrop(_ attachment: ImageAttachment, at index: Int) {
+        guard let crop = attachment.block.crop else { return }
         endCrop(commit: false)
         updateImage(at: index, actionName: "Remove Crop") { block in
             if let width = block.maxWidth { block.maxWidth = (width / crop.width).rounded() }
@@ -303,7 +309,12 @@ final class ImageCropOverlay: NSView {
         if let edge = ImageEdge.at(p, of: frames.crop, tolerance: 7) {
             textView.trackCropDrag(edge: edge, from: event)
         } else if frames.crop.contains(p) {
-            if event.clickCount == 2 { return textView.endCrop(commit: true) }
+            if event.clickCount == 2 {
+                // ⌘-double-click shows the whole image again; a double-click is done.
+                guard event.modifierFlags.contains(.command), let session else { return textView.endCrop(commit: true) }
+                session.crop = ImageCrop.whole
+                return
+            }
             textView.trackCropDrag(edge: nil, from: event)
         } else {
             // Clicking anywhere else is done.

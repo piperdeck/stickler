@@ -1674,6 +1674,12 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     private func handleImageMouseDown(_ event: NSEvent, at point: NSPoint) -> Bool {
         guard isEditable, let hit = image(at: point) else { return false }
         window?.makeFirstResponder(self)
+        // ⌘-double-clicking takes the crop off.
+        if event.modifierFlags.contains(.command), event.clickCount == 2 {
+            setSelectedRange(NSRange(location: hit.index, length: 1))
+            resetCrop(hit.attachment, at: hit.index)
+            return true
+        }
         // ⌘-dragging an edge crops instead of resizing.
         if event.modifierFlags.contains(.command), let edge = hit.edge, event.clickCount == 1, hit.attachment.block.image != nil {
             quickCrop(hit, edge: edge, from: event)

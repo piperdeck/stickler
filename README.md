@@ -28,7 +28,7 @@ scripts/build.sh install    # also copies it to /Applications
 | Add an image | Paste it (a screenshot, an image copied from a browser, or image files copied in the Finder), or drag it in from the Finder, a browser or Photos. PNG, JPEG, GIF, HEIC, WebP, TIFF, PDF and SVG all work |
 | Move text or images | Drag a selection (text, images or both), or an image on its own, to another place in the note or into another note. Hold ⌥ to copy instead. Bold, italic, links and image settings come along. Images go between paragraphs, shown by a line; text goes where the caret shows. Dropped into another app, it's always a copy |
 | Resize an image | Drag its edge or corner to set its maximum width. Double-click it to make it fill the note's width |
-| Crop an image | Right-click it and choose Crop, drag the crop's edges or corners (or drag inside it to move it), then click Done (or press Return; Escape cancels). Or hold ⌘ and drag the image's edge or corner to crop it in one go. Remove Crop shows the whole image again |
+| Crop an image | Right-click it and choose Crop, drag the crop's edges or corners (or drag inside it to move the image under it), then click Done (or press Return; Escape cancels). Or hold ⌘ and drag the image's edge or corner to crop it in one go. Remove Crop, or ⌘-double-clicking the image, shows the whole image again |
 | Change an image | Right-click it: maximum width, fill width, crop, alignment, a background color behind transparent images, Copy Image, Save Image… |
 | Add a widget (sum, word count, math, end) | Type `:` at the start of an empty line and pick one from the list (↑/↓ and Return, or click), or type its whole name and a space, like `:sum ` |
 | Make a widget look the other way | Click the arrow on its right |

@@ -218,6 +218,22 @@ struct CropTests {
         let moved = try require(e.view.images.first?.crop)
         expect(abs(moved.x - 0.4) < 0.001 && moved.width == 0.6)
 
+        // ⌘-double-clicking takes the crop off, and Undo puts it back; in crop mode, it shows the
+        // whole image without leaving.
+        rect = try shownRect(e)
+        let twice = try require(mouse(.leftMouseDown, rect.center, .command, clicks: 2))
+        e.event { e.view.mouseDown(with: twice) }
+        expect(e.view.images.first?.crop == nil && e.view.images.first?.maxWidth == 100)
+        e.undo.undo()
+        expect(e.view.images.first?.crop == moved)
+        let again = try require(e.view.beginCrop(try require(e.view.textStorage?.attribute(.attachment, at: 0, effectiveRange: nil) as? ImageAttachment),
+                                                 at: 0, quick: false))
+        let inside = try require(mouse(.leftMouseDown, try require(e.view.cropFrames()).crop.center, .command, clicks: 2))
+        e.event { again.overlay.mouseDown(with: inside) }
+        expect(e.view.cropSession === again && again.crop == ImageCrop.whole)
+        e.view.endCrop(commit: false)
+        expect(e.view.images.first?.crop == moved)
+
         // Without ⌘, the edge still resizes.
         rect = try shownRect(e)
         try drag(from: NSPoint(x: rect.maxX, y: rect.midY), to: NSPoint(x: rect.maxX + 20, y: rect.midY))
