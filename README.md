@@ -47,8 +47,8 @@ scripts/build.sh install    # also copies it to /Applications
 | Wrap a selection in brackets or quotes | Select it and type `(`, `[`, `{`, `"`, `'` or `` ` `` |
 | Check an item off | Click its circle, or ⇧⌘U. Hold ⌥ (⌥-click, or ⌥⇧⌘U) to set the items nested under it the same way |
 | Undo | ⌘Z, or the undo arrow in the bar at the top of the note (it shows when the pointer reaches the top edge) |
-| Indent, outdent | Tab, Shift-Tab |
-| Move lines up or down | ⌥↑ / ⌥↓ (moves the line with the caret, or every line the selection touches) |
+| Indent, outdent | Tab, Shift-Tab. The lines nested under a line always come along |
+| Move lines up or down | ⌥↑ / ⌥↓ (moves the line with the caret, or every line the selection touches). The lines nested under them come along, and they hop over a line at their own level together with whatever is nested under it, never landing in between |
 | End a list | Press Return on an empty item |
 | Archive a note | Close it (⌘W) |
 | Export a note as a Markdown text file | ⌘E, or Export… in the ⋯ menu. Pick .md, .txt or an extension of your own |
@@ -79,7 +79,7 @@ Stickler ▸ Settings… (⌘,) has two sections. **General** holds:
 - **Discreet floating** (on by default): while Stickler is in the background, pinned notes slowly fade down to a faint wash of paper behind their text. They come back when you switch to Stickler or point at them.
 - **Auto-hide title bars** (on by default): turned off, every note keeps its title bar showing, with the text starting below it.
 - **Smart quotes and brackets** (on by default): brackets, quotes and backticks close themselves as you type.
-- **Disable spell checking** (off by default).
+- **Allow spell checking** (on by default): spelling is checked, and corrected if macOS is set to, as you type.
 
 **Widgets** holds aliases: other names to type after the colon for each widget and for tables, separated by commas (`total, add` for `:sum`, say). Aliases are offered in the `:` list alongside the real names, and a pasted line that spells one makes the widget. An alias can't be a widget's own name, and only the first widget to claim a name gets it.
 

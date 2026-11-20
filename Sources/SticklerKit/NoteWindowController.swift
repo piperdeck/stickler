@@ -330,8 +330,8 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
             if !firstTime { textView.style = NoteStyle(fontSize: textView.style.fontSize, family: textView.style.family) }
         }
         textView.autoPairsEnabled = settings.autoPairs
-        textView.isContinuousSpellCheckingEnabled = !settings.disableSpellcheck
-        textView.isAutomaticSpellingCorrectionEnabled = !settings.disableSpellcheck
+        textView.isContinuousSpellCheckingEnabled = settings.allowSpellcheck
+        textView.isAutomaticSpellingCorrectionEnabled = settings.allowSpellcheck
             && NSSpellChecker.isAutomaticSpellingCorrectionEnabled
         chrome.barAlwaysShown = !settings.autoHideTitleBars
         chrome.updateTitleStrip(hasTitle: !note.customTitle.isEmpty || chrome.titleField.isEditing)

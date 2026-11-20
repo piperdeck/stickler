@@ -209,6 +209,71 @@ struct MoveLineTests {
         expect(e.view.selectedRange() == NSRange(location: 4, length: 3))
         expect(e.attribute(.stBold, at: 4) != nil)
     }
+
+    private func up(_ e: Editor) { e.press(#selector(NoteTextView.moveLinesUp(_:))) }
+    private func down(_ e: Editor) { e.press(#selector(NoteTextView.moveLinesDown(_:))) }
+
+    func movingALineTakesItsNestedLines() {
+        let e = Editor()
+        e.load("A\n\ta1\n\t\ta2\nB")
+        e.select(0)
+        down(e)
+        expect(e.text == "B\nA\n\ta1\n\t\ta2")
+        expect(e.caret == 2)
+        up(e)
+        expect(e.text == "A\n\ta1\n\t\ta2\nB")
+        expect(e.caret == 0)
+    }
+
+    func movingNeverLandsBetweenASiblingAndItsNestedLines() {
+        let e = Editor()
+        e.load("A\n\ta1\nB\nC\n\tc1")
+        // B goes up over A and a1 together, not between them.
+        e.select((e.text as NSString).range(of: "B").location)
+        up(e)
+        expect(e.text == "B\nA\n\ta1\nC\n\tc1")
+        // And back down over them again, then over C and c1.
+        down(e)
+        expect(e.text == "A\n\ta1\nB\nC\n\tc1")
+        down(e)
+        expect(e.text == "A\n\ta1\nC\n\tc1\nB")
+        e.undo.undo()
+        expect(e.text == "A\n\ta1\nB\nC\n\tc1")
+    }
+
+    func nestedLinesHopOverDeeperSiblingsOfTheirOwn() {
+        let e = Editor()
+        e.load("P\n\tp1\n\t\tp1a\n\tp2")
+        e.select((e.text as NSString).range(of: "p2").location)
+        up(e)
+        expect(e.text == "P\n\tp2\n\tp1\n\t\tp1a")
+        down(e)
+        expect(e.text == "P\n\tp1\n\t\tp1a\n\tp2")
+    }
+
+    func indentingTakesNestedLines() {
+        let e = Editor()
+        e.load("• A\n\t• a1\n\t\t• a2\n• B")
+        e.select(2)
+        e.press(#selector(NSResponder.insertTab(_:)))
+        expect(e.text == "\t• A\n\t\t• a1\n\t\t\t• a2\n• B")
+        e.press(#selector(NSResponder.insertBacktab(_:)))
+        expect(e.text == "• A\n\t• a1\n\t\t• a2\n• B")
+        // Outdenting a nested line takes its own nested lines, not its siblings.
+        e.load("A\n\ta1\n\t\ta2\n\ta3")
+        e.select((e.text as NSString).range(of: "a1").location)
+        e.press(#selector(NSResponder.insertBacktab(_:)))
+        expect(e.text == "A\na1\n\ta2\n\ta3")
+    }
+
+    func indentingStopsWhenANestedLineIsAsDeepAsItGoes() {
+        let e = Editor()
+        let deepest = String(repeating: "\t", count: LineParser.maxIndent)
+        e.load("A\n" + deepest + "a1")
+        e.select(0)
+        e.press(#selector(NSResponder.insertTab(_:)))
+        expect(e.text == "A\n" + deepest + "a1")
+    }
 }
 
 @MainActor
@@ -767,6 +832,11 @@ struct CodeTests {
 
 @MainActor
 let allChecks: [(String, () throws -> Void)] = [
+    ("MoveLineTests.movingALineTakesItsNestedLines", { MoveLineTests().movingALineTakesItsNestedLines() }),
+    ("MoveLineTests.movingNeverLandsBetweenASiblingAndItsNestedLines", { MoveLineTests().movingNeverLandsBetweenASiblingAndItsNestedLines() }),
+    ("MoveLineTests.nestedLinesHopOverDeeperSiblingsOfTheirOwn", { MoveLineTests().nestedLinesHopOverDeeperSiblingsOfTheirOwn() }),
+    ("MoveLineTests.indentingTakesNestedLines", { MoveLineTests().indentingTakesNestedLines() }),
+    ("MoveLineTests.indentingStopsWhenANestedLineIsAsDeepAsItGoes", { MoveLineTests().indentingStopsWhenANestedLineIsAsDeepAsItGoes() }),
     ("DashBulletTests.dashSpaceStartsBullet", { DashBulletTests().dashSpaceStartsBullet() }),
     ("DashBulletTests.dashSpaceBracketStillStartsChecklist", { DashBulletTests().dashSpaceBracketStillStartsChecklist() }),
     ("DashBulletTests.bracketLaterInDashBulletIsLiteral", { DashBulletTests().bracketLaterInDashBulletIsLiteral() }),
