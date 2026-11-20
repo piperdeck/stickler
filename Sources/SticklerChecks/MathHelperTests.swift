@@ -171,6 +171,53 @@ struct MathHelperTests {
         expect(shown == .some(nil))
     }
 
+    func operationsKeepTheirPlaceInTheExpression() {
+        /// `line` with the first `selected` in it selected and `name` chosen from the list ⌘.
+        /// opens: the line it makes.
+        func choose(_ name: String, in line: String, selecting selected: String) -> String {
+            let e = Editor()
+            e.loadWithWidgets(":math\n" + line)
+            let start = (e.text as NSString).range(of: "\n").location + 1
+            let found = (e.text as NSString).range(of: selected, options: [], range: NSRange(location: start, length: (e.text as NSString).length - start))
+            e.select(found.location, found.length)
+            e.view.showMathOperations(nil)
+            for _ in 0..<MathOperation.all.firstIndex(where: { $0.name == name })! { e.press(#selector(NSResponder.moveDown(_:))) }
+            e.returnKey()
+            return (e.text as NSString).substring(from: start)
+        }
+        expect(choose("Add", in: "□ ^ 2 =", selecting: "□") == "(□ + □) ^ 2 =")
+        expect(choose("Add", in: "4 ^ 2 =", selecting: "4") == "(4 + □) ^ 2 =")
+        expect(choose("Power", in: "□ ^ 2 =", selecting: "□") == "(□^□) ^ 2 =")
+        expect(choose("Square root", in: "□ ^ 2 =", selecting: "□") == "sqrt(□) ^ 2 =")
+        expect(choose("Factorial", in: "□ ^ 2 =", selecting: "□") == "□! ^ 2 =")
+        expect(choose("Add", in: "10 − □ =", selecting: "□") == "10 − (□ + □) =")
+        expect(choose("Multiply", in: "10 − □ =", selecting: "□") == "10 − □ × □ =")
+        expect(choose("Add", in: "10 + □ =", selecting: "□") == "10 + □ + □ =")
+        expect(choose("Multiply", in: "8 ÷ □ =", selecting: "□") == "8 ÷ (□ × □) =")
+        expect(choose("Subtract", in: "2 × □ + 1 =", selecting: "□") == "2 × (□ − □) + 1 =")
+        expect(choose("Add", in: "□! =", selecting: "□") == "(□ + □)! =")
+        expect(choose("Add", in: "x = □ × 3", selecting: "□") == "x = (□ + □) × 3")
+        expect(choose("Add", in: "(□) × 3 =", selecting: "□") == "(□ + □) × 3 =")
+        expect(choose("Add", in: "sqrt(□) =", selecting: "□") == "sqrt(□ + □) =")
+        expect(choose("Add", in: "□ =", selecting: "□") == "□ + □ =")
+
+        // The first empty slot is still selected, inside the parentheses.
+        let e = Editor()
+        e.loadWithWidgets(":math\n□ ^ 2 =")
+        let slot = (e.text as NSString).range(of: "□")
+        e.select(slot.location, 1)
+        e.view.showMathOperations(nil)
+        e.returnKey()
+        expect(e.view.selectedRange() == NSRange(location: slot.location + 1, length: 1))
+
+        // Typed `@` after an operator gets them too.
+        let f = Editor()
+        f.loadWithWidgets(":math\n")
+        f.type("2 × @")
+        f.returnKey()
+        expect(f.text.hasSuffix("\n2 × (□ + □) ="))
+    }
+
     func clickingANumberSelectsIt() throws {
         let e = Editor()
         e.loadWithWidgets(":math\n120 + 3 =\n")
@@ -217,6 +264,7 @@ let mathHelperChecks: [(String, () throws -> Void)] = [
     ("MathHelperTests.escapePutsTheListAway", { MathHelperTests().escapePutsTheListAway() }),
     ("MathHelperTests.shortcutWrapsTheSelection", { MathHelperTests().shortcutWrapsTheSelection() }),
     ("MathHelperTests.choosingAnOperationPutsTheListAway", { MathHelperTests().choosingAnOperationPutsTheListAway() }),
+    ("MathHelperTests.operationsKeepTheirPlaceInTheExpression", { MathHelperTests().operationsKeepTheirPlaceInTheExpression() }),
     ("MathHelperTests.clickingANumberSelectsIt", { try MathHelperTests().clickingANumberSelectsIt() }),
     ("MathHelperTests.tabStillIndentsElsewhere", { MathHelperTests().tabStillIndentsElsewhere() }),
 ]

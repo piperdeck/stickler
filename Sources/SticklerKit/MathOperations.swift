@@ -217,6 +217,16 @@ extension NoteTextView {
                 }
             }
         }
+        // Anything put in the middle of an expression is worked out as one piece: `□ + □` in
+        // place of the `4` in `4 ^ 2` makes `(□ + □) ^ 2`.
+        // (Not when it carries on from a number before it, as in `12 + □`.)
+        if let first = text.first(where: { !$0.isWhitespace }), !"+−×÷^!%".contains(first) {
+            let left = before.range(of: "=", options: .backwards).map { before[$0.upperBound...] } ?? before[...]
+            let right = after.range(of: "=").map { after[..<$0.lowerBound] } ?? after[...]
+            if MathExpression.needsParentheses(text, before: String(left), after: String(right)) {
+                text = "(" + text + ")"
+            }
+        }
         let body = (text as NSString).length
         if after.trimmingCharacters(in: .whitespaces).isEmpty, !(before + after).contains("=") {
             text += " ="

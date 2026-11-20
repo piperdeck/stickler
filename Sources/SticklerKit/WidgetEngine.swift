@@ -426,6 +426,78 @@ enum MathExpression {
         }
     }
 
+    /// How tightly an expression holds together, loosest first: what an operator next to it
+    /// needs it to be, at least, to be worked out as one piece.
+    enum Binding: Int, Comparable {
+        case sum = 1, product, negated, power, postfix, atom
+        static func < (a: Binding, b: Binding) -> Bool { a.rawValue < b.rawValue }
+    }
+
+    /// How tightly `text` holds together: by the loosest operator outside its parentheses.
+    /// Empty slots count as numbers.
+    static func binding(of text: String) -> Binding {
+        let tokens = scan(Array(text.replacingOccurrences(of: MathArea.placeholder, with: "1")), lenient: true)?.map(\.token) ?? []
+        var loosest = Binding.atom
+        var depth = 0
+        for (i, token) in tokens.enumerated() {
+            switch token {
+            case .open: depth += 1
+            case .close: depth -= 1
+            case .op(let c) where depth == 0:
+                let unary = (c == "-" || c == "+") && (i == 0 || isOperatorLike(tokens[i - 1]))
+                let level: Binding = switch c {
+                case _ where unary: .negated
+                case "+", "-": .sum
+                case "*", "/": .product
+                case "^": .power
+                default: .postfix
+                }
+                loosest = min(loosest, level)
+            default: break
+            }
+        }
+        return loosest
+    }
+
+    /// Whether `inserted`, put between `before` and `after` (the rest of the expression on
+    /// either side), needs parentheses to be worked out as one piece: `□ + □` before `^ 2`
+    /// does, and so does anything looser than a product after `−` or `÷`.
+    static func needsParentheses(_ inserted: String, before: String, after: String) -> Bool {
+        let left = scan(Array(before), lenient: true)?.map(\.token) ?? []
+        let right = scan(Array(after), lenient: true)?.map(\.token) ?? []
+        var needed = Binding.sum
+        if case .op(let c)? = left.last {
+            let unary = left.count == 1 || isOperatorLike(left[left.count - 2])
+            let wants: Binding = switch c {
+            case _ where (c == "-" || c == "+") && unary: .negated
+            case "+": .sum
+            case "-", "*": .product
+            case "/", "^": .negated
+            default: .sum  // after `%` or `!` nothing reads anyway
+            }
+            needed = max(needed, wants)
+        }
+        if case .op(let c)? = right.first {
+            let wants: Binding = switch c {
+            case "^": .postfix
+            case "%", "!": .atom
+            case "*", "/": .product
+            default: .sum
+            }
+            needed = max(needed, wants)
+        }
+        return binding(of: inserted) < needed
+    }
+
+    /// Whether a `-` or `+` after `token` is a sign rather than a sum.
+    private static func isOperatorLike(_ token: Token) -> Bool {
+        switch token {
+        case .op(let c): c != "%" && c != "!"
+        case .open: true
+        default: false
+        }
+    }
+
     /// The tokens in `chars`, each with the characters it came from. A lenient scan skips
     /// what it can't read rather than giving up.
     private static func scan(_ chars: [Character], lenient: Bool) -> [(token: Token, range: Range<Int>)]? {
