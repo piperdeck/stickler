@@ -580,6 +580,7 @@ extension NoteTextView {
 
     func insertMacro(_ macro: NoteMacro, replacing range: NSRange) {
         switch macro {
+        case .widget(.numlist): insertNumlist(replacing: range)
         case .widget(let kind): insertWidget(kind, replacing: range)
         case .table: insertTable(replacing: range)
         case .stamp(let kind): insertStamp(kind, replacing: range)
