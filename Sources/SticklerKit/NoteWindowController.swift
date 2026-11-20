@@ -766,11 +766,6 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
                 menu.addItem(submenuItem(fontMenu()))
             case .color:
                 menu.addItem(submenuItem(colorMenu()))
-            case .collapse:
-                let entry = NSMenuItem(title: isCollapsed ? "Expand Note" : "Collapse Note",
-                                       action: #selector(toggleCollapsed(_:)), keyEquivalent: "")
-                entry.target = self
-                menu.addItem(entry)
             }
         }
         if !menu.items.isEmpty { menu.addItem(.separator()) }
@@ -1111,12 +1106,12 @@ final class ToastView: NSView {
 /// formatting and note buttons, a ⋯ menu for whatever doesn't fit, and the pin at the far right.
 final class NoteTitleBar: NSView {
     enum Item: CaseIterable {
-        case undo, bold, italic, code, textStyle, font, color, collapse
+        case undo, bold, italic, code, textStyle, font, color
 
         /// Left to right, as shown.
-        static let visualOrder: [Item] = [.undo, .bold, .italic, .code, .textStyle, .font, .color, .collapse]
+        static let visualOrder: [Item] = [.undo, .bold, .italic, .code, .textStyle, .font, .color]
         /// Most important first: the last ones move into the ⋯ menu first as the note narrows.
-        static let priority: [Item] = [.color, .collapse, .undo, .bold, .italic, .code, .textStyle, .font]
+        static let priority: [Item] = [.color, .undo, .bold, .italic, .code, .textStyle, .font]
 
         var title: String {
             switch self {
@@ -1127,7 +1122,6 @@ final class NoteTitleBar: NSView {
             case .textStyle: return "Text Style"
             case .font: return "Font"
             case .color: return "Color"
-            case .collapse: return "Collapse Note"
             }
         }
 
@@ -1140,7 +1134,6 @@ final class NoteTitleBar: NSView {
             case .textStyle: return "textformat.size"
             case .font: return "textformat"
             case .color: return "circle"
-            case .collapse: return "chevron.up"
             }
         }
 
@@ -1156,6 +1149,8 @@ final class NoteTitleBar: NSView {
 
     /// Room on the left for the close button.
     static let leadingInset: CGFloat = 30
+    /// Where the collapse button sits, just right of the close button.
+    static let collapseButtonX: CGFloat = 24
     /// Empty bar that is always left free for dragging the note.
     static let minimumDragWidth: CGFloat = 48
     static let buttonSize = NSSize(width: 22, height: 20)
@@ -1166,6 +1161,9 @@ final class NoteTitleBar: NSView {
     private var buttons: [Item: BarButton] = [:]
     let moreButton = BarButton(symbol: "ellipsis", label: "More")
     let pinButton = BarButton(symbol: "pin", label: "Pin")
+    /// Collapses the note, or opens it for good: right of the close button, before the title,
+    /// and never moved into the ⋯ menu.
+    let collapseButton = BarButton(symbol: "chevron.down", label: "Collapse Note")
     private(set) var hiddenItems: [Item] = []
     /// The free part of the bar, in the bar's coordinates.
     private(set) var dragRegion = NSRect.zero
@@ -1183,8 +1181,11 @@ final class NoteTitleBar: NSView {
         moreButton.action = #selector(moreClicked(_:))
         pinButton.target = self
         pinButton.action = #selector(pinClicked(_:))
+        collapseButton.target = self
+        collapseButton.action = #selector(collapseClicked(_:))
         addSubview(moreButton)
         addSubview(pinButton)
+        addSubview(collapseButton)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -1211,7 +1212,9 @@ final class NoteTitleBar: NSView {
         let step = size.width + Self.spacing
         pinButton.frame = NSRect(x: bounds.maxX - 6 - size.width, y: y, width: size.width, height: size.height)
         moreButton.frame = pinButton.frame.offsetBy(dx: -step, dy: 0)
-        let room = moreButton.frame.minX - Self.spacing - 4 - Self.leadingInset - Self.minimumDragWidth
+        collapseButton.frame = NSRect(x: Self.collapseButtonX, y: y, width: size.width, height: size.height)
+        let dragStart = collapseButton.frame.maxX + Self.spacing
+        let room = moreButton.frame.minX - Self.spacing - 4 - dragStart - Self.minimumDragWidth
         let count = max(0, min(Item.allCases.count, Int(floor(room / step))))
         let shown = Set(Item.priority.prefix(count))
         hiddenItems = Item.visualOrder.filter { !shown.contains($0) }
@@ -1225,18 +1228,18 @@ final class NoteTitleBar: NSView {
             x -= Self.spacing
         }
         let freeEnd = (visibleItems.first.map { buttons[$0]!.frame.minX } ?? moreButton.frame.minX) - Self.spacing
-        dragRegion = NSRect(x: Self.leadingInset, y: 0, width: max(0, freeEnd - Self.leadingInset), height: bounds.height)
+        dragRegion = NSRect(x: dragStart, y: 0, width: max(0, freeEnd - dragStart), height: bounds.height)
     }
 
     func refresh(pinned: Bool, collapsed: Bool, color: NoteColor) {
         pinButton.setSymbol(pinned ? "pin.fill" : "pin")
         pinButton.isActive = pinned
         pinButton.toolTip = pinned ? "Unpin (stop floating over other apps)" : "Pin (float over other apps)"
-        let collapse = button(.collapse)
-        collapse.toolTip = collapsed ? "Expand (keep the note open)" : "Collapse (down to the title bar)"
-        collapse.setSymbol(collapsed ? "chevron.down" : "chevron.up")
-        collapse.isActive = collapsed
-        collapse.setAccessibilityLabel(collapsed ? "Expand Note" : "Collapse Note")
+        // Down while the note stays open; right while it's collapsed (opening only while the
+        // pointer is on it or it's being worked in).
+        collapseButton.toolTip = collapsed ? "Expand (keep the note open)" : "Collapse (down to the title bar)"
+        collapseButton.setSymbol(collapsed ? "chevron.right" : "chevron.down")
+        collapseButton.setAccessibilityLabel(collapsed ? "Expand Note" : "Collapse Note")
         button(.color).image = NotePalette.swatch(color, diameter: 13)
         refreshFormatting()
     }
@@ -1268,13 +1271,16 @@ final class NoteTitleBar: NSView {
         case .textStyle: controller.popUp(controller.textStyleMenu(), from: sender)
         case .font: controller.popUp(controller.fontMenu(), from: sender)
         case .color: controller.popUp(controller.colorMenu(), from: sender)
-        case .collapse: controller.toggleCollapsed(sender)
         }
     }
 
     @objc private func moreClicked(_ sender: BarButton) {
         guard let controller else { return }
         controller.popUp(controller.moreMenu(hidden: hiddenItems), from: sender)
+    }
+
+    @objc private func collapseClicked(_ sender: BarButton) {
+        controller?.toggleCollapsed(sender)
     }
 
     @objc private func pinClicked(_ sender: BarButton) {
@@ -1318,7 +1324,11 @@ final class BarButton: NSButton {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    /// The SF Symbol the button shows.
+    private(set) var symbolName = ""
+
     func setSymbol(_ symbol: String) {
+        symbolName = symbol
         image = NSImage(systemSymbolName: symbol, accessibilityDescription: toolTip)?
             .withSymbolConfiguration(.init(pointSize: 12, weight: .medium))
     }

@@ -56,12 +56,12 @@ scripts/build.sh install    # also copies it to /Applications
 | Search the archive | ⇧⌘A |
 | Switch to the next or previous window | ⌘\` / ⇧⌘\` |
 | Pin a note above other apps' windows | The pin at the right of the title bar, or ⌥⌘P |
-| Collapse a note down to a slim strip | The chevron in the title bar, Note ▸ Collapse Note, or ⌃⌘C (the same again expands it) |
+| Collapse a note down to a slim strip | The chevron beside the close button (it points down while the note stays open and right while it's collapsed), Note ▸ Collapse Note, or ⌃⌘C (the same again expands it) |
 | Change a note's color or font | The color and Aa buttons in the title bar, or Note ▸ Color, Format ▸ Font |
 | Give a note a title | Double-click the title bar, or ⌥⌘T |
 | Change fonts, new-note defaults, behavior and widget aliases | Stickler ▸ Settings… (⌘,) |
 
-The title bar, which appears when the pointer reaches the top edge of a note, holds bold, italic, code, text style, font, color and collapse buttons, a ⋯ menu (Set Title…, Export…, Show in Finder), and the pin. As a note gets narrower the buttons move into the ⋯ menu, so there is always free bar to drag the note by. A pinned note floats above other windows, and keeps a faint pin in its corner while the bar is hidden. While you work in Stickler, the window you are using comes in front of pinned notes.
+The title bar, which appears when the pointer reaches the top edge of a note, holds the close button and the collapse chevron on the left, then bold, italic, code, text style, font and color buttons, a ⋯ menu (Set Title…, Export…, Show in Finder), and the pin. As a note gets narrower the buttons move into the ⋯ menu, so there is always free bar to drag the note by. A pinned note floats above other windows, and keeps a faint pin in its corner while the bar is hidden. While you work in Stickler, the window you are using comes in front of pinned notes.
 
 A collapsed note shrinks to a strip the height of its title bar, showing just its title (its own, or its first line), and keeps its top edge where it was. Rest the pointer on it and it opens to its full size, and shuts again a moment after the pointer leaves; once you click or type in it, it stays open until you move to another window. Reaching it with ⌘\` opens it too. Pinned notes can be collapsed like any other, and a collapsed note gone discreet shows no text at all, title included, just the faint strip of paper. A note remembers whether it's collapsed, and how tall it is open.
 

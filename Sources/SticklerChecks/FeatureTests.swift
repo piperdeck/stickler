@@ -214,6 +214,7 @@ struct NoteChromeTests {
             window.setContentSize(NSSize(width: CGFloat(width), height: 250))
             window.contentView?.layoutSubtreeIfNeeded()
             expect(bar.dragRegion.width >= NoteTitleBar.minimumDragWidth)
+            expect(!bar.collapseButton.isHidden && bar.collapseButton.frame.maxX <= bar.dragRegion.minX)
             expect(bar.pinButton.frame.maxX <= bar.bounds.maxX && bar.pinButton.frame.maxX > bar.bounds.maxX - 10)
             let visible = bar.visibleItems.map { bar.button($0).frame }
             expect(visible.allSatisfy { $0.minX >= bar.dragRegion.maxX && $0.maxX <= bar.moreButton.frame.minX })
@@ -222,8 +223,9 @@ struct NoteChromeTests {
         expect(hiddenCounts.first == NoteTitleBar.Item.allCases.count)
         expect(hiddenCounts.last == 0)
         expect(hiddenCounts == hiddenCounts.sorted(by: >))
-        // The color button is the last to go.
-        window.setContentSize(NSSize(width: 170, height: 250))
+        // The color button is the last to go. (The collapse chevron sits by the close button
+        // and never goes.)
+        window.setContentSize(NSSize(width: 180, height: 250))
         window.contentView?.layoutSubtreeIfNeeded()
         expect(bar.visibleItems == [.color])
         // Whatever is hidden shows up in the ⋯ menu.

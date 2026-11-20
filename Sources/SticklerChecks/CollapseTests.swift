@@ -73,18 +73,27 @@ struct CollapseTests {
         let window = try require(controller.window)
         controller.setTitleBarVisible(true, animated: false)
         let bar = controller.chrome.bar
-        expect(bar.visibleItems.contains(.collapse))
+        let button = bar.collapseButton
+        expect(!button.isHidden && button.symbolName == "chevron.down")
+        // Right of the close button, before the title.
+        let close = try require(window.standardWindowButton(.closeButton))
+        let buttonInWindow = button.convert(button.bounds, to: nil)
+        expect(buttonInWindow.minX >= close.convert(close.bounds, to: nil).maxX)
+        expect(buttonInWindow.maxX <= controller.chrome.titleField.convert(controller.chrome.titleField.bounds, to: nil).minX)
         let item = NSMenuItem(title: "", action: #selector(NoteWindowController.toggleCollapsed(_:)), keyEquivalent: "")
         expect(controller.validateMenuItem(item) && item.title == "Collapse Note")
-        bar.button(.collapse).performClick(nil)
-        expect(controller.isCollapsed && bar.button(.collapse).isActive)
+        button.performClick(nil)
+        expect(controller.isCollapsed && button.symbolName == "chevron.right")
         expect(controller.validateMenuItem(item) && item.title == "Expand Note")
-        // Narrow, the button moves into the ⋯ menu.
+        // Even open for a peek, a collapsed note's chevron points right.
+        controller.setPeeking(true, animated: false)
+        expect(button.symbolName == "chevron.right")
         controller.setCollapsed(false, animated: false)
+        expect(button.symbolName == "chevron.down")
+        // However narrow the note, the button stays put rather than moving into the ⋯ menu.
         window.setContentSize(NSSize(width: 150, height: 250))
         window.contentView?.layoutSubtreeIfNeeded()
-        expect(bar.hiddenItems.contains(.collapse))
-        expect(controller.moreMenu(hidden: bar.hiddenItems).items.contains { $0.title == "Collapse Note" })
+        expect(!button.isHidden)
         window.close()
     }
 
