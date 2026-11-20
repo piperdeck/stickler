@@ -307,6 +307,25 @@ final class WidgetCell: NSTextAttachmentCell {
         return s
     }
 
+    /// The width of what's drawn before the label: a `:paste`'s dot and the space after it.
+    func leading(_ font: NSFont) -> CGFloat {
+        guard block.kind == .paste else { return 0 }
+        let m = Self.metrics(for: font)
+        return Self.dotSide(for: font) + m.gap * 0.8
+    }
+
+    static func dotSide(for font: NSFont) -> CGFloat { (font.pointSize * 0.42).rounded() }
+
+    /// How long one pulse of a `:paste`'s dot takes.
+    static let pulsePeriod: TimeInterval = 1.6
+
+    /// The dot's opacity right now, while its note is watching the clipboard. Every dot
+    /// pulses together.
+    static func pulseAlpha(at time: TimeInterval = CACurrentMediaTime()) -> CGFloat {
+        let phase = (time.truncatingRemainder(dividingBy: pulsePeriod)) / pulsePeriod
+        return 0.3 + 0.7 * CGFloat(0.5 + 0.5 * cos(phase * 2 * .pi))
+    }
+
     func frame(for font: NSFont, lineWidth: CGFloat) -> NSRect {
         let m = Self.metrics(for: font)
         let height = ceil(font.ascender - font.descender) + m.padY * 2
@@ -320,7 +339,7 @@ final class WidgetCell: NSTextAttachmentCell {
                           width: max(40, lineWidth - 1), height: ruleHeight)
         }
         let labelWidth = ceil(label(font).size().width)
-        let width = m.padX + labelWidth + m.gap + m.arrowSide + m.padX
+        let width = m.padX + leading(font) + labelWidth + m.gap + m.arrowSide + m.padX
         return NSRect(x: 0, y: y, width: min(width, max(40, lineWidth - 1)), height: height)
     }
 
@@ -353,15 +372,15 @@ final class WidgetCell: NSTextAttachmentCell {
     override func wantsToTrackMouse() -> Bool { false }
 
     override func draw(withFrame cellFrame: NSRect, in controlView: NSView?) {
-        draw(cellFrame, font: .systemFont(ofSize: NSFont.systemFontSize))
+        draw(cellFrame, font: .systemFont(ofSize: NSFont.systemFontSize), in: controlView)
     }
 
     override func draw(withFrame cellFrame: NSRect, in controlView: NSView?, characterIndex charIndex: Int,
                        layoutManager: NSLayoutManager) {
-        draw(cellFrame, font: Self.font(at: charIndex, in: layoutManager))
+        draw(cellFrame, font: Self.font(at: charIndex, in: layoutManager), in: controlView)
     }
 
-    private func draw(_ rect: NSRect, font: NSFont) {
+    private func draw(_ rect: NSRect, font: NSFont, in controlView: NSView?) {
         let m = Self.metrics(for: font)
         let text = label(font)
         let textSize = text.size()
@@ -408,9 +427,19 @@ final class WidgetCell: NSTextAttachmentCell {
         shape.lineWidth = 1
         shape.stroke()
 
+        if block.kind == .paste {
+            // The dot pulses while the note is watching the clipboard, and is still otherwise.
+            let side = Self.dotSide(for: font)
+            let watching = (controlView as? NoteTextView)?.clipboardWatch.isRunning == true
+            let dot = NSRect(x: rect.minX + m.padX, y: rect.midY - side / 2, width: side, height: side)
+            NSColor.controlAccentColor.withAlphaComponent(watching ? Self.pulseAlpha() : 1).setFill()
+            NSBezierPath(ovalIn: dot).fill()
+        }
+
         let lineHeight = ceil(font.ascender - font.descender)
-        let textRect = NSRect(x: rect.minX + m.padX, y: rect.minY + (rect.height - lineHeight) / 2,
-                              width: max(0, rect.width - m.padX * 2 - m.gap - m.arrowSide), height: lineHeight)
+        let lead = leading(font)
+        let textRect = NSRect(x: rect.minX + m.padX + lead, y: rect.minY + (rect.height - lineHeight) / 2,
+                              width: max(0, rect.width - m.padX * 2 - lead - m.gap - m.arrowSide), height: lineHeight)
         text.draw(with: textRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
 
         if let arrowRect = arrowRect(inCell: rect, font: font) {

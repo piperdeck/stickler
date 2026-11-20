@@ -149,10 +149,57 @@ struct PasteWidgetTests {
         e.undo.undo()
         expect(e.view.widgets.first?.paste == nil)
     }
+    func menuBarIconFollowsWatchingWidgets() {
+        let app = AppTests()
+        defer { app.cleanUp() }
+        let bar = PasteMenuBar.shared
+        let notes = app.makeNotes()
+        notes.store.load()
+        let first = notes.newNote()
+        // Making a widget by typing its name and a space goes on to the next line.
+        app.type("a\n:paste b", into: first.textView)
+        expect(first.textView.string == "a\n\u{FFFC}\nb")
+        expect(bar.isShowingIcon && bar.activeCount == 1)
+        let second = notes.newNote()
+        app.type(":paste :paste ", into: second.textView)
+        expect(bar.activeCount == 3)
+        expect(PasteMenuBar.summary(count: bar.activeCount) == "There are 3 paste widgets watching your clipboard")
+        expect(PasteMenuBar.summary(count: 1) == "There is 1 paste widget watching your clipboard")
+
+        // Deleting them all takes their lines too, and can be undone in each note.
+        bar.deleteAll(nil)
+        expect(first.textView.string == "a\nb")
+        expect(second.textView.string.isEmpty)
+        expect(!bar.isShowingIcon && bar.activeCount == 0)
+        first.textView.undoManager?.undo()
+        expect(first.textView.string == "a\n\u{FFFC}\nb")
+        expect(bar.isShowingIcon && bar.activeCount == 1)
+
+        // Closing the note stops it watching, and the icon goes.
+        _ = first.windowShouldClose(first.window!)
+        first.window?.close()
+        second.window?.close()
+        app.wait(NoteTextView.clipboardPollInterval * 2.5)
+        expect(!bar.isShowingIcon && bar.activeCount == 0)
+    }
+
+    func dotPulsesWhileWatching() {
+        let a = WidgetCell.pulseAlpha(at: 0)
+        let b = WidgetCell.pulseAlpha(at: WidgetCell.pulsePeriod / 2)
+        expect(a > 0.95 && b < 0.35)
+        // The dot makes room for itself before the label.
+        let block = WidgetBlock(kind: .paste)
+        let font = NSFont.systemFont(ofSize: 14)
+        expect(WidgetCell(block: block).leading(font) > 0)
+        expect(WidgetCell(block: WidgetBlock(kind: .sum)).leading(font) == 0)
+    }
+
 }
 
 @MainActor
 let pasteChecks: [(String, () throws -> Void)] = [
+    ("PasteWidgetTests.menuBarIconFollowsWatchingWidgets", { PasteWidgetTests().menuBarIconFollowsWatchingWidgets() }),
+    ("PasteWidgetTests.dotPulsesWhileWatching", { PasteWidgetTests().dotPulsesWhileWatching() }),
     ("PasteWidgetTests.insertsLinesGoingDown", { PasteWidgetTests().insertsLinesGoingDown() }),
     ("PasteWidgetTests.insertsLinesGoingUp", { PasteWidgetTests().insertsLinesGoingUp() }),
     ("PasteWidgetTests.overwritesUntilEndThenInserts", { PasteWidgetTests().overwritesUntilEndThenInserts() }),

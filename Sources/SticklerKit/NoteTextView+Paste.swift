@@ -4,6 +4,8 @@ import AppKit
 /// on screen, and only looks at the clipboard's change count until something new is copied.
 final class ClipboardWatch {
     var timer: Timer?
+    /// Redraws the widgets' pulsing dots while watching.
+    var pulse: Timer?
     /// The clipboard's change count when it was last looked at.
     var lastChangeCount = 0
 
@@ -12,9 +14,16 @@ final class ClipboardWatch {
     func stop() {
         timer?.invalidate()
         timer = nil
+        pulse?.invalidate()
+        pulse = nil
     }
 
-    deinit { timer?.invalidate() }
+    deinit {
+        timer?.invalidate()
+        pulse?.invalidate()
+        // The menu bar icon goes once nothing is left watching.
+        DispatchQueue.main.async { MainActor.assumeIsolated { PasteMenuBar.shared.prune() } }
+    }
 }
 
 /// Where a `:paste` writes the next thing copied. Body text only for now; a widget in a table
@@ -36,14 +45,20 @@ extension NoteTextView {
     /// How often the clipboard's change count is looked at, while a note with a `:paste` is open.
     static let clipboardPollInterval: TimeInterval = 0.4
 
-    var hasPasteWidget: Bool { widgetAttachments.contains { $0.1.block.kind == .paste } }
+    /// Where each `:paste` in the note is.
+    var pasteWidgetLocations: [Int] { widgetAttachments.filter { $0.1.block.kind == .paste }.map(\.0) }
+
+    /// How often the pulsing dots on `:paste` widgets are redrawn.
+    static let pulseInterval: TimeInterval = 1.0 / 30
 
     /// Starts watching the clipboard while the note is open on screen and holds a `:paste`,
     /// and stops otherwise. What's on the clipboard already when watching starts is never pasted.
     func updateClipboardWatch() {
-        let wanted = isEditable && window != nil && hasPasteWidget
+        let count = pasteWidgetLocations.count
+        let wanted = isEditable && window != nil && count > 0
+        PasteMenuBar.shared.report(self, count: wanted ? count : 0)
         guard wanted != clipboardWatch.isRunning else { return }
-        guard wanted else { return clipboardWatch.stop() }
+        guard wanted else { return stopClipboardWatch() }
         clipboardWatch.lastChangeCount = Self.clipboard.changeCount
         let timer = Timer(timeInterval: Self.clipboardPollInterval, repeats: true) { [weak self] timer in
             MainActor.assumeIsolated {
@@ -54,12 +69,75 @@ extension NoteTextView {
         timer.tolerance = 0.1
         RunLoop.main.add(timer, forMode: .common)
         clipboardWatch.timer = timer
+        let pulse = Timer(timeInterval: Self.pulseInterval, repeats: true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard let self else { return timer.invalidate() }
+                self.redrawPulses()
+            }
+        }
+        RunLoop.main.add(pulse, forMode: .common)
+        clipboardWatch.pulse = pulse
+    }
+
+    private func stopClipboardWatch() {
+        clipboardWatch.stop()
+        PasteMenuBar.shared.report(self, count: 0)
+        needsDisplay = true
     }
 
     private func clipboardTick() {
         // A closed note's window lingers; once it's gone from the screen the watch stops.
-        guard let window, window.isVisible || window.isMiniaturized, isEditable else { return clipboardWatch.stop() }
+        guard let window, window.isVisible || window.isMiniaturized, isEditable else { return stopClipboardWatch() }
         checkClipboard()
+    }
+
+    /// Redraws the dots on the `:paste` widgets in sight, which pulse while they watch.
+    private func redrawPulses() {
+        guard let window, window.occlusionState.contains(.visible),
+              let layoutManager, let textContainer else { return }
+        let origin = textContainerOrigin
+        let visible = visibleRect
+        for location in pasteWidgetLocations {
+            let glyphs = layoutManager.glyphRange(forCharacterRange: NSRange(location: location, length: 1), actualCharacterRange: nil)
+            var rect = layoutManager.boundingRect(forGlyphRange: glyphs, in: textContainer)
+            rect = rect.offsetBy(dx: origin.x, dy: origin.y)
+            guard rect.intersects(visible) else { continue }
+            setNeedsDisplay(rect)
+        }
+    }
+
+    /// Deletes every `:paste` in the note, with its line, as one undoable step.
+    func deletePasteWidgets() {
+        guard isEditable else { return }
+        var ranges: [NSRange] = []
+        for location in pasteWidgetLocations {
+            var line = ns.paragraphRange(for: NSRange(location: location, length: 0))
+            // The note's last line takes the line break before it instead.
+            if NSMaxRange(line) == ns.length, !(line.length > 0 && LineParser.isNewline(ns.character(at: NSMaxRange(line) - 1))),
+               line.location > 0 {
+                line = NSRange(location: line.location - 1, length: line.length + 1)
+            }
+            if let last = ranges.last, NSMaxRange(last) >= line.location {
+                ranges[ranges.count - 1] = NSUnionRange(last, line)
+            } else {
+                ranges.append(line)
+            }
+        }
+        guard !ranges.isEmpty else { return }
+        let selection = selectedRange()
+        let edit = ranges.map { ($0, "") }
+        asSeparateUndoStep {
+            guard shouldChangeText(inRanges: ranges.map { NSValue(range: $0) },
+                                   replacementStrings: ranges.map { _ in "" }) else { return }
+            ownedStorage.beginEditing()
+            for range in ranges.reversed() { ownedStorage.deleteCharacters(in: range) }
+            ownedStorage.endEditing()
+            didChangeText()
+            undoManager?.setActionName("Delete Paste Widgets")
+        }
+        let start = min(Self.map(selection.location, through: edit), ns.length)
+        let end = min(Self.map(NSMaxRange(selection), through: edit), ns.length)
+        setSelectedRange(NSRange(location: start, length: max(0, end - start)))
     }
 
     /// Pastes whatever's been copied since the last look into every `:paste` in the note.
@@ -88,6 +166,7 @@ extension NoteTextView {
            let location = widgetAttachments.first(where: { $0.1.block.kind == .paste })?.0 {
             scrollRangeToVisible(NSRange(location: location, length: 1))
         }
+        if wrote { PasteMenuBar.shared.didPaste() }
         return wrote
     }
 
