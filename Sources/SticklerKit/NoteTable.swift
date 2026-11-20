@@ -1,5 +1,113 @@
 import AppKit
 
+/// Inline formatting within one cell's text: for each kind of formatting, by its saved name
+/// ("bold", "italic"), the ranges of the text (in UTF-16) it covers. Saved as a JSON object,
+/// `{"bold": [[0, 3]]}`. Kinds this version doesn't know are kept as they are.
+public struct CellFormatting: Codable, Equatable {
+    public private(set) var spans: [String: [Span]]
+
+    public init(_ spans: [String: [Span]] = [:]) {
+        self.spans = spans.filter { !$0.value.isEmpty }
+    }
+
+    public var isEmpty: Bool { spans.isEmpty }
+
+    public subscript(name: String) -> [Span] {
+        get { spans[name] ?? [] }
+        set { spans[name] = newValue.isEmpty ? nil : newValue }
+    }
+
+    public init(from decoder: Decoder) throws {
+        self.init(try decoder.singleValueContainer().decode([String: [Span]].self))
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(spans)
+    }
+
+    /// One kind of formatting: the name it's saved under, and the attribute that carries it in
+    /// attributed text. `value` nil means the attribute is a flag (`true`); a kind that comes in
+    /// several varieties (a highlight color, say) registers one kind per value, each with its own
+    /// name ("highlight-yellow") and the attribute's value for it ("yellow").
+    public struct Kind {
+        public let name: String
+        public let key: NSAttributedString.Key
+        public let value: String?
+
+        public init(name: String, key: NSAttributedString.Key, value: String? = nil) {
+            self.name = name
+            self.key = key
+            self.value = value
+        }
+
+        var attributeValue: Any { value ?? true }
+
+        func matches(_ attribute: Any?) -> Bool {
+            guard let attribute else { return false }
+            if let value { return (attribute as? String) == value }
+            return true
+        }
+    }
+
+    /// Every kind of formatting a cell can hold. Add a kind here to have cells keep it: the cell
+    /// editor, copy and paste, saving and undo all carry every kind listed.
+    static let kinds: [Kind] = [
+        Kind(name: "bold", key: .stBold),
+        Kind(name: "italic", key: .stItalic),
+    ]
+
+    /// The attributes that carry formatting, each once.
+    static var keys: [NSAttributedString.Key] {
+        var seen = Set<NSAttributedString.Key>()
+        return kinds.map(\.key).filter { seen.insert($0).inserted }
+    }
+
+    /// The formatting of attributed text, read from its attributes.
+    public init(of s: NSAttributedString) {
+        var spans: [String: [Span]] = [:]
+        let all = NSRange(location: 0, length: s.length)
+        for kind in Self.kinds {
+            var found: [Span] = []
+            s.enumerateAttribute(kind.key, in: all, options: []) { value, range, _ in
+                guard kind.matches(value) else { return }
+                if let last = found.last, last.location + last.length == range.location {
+                    found[found.count - 1].length += range.length
+                } else {
+                    found.append(Span(range))
+                }
+            }
+            if !found.isEmpty { spans[kind.name] = found }
+        }
+        self.init(spans)
+    }
+
+    /// Puts the formatting on `s` as attributes. Kinds this version doesn't know are left off.
+    public func apply(to s: NSMutableAttributedString) {
+        for kind in Self.kinds {
+            for span in self[kind.name] {
+                let start = max(0, min(span.location, s.length))
+                let end = max(start, min(span.location + span.length, s.length))
+                if end > start { s.addAttribute(kind.key, value: kind.attributeValue, range: NSRange(location: start, length: end - start)) }
+            }
+        }
+    }
+
+    /// The formatting with every range cut down to fit text `length` long.
+    func clamped(toLength length: Int) -> CellFormatting {
+        guard !isEmpty else { return self }
+        var out: [String: [Span]] = [:]
+        for (name, list) in spans {
+            out[name] = list.compactMap { span in
+                let start = max(0, min(span.location, length))
+                let end = max(start, min(span.location + span.length, length))
+                return end > start ? Span(start, end - start) : nil
+            }
+        }
+        return CellFormatting(out)
+    }
+}
+
 /// What a table holds: its cells, row by row, and how it's set out.
 public struct TableContent: Codable, Equatable {
     /// The most rows, and the most columns, that can be frozen.
@@ -7,6 +115,9 @@ public struct TableContent: Codable, Equatable {
 
     /// The cells' text, row by row. Always rectangular, with at least one cell.
     public var cells: [[String]]
+    /// Each cell's bold, italic and so on, in the same shape as `cells`. Set a cell's text with
+    /// `setText` to keep the two in step.
+    public var formatting: [[CellFormatting]]
     /// The widest each column is drawn, in points. Nil: the default maximum. A column is only
     /// as wide as its widest cell needs, up to this.
     public var columnWidths: [Double?]
@@ -17,9 +128,10 @@ public struct TableContent: Codable, Equatable {
     /// How many columns, from the left, stay in view while the rest scrolls under them.
     public var frozenColumns: Int
 
-    public init(cells: [[String]] = [[""]], columnWidths: [Double?]? = nil, rowHeights: [Double?]? = nil,
-                frozenRows: Int = 0, frozenColumns: Int = 0) {
+    public init(cells: [[String]] = [[""]], formatting: [[CellFormatting]]? = nil, columnWidths: [Double?]? = nil,
+                rowHeights: [Double?]? = nil, frozenRows: Int = 0, frozenColumns: Int = 0) {
         self.cells = cells
+        self.formatting = formatting ?? []
         self.columnWidths = columnWidths ?? []
         self.rowHeights = rowHeights ?? []
         self.frozenRows = frozenRows
@@ -36,6 +148,13 @@ public struct TableContent: Codable, Equatable {
         if cells.isEmpty { cells = [[""]] }
         let columns = max(1, cells.map(\.count).max() ?? 1)
         cells = cells.map { $0 + Array(repeating: "", count: columns - $0.count) }
+        // Formatting takes the cells' shape, and covers no more than each cell's text.
+        formatting = cells.indices.map { r in
+            let row = r < formatting.count ? formatting[r] : []
+            return (0..<columns).map { c in
+                c < row.count ? row[c].clamped(toLength: (cells[r][c] as NSString).length) : CellFormatting()
+            }
+        }
         columnWidths = Array((columnWidths + Array(repeating: nil, count: max(0, columns - columnWidths.count))).prefix(columns))
         rowHeights = Array((rowHeights + Array(repeating: nil, count: max(0, cells.count - rowHeights.count))).prefix(cells.count))
         frozenRows = min(max(0, frozenRows), Self.maxFrozen, cells.count)
@@ -45,6 +164,7 @@ public struct TableContent: Codable, Equatable {
     public mutating func insertRow(at index: Int) {
         let i = min(max(0, index), rowCount)
         cells.insert(Array(repeating: "", count: columnCount), at: i)
+        formatting.insert(Array(repeating: CellFormatting(), count: columnCount), at: i)
         rowHeights.insert(nil, at: i)
         if i < frozenRows { frozenRows = min(frozenRows + 1, Self.maxFrozen) }
         normalize()
@@ -52,7 +172,10 @@ public struct TableContent: Codable, Equatable {
 
     public mutating func insertColumn(at index: Int) {
         let i = min(max(0, index), columnCount)
-        for r in cells.indices { cells[r].insert("", at: i) }
+        for r in cells.indices {
+            cells[r].insert("", at: i)
+            formatting[r].insert(CellFormatting(), at: i)
+        }
         columnWidths.insert(nil, at: i)
         if i < frozenColumns { frozenColumns = min(frozenColumns + 1, Self.maxFrozen) }
         normalize()
@@ -62,6 +185,7 @@ public struct TableContent: Codable, Equatable {
     public mutating func removeRow(at index: Int) {
         guard rowCount > 1, cells.indices.contains(index) else { return }
         cells.remove(at: index)
+        formatting.remove(at: index)
         rowHeights.remove(at: index)
         if index < frozenRows { frozenRows -= 1 }
         normalize()
@@ -70,7 +194,10 @@ public struct TableContent: Codable, Equatable {
     /// Removes a column, unless it's the only one.
     public mutating func removeColumn(at index: Int) {
         guard columnCount > 1, (0..<columnCount).contains(index) else { return }
-        for r in cells.indices { cells[r].remove(at: index) }
+        for r in cells.indices {
+            cells[r].remove(at: index)
+            formatting[r].remove(at: index)
+        }
         columnWidths.remove(at: index)
         if index < frozenColumns { frozenColumns -= 1 }
         normalize()
@@ -81,13 +208,17 @@ public struct TableContent: Codable, Equatable {
     public mutating func moveRow(_ from: Int, to: Int) {
         guard cells.indices.contains(from), cells.indices.contains(to), from != to else { return }
         cells.insert(cells.remove(at: from), at: to)
+        formatting.insert(formatting.remove(at: from), at: to)
         rowHeights.insert(rowHeights.remove(at: from), at: to)
     }
 
     public mutating func moveColumn(_ from: Int, to: Int) {
         let columns = 0..<columnCount
         guard columns.contains(from), columns.contains(to), from != to else { return }
-        for r in cells.indices { cells[r].insert(cells[r].remove(at: from), at: to) }
+        for r in cells.indices {
+            cells[r].insert(cells[r].remove(at: from), at: to)
+            formatting[r].insert(formatting[r].remove(at: from), at: to)
+        }
         columnWidths.insert(columnWidths.remove(at: from), at: to)
     }
 
@@ -108,16 +239,39 @@ public struct TableContent: Codable, Equatable {
         return pruned
     }
 
-    /// The table as a Markdown table, for other apps.
+    /// Whether any cell has bold, italic or the like.
+    public var hasFormatting: Bool { formatting.contains { $0.contains { !$0.isEmpty } } }
+
+    /// A cell's text, with its formatting as attributes (`.stBold`, `.stItalic`…).
+    public func attributedText(row: Int, column: Int) -> NSAttributedString {
+        let s = NSMutableAttributedString(string: cells[row][column])
+        formatting[row][column].apply(to: s)
+        return s
+    }
+
+    /// Sets a cell's text and formatting.
+    public mutating func setText(_ text: String, formatting cellFormatting: CellFormatting = CellFormatting(),
+                                 row: Int, column: Int) {
+        cells[row][column] = text
+        formatting[row][column] = cellFormatting.clamped(toLength: (text as NSString).length)
+    }
+
+    /// Sets a cell's text and formatting from attributed text.
+    public mutating func setText(_ s: NSAttributedString, row: Int, column: Int) {
+        setText(s.string, formatting: CellFormatting(of: s), row: row, column: column)
+    }
+
+    /// The table as a Markdown table, for other apps. Bold and italic are written as `**` and `*`.
     public var markdown: String {
-        func line(_ row: [String]) -> String {
-            "| " + row.map {
-                $0.replacingOccurrences(of: "|", with: "\\|").replacingOccurrences(of: "\n", with: " ")
+        func line(_ row: Int) -> String {
+            "| " + (0..<columnCount).map {
+                NoteDocument.emphasizedCell(attributedText(row: row, column: $0))
+                    .replacingOccurrences(of: "|", with: "\\|").replacingOccurrences(of: "\n", with: " ")
                     .replacingOccurrences(of: CellText.softBreak, with: "<br>")
             }.joined(separator: " | ") + " |"
         }
-        var lines = [line(cells[0]), "|" + Array(repeating: " --- |", count: columnCount).joined()]
-        lines += cells.dropFirst().map(line)
+        var lines = [line(0), "|" + Array(repeating: " --- |", count: columnCount).joined()]
+        lines += (1..<rowCount).map(line)
         return lines.joined(separator: "\n")
     }
 
@@ -171,12 +325,13 @@ public struct NoteTable: Codable, Equatable {
         self.content = content
     }
 
-    enum CodingKeys: String, CodingKey { case location, cells, columnWidths, rowHeights, frozenRows, frozenColumns }
+    enum CodingKeys: String, CodingKey { case location, cells, formatting, columnWidths, rowHeights, frozenRows, frozenColumns }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         location = try c.decode(Int.self, forKey: .location)
         content = TableContent(cells: (try? c.decodeIfPresent([[String]].self, forKey: .cells)) ?? [[""]],
+                               formatting: try? c.decodeIfPresent([[CellFormatting]].self, forKey: .formatting),
                                columnWidths: try? c.decodeIfPresent([Double?].self, forKey: .columnWidths),
                                rowHeights: try? c.decodeIfPresent([Double?].self, forKey: .rowHeights),
                                frozenRows: (try? c.decodeIfPresent(Int.self, forKey: .frozenRows)) ?? 0,
@@ -187,6 +342,8 @@ public struct NoteTable: Codable, Equatable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(location, forKey: .location)
         try c.encode(content.cells, forKey: .cells)
+        // Only tables with formatting have it, so tables without stay as they always were.
+        if content.hasFormatting { try c.encode(content.formatting, forKey: .formatting) }
         if content.columnWidths.contains(where: { $0 != nil }) { try c.encode(content.columnWidths, forKey: .columnWidths) }
         if content.rowHeights.contains(where: { $0 != nil }) { try c.encode(content.rowHeights, forKey: .rowHeights) }
         if content.frozenRows > 0 { try c.encode(content.frozenRows, forKey: .frozenRows) }

@@ -321,49 +321,7 @@ enum NoteDocument {
             let prefix = LineParser.parse(ns, paragraphRange: para)
             var start = prefix.contentStart
             if let marks = HeadingParser.marksRange(ns, prefix) { start = NSMaxRange(marks) }
-            guard start < prefix.contentEnd else { continue }
-            // Each character's (bold, italic). Spaces take what both sides share, so marks hug words.
-            var flags: [(Bool, Bool)] = []
-            for i in start..<prefix.contentEnd {
-                let attachment = s.attribute(.attachment, at: i, effectiveRange: nil)
-                if attachment != nil && !(attachment is LinkChipAttachment) {
-                    flags.append((false, false))
-                } else {
-                    flags.append((s.attribute(.stBold, at: i, effectiveRange: nil) != nil,
-                                  s.attribute(.stItalic, at: i, effectiveRange: nil) != nil))
-                }
-            }
-            let isSpace = (start..<prefix.contentEnd).map { i -> Bool in
-                let c = ns.character(at: i)
-                return c == 0x20 || c == 0x09 || c == 0xA0
-            }
-            for i in flags.indices where isSpace[i] {
-                let before = flags[..<i].indices.last { !isSpace[$0] }.map { flags[$0] } ?? (false, false)
-                let after = flags[(i + 1)...].indices.first { !isSpace[$0] }.map { flags[$0] } ?? (false, false)
-                flags[i] = (before.0 && after.0, before.1 && after.1)
-            }
-            // Opens and closes marks at each change, closing in the reverse of the order opened.
-            var open: [String] = []
-            func transition(at index: Int, to next: (Bool, Bool)) {
-                var text = ""
-                let want = [(next.0, "**"), (next.1, "*")]
-                // Close down to the first open mark that should no longer be open.
-                if let firstWrong = open.firstIndex(where: { mark in !(want.first { $0.1 == mark }!.0) }) {
-                    for mark in open[firstWrong...].reversed() { text += mark }
-                    open.removeSubrange(firstWrong...)
-                }
-                for (on, mark) in want where on && !open.contains(mark) {
-                    text += mark
-                    open.append(mark)
-                }
-                if !text.isEmpty { inserts.append((index, text)) }
-            }
-            var current = (false, false)
-            for (offset, f) in flags.enumerated() where f != current {
-                transition(at: start + offset, to: f)
-                current = f
-            }
-            transition(at: prefix.contentEnd, to: (false, false))
+            inserts += emphasisMarks(s, from: start, to: prefix.contentEnd)
         }
         guard !inserts.isEmpty else { return s }
         let out = NSMutableAttributedString(attributedString: s)
@@ -373,6 +331,64 @@ enum NoteDocument {
             out.insert(NSAttributedString(string: text, attributes: attrs), at: index)
         }
         return out
+    }
+
+    /// A table cell's text with its bold and italic written as `**` and `*`.
+    static func emphasizedCell(_ s: NSAttributedString) -> String {
+        let out = NSMutableString(string: s.string)
+        for (index, text) in emphasisMarks(s, from: 0, to: s.length).reversed() { out.insert(text, at: index) }
+        return out as String
+    }
+
+    /// Where the `**` and `*` marks go for the bold and italic between `start` and `end`, which
+    /// is all on one line.
+    private static func emphasisMarks(_ s: NSAttributedString, from start: Int, to end: Int) -> [(Int, String)] {
+        let ns = s.string as NSString
+        var inserts: [(Int, String)] = []
+        guard start < end else { return [] }
+        // Each character's (bold, italic). Spaces take what both sides share, so marks hug words.
+        var flags: [(Bool, Bool)] = []
+        for i in start..<end {
+            let attachment = s.attribute(.attachment, at: i, effectiveRange: nil)
+            if attachment != nil && !(attachment is LinkChipAttachment) {
+                flags.append((false, false))
+            } else {
+                flags.append((s.attribute(.stBold, at: i, effectiveRange: nil) != nil,
+                              s.attribute(.stItalic, at: i, effectiveRange: nil) != nil))
+            }
+        }
+        let isSpace = (start..<end).map { i -> Bool in
+            let c = ns.character(at: i)
+            return c == 0x20 || c == 0x09 || c == 0xA0 || c == 0x2028
+        }
+        for i in flags.indices where isSpace[i] {
+            let before = flags[..<i].indices.last { !isSpace[$0] }.map { flags[$0] } ?? (false, false)
+            let after = flags[(i + 1)...].indices.first { !isSpace[$0] }.map { flags[$0] } ?? (false, false)
+            flags[i] = (before.0 && after.0, before.1 && after.1)
+        }
+        // Opens and closes marks at each change, closing in the reverse of the order opened.
+        var open: [String] = []
+        func transition(at index: Int, to next: (Bool, Bool)) {
+            var text = ""
+            let want = [(next.0, "**"), (next.1, "*")]
+            // Close down to the first open mark that should no longer be open.
+            if let firstWrong = open.firstIndex(where: { mark in !(want.first { $0.1 == mark }!.0) }) {
+                for mark in open[firstWrong...].reversed() { text += mark }
+                open.removeSubrange(firstWrong...)
+            }
+            for (on, mark) in want where on && !open.contains(mark) {
+                text += mark
+                open.append(mark)
+            }
+            if !text.isEmpty { inserts.append((index, text)) }
+        }
+        var current = (false, false)
+        for (offset, f) in flags.enumerated() where f != current {
+            transition(at: start + offset, to: f)
+            current = f
+        }
+        transition(at: end, to: (false, false))
+        return inserts
     }
 
     static func rtfData(for s: NSAttributedString, fontSize: CGFloat) -> Data? {
