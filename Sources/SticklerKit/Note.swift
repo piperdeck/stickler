@@ -29,6 +29,43 @@ public struct Span: Codable, Equatable {
     }
 }
 
+/// The color of a highlight, like a highlighter pen's.
+public enum HighlightColor: String, Codable, CaseIterable {
+    case yellow, green, blue, pink, purple
+
+    public var displayName: String { rawValue.capitalized }
+}
+
+/// A highlighted range of a note's text, stored compactly as `[location, length, "color"]`.
+public struct Highlight: Codable, Equatable {
+    public var location: Int
+    public var length: Int
+    public var color: HighlightColor
+
+    public init(_ location: Int, _ length: Int, _ color: HighlightColor = .yellow) {
+        self.location = location
+        self.length = length
+        self.color = color
+    }
+
+    public var range: NSRange { NSRange(location: location, length: length) }
+
+    public init(from decoder: Decoder) throws {
+        var c = try decoder.unkeyedContainer()
+        location = try c.decode(Int.self)
+        length = try c.decode(Int.self)
+        // A color this version doesn't know is shown as the default.
+        color = c.isAtEnd ? .yellow : (try? c.decode(HighlightColor.self)) ?? .yellow
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.unkeyedContainer()
+        try c.encode(location)
+        try c.encode(length)
+        try c.encode(color)
+    }
+}
+
 /// The paper color of a note.
 public enum NoteColor: String, Codable, CaseIterable {
     case yellow, coral, peach, mint, sage, fog, storm, dusk, blossom, clay, chalk
@@ -65,7 +102,7 @@ public enum NoteFont: String, Codable, CaseIterable {
 
 /// One sticky note. The text is the single source of truth for structure:
 /// leading tabs are indentation, a leading "• ", "[ ] " or "[x] " is a list marker, and a
-/// leading "# ", "## " or "### " is a heading. Bold and italic are stored as ranges.
+/// leading "# ", "## " or "### " is a heading. Bold, italic and highlights are stored as ranges.
 public struct Note: Codable, Identifiable, Equatable {
     public static let defaultFontSize: Double = 14
 
@@ -73,6 +110,8 @@ public struct Note: Codable, Identifiable, Equatable {
     public var text: String
     public var bold: [Span]
     public var italic: [Span]
+    /// Highlighted ranges, each with its color.
+    public var highlights: [Highlight]
     /// Link chips, each at a U+FFFC character in `text`.
     public var links: [NoteLink]
     /// Images, each at a U+FFFC character in `text`.
@@ -100,7 +139,7 @@ public struct Note: Codable, Identifiable, Equatable {
     /// Set when the note is closed. Archived notes live in the searchable archive.
     public var archivedAt: Date?
 
-    public init(id: UUID = UUID(), text: String = "", bold: [Span] = [], italic: [Span] = [], links: [NoteLink] = [],
+    public init(id: UUID = UUID(), text: String = "", bold: [Span] = [], italic: [Span] = [], highlights: [Highlight] = [], links: [NoteLink] = [],
                 images: [NoteImage] = [], widgets: [NoteWidget] = [], tables: [NoteTable] = [], collapsed: [Int] = [], fontSize: Double = Note.defaultFontSize, frame: CGRect? = nil, pinned: Bool = false, collapsedToBar: Bool = false,
                 color: NoteColor = .yellow, font: NoteFont = .sans, customTitle: String = "",
                 createdAt: Date = Date(), modifiedAt: Date = Date(), archivedAt: Date? = nil) {
@@ -108,6 +147,7 @@ public struct Note: Codable, Identifiable, Equatable {
         self.text = text
         self.bold = bold
         self.italic = italic
+        self.highlights = highlights
         self.links = links
         self.images = images
         self.widgets = widgets
@@ -131,6 +171,7 @@ public struct Note: Codable, Identifiable, Equatable {
         text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
         bold = try c.decodeIfPresent([Span].self, forKey: .bold) ?? []
         italic = try c.decodeIfPresent([Span].self, forKey: .italic) ?? []
+        highlights = (try? c.decodeIfPresent([Highlight].self, forKey: .highlights)) ?? []
         links = (try? c.decodeIfPresent([NoteLink].self, forKey: .links)) ?? []
         images = (try? c.decodeIfPresent([NoteImage].self, forKey: .images)) ?? []
         widgets = (try? c.decodeIfPresent([NoteWidget].self, forKey: .widgets)) ?? []
@@ -151,7 +192,7 @@ public struct Note: Codable, Identifiable, Equatable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, text, bold, italic, links, images, widgets, tables, collapsed, fontSize, frame, pinned, floating, collapsedToBar, color, font, customTitle
+        case id, text, bold, italic, highlights, links, images, widgets, tables, collapsed, fontSize, frame, pinned, floating, collapsedToBar, color, font, customTitle
         case createdAt, modifiedAt, archivedAt
     }
 
@@ -161,6 +202,7 @@ public struct Note: Codable, Identifiable, Equatable {
         try c.encode(text, forKey: .text)
         try c.encode(bold, forKey: .bold)
         try c.encode(italic, forKey: .italic)
+        if !highlights.isEmpty { try c.encode(highlights, forKey: .highlights) }
         if !links.isEmpty { try c.encode(links, forKey: .links) }
         if !images.isEmpty { try c.encode(images, forKey: .images) }
         if !widgets.isEmpty { try c.encode(widgets, forKey: .widgets) }

@@ -299,9 +299,10 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             var attrs = Self.withoutDerivedKeys(newValue)
             attrs[.paragraphStyle] = style.paragraphStyle(indent: 0, hasMarker: false)
             if newValue[.stCodeBlock] != nil || newValue[.stInlineCode] != nil {
-                // Code is never bold or italic.
+                // Code is never bold, italic or highlighted.
                 attrs[.stBold] = nil
                 attrs[.stItalic] = nil
+                attrs[.stHighlight] = nil
             }
             let isBold = attrs[.stBold] != nil, isItalic = attrs[.stItalic] != nil
             if newValue[.stCodeBlock] != nil {
@@ -312,7 +313,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             }
             let oldShape = caretShape
             super.typingAttributes = attrs
-            // Turning bold or italic on or off reshapes the caret straight away.
+            // Turning bold, italic or highlighting on or off reshapes the caret straight away.
             if window != nil, caretShape != oldShape { updateInsertionPointStateAndRestartTimer(true) }
         }
     }
@@ -324,12 +325,13 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         return attrs
     }
 
-    /// Turns bold and italic off for whatever is typed next.
+    /// Turns bold, italic and highlighting off for whatever is typed next.
     func clearInlineTypingFormatting() {
         var attrs = typingAttributes
-        guard attrs[.stBold] != nil || attrs[.stItalic] != nil else { return }
+        guard attrs[.stBold] != nil || attrs[.stItalic] != nil || attrs[.stHighlight] != nil else { return }
         attrs[.stBold] = nil
         attrs[.stItalic] = nil
+        attrs[.stHighlight] = nil
         typingAttributes = attrs
     }
 
@@ -337,15 +339,18 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         let sel = selectedRange()
         var bold = false
         var italic = false
+        var highlight: Any?
         if ownedStorage.length > 0 {
             let probe = sel.location > 0 ? sel.location - 1 : 0
             let attrs = ownedStorage.attributes(at: min(probe, ownedStorage.length - 1), effectiveRange: nil)
             bold = attrs[.stBold] != nil
             italic = attrs[.stItalic] != nil
+            highlight = attrs[.stHighlight]
         }
         var attrs = style.defaultAttributes
         if bold { attrs[.stBold] = true }
         if italic { attrs[.stItalic] = true }
+        attrs[.stHighlight] = highlight
         attrs[.font] = style.font(bold: bold, italic: italic)
         typingAttributes = attrs
     }
@@ -606,7 +611,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         if !hasMarkedText(), selectedRanges.count == 1 { makeTypedTags(around: selectedRange(), finishing: true) }
         let sel = selectedRange()
         guard !hasMarkedText(), selectedRanges.count == 1 else { return super.insertNewline(sender) }
-        // Bold and italic stay on the line they were used on: the new line starts plain.
+        // Bold, italic and highlighting stay on the line they were used on: the new line starts plain.
         clearInlineTypingFormatting()
         defer { clearInlineTypingFormatting() }
         // Return on a selected table goes into it.
@@ -642,6 +647,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
                        selection: NSRange(location: NSMaxRange(inserted), length: 0))
             ownedStorage.removeAttribute(.stBold, range: inserted)
             ownedStorage.removeAttribute(.stItalic, range: inserted)
+            ownedStorage.removeAttribute(.stHighlight, range: inserted)
             return
         }
         guard prefix.length > 0, sel.location >= prefix.contentStart else { return super.insertNewline(sender) }
@@ -1370,12 +1376,15 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             inner.deleteCharacters(in: NSRange(location: local, length: ticks))
         }
         let all = NSRange(location: 0, length: inner.length)
-        for key in [NSAttributedString.Key.stBold, .stItalic, .stInlineCode, .stAutoCloser] { inner.removeAttribute(key, range: all) }
+        for key in [NSAttributedString.Key.stBold, .stItalic, .stHighlight, .stInlineCode, .stAutoCloser] {
+            inner.removeAttribute(key, range: all)
+        }
         let fence = inner.string.contains("`") ? "``" : "`"
         var tickAttrs = inner.length > 0 ? inner.attributes(at: 0, effectiveRange: nil) : typingAttributes
         tickAttrs = Self.withoutDerivedKeys(tickAttrs)
         tickAttrs[.stBold] = nil
         tickAttrs[.stItalic] = nil
+        tickAttrs[.stHighlight] = nil
         let replacement = NSMutableAttributedString(string: fence, attributes: tickAttrs)
         replacement.append(inner)
         replacement.append(NSAttributedString(string: fence, attributes: tickAttrs))
@@ -1457,23 +1466,32 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     }
 
     /// The caret stays out of sight while an answer is selected. While bold is on it's thicker,
-    /// and while italic is on it leans like italic text does.
+    /// while italic is on it leans like italic text does, and while highlighting is on a dot of
+    /// the highlight's color hangs from its foot.
     public override func drawInsertionPoint(in rect: NSRect, color: NSColor, turnedOn flag: Bool) {
         let on = flag && selectedAnswer == nil
         let shape = caretShape
-        guard on, shape.bold || shape.italic else {
+        guard on, shape.bold || shape.italic || shape.highlight != nil else {
             caretOverlay.caret = nil
             return super.drawInsertionPoint(in: rect, color: color, turnedOn: on)
         }
         super.drawInsertionPoint(in: rect, color: color, turnedOn: false)
-        caretOverlay.caret = CaretOverlayView.Caret(rect: rect, color: color, bold: shape.bold, italic: shape.italic)
+        caretOverlay.caret = CaretOverlayView.Caret(rect: rect, color: color, bold: shape.bold, italic: shape.italic,
+                                                    highlight: shape.highlight)
     }
 
-    /// Whatever is typed next: bold, italic, or both.
-    var caretShape: (bold: Bool, italic: Bool) {
-        guard selectedRange().length == 0, selectedRanges.count == 1 else { return (false, false) }
+    /// Whatever is typed next: bold, italic, highlighted, or any mix.
+    struct CaretShape: Equatable {
+        var bold = false
+        var italic = false
+        var highlight: HighlightColor?
+    }
+
+    var caretShape: CaretShape {
+        guard selectedRange().length == 0, selectedRanges.count == 1 else { return CaretShape() }
         let attrs = typingAttributes
-        return (attrs[.stBold] != nil, attrs[.stItalic] != nil)
+        return CaretShape(bold: attrs[.stBold] != nil, italic: attrs[.stItalic] != nil,
+                          highlight: (attrs[.stHighlight] as? String).flatMap(HighlightColor.init(rawValue:)))
     }
 
     /// How far an italic caret leans: about the slant of the system font's italic.
@@ -1495,6 +1513,18 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         return path
     }
 
+    /// How wide the dot under a highlighting caret is, border included.
+    static let caretDotDiameter: CGFloat = 7
+
+    /// The dot under a highlighting caret in `rect`: centred under the caret's foot (which an
+    /// italic caret's lean moves left), its top border running into the caret so they read as one.
+    static func caretDotRect(in rect: NSRect, italic: Bool) -> NSRect {
+        let lean = italic ? rect.height * caretSlant / 2 : 0
+        let border = max(rect.width, 1)
+        let d = caretDotDiameter
+        return NSRect(x: rect.midX - lean - d / 2, y: rect.maxY - border, width: d, height: d)
+    }
+
     private func validateFormatItem(_ item: NSValidatedUserInterfaceItem) -> Bool? {
         guard let valid = validateNoteFormatItem(item) else { return nil }
         // While a table's cell is being edited, the note's own formatting doesn't apply.
@@ -1502,6 +1532,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     }
 
     private func validateNoteFormatItem(_ item: NSValidatedUserInterfaceItem) -> Bool? {
+        if let valid = validateHighlightItem(item) { return valid }
         switch item.action {
         case #selector(toggleBold(_:)):
             (item as? NSMenuItem)?.state = isActive(.stBold) ? .on : .off
@@ -1887,7 +1918,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         return slots.min { abs($0.y - point.y) < abs($1.y - point.y) }
     }
 
-    /// Inline code and tags get their backgrounds here, where they aren't clipped to the text
+    /// Inline code, tags and highlights get their backgrounds here, where they aren't clipped to the text
     /// container; see `NoteLayoutManager.drawSpanBackgrounds`.
     public override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
@@ -1984,7 +2015,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     }
 
     /// What a drag out of a note carries: Stickler's own format for notes (text, bold, italic,
-    /// link chips, and images with their settings), and text, rich text or the image files for
+    /// highlights, link chips, and images with their settings), and text, rich text or the image files for
     /// other apps. A drag of nothing but images (and the line breaks between them) carries each
     /// image as an item of its own, the first one alongside the note's own format.
     static func dragItems(for shown: NSAttributedString, fontSize: CGFloat) -> [NSPasteboardItem] {
@@ -1994,7 +2025,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         item.setData(data, forType: NoteDocument.noteFragmentType)
         let text = NoteDocument.forOtherApps(fragment)
         if text.length > 0 {
-            item.setString(NoteDocument.markdownExport(NoteDocument.flatteningChips(text)).string, forType: .string)
+            let plain = NoteDocument.forOtherApps(NoteDocument.markingHighlights(fragment))
+            item.setString(NoteDocument.markdownExport(NoteDocument.flatteningChips(plain)).string, forType: .string)
             if let rtf = NoteDocument.rtfData(for: NoteDocument.markdownExport(NoteDocument.linkingChips(text)), fontSize: fontSize) {
                 item.setData(rtf, forType: .rtf)
             }
@@ -2258,6 +2290,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         var attrs = attributesForInsertion(at: range)
         attrs[.stBold] = nil
         attrs[.stItalic] = nil
+        attrs[.stHighlight] = nil
         let prefix = LineParser.parse(ns, paragraphContaining: range.location)
         let out = NSMutableAttributedString()
         if range.location > prefix.contentStart { out.append(NSAttributedString(string: "\n", attributes: attrs)) }
@@ -2586,7 +2619,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             guard let data = NoteDocument.fragmentData(for: selection) else { return false }
             return pboard.setData(data, forType: type)
         case .string:
-            let exported = NoteDocument.markdownExport(NoteDocument.flatteningChips(NoteDocument.forOtherApps(selection)))
+            let exported = NoteDocument.markdownExport(NoteDocument.flatteningChips(
+                NoteDocument.forOtherApps(NoteDocument.markingHighlights(selection))))
             return pboard.setString(exported.string, forType: .string)
         case .rtf:
             let exported = NoteDocument.markdownExport(NoteDocument.linkingChips(NoteDocument.forOtherApps(selection)))
@@ -2635,12 +2669,17 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             return true
         }
         if type == .string {
-            // Plain text picks up the current bold/italic, like typing would.
+            // Plain text picks up the current bold/italic/highlight, like typing would.
             let range = NSRange(location: 0, length: incoming.length)
             for key in [NSAttributedString.Key.stBold, .stItalic] where typingAttributes[key] != nil {
                 incoming.addAttribute(key, value: true, range: range)
             }
+            if let highlight = typingAttributes[.stHighlight], !isSelectionInCode {
+                incoming.addAttribute(.stHighlight, value: highlight, range: range)
+            }
         }
+        // `==text==` from Markdown editors becomes highlighted text.
+        if type != NoteDocument.noteFragmentType, !isSelectionInCode { NoteDocument.makeHighlights(in: incoming) }
         // Web addresses become chips, except in code, where they're just text.
         let chips = type == NoteDocument.noteFragmentType || isSelectionInCode ? [] : NoteDocument.makeChips(in: incoming)
         if type != NoteDocument.noteFragmentType, !isSelectionInCode {
@@ -2689,6 +2728,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             return nil
         }
         guard let menu = super.menu(for: event) else { return nil }
+        addHighlightItems(to: menu, for: event)
         let unwanted: Set<Selector> = [
             #selector(NSFontManager.orderFrontFontPanel(_:)),
             #selector(NSTextView.changeLayoutOrientation(_:)),
@@ -2702,7 +2742,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     }
 }
 
-/// Draws the caret while bold or italic is on, over the text and its margins. The text view
+/// Draws the caret while bold, italic or highlighting is on, over the text and its margins. The text view
 /// says where and when (as the caret blinks); this view just shows it.
 final class CaretOverlayView: NSView {
     struct Caret: Equatable {
@@ -2710,6 +2750,7 @@ final class CaretOverlayView: NSView {
         var color: NSColor
         var bold: Bool
         var italic: Bool
+        var highlight: HighlightColor?
     }
 
     var caret: Caret? {
@@ -2724,13 +2765,37 @@ final class CaretOverlayView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     private func area(of caret: Caret) -> NSRect {
-        NoteTextView.caretPath(in: caret.rect, bold: caret.bold, italic: caret.italic).bounds.insetBy(dx: -2, dy: -2)
+        var area = NoteTextView.caretPath(in: caret.rect, bold: caret.bold, italic: caret.italic).bounds
+        if caret.highlight != nil { area = area.union(NoteTextView.caretDotRect(in: caret.rect, italic: caret.italic)) }
+        return area.insetBy(dx: -2, dy: -2)
     }
 
     override func draw(_ dirtyRect: NSRect) {
         // Only while the note's text has the keyboard, in case the caret stopped without saying so.
         guard let caret, let window, window.isKeyWindow, window.firstResponder === superview else { return }
+        Self.draw(caret, paper: (superview as? NoteTextView)?.palette.paper ?? Theme.paper,
+                  dark: Theme.isDark(effectiveAppearance))
+    }
+
+    /// Draws `caret` into the current context, on a note of color `paper`.
+    static func draw(_ caret: Caret, paper: NSColor, dark: Bool) {
         caret.color.setFill()
         NoteTextView.caretPath(in: caret.rect, bold: caret.bold, italic: caret.italic).fill()
+        guard let highlight = caret.highlight, let context = NSGraphicsContext.current else { return }
+        // Bordered at a regular caret's width, even when the caret itself is bold.
+        let border = max(caret.rect.width, 1)
+        let dot = NSBezierPath(ovalIn: NoteTextView.caretDotRect(in: caret.rect, italic: caret.italic)
+            .insetBy(dx: border / 2, dy: border / 2))
+        // Inked onto paper as highlights are, rather than over whatever's under the dot.
+        paper.setFill()
+        dot.fill()
+        context.saveGraphicsState()
+        if !dark { context.compositingOperation = .multiply }
+        highlight.fill.setFill()
+        dot.fill()
+        context.restoreGraphicsState()
+        dot.lineWidth = border
+        caret.color.setStroke()
+        dot.stroke()
     }
 }

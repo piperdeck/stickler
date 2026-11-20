@@ -1,6 +1,6 @@
 # Stickler
 
-A small native macOS replacement for Stickies. Notes are plain text with bold, italic, code and headings, they save themselves, and closing one moves it to a searchable archive.
+A small native macOS replacement for Stickies. Notes are plain text with bold, italic, highlights, code and headings, they save themselves, and closing one moves it to a searchable archive.
 
 ## Build and install
 
@@ -17,6 +17,8 @@ scripts/build.sh install    # also copies it to /Applications
 | --- | --- |
 | New note | ⌘N |
 | Bold, italic, code | ⌘B, ⌘I, ⌥⌘C |
+| Highlight, like a highlighter pen | ⇧⌘H, or the highlighter in the title bar. It uses the color picked last (yellow to begin with); pick another from Format ▸ Highlight Color, or right-click the highlighter |
+| Change a highlight's color, or remove it | Right-click anywhere on it (no need to select it): Highlight Color, or Remove Highlight. Right-click a selection to highlight it in any color |
 | H1, H2, H3, body text | ⌥⌘1, ⌥⌘2, ⌥⌘3, ⌥⌘0 (or type `#`, `##` or `###` and a space) |
 | Bigger or smaller text (whole note) | ⌘+ / ⌘− (⌘0 resets) |
 | Start a bullet list | Type `*` or `-`, then a space, at the start of a line |
@@ -67,13 +69,15 @@ scripts/build.sh install    # also copies it to /Applications
 | Give a note a title | Double-click the title bar, or ⌥⌘T |
 | Change fonts, new-note defaults, behavior and widget aliases | Stickler ▸ Settings… (⌘,) |
 
-The title bar, which appears when the pointer reaches the top edge of a note, holds the close button and the collapse chevron on the left, then bold, italic, code, text style, font and color buttons, a ⋯ menu (Set Title…, Export…, Show in Finder), and the pin. As a note gets narrower the buttons move into the ⋯ menu, so there is always free bar to drag the note by. A pinned note floats above other windows, and keeps a faint pin in its corner while the bar is hidden. A collapsed note likewise keeps a faint chevron by its close button (while it's open for a peek, only if it has a title, since otherwise the chevron would sit on its text). While you work in Stickler, the window you are using comes in front of pinned notes.
+The title bar, which appears when the pointer reaches the top edge of a note, holds the close button and the collapse chevron on the left, then bold, italic, code, highlight, text style, font and color buttons, a ⋯ menu (Set Title…, Export…, Show in Finder), and the pin. As a note gets narrower the buttons move into the ⋯ menu, so there is always free bar to drag the note by. A pinned note floats above other windows, and keeps a faint pin in its corner while the bar is hidden. A collapsed note likewise keeps a faint chevron by its close button (while it's open for a peek, only if it has a title, since otherwise the chevron would sit on its text). While you work in Stickler, the window you are using comes in front of pinned notes.
 
 A collapsed note shrinks to a strip the height of its title bar, showing just its title (its own, or its first line), and keeps its top edge where it was. Rest the pointer on it and it opens to its full size, and shuts again a moment after the pointer leaves; once you click or type in it, it stays open until you move to another window. Reaching it with ⌘\` opens it too. Pinned notes can be collapsed like any other. A note remembers whether it's collapsed, and how tall it is open.
 
 A quote line is drawn with a bar in the margin and slightly quieter text, and quote lines one after another make one quote. A quote line indented further than the start of its quote is a quote within it, with a bar of its own beside the outer one. Quotes hold text rather than lists: `- ` typed in one stays as it is, while `> ` typed at the start of a list item makes it a quote line. In code, `> ` is just text. Copied to another app, quotes are Markdown (`> `, and `> > ` for a quote within a quote), and pasting Markdown quotes makes quote lines again.
 
-Code is never bold or italic: bold and italic skip any code in the selection, and turning text into code removes them. Headings keep their `#` marks in the text, shown dimmed, like the backticks around code.
+Code is never bold, italic or highlighted: they skip any code in the selection, and turning text into code removes them.
+
+Highlights come in yellow, green, blue, pink and purple, each bright enough to show on every note color, in light and dark mode. Like bold, highlighting carries on as you type after highlighted text, and a new line starts without it. While what you type will be highlighted, a dot of the highlight's color hangs from the foot of the caret. Copied into another app, a highlight is written `==like this==` in plain text (as Markdown editors such as Obsidian write it) and as a background color in rich text; pasting `==text==` into a note highlights it. Headings keep their `#` marks in the text, shown dimmed, like the backticks around code.
 
 A tag is `#` followed by letters, digits, `_` or `-`, at the start of a line or after a space or an opening bracket or quote, with at least one letter in it: `#garden` and `#to-buy` are tags, but `# Heading` (with a space), `C#`, `issue #42` and anything in code aren't. Like a link chip, a tag is a single object: it can't be edited, only deleted whole and typed again, and it can't be made bold or italic. It's drawn in bold, in a deep shade of the note's color, on a rounded fill in the system accent color, with its `#` fainter. ⌘Z straight after a tag is made turns it back into the text you typed. Tags ignore case, and are saved, copied and exported as text, `#garden`; pasted, a `#tag` becomes a tag again (except into code). In the archive's search field, a word starting with `#` finds notes with a tag that starts with the rest (`#gard` finds `#garden`), and the # menu in the toolbar lists every tag in the archive, with how many notes use it; picking one adds it to the search, or takes it out again. The menu is greyed out while no archived note has a tag.
 
@@ -103,7 +107,7 @@ In the archive, double-click a note (or press Return) to put it back on the desk
 
 ## Exporting
 
-An exported note is plain text in Markdown, whichever extension it's given: headings keep their `#` marks, lists become `- `, `- [ ] ` and `- [x] `, quotes stay `> ` (a quote nested in another becomes `> > `), bold and italic are written as `**` and `*`, links as `[title](address)`, tags as `#tag`, widgets as their names, rules as `---` and tables as Markdown tables (a line break in a cell as `<br>`). Images are left out. Use Selection for Find is ⌥⌘E, since ⌘E exports.
+An exported note is plain text in Markdown, whichever extension it's given: headings keep their `#` marks, lists become `- `, `- [ ] ` and `- [x] `, quotes stay `> ` (a quote nested in another becomes `> > `), bold and italic are written as `**` and `*`, highlights as `==`, links as `[title](address)`, tags as `#tag`, widgets as their names, rules as `---` and tables as Markdown tables (a line break in a cell as `<br>`). Images are left out. Use Selection for Find is ⌥⌘E, since ⌘E exports.
 
 ## Note widgets
 
@@ -131,7 +135,7 @@ A table wider than the note runs on under the note's edge; scroll sideways over 
 
 ## Where notes live
 
-Each note is one JSON file in `~/Library/Application Support/Stickler/Notes/`. The text is stored as-is: leading tabs are indentation, a line starting with `• `, `[ ] `, `[x] ` or `> ` is a bullet, checklist item or quote line, and one starting with `# `, `## ` or `### ` is a heading. A tag is saved as its text, `#garden`. Link chips, images, note widgets and tables are each one U+FFFC character in the text, described in the note's `links`, `images`, `widgets` and `tables` lists by position. Pasted images are kept, unchanged, in `Images/` inside that folder, named by a hash of their contents; an image no note uses any more is deleted the next time Stickler starts.
+Each note is one JSON file in `~/Library/Application Support/Stickler/Notes/`. Bold and italic are stored as `[location, length]` ranges, and highlights as `[location, length, "color"]`. The text is stored as-is: leading tabs are indentation, a line starting with `• `, `[ ] `, `[x] ` or `> ` is a bullet, checklist item or quote line, and one starting with `# `, `## ` or `### ` is a heading. A tag is saved as its text, `#garden`. Link chips, images, note widgets and tables are each one U+FFFC character in the text, described in the note's `links`, `images`, `widgets` and `tables` lists by position. Pasted images are kept, unchanged, in `Images/` inside that folder, named by a hash of their contents; an image no note uses any more is deleted the next time Stickler starts.
 
 ## Development
 

@@ -125,12 +125,11 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
             drawMathTerms(in: charRange, container: container, at: origin)
             drawThreadLines(in: charRange, container: container, at: origin)
             drawQuoteBars(in: charRange, container: container, at: origin)
-
         }
         super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
     }
 
-    /// The rounded backgrounds behind inline code in `rect` (the text view's
+    /// The rounded backgrounds behind inline code, and the highlights, in `rect` (the text view's
     /// coordinates). The text view draws these itself, before the text: drawn here, a run at the
     /// start of a line would lose the left edge of its background, which reaches past the text
     /// and so past the container the text view clips the text's drawing to.
@@ -145,12 +144,11 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         for box in spanBoxes(of: .stInlineCode, in: charRange, at: origin) {
             NSBezierPath(roundedRect: box, xRadius: 3.5, yRadius: 3.5).fill()
         }
+        drawHighlights(in: charRange, container: container, at: origin)
     }
 
     /// The boxes around each run of text marked with `key`, one per line the run is on, in the
-    /// text view's coordinates. Each spans the run's font from ascender to descender
-    /// around the baseline, so it's the same height whatever space the line keeps above or
-    /// below it (the last line of a note keeps none).
+    /// text view's coordinates, padded 2 points either side.
     private func spanBoxes(of key: NSAttributedString.Key, in charRange: NSRange, at origin: NSPoint) -> [NSRect] {
         guard let storage = textStorage else { return [] }
         var boxes: [NSRect] = []
@@ -159,25 +157,82 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
             guard value != nil, !self.isFolded(range.location) else { return }
             var span = NSRange()
             _ = storage.attribute(key, at: range.location, longestEffectiveRange: &span, in: all)
-            let font = storage.attribute(.font, at: span.location, effectiveRange: nil) as? NSFont ?? self.style.regular
-            let spanGlyphs = glyphRange(forCharacterRange: span, actualCharacterRange: nil)
-            enumerateLineFragments(forGlyphRange: spanGlyphs) { line, _, container, lineGlyphs, _ in
-                let onLine = NSIntersectionRange(spanGlyphs, lineGlyphs)
-                guard onLine.length > 0 else { return }
-                // From the first glyph to the end of the last one's own advance, leaving out any
-                // room kept after it.
-                let last = NSMaxRange(onLine) - 1
-                let lastChar = self.characterIndexForGlyph(at: last)
-                let lastFont = storage.attribute(.font, at: lastChar, effectiveRange: nil) as? NSFont ?? font
-                let minX = line.minX + self.location(forGlyphAt: onLine.location).x
-                let maxX = line.minX + self.location(forGlyphAt: last).x + lastFont.advancement(forCGGlyph: self.cgGlyph(at: last)).width
-                let baseline = line.minY + self.location(forGlyphAt: onLine.location).y
-                let box = NSRect(x: minX - 2, y: baseline - font.ascender,
-                                 width: maxX - minX + 4, height: font.ascender - font.descender)
-                boxes.append(box.offsetBy(dx: origin.x, dy: origin.y))
-            }
+            boxes += self.textBoxes(for: span, at: origin).map { $0.insetBy(dx: -2, dy: 0) }
         }
         return boxes
+    }
+
+    /// The boxes around `span`'s text, one per line it's on, in the text view's coordinates. Each
+    /// spans the text's font from ascender to descender around the baseline, so it's the same
+    /// height whatever space the line keeps above or below it (the last line of a note keeps none).
+    private func textBoxes(for span: NSRange, at origin: NSPoint) -> [NSRect] {
+        guard let storage = textStorage, span.length > 0 else { return [] }
+        var boxes: [NSRect] = []
+        let font = storage.attribute(.font, at: span.location, effectiveRange: nil) as? NSFont ?? style.regular
+        let spanGlyphs = glyphRange(forCharacterRange: span, actualCharacterRange: nil)
+        enumerateLineFragments(forGlyphRange: spanGlyphs) { line, _, _, lineGlyphs, _ in
+            let onLine = NSIntersectionRange(spanGlyphs, lineGlyphs)
+            guard onLine.length > 0 else { return }
+            // From the first glyph to the end of the last one's own advance, leaving out any
+            // room kept after it.
+            let last = NSMaxRange(onLine) - 1
+            let lastChar = self.characterIndexForGlyph(at: last)
+            let lastFont = storage.attribute(.font, at: lastChar, effectiveRange: nil) as? NSFont ?? font
+            let minX = line.minX + self.location(forGlyphAt: onLine.location).x
+            let maxX = line.minX + self.location(forGlyphAt: last).x + lastFont.advancement(forCGGlyph: self.cgGlyph(at: last)).width
+            let baseline = line.minY + self.location(forGlyphAt: onLine.location).y
+            let box = NSRect(x: minX, y: baseline - font.ascender, width: maxX - minX, height: font.ascender - font.descender)
+            boxes.append(box.offsetBy(dx: origin.x, dy: origin.y))
+        }
+        return boxes
+    }
+
+    /// Highlighted text gets a highlighter-pen stroke behind it. Code, line breaks and blocks (images,
+    /// widgets, tables) are never highlighted; link chips are. Like inline code, the strokes reach
+    /// past their text, so they're drawn with `drawSpanBackgrounds`, outside the container's clip.
+    private func drawHighlights(in charRange: NSRange, container: NSTextContainer, at origin: NSPoint) {
+        guard let storage = textStorage else { return }
+        let ns = storage.string as NSString
+        // Whole runs, so a highlight that starts above what's being drawn still gets its ends right.
+        var runs: [(NSRange, HighlightColor)] = []
+        storage.enumerateAttribute(.stHighlight, in: charRange, options: []) { value, range, _ in
+            guard let raw = value as? String, let color = HighlightColor(rawValue: raw) else { return }
+            var full = NSRange()
+            _ = storage.attribute(.stHighlight, at: range.location, longestEffectiveRange: &full,
+                                  in: NSRange(location: 0, length: storage.length))
+            if runs.last?.0 != full { runs.append((full, color)) }
+        }
+        guard !runs.isEmpty else { return }
+        for (run, color) in runs {
+            color.fill.setFill()
+            // One piece per line, and none over code, blocks or folded text.
+            var pieceStart: Int?
+            func flush(_ end: Int) {
+                guard let start = pieceStart else { return }
+                pieceStart = nil
+                // A stroke per line, ending at the last word on it rather than at the margin.
+                let glyphs = glyphRange(forCharacterRange: NSRange(location: start, length: end - start), actualCharacterRange: nil)
+                enumerateLineFragments(forGlyphRange: glyphs) { _, _, _, lineGlyphs, _ in
+                    let piece = self.characterRange(forGlyphRange: NSIntersectionRange(lineGlyphs, glyphs), actualGlyphRange: nil)
+                    var length = piece.length
+                    while length > 0, let scalar = UnicodeScalar(ns.character(at: piece.location + length - 1)),
+                          CharacterSet.whitespacesAndNewlines.contains(scalar) { length -= 1 }
+                    guard length > 0 else { return }
+                    for box in self.textBoxes(for: NSRange(location: piece.location, length: length), at: origin) {
+                        NSBezierPath(roundedRect: box.insetBy(dx: -1.5, dy: 0), xRadius: 2.5, yRadius: 2.5).fill()
+                    }
+                }
+            }
+            for i in run.location..<NSMaxRange(run) {
+                let attrs = storage.attributes(at: i, effectiveRange: nil)
+                let attachment = attrs[.attachment]
+                let skip = LineParser.isNewline(ns.character(at: i)) || attrs[.stInlineCode] != nil
+                    || attrs[.stCodeBlock] != nil || attrs[.stFolded] != nil || attrs[.stMarker] != nil
+                    || (attachment != nil && !(attachment is LinkChipAttachment))
+                if skip { flush(i) } else if pieceStart == nil { pieceStart = i }
+            }
+            flush(NSMaxRange(run))
+        }
     }
 
     /// How many thread lines the paragraph at `range` gets: one per indent level, if it's an
