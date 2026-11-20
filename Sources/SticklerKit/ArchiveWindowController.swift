@@ -186,8 +186,20 @@ final class ArchiveWindowController: NSWindowController, NSWindowDelegate, NSToo
         }
         let total = all.count == 1 ? "1 note" : "\(all.count) notes"
         window?.subtitle = all.isEmpty ? "" : (terms.isEmpty ? total : "\(results.count) of \(total)")
+        hasArchivedTags = all.contains { !$0.tags.isEmpty }
         updatePreview()
     }
+
+    /// Whether any archived note has a tag. The Tags menu is greyed out when none does.
+    private(set) var hasArchivedTags = false {
+        didSet { tagsItem?.isEnabled = hasArchivedTags }
+    }
+
+    /// The Tags menu in the toolbar.
+    private weak var tagsItem: NSMenuToolbarItem?
+
+    /// Whether the Tags menu in the toolbar can be opened.
+    var isTagsMenuEnabled: Bool { tagsItem?.isEnabled ?? false }
 
     private var selectedNotes: [Note] {
         tableView.selectedRowIndexes.compactMap { results.indices.contains($0) ? results[$0] : nil }
@@ -374,7 +386,7 @@ final class ArchiveWindowController: NSWindowController, NSWindowDelegate, NSToo
     }
 
     func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
-        item.itemIdentifier == .archiveTags || !selectedNotes.isEmpty
+        item.itemIdentifier == .archiveTags ? hasArchivedTags : !selectedNotes.isEmpty
     }
 
     // MARK: Toolbar
@@ -408,6 +420,10 @@ final class ArchiveWindowController: NSWindowController, NSWindowDelegate, NSToo
             item.image = NSImage(systemSymbolName: "number", accessibilityDescription: "Tags")
             item.showsIndicator = true
             item.menu = tagMenu
+            // Enabled by hand, from whether the archive has any tags, rather than by validation.
+            item.autovalidates = false
+            item.isEnabled = hasArchivedTags
+            tagsItem = item
             return item
         default:
             return nil

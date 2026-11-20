@@ -22,7 +22,8 @@ struct TagCompletion: Equatable {
 
 extension NoteTextView {
     /// The tags that start with what's typed after a `#` just before the caret (outside code),
-    /// most used first. Nil if there are none, or the tag is typed out in full already.
+    /// most used first: every tag, once just the `#` is typed. Nil if there are none, or the
+    /// tag is typed out in full already.
     func tagCompletionCandidate() -> TagCompletion? {
         let sel = selectedRange()
         guard isEditable, !hasMarkedText(), selectedRanges.count == 1, sel.length == 0 else { return nil }
@@ -32,7 +33,7 @@ extension NoteTextView {
         var hash = sel.location
         while hash > prefix.contentStart, TagParser.isNameCharacter(ns.character(at: hash - 1)) { hash -= 1 }
         hash -= 1
-        guard hash >= prefix.contentStart, sel.location - hash > 1,
+        guard hash >= prefix.contentStart,
               TagParser.canStart(ns, at: hash, lineStart: prefix.contentStart),
               !CodeParser.inlineSpans(ns, in: prefix.contentRange).contains(where: { NSLocationInRange(hash, $0) })
         else { return nil }

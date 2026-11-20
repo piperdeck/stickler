@@ -132,6 +132,45 @@ struct TagTests {
         expect(pb.string(forType: .string) == "#trip ideas\n- pack #gear")
     }
 
+    func bareHashOffersEveryTag() {
+        let e = Editor()
+        e.view.otherNotesTags = { [["work", "weekend"], ["work"], ["home"]] }
+        e.type("Plan #")
+        expect(e.view.tagCompletion?.matches.map(\.name) == ["work", "home", "weekend"])
+        e.type("h")
+        expect(e.view.tagCompletion?.matches.map(\.name) == ["home"])
+        // A heading's `# `, a second `#`, or a `#` mid-word close it or never open it.
+        let f = Editor()
+        f.view.otherNotesTags = { [["work"]] }
+        f.type("#")
+        expect(f.view.tagCompletion != nil)
+        f.type("#")
+        expect(f.view.tagCompletion == nil)
+        f.type(" ")
+        expect(f.view.tagCompletion == nil)
+        f.type("\nC#")
+        expect(f.view.tagCompletion == nil)
+    }
+
+    /// The archive's Tags menu is greyed out until an archived note has a tag.
+    func archiveTagsMenuNeedsTags() {
+        let app = AppTests()
+        defer { app.cleanUp() }
+        let notes = app.makeNotes()
+        notes.store.load()
+        notes.store.save(Note(text: "no tags here", archivedAt: Date()))
+        notes.store.save(Note(text: "open, with #work"))
+        let archive = ArchiveWindowController(store: notes.store, notes: notes)
+        archive.window?.orderFront(nil)
+        expect(!archive.isTagsMenuEnabled)
+        let tagged = Note(text: "Trip #travel", archivedAt: Date())
+        notes.store.save(tagged)
+        expect(archive.isTagsMenuEnabled)
+        notes.store.delete(tagged.id)
+        expect(!archive.isTagsMenuEnabled)
+        archive.window?.close()
+    }
+
     func storeListsTagsOfOtherNotes() {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("stickler-tags-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -160,4 +199,6 @@ let tagChecks: [(String, () throws -> Void)] = [
     ("TagTests.archiveSearchFiltersByTag", { TagTests().archiveSearchFiltersByTag() }),
     ("TagTests.tagsCopyAndExportAsPlainText", { TagTests().tagsCopyAndExportAsPlainText() }),
     ("TagTests.storeListsTagsOfOtherNotes", { TagTests().storeListsTagsOfOtherNotes() }),
+    ("TagTests.bareHashOffersEveryTag", { TagTests().bareHashOffersEveryTag() }),
+    ("TagTests.archiveTagsMenuNeedsTags", { TagTests().archiveTagsMenuNeedsTags() }),
 ]
