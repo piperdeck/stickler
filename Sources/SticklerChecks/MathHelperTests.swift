@@ -147,6 +147,30 @@ struct MathHelperTests {
         expect(!f.view.validateMenuItem(NSMenuItem(title: "", action: #selector(NoteTextView.showMathOperations(_:)), keyEquivalent: "")))
     }
 
+    func choosingAnOperationPutsTheListAway() {
+        let present = NoteTextView.presentCompletionMenu
+        defer { NoteTextView.presentCompletionMenu = present }
+        var shown: CompletionMenu.Content??
+        NoteTextView.presentCompletionMenu = { _, content in shown = .some(content) }
+
+        // Opened with ⌘.
+        let e = Editor()
+        e.loadWithWidgets(":math\n")
+        e.view.showMathOperations(nil)
+        expect(shown??.rows.isEmpty == false)
+        e.returnKey()
+        expect(shown == .some(nil))
+
+        // Opened by typing `@`.
+        shown = nil
+        let f = Editor()
+        f.loadWithWidgets(":math\n")
+        f.type("@")
+        expect(shown??.rows.isEmpty == false)
+        f.returnKey()
+        expect(shown == .some(nil))
+    }
+
     func clickingANumberSelectsIt() throws {
         let e = Editor()
         e.loadWithWidgets(":math\n120 + 3 =\n")
@@ -192,6 +216,7 @@ let mathHelperChecks: [(String, () throws -> Void)] = [
     ("MathHelperTests.aNumberBeforeTakesTheFirstSlot", { MathHelperTests().aNumberBeforeTakesTheFirstSlot() }),
     ("MathHelperTests.escapePutsTheListAway", { MathHelperTests().escapePutsTheListAway() }),
     ("MathHelperTests.shortcutWrapsTheSelection", { MathHelperTests().shortcutWrapsTheSelection() }),
+    ("MathHelperTests.choosingAnOperationPutsTheListAway", { MathHelperTests().choosingAnOperationPutsTheListAway() }),
     ("MathHelperTests.clickingANumberSelectsIt", { try MathHelperTests().clickingANumberSelectsIt() }),
     ("MathHelperTests.tabStillIndentsElsewhere", { MathHelperTests().tabStillIndentsElsewhere() }),
 ]

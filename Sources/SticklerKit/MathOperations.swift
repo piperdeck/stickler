@@ -232,7 +232,6 @@ extension NoteTextView {
     func insertOperation(_ op: MathOperation, completion: OperationCompletion) {
         let wrapping = completion.explicit && completion.range.length > 0 ? ns.substring(with: completion.range) : nil
         let edit = operationEdit(op, replacing: completion.range, wrapping: wrapping)
-        operationCompletion = nil
         hideCompletionMenu()
         asSeparateUndoStep {
             applyEdits([(edit.range, edit.text)], selection: edit.selection, actionName: "Insert \(op.name)")
