@@ -87,9 +87,9 @@ enum Snapshots {
     static func tagsNote(color: NoteColor) -> Note {
         let text = """
         # Garden #projects
-        Seeds to order before March #garden #to-buy
+        #garden seeds to order before March #to-buy
         • Tomatoes #summer
-        Not a tag: `#code`, C#, issue #42
+        Not a tag: `#code`, C#, issue #42, but #this
         """
         var note = Note(text: text, color: color)
         note.frame = NSRect(x: 200, y: 300, width: 300, height: 170)

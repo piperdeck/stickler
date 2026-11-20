@@ -65,10 +65,20 @@ public struct NotePalette {
         codeBackground = NSColor(name: "SticklerCodeBackground-\(color.rawValue)") {
             Theme.isDark($0) ? NSColor(white: 1, alpha: 0.08) : lightCode
         }
-        let lightTag = NotePalette.tint(lightPaper, saturation: 1.6, brightness: 0.62, alpha: 0.2)
-        let darkTag = NotePalette.tint(darkPaper, saturation: 0.9, brightness: 1.9, alpha: 0.3)
-        tagBackground = NSColor(name: "SticklerTagBackground-\(color.rawValue)") { Theme.isDark($0) ? darkTag : lightTag }
+        let lightTag = NotePalette.tint(lightPaper, saturation: 1.6, brightness: 0.62, alpha: 1)
+        let darkTag = NotePalette.tint(darkPaper, saturation: 0.9, brightness: 1.9, alpha: 1)
+        tagBackground = NSColor(name: "SticklerTagBackground-\(color.rawValue)") { appearance in
+            let dark = Theme.isDark(appearance)
+            // A deeper shade of the paper, leaning toward the system accent color. The accent
+            // is read each time, so a change in System Settings shows at the next redraw.
+            let accent = NSColor.controlAccentColor.usingColorSpace(.sRGB) ?? .controlAccentColor
+            let shade = (dark ? darkTag : lightTag).blended(withFraction: NotePalette.tagAccent, of: accent) ?? accent
+            return shade.withAlphaComponent(dark ? 0.42 : 0.32)
+        }
     }
+
+    /// How far a tag's background leans from the paper's shade toward the accent color.
+    static let tagAccent: CGFloat = 0.35
 
     /// `paper` with its saturation and brightness scaled, see-through.
     static func tint(_ paper: NSColor, saturation: CGFloat, brightness: CGFloat, alpha: CGFloat) -> NSColor {

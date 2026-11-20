@@ -43,9 +43,9 @@ struct TagTests {
         let yellow = NotePalette.of(.yellow).tagBackground.usingColorSpace(.sRGB)!
         let fog = NotePalette.of(.fog).tagBackground.usingColorSpace(.sRGB)!
         expect(yellow.alphaComponent > 0 && yellow.alphaComponent < 0.5)
-        // Yellow paper's tint is warm, blue paper's is cool.
-        expect(yellow.redComponent > yellow.blueComponent)
-        expect(fog.blueComponent > fog.redComponent)
+        // Whatever the system accent color mixed in, yellow paper's tag is warmer than blue
+        // paper's.
+        expect(yellow.redComponent - yellow.blueComponent > fog.redComponent - fog.blueComponent)
     }
 
     func countsTagsAcrossNotes() {
