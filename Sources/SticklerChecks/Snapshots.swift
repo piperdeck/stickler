@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 @testable import SticklerKit
 
 /// `swift run SticklerChecks snapshot <dir>` renders the app's windows to PNGs for a visual check.
@@ -438,6 +439,12 @@ enum Snapshots {
             let numlistWindow = NSWindow(contentViewController: numlistOptions)
             numlistWindow.appearance = NSAppearance(named: appearance)
             try capture(numlistWindow, to: out.appendingPathComponent("numlist-options-\(name).png"))
+
+            let widgetSettings = NSHostingController(rootView: WidgetSettingsView(settings: .shared))
+            let widgetSettingsWindow = NSWindow(contentViewController: widgetSettings)
+            widgetSettingsWindow.setContentSize(widgetSettings.sizeThatFits(in: NSSize(width: 10_000, height: 10_000)))
+            widgetSettingsWindow.appearance = NSAppearance(named: appearance)
+            try capture(widgetSettingsWindow, to: out.appendingPathComponent("settings-widgets-\(name).png"))
 
             let tables = NoteWindowController(note: tablesNote(), store: store)
             tables.window?.appearance = NSAppearance(named: appearance)

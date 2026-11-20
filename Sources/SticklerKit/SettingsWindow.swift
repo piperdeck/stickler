@@ -158,7 +158,7 @@ struct SettingsView: View {
     }
 }
 
-/// Settings ▸ Widgets: other names to type for each widget.
+/// Settings ▸ Widgets: other names to type for each widget, and how numbered lists look.
 struct WidgetSettingsView: View {
     @ObservedObject var settings: Settings
 
@@ -182,10 +182,51 @@ struct WidgetSettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
+            Section {
+                ForEach(NumlistFormat.levelDefaults.indices, id: \.self) { level in
+                    LabeledContent {
+                        HStack(spacing: 10) {
+                            Picker("Numbering", selection: numlistBinding(level, \.style)) {
+                                ForEach(NumlistFormat.Style.allCases, id: \.self) { Text($0.example).tag($0) }
+                            }
+                            .labelsHidden()
+                            .fixedSize()
+                            Picker("Punctuation", selection: numlistBinding(level, \.punctuation)) {
+                                let counter = NumlistFormat.counter(1, settings.numlistLevels[level].style)
+                                ForEach(NumlistFormat.Punctuation.allCases, id: \.self) { Text($0.example(counter)).tag($0) }
+                            }
+                            .labelsHidden()
+                            .fixedSize()
+                            Toggle("Background", isOn: numlistBinding(level, \.background))
+                        }
+                    } label: {
+                        Text("Level \(level + 1)")
+                    }
+                }
+            } header: {
+                Text("Numbered Lists")
+            } footer: {
+                Text("How a :numlist looks at each level of indentation. Deeper levels take turns with these. "
+                    + "A list whose look you've changed by clicking one of its numbers keeps it.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .formStyle(.grouped)
         .frame(width: 460)
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func numlistBinding<T>(_ level: Int, _ keyPath: WritableKeyPath<NumlistFormat, T>) -> Binding<T> {
+        Binding(get: { settings.numlistLevels[level][keyPath: keyPath] },
+                set: {
+                    var levels = settings.numlistLevels
+                    levels[level][keyPath: keyPath] = $0
+                    settings.numlistLevels = levels
+                })
     }
 
     private func binding(for name: String) -> Binding<String> {

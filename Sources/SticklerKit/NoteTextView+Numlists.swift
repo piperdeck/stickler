@@ -7,8 +7,7 @@ extension NoteTextView {
     /// look, and how far in each succession's text starts. Runs after every edit, since an
     /// item's number depends on the lines above it.
     func refreshNumlists() {
-        let length = ownedStorage.length
-        guard length > 0 else { numlistItems = [:]; return }
+        guard ns.range(of: "\u{FFFC}").location != NSNotFound else { numlistItems = [:]; return }
         isRestyling = true
         ownedStorage.beginEditing()
         NumberedLists.attachMissing(in: ownedStorage)
