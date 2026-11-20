@@ -228,6 +228,47 @@ enum Snapshots {
         return note
     }
 
+    /// Numbered lists: nested levels, a long list whose labels are wider than a marker, and
+    /// lists in other looks.
+    static func numlistsNote() -> Note {
+        let n = Marker.numbered.text
+        let text = """
+        # Recipe
+        \(n)Preheat the oven to 200°C and line a tray with baking paper
+        \(n)Mix the dry things
+        \t\(n)Flour
+        \t\(n)Sugar
+        \t\t\(n)Brown, if there is some
+        \(n)Bake for 25 minutes
+        Steps
+        \(n)One
+        \(n)Two
+        \(n)Three
+        \(n)Four
+        \(n)Five
+        \(n)Six
+        \(n)Seven
+        \(n)Eight
+        Circled
+        \(n)Alpha
+        \(n)Beta
+        \(n)Gamma
+        """
+        let s = NSMutableAttributedString(string: text)
+        NumberedLists.attachMissing(in: s)
+        var widgets = NoteDocument.widgets(in: s)
+        let ns = text as NSString
+        let steps = ns.range(of: "Steps").location, circled = ns.range(of: "Circled").location
+        for i in widgets.indices where widgets[i].location > steps {
+            let format = widgets[i].location > circled ? NumlistFormat(style: .numbers, punctuation: .circle, background: false)
+                : NumlistFormat(style: .upperRoman, punctuation: .parenthesis, background: false)
+            widgets[i].numlist = NumlistOptions(format: format)
+        }
+        var note = Note(text: text, widgets: widgets)
+        note.frame = NSRect(x: 200, y: 300, width: 300, height: 520)
+        return note
+    }
+
     /// Tables: a small one with a frozen header row, and one wider than the note with a frozen column.
     static func tablesNote() -> Note {
         let text = "# Trip\n\u{FFFC}\nPacking\n\u{FFFC}\nend"
@@ -386,6 +427,17 @@ enum Snapshots {
             let quotes = NoteWindowController(note: quotesNote(), store: store)
             quotes.window?.appearance = NSAppearance(named: appearance)
             try capture(quotes.window!, to: out.appendingPathComponent("note-quotes-\(name).png"))
+
+            let numlists = NoteWindowController(note: numlistsNote(), store: store)
+            numlists.window?.appearance = NSAppearance(named: appearance)
+            try capture(numlists.window!, to: out.appendingPathComponent("note-numlists-\(name).png"))
+
+            let item = NumberedLists.Item(location: 0, indent: 0, number: 2, head: 0, format: NumlistFormat(), label: "2.",
+                                          canResume: true, continues: true)
+            let numlistOptions = NumlistOptionsEditor(item: item) { _ in }
+            let numlistWindow = NSWindow(contentViewController: numlistOptions)
+            numlistWindow.appearance = NSAppearance(named: appearance)
+            try capture(numlistWindow, to: out.appendingPathComponent("numlist-options-\(name).png"))
 
             let tables = NoteWindowController(note: tablesNote(), store: store)
             tables.window?.appearance = NSAppearance(named: appearance)
