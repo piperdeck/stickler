@@ -199,10 +199,14 @@ public struct Note: Codable, Identifiable, Equatable {
     }
 
     /// Whether every word in `terms` appears in the note's text, link titles or addresses, or tables.
+    /// A term like `#name` instead matches a note with a tag that starts with `name`.
     public func matches(_ terms: [String]) -> Bool {
         let cells = tables.flatMap { $0.content.cells.flatMap { $0 } }
         let haystack = ([displayText] + links.map(\.url) + cells).joined(separator: "\n")
-        return terms.allSatisfy { haystack.range(of: $0, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+        return terms.allSatisfy { term in
+            if term.count > 1, term.hasPrefix("#") { return hasTag(startingWith: String(term.dropFirst())) }
+            return haystack.range(of: term, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+        }
     }
 
     public var isBlank: Bool {

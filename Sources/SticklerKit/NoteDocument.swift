@@ -12,6 +12,7 @@ enum NoteDocument {
             let para = ns.paragraphRange(for: NSRange(location: start, length: 0))
             if para.location == start { s.addAttribute(.stCollapsed, value: true, range: para) }
         }
+        makeTags(in: s)
         return s
     }
 

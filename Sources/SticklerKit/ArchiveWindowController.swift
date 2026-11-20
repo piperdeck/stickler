@@ -2,7 +2,7 @@ import AppKit
 
 /// The archive: every closed note, searchable, with a preview. Notes can be put back or deleted.
 final class ArchiveWindowController: NSWindowController, NSWindowDelegate, NSToolbarDelegate,
-    NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate, NSMenuItemValidation, NSToolbarItemValidation {
+    NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate, NSMenuItemValidation, NSToolbarItemValidation, NSMenuDelegate {
 
     private let store: NoteStore
     private weak var notes: NotesController?
@@ -186,8 +186,20 @@ final class ArchiveWindowController: NSWindowController, NSWindowDelegate, NSToo
         }
         let total = all.count == 1 ? "1 note" : "\(all.count) notes"
         window?.subtitle = all.isEmpty ? "" : (terms.isEmpty ? total : "\(results.count) of \(total)")
+        hasArchivedTags = all.contains { !$0.tags.isEmpty }
         updatePreview()
     }
+
+    /// Whether any archived note has a tag. The Tags menu is greyed out when none does.
+    private(set) var hasArchivedTags = false {
+        didSet { tagsItem?.isEnabled = hasArchivedTags }
+    }
+
+    /// The Tags menu in the toolbar.
+    private weak var tagsItem: NSMenuToolbarItem?
+
+    /// Whether the Tags menu in the toolbar can be opened.
+    var isTagsMenuEnabled: Bool { tagsItem?.isEnabled ?? false }
 
     private var selectedNotes: [Note] {
         tableView.selectedRowIndexes.compactMap { results.indices.contains($0) ? results[$0] : nil }
@@ -278,6 +290,38 @@ final class ArchiveWindowController: NSWindowController, NSWindowDelegate, NSToo
         reload()
     }
 
+    /// The Tags menu lists every tag in the archive, most used first; a tick shows it's
+    /// being filtered by.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let tags = TagCount.counting(store.tagLists(archivedOnly: true))
+        guard !tags.isEmpty else {
+            menu.addItem(withTitle: "No Tags in the Archive", action: nil, keyEquivalent: "").isEnabled = false
+            return
+        }
+        for tag in tags {
+            let item = menu.addItem(withTitle: "#" + tag.name, action: #selector(toggleTag(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = tag.name
+            item.badge = NSMenuItemBadge(count: tag.count)
+            item.state = tagTermIndex(tag.name) != nil ? .on : .off
+        }
+    }
+
+    private func tagTermIndex(_ name: String) -> Int? {
+        terms.firstIndex { $0.hasPrefix("#") && TagParser.key(String($0.dropFirst())) == TagParser.key(name) }
+    }
+
+    /// Adds `#tag` to the search, or takes it out again.
+    @objc func toggleTag(_ sender: NSMenuItem) {
+        guard let name = sender.representedObject as? String else { return }
+        var words = terms
+        if let i = tagTermIndex(name) { words.remove(at: i) } else { words.append("#" + name) }
+        let field = searchItem.searchField
+        field.stringValue = words.joined(separator: " ")
+        searchChanged(field)
+    }
+
     /// Down-arrow or Return in the search field moves into the results.
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         if selector == #selector(NSResponder.moveDown(_:)) || selector == #selector(NSResponder.insertNewline(_:)) {
@@ -342,13 +386,13 @@ final class ArchiveWindowController: NSWindowController, NSWindowDelegate, NSToo
     }
 
     func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
-        !selectedNotes.isEmpty
+        item.itemIdentifier == .archiveTags ? hasArchivedTags : !selectedNotes.isEmpty
     }
 
     // MARK: Toolbar
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.sidebarTrackingSeparator, .flexibleSpace, .archiveRestore, .archiveExport, .archiveDelete, .archiveSearch]
+        [.sidebarTrackingSeparator, .flexibleSpace, .archiveRestore, .archiveExport, .archiveDelete, .archiveTags, .archiveSearch]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -369,10 +413,28 @@ final class ArchiveWindowController: NSWindowController, NSWindowDelegate, NSToo
         case .archiveDelete:
             return makeItem(identifier, label: "Delete", symbol: "trash",
                             tip: "Delete the selected note permanently", action: #selector(deleteSelection(_:)))
+        case .archiveTags:
+            let item = NSMenuToolbarItem(itemIdentifier: identifier)
+            item.label = "Tags"
+            item.toolTip = "Show only notes with a tag"
+            item.image = NSImage(systemSymbolName: "number", accessibilityDescription: "Tags")
+            item.showsIndicator = true
+            item.menu = tagMenu
+            // Enabled by hand, from whether the archive has any tags, rather than by validation.
+            item.autovalidates = false
+            item.isEnabled = hasArchivedTags
+            tagsItem = item
+            return item
         default:
             return nil
         }
     }
+
+    private lazy var tagMenu: NSMenu = {
+        let menu = NSMenu(title: "Tags")
+        menu.delegate = self
+        return menu
+    }()
 
     private func makeItem(_ identifier: NSToolbarItem.Identifier, label: String, symbol: String, tip: String,
                           action: Selector) -> NSToolbarItem {
@@ -392,6 +454,7 @@ private extension NSToolbarItem.Identifier {
     static let archiveRestore = NSToolbarItem.Identifier("archiveRestore")
     static let archiveExport = NSToolbarItem.Identifier("archiveExport")
     static let archiveDelete = NSToolbarItem.Identifier("archiveDelete")
+    static let archiveTags = NSToolbarItem.Identifier("archiveTags")
 }
 
 /// The note-colored backdrop of the preview pane.

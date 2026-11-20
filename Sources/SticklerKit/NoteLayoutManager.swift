@@ -124,35 +124,58 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
             drawThreadLines(in: charRange, container: container, at: origin)
             drawQuoteBars(in: charRange, container: container, at: origin)
 
-            storage.enumerateAttribute(.stInlineCode, in: charRange, options: []) { value, range, _ in
-                guard value != nil, !self.isFolded(range.location) else { return }
-                var span = NSRange()
-                _ = storage.attribute(.stInlineCode, at: range.location, longestEffectiveRange: &span, in: all)
-                let glyphs = glyphRange(forCharacterRange: span, actualCharacterRange: nil)
-                // The paragraph's last line also carries the space below the paragraph…
-                let paragraph = (storage.string as NSString).paragraphRange(for: span)
-                let lastLine = lineFragmentRect(forGlyphAt: glyphIndexForCharacter(at: NSMaxRange(paragraph) - 1),
-                                                effectiveRange: nil)
-                let firstLine = lineFragmentRect(forGlyphAt: glyphIndexForCharacter(at: paragraph.location), effectiveRange: nil)
-                let paragraphStyle = storage.attribute(.paragraphStyle, at: span.location, effectiveRange: nil) as? NSParagraphStyle
-                let after = paragraphStyle?.paragraphSpacing ?? 0
-                // And its first line, the space above it (headings).
-                let before = paragraphStyle?.paragraphSpacingBefore ?? 0
-                enumerateEnclosingRects(forGlyphRange: glyphs, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
-                                        in: container) { rect, _ in
-                    var r = rect
-                    r.size.height -= lineSpacing
-                    if rect.maxY >= lastLine.maxY - 0.5 { r.size.height -= after }
-                    if before > 0, rect.minY <= firstLine.minY + 0.5 {
-                        r.origin.y += before
-                        r.size.height -= before
-                    }
-                    let box = r.insetBy(dx: -2, dy: 0).offsetBy(dx: origin.x, dy: origin.y)
-                    NSBezierPath(roundedRect: box, xRadius: 3.5, yRadius: 3.5).fill()
-                }
-            }
         }
         super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
+    }
+
+    /// The rounded backgrounds behind inline code in `rect` (the text view's
+    /// coordinates). The text view draws these itself, before the text: drawn here, a run at the
+    /// start of a line would lose the left edge of its background, which reaches past the text
+    /// and so past the container the text view clips the text's drawing to.
+    func drawSpanBackgrounds(in rect: NSRect, origin: NSPoint) {
+        guard let storage = textStorage, storage.length > 0, let container = textContainers.first else { return }
+        // Widened by the padding the backgrounds reach past their text, so redrawing just
+        // beside a run (the caret blinking after it) still repaints its edge.
+        let area = rect.insetBy(dx: -4, dy: 0).offsetBy(dx: -origin.x, dy: -origin.y)
+        let glyphs = glyphRange(forBoundingRect: area, in: container)
+        let charRange = characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+        palette.codeBackground.setFill()
+        for box in spanBoxes(of: .stInlineCode, in: charRange, at: origin) {
+            NSBezierPath(roundedRect: box, xRadius: 3.5, yRadius: 3.5).fill()
+        }
+    }
+
+    /// The boxes around each run of text marked with `key`, one per line the run is on, in the
+    /// text view's coordinates. Each spans the run's font from ascender to descender
+    /// around the baseline, so it's the same height whatever space the line keeps above or
+    /// below it (the last line of a note keeps none).
+    private func spanBoxes(of key: NSAttributedString.Key, in charRange: NSRange, at origin: NSPoint) -> [NSRect] {
+        guard let storage = textStorage else { return [] }
+        var boxes: [NSRect] = []
+        let all = NSRange(location: 0, length: storage.length)
+        storage.enumerateAttribute(key, in: charRange, options: []) { value, range, _ in
+            guard value != nil, !self.isFolded(range.location) else { return }
+            var span = NSRange()
+            _ = storage.attribute(key, at: range.location, longestEffectiveRange: &span, in: all)
+            let font = storage.attribute(.font, at: span.location, effectiveRange: nil) as? NSFont ?? self.style.regular
+            let spanGlyphs = glyphRange(forCharacterRange: span, actualCharacterRange: nil)
+            enumerateLineFragments(forGlyphRange: spanGlyphs) { line, _, container, lineGlyphs, _ in
+                let onLine = NSIntersectionRange(spanGlyphs, lineGlyphs)
+                guard onLine.length > 0 else { return }
+                // From the first glyph to the end of the last one's own advance, leaving out any
+                // room kept after it.
+                let last = NSMaxRange(onLine) - 1
+                let lastChar = self.characterIndexForGlyph(at: last)
+                let lastFont = storage.attribute(.font, at: lastChar, effectiveRange: nil) as? NSFont ?? font
+                let minX = line.minX + self.location(forGlyphAt: onLine.location).x
+                let maxX = line.minX + self.location(forGlyphAt: last).x + lastFont.advancement(forCGGlyph: self.cgGlyph(at: last)).width
+                let baseline = line.minY + self.location(forGlyphAt: onLine.location).y
+                let box = NSRect(x: minX - 2, y: baseline - font.ascender,
+                                 width: maxX - minX + 4, height: font.ascender - font.descender)
+                boxes.append(box.offsetBy(dx: origin.x, dy: origin.y))
+            }
+        }
+        return boxes
     }
 
     /// How many thread lines the paragraph at `range` gets: one per indent level, if it's an

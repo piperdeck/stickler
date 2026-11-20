@@ -354,9 +354,12 @@ extension NoteTextView {
             nextVariables = candidate
         }
 
-        guard next != widgetCompletion || nextVariables != variableCompletion else { return }
+        let nextTags = next == nil && nextVariables == nil ? nextTagCompletion(typing: typing) : nil
+
+        guard next != widgetCompletion || nextVariables != variableCompletion || nextTags != tagCompletion else { return }
         widgetCompletion = next
         variableCompletion = nextVariables
+        tagCompletion = nextTags
         showCompletionMenu()
     }
 
@@ -437,6 +440,7 @@ extension NoteTextView {
                 rows: completion.matches.map { CompletionMenu.Row(title: $0.name, detail: "= " + Numbers.format($0.value)) },
                 selected: completion.selected, anchor: completion.range.location)
         }
+        if let completion = tagCompletion { return completion.menuContent }
         return nil
     }
 
@@ -448,9 +452,10 @@ extension NoteTextView {
     }
 
     func hideCompletionMenu() {
-        guard widgetCompletion != nil || variableCompletion != nil else { return }
+        guard widgetCompletion != nil || variableCompletion != nil || tagCompletion != nil else { return }
         widgetCompletion = nil
         variableCompletion = nil
+        tagCompletion = nil
         showCompletionMenu()
     }
 
@@ -460,6 +465,8 @@ extension NoteTextView {
             insertMacro(completion.matches[index], replacing: completion.range)
         } else if let completion = variableCompletion, completion.matches.indices.contains(index) {
             insertVariable(completion.matches[index], replacing: completion.range)
+        } else if let completion = tagCompletion, completion.matches.indices.contains(index) {
+            insertTag(completion.matches[index], replacing: completion.range)
         }
     }
 
@@ -479,6 +486,7 @@ extension NoteTextView {
         case #selector(cancelOperation(_:)), #selector(complete(_:)):
             dismissedWidgetCompletion = widgetCompletion
             dismissedVariableCompletion = variableCompletion
+            dismissedTagCompletion = tagCompletion
             hideCompletionMenu()
             return true
         default:
@@ -486,6 +494,7 @@ extension NoteTextView {
         }
         widgetCompletion?.selected = selected
         variableCompletion?.selected = selected
+        tagCompletion?.selected = selected
         showCompletionMenu()
         return true
     }
@@ -578,7 +587,7 @@ extension NoteTextView {
     }
 }
 
-// MARK: - The list of widgets or variables
+// MARK: - The list of widgets, variables or tags
 
 /// A small popover under the caret listing the widgets or variables that match what's been
 /// typed. It never takes the keyboard: the note keeps typing, and arrow keys, Return, Tab and

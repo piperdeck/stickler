@@ -36,6 +36,12 @@ enum Theme {
     }
     /// Answers worked out by a math widget: the accent color chosen in System Settings.
     static var mathAnswer: NSColor { .controlAccentColor }
+    /// Behind a tag: the accent color chosen in System Settings, lightened so the dark text
+    /// on it reads. It's read each time, so a change of accent shows at the next redraw.
+    static let tagFill = NSColor(name: "SticklerTagFill") { appearance in
+        let accent = NSColor.controlAccentColor.usingColorSpace(.sRGB) ?? .controlAccentColor
+        return accent.blended(withFraction: isDark(appearance) ? 0.42 : 0.55, of: .white) ?? accent
+    }
     static func isDark(_ appearance: NSAppearance) -> Bool {
         appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
     }
@@ -47,6 +53,9 @@ public struct NotePalette {
     public let paper: NSColor
     let titleBar: NSColor
     let codeBackground: NSColor
+    /// A tag's text: a deep shade of the note's own color, the same in light and dark mode,
+    /// since it sits on the tag's light fill either way.
+    let tagText: NSColor
 
     private static var cache: [NoteColor: NotePalette] = [:]
 
@@ -71,6 +80,9 @@ public struct NotePalette {
         codeBackground = NSColor(name: "SticklerCodeBackground-\(color.rawValue)") {
             Theme.isDark($0) ? NSColor(white: 1, alpha: 0.08) : lightCode
         }
+        var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        (lightPaper.usingColorSpace(.sRGB) ?? lightPaper).getHue(&h, saturation: &s, brightness: &b, alpha: &a)
+        tagText = NSColor(hue: h, saturation: min(1, s * 2.4), brightness: 0.28, alpha: 1)
     }
 
     /// Light and dark paper, in the spirit of Google Keep's palette.
@@ -351,7 +363,8 @@ enum NoteStyler {
         }
 
         if !inCodeBlock {
-            for span in CodeParser.inlineSpans(ns, in: prefix.contentRange) {
+            let codeSpans = CodeParser.inlineSpans(ns, in: prefix.contentRange)
+            for span in codeSpans {
                 storage.addAttribute(.stInlineCode, value: true, range: span)
                 storage.addAttribute(.font, value: style.monoFont(bold: false, italic: false), range: span)
                 var ticks = span.location

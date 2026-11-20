@@ -75,6 +75,8 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         chrome.titleField.onDoubleClick = { [weak self] in self?.beginEditingTitle() }
         textView.setContent(NoteDocument.attributedString(note))
         textView.onFoldChange = { [weak self] in self?.scheduleSave() }
+        let id = note.id
+        textView.otherNotesTags = { [weak store] in store?.tagLists(excluding: id) ?? [] }
         textView.onChipChange = { [weak self] in
             guard let self else { return }
             self.note.modifiedAt = Date()

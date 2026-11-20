@@ -23,6 +23,7 @@ scripts/build.sh install    # also copies it to /Applications
 | Start a checklist | Type `-[` (or `- [`) at the start of a line |
 | Quote something | Type `>` and a space at the start of a line, or ⌘' (Format ▸ Quote, or the text style button) for the selected lines. Return carries the quote on to the next line; Return on an empty quote line ends it. Tab nests a quote inside the one above it |
 | Inline code | Type `` ` `` around the text, or select it and type `` ` `` |
+| Tag a note | Type `#` and a word, with no space: `#garden`. It becomes a tag when you finish it: with a space, punctuation or Return, or by moving the caret away. The tags already used in any note are offered from the moment you type the `#`, narrowing as you go (↑/↓ and Return or Tab, or click; Escape puts the list away) |
 | Insert a link | Paste a web address (it becomes a chip with the page's icon and title), or ⌘K. ⌘K starts from the address on the clipboard, and uses any selected text as the title |
 | Open a link | Click its chip |
 | Edit a link's title, address or icon | Right-click its chip (or select it and press ⌘K). Return keeps the changes, Escape discards them |
@@ -56,6 +57,7 @@ scripts/build.sh install    # also copies it to /Applications
 | Export a note as a Markdown text file | ⌘E, or Export… in the ⋯ menu. Pick .md, .txt or an extension of your own |
 | Show a note's file in the Finder | Show in Finder in the ⋯ menu |
 | Search the archive | ⇧⌘A |
+| Show only archived notes with a tag | Pick it from the # menu in the archive's toolbar, or type `#` and the tag in the search field |
 | Switch to the window you used before, or the one used longest ago | ⌘\` / ⇧⌘\` (keep pressing to go through them all; closing a note likewise returns you to the one you used before, pinned or not) |
 | Pin a note above other apps' windows | The pin at the right of the title bar, or ⌥⌘P |
 | Collapse a note down to a slim strip | The chevron beside the close button (it points down while the note stays open and right while it's collapsed), Note ▸ Collapse Note, or ⌃⌘C (the same again expands it) |
@@ -70,6 +72,8 @@ A collapsed note shrinks to a strip the height of its title bar, showing just it
 A quote line is drawn with a bar in the margin and slightly quieter text, and quote lines one after another make one quote. A quote line indented further than the start of its quote is a quote within it, with a bar of its own beside the outer one. Quotes hold text rather than lists: `- ` typed in one stays as it is, while `> ` typed at the start of a list item makes it a quote line. In code, `> ` is just text. Copied to another app, quotes are Markdown (`> `, and `> > ` for a quote within a quote), and pasting Markdown quotes makes quote lines again.
 
 Code is never bold or italic: bold and italic skip any code in the selection, and turning text into code removes them. Headings keep their `#` marks in the text, shown dimmed, like the backticks around code.
+
+A tag is `#` followed by letters, digits, `_` or `-`, at the start of a line or after a space or an opening bracket or quote, with at least one letter in it: `#garden` and `#to-buy` are tags, but `# Heading` (with a space), `C#`, `issue #42` and anything in code aren't. Like a link chip, a tag is a single object: it can't be edited, only deleted whole and typed again, and it can't be made bold or italic. It's drawn in bold, in a deep shade of the note's color, on a rounded fill in the system accent color, with its `#` fainter. ⌘Z straight after a tag is made turns it back into the text you typed. Tags ignore case, and are saved, copied and exported as text, `#garden`; pasted, a `#tag` becomes a tag again (except into code). In the archive's search field, a word starting with `#` finds notes with a tag that starts with the rest (`#gard` finds `#garden`), and the # menu in the toolbar lists every tag in the archive, with how many notes use it; picking one adds it to the search, or takes it out again. The menu is greyed out while no archived note has a tag.
 
 Links are shown as chips. A pasted web address, or a Markdown link like `[title](https://…)`, becomes a chip, and Stickler looks up the page's title and icon. A chip with no title shows the site's name. Addresses pasted into code, or in the middle of other text, stay as text. Copying a chip into another app gives its address, or `[title](address)` along with the text around it. Archive search matches link titles and addresses.
 
@@ -97,7 +101,7 @@ In the archive, double-click a note (or press Return) to put it back on the desk
 
 ## Exporting
 
-An exported note is plain text in Markdown, whichever extension it's given: headings keep their `#` marks, lists become `- `, `- [ ] ` and `- [x] `, quotes stay `> ` (a quote nested in another becomes `> > `), bold and italic are written as `**` and `*`, links as `[title](address)`, widgets as their names, rules as `---` and tables as Markdown tables (a line break in a cell as `<br>`). Images are left out. Use Selection for Find is ⌥⌘E, since ⌘E exports.
+An exported note is plain text in Markdown, whichever extension it's given: headings keep their `#` marks, lists become `- `, `- [ ] ` and `- [x] `, quotes stay `> ` (a quote nested in another becomes `> > `), bold and italic are written as `**` and `*`, links as `[title](address)`, tags as `#tag`, widgets as their names, rules as `---` and tables as Markdown tables (a line break in a cell as `<br>`). Images are left out. Use Selection for Find is ⌥⌘E, since ⌘E exports.
 
 ## Note widgets
 
@@ -121,7 +125,7 @@ A table wider than the note runs on under the note's edge; scroll sideways over 
 
 ## Where notes live
 
-Each note is one JSON file in `~/Library/Application Support/Stickler/Notes/`. The text is stored as-is: leading tabs are indentation, a line starting with `• `, `[ ] `, `[x] ` or `> ` is a bullet, checklist item or quote line, and one starting with `# `, `## ` or `### ` is a heading. Link chips, images, note widgets and tables are each one U+FFFC character in the text, described in the note's `links`, `images`, `widgets` and `tables` lists by position. Pasted images are kept, unchanged, in `Images/` inside that folder, named by a hash of their contents; an image no note uses any more is deleted the next time Stickler starts.
+Each note is one JSON file in `~/Library/Application Support/Stickler/Notes/`. The text is stored as-is: leading tabs are indentation, a line starting with `• `, `[ ] `, `[x] ` or `> ` is a bullet, checklist item or quote line, and one starting with `# `, `## ` or `### ` is a heading. A tag is saved as its text, `#garden`. Link chips, images, note widgets and tables are each one U+FFFC character in the text, described in the note's `links`, `images`, `widgets` and `tables` lists by position. Pasted images are kept, unchanged, in `Images/` inside that folder, named by a hash of their contents; an image no note uses any more is deleted the next time Stickler starts.
 
 ## Development
 
