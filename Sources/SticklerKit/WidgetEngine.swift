@@ -309,6 +309,8 @@ enum MathArea {
             var parts = trimmed.components(separatedBy: "=")
             if asks { parts.removeLast() }
 
+            // What this line can use: the variables set before it.
+            let known = variables
             var value: Double?
             switch parts.count {
             case 1:
@@ -326,7 +328,8 @@ enum MathArea {
             default:
                 guard asks else { continue }
             }
-            // The numbers in the expression (after a variable's name), on lines math works out.
+            // The numbers and variables in the expression (after a variable's name being set),
+            // on lines math works out.
             if asks || value != nil {
                 let raw = s.substring(with: prefix.contentRange) as NSString
                 let firstEquals = raw.range(of: "=").location
@@ -334,7 +337,7 @@ enum MathArea {
                 if parts.count == 2, firstEquals != NSNotFound {
                     expression = NSRange(location: firstEquals + 1, length: raw.length - firstEquals - 1)
                 }
-                result.terms += MathExpression.numberRanges(in: raw.substring(with: expression)).map {
+                result.terms += MathExpression.termRanges(in: raw.substring(with: expression), variables: known).map {
                     WidgetEngine.Term(range: NSRange(location: prefix.contentStart + expression.location + $0.location,
                                                      length: $0.length), isPlaceholder: false)
                 }
@@ -413,17 +416,45 @@ enum MathExpression {
     /// Where the numbers in `text` are, as math reads them (`1,200.5` is one number; the `2`
     /// in `x2` is part of a name). Anything math can't read is skipped.
     static func numberRanges(in text: String) -> [NSRange] {
+        termRanges(in: text, variables: [:])
+    }
+
+    /// Where the numbers in `text` are, and the names of `variables` it uses, read as math
+    /// reads them: the longest run of words that names a variable is one name.
+    static func termRanges(in text: String, variables: [String: Double]) -> [NSRange] {
         let chars = Array(text)
         var offsets: [Int] = [0]  // the UTF-16 offset of each character
         for c in chars { offsets.append(offsets[offsets.count - 1] + c.utf16.count) }
-        let tokens = scan(chars, lenient: true) ?? []
-        return tokens.indices.compactMap { i in
-            guard case .number = tokens[i].token else { return nil }
-            // A number after a word is part of a name (`x 1`).
-            if i > 0, case .word = tokens[i - 1].token { return nil }
-            let range = tokens[i].range
-            return NSRange(location: offsets[range.lowerBound], length: offsets[range.upperBound] - offsets[range.lowerBound])
+        func nsRange(_ range: Range<Int>) -> NSRange {
+            NSRange(location: offsets[range.lowerBound], length: offsets[range.upperBound] - offsets[range.lowerBound])
         }
+        let tokens = scan(chars, lenient: true) ?? []
+        var found: [NSRange] = []
+        var i = 0
+        while i < tokens.count {
+            switch tokens[i].token {
+            case .number:
+                // A number after a word is part of a name (`x 1`).
+                if i == 0 || { if case .word = tokens[i - 1].token { return false }; return true }() {
+                    found.append(nsRange(tokens[i].range))
+                }
+                i += 1
+            case .word:
+                var words: [String] = []
+                var j = i
+                while j < tokens.count, case .word(let w) = tokens[j].token { words.append(w); j += 1 }
+                let count = stride(from: words.count, through: 1, by: -1).first {
+                    variables[words[0..<$0].joined(separator: " ")] != nil
+                }
+                if let count {
+                    found.append(nsRange(tokens[i].range.lowerBound..<tokens[i + count - 1].range.upperBound))
+                }
+                i += count ?? 1
+            default:
+                i += 1
+            }
+        }
+        return found
     }
 
     /// How tightly an expression holds together, loosest first: what an operator next to it

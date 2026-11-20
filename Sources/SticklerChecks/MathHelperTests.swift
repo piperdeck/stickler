@@ -18,12 +18,23 @@ struct MathHelperTests {
         let ns = s.string as NSString
         let results = WidgetEngine.evaluate(ns, widgets: found)
         // Not a variable's name, a line math doesn't work out, or past the `:end`.
-        expect(results.terms.map { ns.substring(with: $0.range) } == ["2", "1,200.5", "4", "□", "7"])
-        expect(results.terms.map(\.isPlaceholder) == [false, false, false, true, false])
+        expect(results.terms.map { ns.substring(with: $0.range) } == ["2", "1,200.5", "x", "4", "□", "7"])
+        expect(results.terms.map(\.isPlaceholder) == [false, false, false, false, true, false])
         // A line with an empty slot waits for it before answering.
         expect(results.answers.map(\.text) == ["4,810"])
         expect(results.mathAreas.count == 1)
         expect(MathExpression.numberRanges(in: "x2 + €3.5 ÷ (10)") == [NSRange(location: 6, length: 3), NSRange(location: 13, length: 2)])
+    }
+
+    func variablesAreTermsToo() {
+        let e = Editor()
+        e.loadWithWidgets(":math\nhourly rate = 20\nx = 3\nx = x + 1\nHourly Rate * x2 + sqrt(x) + pi + y =\n")
+        // A variable used is one, by its longest name, once it's been set; one being set
+        // isn't, and nor are functions, constants or names never set.
+        // (`x2` is a name of its own.)
+        expect(termTexts(e) == ["20", "3", "x", "1", "Hourly Rate", "x"])
+        let x = (e.text as NSString).range(of: "x + 1").location
+        expect(e.attribute(.stMathTerm, at: x) as? Bool == false)
     }
 
     func termsAreMarkedForDrawing() {
@@ -257,6 +268,7 @@ struct MathHelperTests {
 @MainActor
 let mathHelperChecks: [(String, () throws -> Void)] = [
     ("MathHelperTests.findsTheNumbersMathWorksWith", { MathHelperTests().findsTheNumbersMathWorksWith() }),
+    ("MathHelperTests.variablesAreTermsToo", { MathHelperTests().variablesAreTermsToo() }),
     ("MathHelperTests.termsAreMarkedForDrawing", { MathHelperTests().termsAreMarkedForDrawing() }),
     ("MathHelperTests.atOffersOperationsInMathAreas", { MathHelperTests().atOffersOperationsInMathAreas() }),
     ("MathHelperTests.choosingAnOperationFillsInItsSlots", { MathHelperTests().choosingAnOperationFillsInItsSlots() }),
