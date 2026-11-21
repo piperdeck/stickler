@@ -38,7 +38,7 @@ public struct NoteImage: Codable, Equatable {
     /// The part of the image that's shown, as fractions of its full width and height measured
     /// from its top-left corner. The file itself is never changed, so a crop can always be
     /// widened again or removed.
-    public struct Crop: Codable, Equatable {
+    public struct Crop: Codable, Hashable {
         public var x: Double
         public var y: Double
         public var width: Double

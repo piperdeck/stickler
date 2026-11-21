@@ -7,6 +7,8 @@ public struct TableContent: Codable, Equatable {
 
     /// The cells' text, row by row. Always rectangular, with at least one cell.
     public var cells: [[String]]
+    /// The image each cell holds instead of text, if any, row by row; the same shape as `cells`.
+    public var images: [[TableImage?]]
     /// The widest each column is drawn, in points. Nil: the default maximum. A column is only
     /// as wide as its widest cell needs, up to this.
     public var columnWidths: [Double?]
@@ -17,9 +19,10 @@ public struct TableContent: Codable, Equatable {
     /// How many columns, from the left, stay in view while the rest scrolls under them.
     public var frozenColumns: Int
 
-    public init(cells: [[String]] = [[""]], columnWidths: [Double?]? = nil, rowHeights: [Double?]? = nil,
-                frozenRows: Int = 0, frozenColumns: Int = 0) {
+    public init(cells: [[String]] = [[""]], images: [[TableImage?]]? = nil, columnWidths: [Double?]? = nil,
+                rowHeights: [Double?]? = nil, frozenRows: Int = 0, frozenColumns: Int = 0) {
         self.cells = cells
+        self.images = images ?? []
         self.columnWidths = columnWidths ?? []
         self.rowHeights = rowHeights ?? []
         self.frozenRows = frozenRows
@@ -36,6 +39,10 @@ public struct TableContent: Codable, Equatable {
         if cells.isEmpty { cells = [[""]] }
         let columns = max(1, cells.map(\.count).max() ?? 1)
         cells = cells.map { $0 + Array(repeating: "", count: columns - $0.count) }
+        images = cells.indices.map { r in
+            let row = r < images.count ? Array(images[r].prefix(columns)) : []
+            return row + Array(repeating: nil, count: columns - row.count)
+        }
         columnWidths = Array((columnWidths + Array(repeating: nil, count: max(0, columns - columnWidths.count))).prefix(columns))
         rowHeights = Array((rowHeights + Array(repeating: nil, count: max(0, cells.count - rowHeights.count))).prefix(cells.count))
         frozenRows = min(max(0, frozenRows), Self.maxFrozen, cells.count)
@@ -45,6 +52,7 @@ public struct TableContent: Codable, Equatable {
     public mutating func insertRow(at index: Int) {
         let i = min(max(0, index), rowCount)
         cells.insert(Array(repeating: "", count: columnCount), at: i)
+        images.insert(Array(repeating: nil, count: columnCount), at: i)
         rowHeights.insert(nil, at: i)
         if i < frozenRows { frozenRows = min(frozenRows + 1, Self.maxFrozen) }
         normalize()
@@ -53,6 +61,7 @@ public struct TableContent: Codable, Equatable {
     public mutating func insertColumn(at index: Int) {
         let i = min(max(0, index), columnCount)
         for r in cells.indices { cells[r].insert("", at: i) }
+        for r in images.indices { images[r].insert(nil, at: i) }
         columnWidths.insert(nil, at: i)
         if i < frozenColumns { frozenColumns = min(frozenColumns + 1, Self.maxFrozen) }
         normalize()
@@ -62,6 +71,7 @@ public struct TableContent: Codable, Equatable {
     public mutating func removeRow(at index: Int) {
         guard rowCount > 1, cells.indices.contains(index) else { return }
         cells.remove(at: index)
+        images.remove(at: index)
         rowHeights.remove(at: index)
         if index < frozenRows { frozenRows -= 1 }
         normalize()
@@ -71,6 +81,7 @@ public struct TableContent: Codable, Equatable {
     public mutating func removeColumn(at index: Int) {
         guard columnCount > 1, (0..<columnCount).contains(index) else { return }
         for r in cells.indices { cells[r].remove(at: index) }
+        for r in images.indices { images[r].remove(at: index) }
         columnWidths.remove(at: index)
         if index < frozenColumns { frozenColumns -= 1 }
         normalize()
@@ -81,6 +92,7 @@ public struct TableContent: Codable, Equatable {
     public mutating func moveRow(_ from: Int, to: Int) {
         guard cells.indices.contains(from), cells.indices.contains(to), from != to else { return }
         cells.insert(cells.remove(at: from), at: to)
+        images.insert(images.remove(at: from), at: to)
         rowHeights.insert(rowHeights.remove(at: from), at: to)
     }
 
@@ -88,6 +100,7 @@ public struct TableContent: Codable, Equatable {
         let columns = 0..<columnCount
         guard columns.contains(from), columns.contains(to), from != to else { return }
         for r in cells.indices { cells[r].insert(cells[r].remove(at: from), at: to) }
+        for r in images.indices { images[r].insert(images[r].remove(at: from), at: to) }
         columnWidths.insert(columnWidths.remove(at: from), at: to)
     }
 
@@ -97,18 +110,41 @@ public struct TableContent: Codable, Equatable {
     @discardableResult
     public mutating func pruneEmptyEdges(keepingRow: Int? = nil, keepingColumn: Int? = nil) -> Bool {
         var pruned = false
-        while columnCount > 1, columnCount - 1 > (keepingColumn ?? -1), cells.allSatisfy({ $0[columnCount - 1].isEmpty }) {
+        while columnCount > 1, columnCount - 1 > (keepingColumn ?? -1),
+              cells.indices.allSatisfy({ isEmpty(row: $0, column: columnCount - 1) }) {
             removeColumn(at: columnCount - 1)
             pruned = true
         }
-        while rowCount > 1, rowCount - 1 > (keepingRow ?? -1), cells[rowCount - 1].allSatisfy(\.isEmpty) {
+        while rowCount > 1, rowCount - 1 > (keepingRow ?? -1),
+              (0..<columnCount).allSatisfy({ isEmpty(row: rowCount - 1, column: $0) }) {
             removeRow(at: rowCount - 1)
             pruned = true
         }
         return pruned
     }
 
-    /// The table as a Markdown table, for other apps.
+    /// Whether a cell holds neither text nor an image.
+    public func isEmpty(row: Int, column: Int) -> Bool {
+        cells[row][column].isEmpty && image(row: row, column: column) == nil
+    }
+
+    /// The image the cell holds, if any.
+    public func image(row: Int, column: Int) -> TableImage? {
+        row < images.count && column < images[row].count ? images[row][column] : nil
+    }
+
+    /// Puts `image` in the cell in place of its text (or, given nil, takes the image out).
+    public mutating func setImage(_ image: TableImage?, row: Int, column: Int) {
+        normalize()
+        images[row][column] = image
+        if image != nil { cells[row][column] = "" }
+    }
+
+    /// Every image in the table, row by row.
+    public var allImages: [TableImage] { images.flatMap { $0.compactMap { $0 } } }
+
+    /// The table as a Markdown table, for other apps. (Images are left out, as they are from
+    /// the rest of the note.)
     public var markdown: String {
         func line(_ row: [String]) -> String {
             "| " + row.map {
@@ -160,6 +196,51 @@ public struct TableContent: Codable, Equatable {
     }
 }
 
+/// An image in a table cell. The file is in the `ImageStore`, as for images in the note's text.
+/// It has no width of its own: it always fills its column, whose maximum width sets how big it is.
+public struct TableImage: Codable, Hashable {
+    /// The image's file name in the `ImageStore`.
+    public var file: String
+    public var background: NoteImage.Background?
+    /// Nil: the whole image is shown.
+    public var crop: NoteImage.Crop?
+
+    public init(file: String, background: NoteImage.Background? = nil, crop: NoteImage.Crop? = nil) {
+        self.file = file
+        self.background = background
+        self.crop = crop
+    }
+
+    enum CodingKeys: String, CodingKey { case file, background, crop }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        file = try c.decode(String.self, forKey: .file)
+        background = try? c.decodeIfPresent(NoteImage.Background.self, forKey: .background)
+        crop = (try? c.decodeIfPresent(NoteImage.Crop.self, forKey: .crop))?.flatMap { $0.rect.flatMap(ImageBlock.normalized).map(NoteImage.Crop.init) }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(file, forKey: .file)
+        try c.encodeIfPresent(background, forKey: .background)
+        try c.encodeIfPresent(crop, forKey: .crop)
+    }
+
+    /// The image as one in a note's text would be, for drawing, copying and saving it.
+    var block: ImageBlock { ImageBlock(file: file, background: background, crop: crop?.rect) }
+
+    /// Its height for each point of width, as it's shown (cropped, if it is).
+    var aspect: CGFloat {
+        let size = block.naturalSize
+        return size.height / max(1, size.width)
+    }
+
+    init(_ block: ImageBlock) {
+        self.init(file: block.file, background: block.background, crop: block.crop.map(NoteImage.Crop.init))
+    }
+}
+
 /// A table saved in a note. In the text it is a single attachment character (U+FFFC) at
 /// `location`, on a line of its own.
 public struct NoteTable: Codable, Equatable {
@@ -171,12 +252,47 @@ public struct NoteTable: Codable, Equatable {
         self.content = content
     }
 
-    enum CodingKeys: String, CodingKey { case location, cells, columnWidths, rowHeights, frozenRows, frozenColumns }
+    enum CodingKeys: String, CodingKey { case location, cells, images, columnWidths, rowHeights, frozenRows, frozenColumns }
+
+    /// An image saved with its cell's position.
+    private struct PlacedImage: Codable {
+        var row: Int
+        var column: Int
+        var image: TableImage
+
+        enum CodingKeys: String, CodingKey { case row, column }
+
+        init(row: Int, column: Int, image: TableImage) {
+            self.row = row
+            self.column = column
+            self.image = image
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            row = try c.decode(Int.self, forKey: .row)
+            column = try c.decode(Int.self, forKey: .column)
+            image = try TableImage(from: decoder)
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(row, forKey: .row)
+            try c.encode(column, forKey: .column)
+            try image.encode(to: encoder)
+        }
+    }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         location = try c.decode(Int.self, forKey: .location)
-        content = TableContent(cells: (try? c.decodeIfPresent([[String]].self, forKey: .cells)) ?? [[""]],
+        let cells = (try? c.decodeIfPresent([[String]].self, forKey: .cells)) ?? [[""]]
+        var images: [[TableImage?]] = cells.map { Array(repeating: nil, count: $0.count) }
+        for placed in (try? c.decodeIfPresent([PlacedImage].self, forKey: .images)) ?? []
+        where images.indices.contains(placed.row) && images[placed.row].indices.contains(placed.column) {
+            images[placed.row][placed.column] = placed.image
+        }
+        content = TableContent(cells: cells, images: images,
                                columnWidths: try? c.decodeIfPresent([Double?].self, forKey: .columnWidths),
                                rowHeights: try? c.decodeIfPresent([Double?].self, forKey: .rowHeights),
                                frozenRows: (try? c.decodeIfPresent(Int.self, forKey: .frozenRows)) ?? 0,
@@ -187,6 +303,13 @@ public struct NoteTable: Codable, Equatable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(location, forKey: .location)
         try c.encode(content.cells, forKey: .cells)
+        var placed: [PlacedImage] = []
+        for (r, row) in content.images.enumerated() {
+            for (column, image) in row.enumerated() {
+                if let image { placed.append(PlacedImage(row: r, column: column, image: image)) }
+            }
+        }
+        if !placed.isEmpty { try c.encode(placed, forKey: .images) }
         if content.columnWidths.contains(where: { $0 != nil }) { try c.encode(content.columnWidths, forKey: .columnWidths) }
         if content.rowHeights.contains(where: { $0 != nil }) { try c.encode(content.rowHeights, forKey: .rowHeights) }
         if content.frozenRows > 0 { try c.encode(content.frozenRows, forKey: .frozenRows) }
@@ -274,14 +397,22 @@ struct TableLayout {
         var widths: [CGFloat] = []
         for c in 0..<content.columnCount {
             let limit = content.columnWidths[c].map { CGFloat($0) } ?? m.defaultMaxColumnWidth
-            let widest = content.cells.map { CellText.size($0[c], font: m.font, width: nil).width }.max() ?? 0
+            // An image fills its column, and has no width of its own: a column with one in it
+            // is as wide as its maximum.
+            let holdsImage = content.images.contains { c < $0.count && $0[c] != nil }
+            let widest = holdsImage ? .greatestFiniteMagnitude
+                : content.cells.map { CellText.size($0[c], font: m.font, width: nil).width }.max() ?? 0
             widths.append(max(m.minColumnWidth, min(ceil(widest) + 2 * m.padX, max(limit, m.minColumnWidth))).rounded())
         }
         var heights: [CGFloat] = []
         for r in 0..<content.rowCount {
             var tallest = m.lineHeight
-            for c in 0..<content.columnCount where !content.cells[r][c].isEmpty {
-                tallest = max(tallest, CellText.size(content.cells[r][c], font: m.font, width: widths[c] - 2 * m.padX).height)
+            for c in 0..<content.columnCount {
+                if let image = content.image(row: r, column: c) {
+                    tallest = max(tallest, Self.imageSize(image, columnWidth: widths[c], metrics: m).height)
+                } else if !content.cells[r][c].isEmpty {
+                    tallest = max(tallest, CellText.size(content.cells[r][c], font: m.font, width: widths[c] - 2 * m.padX).height)
+                }
             }
             let natural = ceil(tallest) + 2 * m.padY
             let limit = content.rowHeights[r].map { max(CGFloat($0), m.minRowHeight) } ?? .greatestFiniteMagnitude
@@ -292,6 +423,19 @@ struct TableLayout {
         columnX = widths.reduce(into: [0]) { $0.append($0.last! + $1) }
         rowY = heights.reduce(into: [0]) { $0.append($0.last! + $1) }
         gridOrigin = NSPoint(x: m.handle + m.handleGap, y: m.topPad + m.handle + m.handleGap)
+    }
+
+    /// How big an image is drawn in a column `columnWidth` wide: as wide as the column's text
+    /// would be, and as tall as that makes it.
+    static func imageSize(_ image: TableImage, columnWidth: CGFloat, metrics m: TableMetrics) -> NSSize {
+        let width = max(1, columnWidth - 2 * m.padX)
+        return NSSize(width: width, height: (width * image.aspect).rounded())
+    }
+
+    /// Where a cell's image is drawn, in a cell drawn at `cell`.
+    func imageRect(_ image: TableImage, inCell cell: NSRect) -> NSRect {
+        let size = Self.imageSize(image, columnWidth: cell.width, metrics: metrics)
+        return NSRect(x: cell.minX + metrics.padX, y: cell.minY + metrics.padY, width: size.width, height: size.height)
     }
 
     var gridSize: NSSize { NSSize(width: columnX.last ?? 0, height: rowY.last ?? 0) }
