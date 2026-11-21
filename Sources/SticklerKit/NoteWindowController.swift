@@ -162,11 +162,16 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         chrome.setCollapseBadgeVisible(isCollapsed)
     }
 
-    private func updateTitle() {
+    /// The note's title as its text stands: its own title, or its first line.
+    var liveTitle: String {
         var probe = Note(text: textView.plainText, links: textView.links, images: textView.images,
                          widgets: textView.widgets, tables: textView.tables, stamps: textView.stamps)
         probe.customTitle = note.customTitle
-        let title = probe.title
+        return probe.title
+    }
+
+    private func updateTitle() {
+        let title = liveTitle
         window?.title = title.isEmpty ? "New Note" : String(title.prefix(80))
         chrome.stripLabel.stringValue = window?.title ?? ""
     }

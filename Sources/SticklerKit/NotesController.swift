@@ -240,8 +240,7 @@ extension NotesController: NoteLinkProvider {
     }
 
     private func title(of id: UUID) -> String? {
-        guard let note = controllers[id]?.note ?? store.note(id) else { return nil }
-        let title = (controllers[id]?.window?.title).flatMap { $0.isEmpty ? nil : $0 } ?? note.title
+        guard let title = controllers[id]?.liveTitle ?? store.note(id)?.title else { return nil }
         return title.isEmpty ? "New Note" : title
     }
 

@@ -12,8 +12,14 @@ final class LinkChipEditor: NSViewController, NSTextFieldDelegate, NSPopoverDele
         var iconEdited: Bool
     }
 
+    /// Makes the menu of notes and headings to link to; picking one passes its address and
+    /// the title a chip with no title of its own would show.
+    typealias TargetMenu = (@escaping (String, String) -> Void) -> NSMenu
+
     private let chip: LinkChip
     private let isNew: Bool
+    private let targetMenu: TargetMenu?
+    private let openAddress: ((String) -> Void)?
     private let onFinish: (Result?) -> Void
     private var cancelled = false
     private var finished = false
@@ -22,10 +28,14 @@ final class LinkChipEditor: NSViewController, NSTextFieldDelegate, NSPopoverDele
     private let iconWell = NSImageView()
     private let titleField = NSTextField()
     private let urlField = NSTextField()
+    private let headingButton = NSButton()
 
-    init(chip: LinkChip, isNew: Bool, onFinish: @escaping (Result?) -> Void) {
+    init(chip: LinkChip, isNew: Bool, targetMenu: TargetMenu? = nil, openAddress: ((String) -> Void)? = nil,
+         onFinish: @escaping (Result?) -> Void) {
         self.chip = chip
         self.isNew = isNew
+        self.targetMenu = targetMenu
+        self.openAddress = openAddress
         self.onFinish = onFinish
         super.init(nibName: nil, bundle: nil)
     }
@@ -45,7 +55,7 @@ final class LinkChipEditor: NSViewController, NSTextFieldDelegate, NSPopoverDele
                                      iconWell.heightAnchor.constraint(equalToConstant: 52)])
 
         titleField.stringValue = chip.title
-        titleField.placeholderString = "Title (from the page)"
+        titleField.placeholderString = chip.isNoteLink ? chip.displayTitle : "Title (from the page)"
         urlField.stringValue = chip.url
         urlField.placeholderString = "https://"
         for field in [titleField, urlField] {
@@ -53,12 +63,27 @@ final class LinkChipEditor: NSViewController, NSTextFieldDelegate, NSPopoverDele
             field.lineBreakMode = .byTruncatingTail
             field.cell?.usesSingleLineMode = true
             field.translatesAutoresizingMaskIntoConstraints = false
-            field.widthAnchor.constraint(equalToConstant: 260).isActive = true
         }
+        titleField.widthAnchor.constraint(equalToConstant: 260).isActive = true
+
+        // Picks a heading in this note or another, or another note, to link to.
+        headingButton.bezelStyle = .rounded
+        headingButton.controlSize = .small
+        headingButton.image = NSImage(systemSymbolName: "number", accessibilityDescription: "Link to a Heading")
+        headingButton.imagePosition = .imageOnly
+        headingButton.target = self
+        headingButton.action = #selector(showTargets(_:))
+        headingButton.toolTip = "Link to a heading in this note, or to another note or a heading in it"
+        headingButton.isHidden = targetMenu == nil
+        headingButton.setContentHuggingPriority(.required, for: .horizontal)
+        let linkRow = NSStackView(views: [urlField, headingButton])
+        linkRow.spacing = 4
+        linkRow.translatesAutoresizingMaskIntoConstraints = false
+        linkRow.widthAnchor.constraint(equalToConstant: 260).isActive = true
 
         let grid = NSGridView(views: [
             [label("Title"), titleField],
-            [label("Link"), urlField],
+            [label("Link"), linkRow],
         ])
         grid.rowSpacing = 8
         grid.columnSpacing = 8
@@ -130,7 +155,30 @@ final class LinkChipEditor: NSViewController, NSTextFieldDelegate, NSPopoverDele
 
     @objc private func openLink(_ sender: Any?) {
         let address = LinkChip.normalized(urlField.stringValue)
+        if let openAddress, NoteLinkTarget(address) != nil { return openAddress(address) }
         if let url = URL(string: address) { NSWorkspace.shared.open(url) }
+    }
+
+    @objc private func showTargets(_ sender: Any?) {
+        guard let targetMenu else { return }
+        let menu = targetMenu { [weak self] address, title in self?.choose(address, title: title) }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: headingButton.bounds.maxY + 4), in: headingButton)
+    }
+
+    /// Links to a note or heading picked from the menu. Unless a title was typed, the chip
+    /// shows what it links to, and follows it when it changes.
+    func choose(_ address: String, title: String) {
+        let typed = titleField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let current = LinkChip.normalized(urlField.stringValue)
+        // A title that came along with the old link (the page's, or the heading's) goes.
+        if typed == chip.title, !current.isEmpty, current == chip.url { titleField.stringValue = "" }
+        urlField.stringValue = address
+        titleField.placeholderString = title
+        if iconWell.image != nil, !iconEdited, NoteLinkTarget(chip.url) == nil {
+            iconWell.image = nil
+            iconEdited = true
+        }
+        view.window?.makeFirstResponder(titleField)
     }
 
     @objc private func done(_ sender: Any?) { close(cancelling: false) }
@@ -177,8 +225,9 @@ final class LinkChipEditor: NSViewController, NSTextFieldDelegate, NSPopoverDele
     /// Shows the editor for the chip drawn at `rect` in `view`.
     @discardableResult
     static func show(for chip: LinkChip, isNew: Bool, relativeTo rect: NSRect, of view: NSView,
+                     targetMenu: TargetMenu? = nil, openAddress: ((String) -> Void)? = nil,
                      onFinish: @escaping (Result?) -> Void) -> NSPopover {
-        let editor = LinkChipEditor(chip: chip, isNew: isNew, onFinish: onFinish)
+        let editor = LinkChipEditor(chip: chip, isNew: isNew, targetMenu: targetMenu, openAddress: openAddress, onFinish: onFinish)
         let popover = NSPopover()
         popover.behavior = .transient
         popover.contentViewController = editor
