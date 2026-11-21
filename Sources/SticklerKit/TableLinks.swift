@@ -88,17 +88,15 @@ extension TableContent {
         return s
     }
 
-    /// A cell's text set in `font`, its chips drawn as chips.
-    func displayText(row: Int, column: Int, font: NSFont) -> NSAttributedString {
-        let s = attributedCell(row: row, column: column)
-        s.addAttributes(CellText.attributes(font), range: NSRange(location: 0, length: s.length))
-        return s
+    /// A cell's text set in its fonts, formatting and chips and all. The chips are fresh ones,
+    /// so hovering one doesn't touch the table's layout.
+    func displayText(row: Int, column: Int, fonts: CellFonts) -> NSAttributedString {
+        CellText.styled(attributedText(row: row, column: column), fonts: fonts)
     }
 
-    /// Sets a cell's text, and its chips, from text with `LinkChipAttachment`s in it.
+    /// Sets a cell's text, formatting and chips from text with `LinkChipAttachment`s in it.
     mutating func setCell(_ s: NSAttributedString, row: Int, column: Int) {
-        cells[row][column] = s.string
-        links[row][column] = NoteDocument.links(in: s)
+        setText(s, row: row, column: column)
     }
 
     /// Sets a cell to `text` as it would be pasted into it: an address on its own, or a
@@ -110,12 +108,38 @@ extension TableContent {
         return hasLinks(row: row, column: column)
     }
 
+    /// Sets a cell to pasted formatted text. Text with links in it becomes chips (losing its bold
+    /// and italic, which the links' Markdown would have thrown out of line); other text keeps its
+    /// formatting, and any chips it already has.
+    mutating func setPasted(_ s: NSAttributedString, row: Int, column: Int) {
+        if NoteDocument.links(in: s).isEmpty, TableCellEditor.chipping(s.string).containsAttachments {
+            setPasted(s.string, row: row, column: column)
+        } else {
+            setText(s, row: row, column: column)
+        }
+    }
+
     /// Cells read from Markdown (or other text), whose links become chips.
     init(markdownCells rows: [[String]]) {
         self.init(cells: rows)
         for r in cells.indices {
             for c in cells[r].indices { setPasted(cells[r][c], row: r, column: c) }
         }
+    }
+
+    /// A cell's text for a Markdown table: bold and italic as `**` and `*`, chips as Markdown
+    /// links, `[title](address)`.
+    func markdownCell(row: Int, column: Int) -> String {
+        let s = NSMutableAttributedString(attributedString: attributedText(row: row, column: column))
+        if hasLinks(row: row, column: column) {
+            for link in links[row][column].reversed() {
+                let range = NSRange(location: link.location, length: 1)
+                var attrs = s.attributes(at: link.location, effectiveRange: nil)
+                attrs[.attachment] = nil
+                s.replaceCharacters(in: range, with: NSAttributedString(string: "[\(link.displayTitle)](\(link.url))", attributes: attrs))
+            }
+        }
+        return NoteDocument.emphasizedCell(s)
     }
 
     /// A cell's text with its chips written as Markdown links, `[title](address)`.
@@ -172,7 +196,7 @@ extension TableView {
         let r = rect(of: cell)
         let m = layout.metrics
         let origin = NSPoint(x: r.minX + m.padX, y: r.minY + m.padY)
-        let text = content.displayText(row: cell.row, column: cell.column, font: font)
+        let text = content.displayText(row: cell.row, column: cell.column, fonts: m.fonts)
         guard let found = CellText.attachment(in: text, width: r.width - 2 * m.padX,
                                               at: NSPoint(x: point.x - origin.x, y: point.y - origin.y)),
               found.rect.offsetBy(dx: origin.x, dy: origin.y).intersects(r) else { return nil }

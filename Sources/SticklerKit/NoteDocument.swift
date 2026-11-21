@@ -433,47 +433,7 @@ enum NoteDocument {
             let prefix = LineParser.parse(ns, paragraphRange: para)
             var start = prefix.contentStart
             if let marks = HeadingParser.marksRange(ns, prefix) { start = NSMaxRange(marks) }
-            guard start < prefix.contentEnd else { continue }
-            // Which marks each character has. Spaces take what both sides share, so marks hug words.
-            var flags: [[Bool]] = []
-            for i in start..<prefix.contentEnd {
-                let attachment = s.attribute(.attachment, at: i, effectiveRange: nil)
-                if attachment != nil && !(attachment is LinkChipAttachment) {
-                    flags.append(none)
-                } else {
-                    flags.append(marks.map { s.attribute($0.0, at: i, effectiveRange: nil) != nil })
-                }
-            }
-            let isSpace = (start..<prefix.contentEnd).map { i -> Bool in
-                let c = ns.character(at: i)
-                return c == 0x20 || c == 0x09 || c == 0xA0
-            }
-            for i in flags.indices where isSpace[i] {
-                let before = flags[..<i].indices.last { !isSpace[$0] }.map { flags[$0] } ?? none
-                let after = flags[(i + 1)...].indices.first { !isSpace[$0] }.map { flags[$0] } ?? none
-                flags[i] = zip(before, after).map { $0 && $1 }
-            }
-            // Opens and closes marks at each change, closing in the reverse of the order opened.
-            // Marks only open on a word, never on a space, so they hug the text.
-            var open: [String] = []
-            func transition(at index: Int, to next: [Bool], opening: Bool) {
-                var text = ""
-                let want = zip(next, marks.map(\.1)).map { ($0, $1) }
-                // Close down to the first open mark that should no longer be open.
-                if let firstWrong = open.firstIndex(where: { mark in !(want.first { $0.1 == mark }!.0) }) {
-                    for mark in open[firstWrong...].reversed() { text += mark }
-                    open.removeSubrange(firstWrong...)
-                }
-                for (on, mark) in want where opening && on && !open.contains(mark) {
-                    text += mark
-                    open.append(mark)
-                }
-                if !text.isEmpty { inserts.append((index, text)) }
-            }
-            for (offset, f) in flags.enumerated() {
-                transition(at: start + offset, to: f, opening: !isSpace[offset])
-            }
-            transition(at: prefix.contentEnd, to: none, opening: false)
+            inserts += emphasisMarks(s, marks: marks, from: start, to: prefix.contentEnd)
         }
         guard !inserts.isEmpty else { return s }
         let out = NSMutableAttributedString(attributedString: s)
@@ -483,6 +443,63 @@ enum NoteDocument {
             out.insert(NSAttributedString(string: text, attributes: attrs), at: index)
         }
         return out
+    }
+
+    /// A table cell's text with its bold and italic written as `**` and `*`.
+    static func emphasizedCell(_ s: NSAttributedString) -> String {
+        let out = NSMutableString(string: s.string)
+        for (index, text) in emphasisMarks(s, marks: [(.stBold, "**"), (.stItalic, "*")], from: 0, to: s.length).reversed() { out.insert(text, at: index) }
+        return out as String
+    }
+
+    /// Where the marks (such as `**` and `*`) go for the formatting between `start` and `end`,
+    /// which is all on one line. Marks open only on a word, never on a space, so they hug the text.
+    private static func emphasisMarks(_ s: NSAttributedString, marks: [(NSAttributedString.Key, String)],
+                                      from start: Int, to end: Int) -> [(Int, String)] {
+        guard start < end else { return [] }
+        let none = [Bool](repeating: false, count: marks.count)
+        let ns = s.string as NSString
+        var inserts: [(Int, String)] = []
+        // Which marks each character has. Spaces take what both sides share, so marks hug words.
+        var flags: [[Bool]] = []
+        for i in start..<end {
+            let attachment = s.attribute(.attachment, at: i, effectiveRange: nil)
+            if attachment != nil && !(attachment is LinkChipAttachment) {
+                flags.append(none)
+            } else {
+                flags.append(marks.map { s.attribute($0.0, at: i, effectiveRange: nil) != nil })
+            }
+        }
+        let isSpace = (start..<end).map { i -> Bool in
+            let c = ns.character(at: i)
+            return c == 0x20 || c == 0x09 || c == 0xA0 || c == 0x2028
+        }
+        for i in flags.indices where isSpace[i] {
+            let before = flags[..<i].indices.last { !isSpace[$0] }.map { flags[$0] } ?? none
+            let after = flags[(i + 1)...].indices.first { !isSpace[$0] }.map { flags[$0] } ?? none
+            flags[i] = zip(before, after).map { $0 && $1 }
+        }
+        // Opens and closes marks at each change, closing in the reverse of the order opened.
+        var open: [String] = []
+        func transition(at index: Int, to next: [Bool], opening: Bool) {
+            var text = ""
+            let want = zip(next, marks.map(\.1)).map { ($0, $1) }
+            // Close down to the first open mark that should no longer be open.
+            if let firstWrong = open.firstIndex(where: { mark in !(want.first { $0.1 == mark }!.0) }) {
+                for mark in open[firstWrong...].reversed() { text += mark }
+                open.removeSubrange(firstWrong...)
+            }
+            for (on, mark) in want where opening && on && !open.contains(mark) {
+                text += mark
+                open.append(mark)
+            }
+            if !text.isEmpty { inserts.append((index, text)) }
+        }
+        for (offset, f) in flags.enumerated() {
+            transition(at: start + offset, to: f, opening: !isSpace[offset])
+        }
+        transition(at: end, to: none, opening: false)
+        return inserts
     }
 
     static func rtfData(for s: NSAttributedString, fontSize: CGFloat) -> Data? {

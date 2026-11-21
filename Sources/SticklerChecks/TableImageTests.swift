@@ -1,0 +1,259 @@
+import AppKit
+import UniformTypeIdentifiers
+@testable import SticklerKit
+
+/// Images in table cells: how they're kept, laid out, pasted, copied and changed.
+@MainActor
+struct TableImageTests {
+    private func file(_ width: Int, _ height: Int, color: NSColor = .systemRed) throws -> String {
+        try require(ImageStore.shared.add(ImageTests.png(width: width, height: height, color: color), type: .png))
+    }
+
+    /// A private pasteboard standing in for the clipboard while `body` runs.
+    private func withClipboard(_ items: [(NSPasteboard.PasteboardType, Data)], _ body: (NSPasteboard) throws -> Void) rethrows {
+        let pb = NSPasteboard(name: NSPasteboard.Name("stickler-test-\(UUID().uuidString)"))
+        defer { pb.releaseGlobally() }
+        pb.declareTypes(items.map(\.0), owner: nil)
+        for (type, data) in items { pb.setData(data, forType: type) }
+        let saved = NoteTextView.imagePasteboard
+        NoteTextView.imagePasteboard = pb
+        defer { NoteTextView.imagePasteboard = saved }
+        try body(pb)
+    }
+
+    func imagesStayWithTheirCells() throws {
+        let image = TableImage(file: try file(4, 4))
+        var t = TableContent(cells: [["a", "b"], ["c", "d"]])
+        expect(t.images == [[nil, nil], [nil, nil]])
+        t.setImage(image, row: 0, column: 1)
+        // An image takes the place of the cell's text.
+        expect(t.cells == [["a", ""], ["c", "d"]])
+        expect(t.image(row: 0, column: 1) == image && t.allImages == [image])
+        t.insertColumn(at: 0)
+        t.insertRow(at: 0)
+        expect(t.image(row: 1, column: 2) == image)
+        t.moveRow(1, to: 2)
+        t.moveColumn(2, to: 0)
+        expect(t.image(row: 2, column: 0) == image)
+        t.removeRow(at: 0)
+        t.removeColumn(at: 1)
+        expect(t.image(row: 1, column: 0) == image)
+        expect(t.cells == [["d", "c"], ["", "a"]])
+        // A cell with an image isn't empty, so it isn't pruned.
+        var u = TableContent(cells: [["x", ""], ["", ""]])
+        u.setImage(image, row: 1, column: 1)
+        expect(!u.pruneEmptyEdges())
+        u.setImage(nil, row: 1, column: 1)
+        expect(u.pruneEmptyEdges() && u.cells == [["x"]] && u.images == [[nil]])
+        // Images are left out of Markdown, as they are from the rest of the note.
+        expect(t.markdown.hasSuffix("|  | a |"))
+    }
+
+    func savesAndLoads() throws {
+        let image = TableImage(file: try file(6, 3), background: .dark, crop: NoteImage.Crop(x: 0, y: 0, width: 0.5, height: 1))
+        var content = TableContent(cells: [["a", "b"], ["c", ""]])
+        content.setImage(image, row: 1, column: 1)
+        let note = Note(text: "\u{FFFC}", tables: [NoteTable(location: 0, content: content)])
+        let data = try JSONEncoder().encode(note)
+        let decoded = try JSONDecoder().decode(Note.self, from: data)
+        expect(decoded.tables == note.tables)
+        // Saved sparsely, with the cell's position.
+        let json = try require(String(data: try JSONEncoder().encode(note.tables[0]), encoding: .utf8))
+        expect(json.contains(#""images":[{"#) && json.contains(#""row":1"#) && json.contains(#""file":"\#(image.file)""#))
+        // A table without images saves none, and one saved before images existed loads.
+        let plain = try require(String(data: try JSONEncoder().encode(NoteTable(location: 0, content: TableContent())), encoding: .utf8))
+        expect(!plain.contains("images"))
+        let old = try JSONDecoder().decode(NoteTable.self, from: Data(#"{"location":0,"cells":[["a"]]}"#.utf8))
+        expect(old.content.images == [[nil]])
+        // Images out of the table's range are dropped.
+        let odd = try JSONDecoder().decode(NoteTable.self, from: Data(#"{"location":0,"cells":[["a"]],"images":[{"row":4,"column":0,"file":"x.png"}]}"#.utf8))
+        expect(odd.content.allImages.isEmpty)
+        // The note's image files include its tables', so they aren't deleted as unused.
+        expect(decoded.imageFiles == [image.file])
+    }
+
+    func imagesFillTheirColumn() throws {
+        let font = NSFont.systemFont(ofSize: 14)
+        let m = TableMetrics(font: font)
+        let wide = TableImage(file: try file(400, 200))
+        let small = TableImage(file: try file(20, 10))
+        var content = TableContent(cells: [["hi", "", "x"]])
+        content.setImage(wide, row: 0, column: 1)
+        content.setImage(small, row: 0, column: 2)
+        var layout = TableLayout(content: content, metrics: m)
+        // A column with an image is as wide as its maximum, whatever the image's own size, and
+        // the image fills it.
+        expect(layout.columnWidths[1] == m.defaultMaxColumnWidth)
+        expect(layout.columnWidths[2] == m.defaultMaxColumnWidth)
+        let size = TableLayout.imageSize(small, columnWidth: layout.columnWidths[2], metrics: m)
+        expect(size.width == m.defaultMaxColumnWidth - 2 * m.padX)
+        expect(size.height == (size.width / 2).rounded())
+        expect(layout.rowHeights[0] == size.height + 2 * m.padY)
+        // Setting the column's maximum sets the image's size.
+        content.columnWidths[1] = 100
+        content.columnWidths[2] = 100
+        layout = TableLayout(content: content, metrics: m)
+        expect(layout.columnWidths[1] == 100)
+        expect(layout.rowHeights[0] == ((100 - 2 * m.padX) / 2).rounded() + 2 * m.padY)
+        let rect = layout.imageRect(wide, inCell: NSRect(x: 10, y: 20, width: 100, height: 60))
+        expect(rect.minX == 10 + m.padX && rect.minY == 20 + m.padY && rect.width == 100 - 2 * m.padX)
+        // A crop changes its shape: the right half of a 2:1 image is square.
+        var cropped = small
+        cropped.crop = NoteImage.Crop(x: 0.5, y: 0, width: 0.5, height: 1)
+        expect(abs(cropped.aspect - 1) < 0.01)
+    }
+
+    func pastingPutsTheImageInTheCell() throws {
+        let e = Editor()
+        e.loadWithTable("x\n@table", cells: [["a", "b"], ["c", "d"]])
+        let table = try require(e.table)
+        e.event { table.activate(e.cell(0, 1)) }
+        let data = ImageTests.png(width: 40, height: 20)
+        try withClipboard([(.png, data)]) { pb in
+            expect(table.editor.validateUserInterfaceItem(menuItem(#selector(NSText.paste(_:)))))
+            e.event { table.editor.paste(nil) }
+        }
+        let image = try require(table.content.image(row: 0, column: 1))
+        expect(ImageStore.shared.data(for: image.file) == data)
+        expect(e.cells == [["a", ""], ["c", "d"]])
+        expect(e.active == e.cell(0, 1) && table.activeImage == image)
+        // It's saved with the note, and undo takes it out again.
+        expect(e.view.tables.first?.content.image(row: 0, column: 1) == image)
+        e.undo.undo()
+        expect(e.cells == [["a", "b"], ["c", "d"]] && table.content.allImages.isEmpty)
+        e.undo.redo()
+        expect(table.content.image(row: 0, column: 1) == image)
+    }
+
+    func severalImagesGoDownTheColumn() throws {
+        let e = Editor()
+        e.loadWithTable("@table", cells: [["a"]])
+        let table = try require(e.table)
+        let urls = try (0..<3).map { i -> URL in
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("stickler-table-\(UUID().uuidString).png")
+            try ImageTests.png(width: 10 + i, height: 10).write(to: url)
+            return url
+        }
+        defer { urls.forEach { try? FileManager.default.removeItem(at: $0) } }
+        let pb = NSPasteboard(name: NSPasteboard.Name("stickler-test-\(UUID().uuidString)"))
+        defer { pb.releaseGlobally() }
+        pb.clearContents()
+        pb.writeObjects(urls as [NSURL])
+        e.event { table.activate(e.cell(0, 0)) }
+        e.event { _ = table.pasteImages(from: pb, at: e.cell(0, 0)) }
+        expect(table.content.rowCount == 3 && table.content.columnCount == 1)
+        expect(table.content.allImages.count == 3)
+        expect(table.cellSelection == TableView.CellRange(anchor: e.cell(0, 0), head: e.cell(2, 0)))
+    }
+
+    func imagesCopiedFromANoteKeepTheirCrop() throws {
+        let source = Editor()
+        let data = ImageTests.png(width: 30, height: 30)
+        try withClipboard([(.png, data)]) { _ in source.event { _ = source.view.pasteImages(from: NoteTextView.imagePasteboard) } }
+        source.event {
+            source.view.updateImage(at: 0, actionName: "Crop") { $0.crop = NSRect(x: 0, y: 0, width: 0.5, height: 0.5); $0.background = .white }
+        }
+        let pb = NSPasteboard(name: NSPasteboard.Name("stickler-test-\(UUID().uuidString)"))
+        defer { pb.releaseGlobally() }
+        source.select(0, 1)
+        expect(source.view.writeSelection(to: pb, types: source.view.writablePasteboardTypes))
+        expect(TableView.hasImages(pb))
+        let e = Editor()
+        e.loadWithTable("@table", cells: [["a"]])
+        let table = try require(e.table)
+        e.event { _ = table.pasteImages(from: pb, at: e.cell(0, 0)) }
+        let image = try require(table.content.image(row: 0, column: 0))
+        expect(image.file == source.view.images.first?.file)
+        expect(image.crop?.rect == NSRect(x: 0, y: 0, width: 0.5, height: 0.5) && image.background == .white)
+        // Text copied from a note isn't an image.
+        source.select(0, source.text.utf16.count)
+        source.event { source.view.insertText("words", replacementRange: source.view.selectedRange()) }
+        source.select(0, 5)
+        expect(source.view.writeSelection(to: pb, types: source.view.writablePasteboardTypes))
+        expect(!TableView.hasImages(pb) && TableView.tableImages(from: pb).isEmpty)
+    }
+
+    func typingReplacesTheImageAndDeleteRemovesIt() throws {
+        let image = TableImage(file: try file(8, 8))
+        let e = Editor()
+        e.loadWithTable("@table", cells: [["a", "b"]]) { $0.setImage(image, row: 0, column: 0) }
+        let table = try require(e.table)
+        e.event { table.activate(e.cell(0, 0)) }
+        expect(table.activeImage == image)
+        // No caret shows over the image.
+        expect(!table.editor.showsCaret)
+        e.typeInCell("z")
+        expect(e.cells == [["z", "b"]] && table.content.allImages.isEmpty)
+        e.undo.undo()
+        expect(table.content.image(row: 0, column: 0) == image && e.cells == [["", "b"]])
+        // Backspace takes it out, as one undoable step.
+        e.event { table.activate(e.cell(0, 0)) }
+        e.pressInCell(#selector(NSResponder.deleteBackward(_:)))
+        expect(table.content.allImages.isEmpty && e.active == e.cell(0, 0))
+        e.undo.undo()
+        expect(table.content.image(row: 0, column: 0) == image)
+        // Arrows go straight past it, as through an empty cell.
+        e.event { table.activate(e.cell(0, 0)) }
+        e.keyInCell(Key.right)
+        expect(e.active == e.cell(0, 1))
+    }
+
+    func copyingAndChangingACellsImage() throws {
+        let data = ImageTests.png(width: 12, height: 12)
+        let image = TableImage(file: try require(ImageStore.shared.add(data, type: .png)))
+        let e = Editor()
+        e.loadWithTable("@table", cells: [["a", "b"]]) { $0.setImage(image, row: 0, column: 1) }
+        let table = try require(e.table)
+        try withClipboard([]) { pb in
+            // ⌘C in the cell copies the image, as does ⌘C with just its cell selected.
+            e.event { table.activate(e.cell(0, 1)) }
+            expect(table.editor.validateUserInterfaceItem(menuItem(#selector(NSText.copy(_:)))))
+            e.event { table.editor.copy(nil) }
+            expect(pb.data(forType: .png) == data)
+            pb.clearContents()
+            e.event { table.selectCells(TableView.CellRange(anchor: e.cell(0, 1), head: e.cell(0, 1))) }
+            e.event { table.copy(nil) }
+            expect(pb.data(forType: .png) == data)
+            // Deleting selected cells takes their images out.
+            e.event { table.clearSelectedCells() }
+            expect(table.content.allImages.isEmpty)
+            e.undo.undo()
+            expect(table.content.image(row: 0, column: 1) == image)
+        }
+        // Its menu: no width or alignment (it fills its column), but a background, and deleting it.
+        e.event { table.activate(e.cell(0, 1)) }
+        let menu = NSMenu()
+        table.addImageItems(to: menu, for: e.cell(0, 1))
+        let titles = menu.items.map(\.title)
+        expect(!titles.contains("Maximum Width…") && !titles.contains("Fill Width") && !titles.contains("Align Left"))
+        expect(titles.contains("Copy Image") && titles.contains("Save Image…") && titles.contains("Delete Image"))
+        expect(!titles.contains("Remove Crop"))
+        let dark = try require(menu.item(withTitle: "Background")?.submenu?.item(withTitle: "Dark Gray"))
+        e.event { table.setCellImageBackground(dark) }
+        expect(table.content.image(row: 0, column: 1)?.background == .dark)
+        e.event { table.deleteCellImage(try? require(menu.item(withTitle: "Delete Image"))) }
+        expect(table.content.allImages.isEmpty)
+        e.undo.undo()
+        expect(table.content.image(row: 0, column: 1)?.background == .dark)
+        // A cell without an image gets no image items.
+        let other = NSMenu()
+        table.addImageItems(to: other, for: e.cell(0, 0))
+        expect(other.items.isEmpty)
+    }
+
+    private func menuItem(_ action: Selector) -> NSMenuItem {
+        NSMenuItem(title: "", action: action, keyEquivalent: "")
+    }
+}
+
+@MainActor
+let tableImageChecks: [(String, () throws -> Void)] = [
+    ("TableImageTests.imagesStayWithTheirCells", { try TableImageTests().imagesStayWithTheirCells() }),
+    ("TableImageTests.savesAndLoads", { try TableImageTests().savesAndLoads() }),
+    ("TableImageTests.imagesFillTheirColumn", { try TableImageTests().imagesFillTheirColumn() }),
+    ("TableImageTests.pastingPutsTheImageInTheCell", { try TableImageTests().pastingPutsTheImageInTheCell() }),
+    ("TableImageTests.severalImagesGoDownTheColumn", { try TableImageTests().severalImagesGoDownTheColumn() }),
+    ("TableImageTests.imagesCopiedFromANoteKeepTheirCrop", { try TableImageTests().imagesCopiedFromANoteKeepTheirCrop() }),
+    ("TableImageTests.typingReplacesTheImageAndDeleteRemovesIt", { try TableImageTests().typingReplacesTheImageAndDeleteRemovesIt() }),
+    ("TableImageTests.copyingAndChangingACellsImage", { try TableImageTests().copyingAndChangingACellsImage() }),
+]

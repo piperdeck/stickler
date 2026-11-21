@@ -181,6 +181,17 @@ enum Snapshots {
         return note
     }
 
+    /// Images in a table's cells: each fills its column, one of them set narrower.
+    static func tableImagesNote() -> Note {
+        let images = imagesNote()
+        var content = TableContent(cells: [["Plant", "Photo"], ["Fern", ""], ["Moss", ""]], columnWidths: [nil, 120])
+        content.setImage(TableImage(file: images.images[0].file), row: 1, column: 1)
+        content.setImage(TableImage(file: images.images[1].file, background: .white), row: 2, column: 1)
+        var note = Note(text: "Garden\n\u{FFFC}\nend", tables: [NoteTable(location: 7, content: content)])
+        note.frame = NSRect(x: 200, y: 300, width: 300, height: 360)
+        return note
+    }
+
     /// Date stamps, inline in the text.
     static func stampsNote() -> Note {
         let text = "Standup notes\n• Called Sam at \u{FFFC} about the launch\n[ ] Ship by \u{FFFC}"
@@ -223,9 +234,12 @@ enum Snapshots {
         // The hotel's cell starts with a link chip.
         var hotel = [[NoteLink]](repeating: [], count: 3)
         hotel[0] = [NoteLink(location: 0, url: "https://example.com/seaview", title: "Seaview Hotel")]
-        let budget = TableContent(cells: [["Item", "Cost", "Who"], ["Train", "84.50", "Sam"], ["\u{FFFC}, two nights by the sea", "310", "Alex"],
+        var budget = TableContent(cells: [["Item", "Cost", "Who"], ["Train", "84.50", "Sam"], ["\u{FFFC}, two nights by the sea `B&B`", "310", "Alex"],
                                           ["Dinner", "62", ""]],
                                   links: [[[], [], []], [[], [], []], hotel, [[], [], []]], frozenRows: 1)
+        // Bold headers, an italic phrase and some code, to show formatting in cells.
+        budget.formatting[0] = [CellFormatting(["bold": [Span(0, 4)]]), CellFormatting(["bold": [Span(0, 4)]]), CellFormatting(["bold": [Span(0, 3)]])]
+        budget.formatting[2][0] = CellFormatting(["italic": [Span(3, 21)]])
         let wide = TableContent(cells: [["Day", "Morning", "Afternoon", "Evening", "Notes"],
                                         ["Fri", "Leave early", "Check in", "Walk the pier", "Bring the good camera and spare batteries"],
                                         ["Sat", "Market", "Museum", "Concert", "Tickets are in the email from June"]],
@@ -388,6 +402,13 @@ enum Snapshots {
                 view.enclosingScrollView?.reflectScrolledClipView(clip)
             }
             try capture(tables.window!, to: out.appendingPathComponent("note-tables-sticky-\(name).png"))
+
+            let tableImages = NoteWindowController(note: tableImagesNote(), store: store)
+            tableImages.window?.appearance = NSAppearance(named: appearance)
+            if let view = tableImages.window?.contentView?.firstDescendant(of: NoteTextView.self) {
+                view.tableView(at: 7)?.activate(TableView.Cell(row: 2, column: 1))
+            }
+            try capture(tableImages.window!, to: out.appendingPathComponent("note-table-images-\(name).png"))
 
             let rows = NoteMacro.all.map { CompletionMenu.Row(title: ":" + $0.name, detail: $0.summary) }
             let menu = CompletionMenu(content: CompletionMenu.Content(rows: rows, selected: 1, anchor: 0),
