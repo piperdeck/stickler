@@ -246,6 +246,11 @@ public struct Note: Codable, Identifiable, Equatable {
         return out + ns.substring(from: loc)
     }
 
+    /// The files of every image the note uses, in its text or in its tables' cells.
+    public var imageFiles: [String] {
+        images.map(\.file) + tables.flatMap { $0.content.allImages.map(\.file) }
+    }
+
     /// Whether every word in `terms` appears in the note's text, link titles or addresses, or tables.
     /// A term like `#name` instead matches a note with a tag that starts with `name`.
     public func matches(_ terms: [String]) -> Bool {

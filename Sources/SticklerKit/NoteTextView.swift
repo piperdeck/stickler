@@ -2564,7 +2564,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         return menu
     }
 
-    private static func swatch(_ color: NSColor) -> NSImage {
+    static func swatch(_ color: NSColor) -> NSImage {
         NSImage(size: NSSize(width: 14, height: 14), flipped: false) { rect in
             let square = NSBezierPath(rect: rect.insetBy(dx: 1, dy: 1))
             color.setFill()
@@ -2625,9 +2625,14 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     /// Saves a copy of the image's file, exactly as it was pasted; or, when it's cropped, the
     /// part that's shown, as PNG.
     @objc func saveImage(_ sender: Any?) {
-        guard let (_, attachment) = imageIndex(sender), let window else { return }
+        guard let (_, attachment) = imageIndex(sender) else { return }
+        saveImage(of: attachment.block)
+    }
+
+    /// Asks where to save a copy of `block`'s image (see `saveImage(_:)`).
+    func saveImage(of block: ImageBlock) {
+        guard let window else { return }
         let store = ImageStore.shared
-        let block = attachment.block
         let source = store.url(for: block.file)
         guard FileManager.default.fileExists(atPath: source.path) else { NSSound.beep(); return }
         let cropped = block.crop != nil ? block.croppedPNG : nil

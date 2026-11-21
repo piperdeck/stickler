@@ -289,6 +289,9 @@ final class TableView: NSView {
     }
 
     private func drawCell(_ element: Element, metrics m: TableMetrics) {
+        if let image = content.image(row: element.row, column: element.column) {
+            return drawImage(image, in: element)
+        }
         // The cell being edited shows its editor instead.
         if let cell = active, cell.row == element.row, cell.column == element.column { return }
         let text = content.cells[element.row][element.column]
@@ -296,6 +299,39 @@ final class TableView: NSView {
         element.rect.clip()
         CellText.draw(text, font: font, color: Theme.text, width: element.rect.width - 2 * m.padX,
                       at: NSPoint(x: element.rect.minX + m.padX, y: element.rect.minY + m.padY))
+    }
+
+    /// A cell's image, across the cell's width, cut off where the row is set shorter than it.
+    private func drawImage(_ image: TableImage, in element: Element) {
+        let rect = layout.imageRect(image, inCell: element.rect)
+        let block = imageBlock(for: image)
+        NSRect(x: element.rect.minX + 1, y: element.rect.minY + 1, width: element.rect.width - 1, height: element.rect.height - 1).clip()
+        if let background = image.background {
+            background.color.setFill()
+            rect.fill()
+        }
+        if let picture = block.image {
+            picture.draw(in: rect, from: block.sourceRect, operation: .sourceOver, fraction: 1, respectFlipped: true,
+                         hints: [.interpolation: NSImageInterpolation.high.rawValue])
+        } else {
+            NSColor.labelColor.withAlphaComponent(0.06).setFill()
+            rect.fill()
+            let text = "Image not found" as NSString
+            let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor]
+            let size = text.size(withAttributes: attrs)
+            text.draw(at: NSPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2), withAttributes: attrs)
+        }
+    }
+
+    private var imageBlocks: [TableImage: ImageBlock] = [:]
+
+    /// The image as one in the note's text, kept for drawing (which caches the cropped image).
+    func imageBlock(for image: TableImage) -> ImageBlock {
+        if let block = imageBlocks[image] { return block }
+        if imageBlocks.count > 64 { imageBlocks.removeAll() }
+        let block = image.block
+        imageBlocks[image] = block
+        return block
     }
 
     private func drawHandle(_ element: Element, tableActive: Bool) {
@@ -456,8 +492,13 @@ final class TableView: NSView {
         textView?.tableDidChange(block)
     }
 
+    /// The image in the cell being edited, if it holds one.
+    var activeImage: TableImage? { active.flatMap { content.image(row: $0.row, column: $0.column) } }
+
     private func loadEditor() {
         guard let cell = active else { return }
+        // A cell with an image shows no caret: typing replaces the image, as it would selected text.
+        editor.insertionPointColor = activeImage != nil ? .clear : Theme.text
         let text = content.cells[cell.row][cell.column]
         guard editor.string != text || editor.font != font else { return }
         editor.isLoading = true
@@ -479,6 +520,10 @@ final class TableView: NSView {
             sessionRegistered = true
         }
         block.content.cells[cell.row][cell.column] = editor.string
+        if activeImage != nil {
+            block.content.images[cell.row][cell.column] = nil
+            editor.insertionPointColor = Theme.text
+        }
         textView.tableDidChange(block)
     }
 
@@ -490,6 +535,7 @@ final class TableView: NSView {
             if cell.row >= content.rowCount || cell.column >= content.columnCount {
                 active = Cell(row: min(cell.row, content.rowCount - 1), column: min(cell.column, content.columnCount - 1))
             }
+            editor.insertionPointColor = activeImage != nil ? .clear : Theme.text
             if let cell = active, editor.string != content.cells[cell.row][cell.column] {
                 let selection = editor.selectedRange()
                 loadEditor()
@@ -834,7 +880,10 @@ final class TableView: NSView {
             while content.rowCount <= end.row { content.insertRow(at: content.rowCount) }
             while content.columnCount <= end.column { content.insertColumn(at: content.columnCount) }
             for (r, row) in grid.enumerated() {
-                for (c, text) in row.enumerated() { content.cells[origin.row + r][origin.column + c] = text }
+                for (c, text) in row.enumerated() {
+                    content.cells[origin.row + r][origin.column + c] = text
+                    content.images[origin.row + r][origin.column + c] = nil
+                }
             }
         }
         selectCells(CellRange(anchor: origin, head: end))
@@ -853,7 +902,10 @@ final class TableView: NSView {
         guard let selection = cellSelection else { return }
         update(actionName) { content in
             for row in selection.rows where row < content.rowCount {
-                for column in selection.columns where column < content.columnCount { content.cells[row][column] = "" }
+                for column in selection.columns where column < content.columnCount {
+                    content.cells[row][column] = ""
+                    content.images[row][column] = nil
+                }
             }
         }
         needsDisplay = true
@@ -906,6 +958,11 @@ final class TableView: NSView {
     }
 
     @objc func copy(_ sender: Any?) {
+        // A lone cell with an image copies the image.
+        if let selection = cellSelection, selection.rows.count == 1, selection.columns.count == 1,
+           let image = content.image(row: selection.anchor.row, column: selection.anchor.column) {
+            return copyImage(image)
+        }
         guard let text = selectedCellsText else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
@@ -919,6 +976,7 @@ final class TableView: NSView {
     /// Pasting starts at the first selected cell.
     @objc func paste(_ sender: Any?) {
         guard let selection = cellSelection else { return }
+        if pasteImages(from: NoteTextView.imagePasteboard, at: selection.topLeft) { return }
         if let text = NSPasteboard.general.string(forType: .string), let grid = Self.grid(from: text) {
             return pasteCells(grid, at: selection.topLeft)
         }
@@ -1131,6 +1189,7 @@ final class TableView: NSView {
         case .columnEdge: return .resizeLeftRight
         case .rowEdge: return .resizeUpDown
         case .columnHandle, .rowHandle: return .openHand
+        case .cell(let cell) where content.image(row: cell.row, column: cell.column) != nil: return .arrow
         default: return .iBeam
         }
     }
@@ -1256,6 +1315,7 @@ final class TableView: NSView {
                 enabled: rows.contains { content.rowHeights[$0] != nil }, lines: rows)
         case .cell(let cell):
             if active != cell { activate(cell) }
+            addImageItems(to: menu, for: cell)
             rowItems(cell.row)
             menu.addItem(.separator())
             columnItems(cell.column)
@@ -1481,6 +1541,11 @@ final class TableCellEditor: NSTextView {
             return noteUndoManager?.canRedo == true
         case #selector(moveLinesUp(_:)), #selector(moveLinesDown(_:)):
             return table != nil
+        case #selector(copy(_:)) where table?.activeImage != nil, #selector(cut(_:)) where table?.activeImage != nil,
+             #selector(delete(_:)) where table?.activeImage != nil:
+            return true
+        case #selector(paste(_:)) where table?.active != nil && TableView.hasImages(NoteTextView.imagePasteboard):
+            return true
         default:
             return super.validateUserInterfaceItem(item)
         }
@@ -1515,6 +1580,9 @@ final class TableCellEditor: NSTextView {
             break
         case #selector(cancelOperation(_:)), #selector(complete(_:)):
             table.textView?.selectTable(table)
+        case _ where table.activeImage != nil && NSStringFromSelector(selector).hasPrefix("delete"):
+            // Backspace, Delete and the like take out the cell's image.
+            table.removeActiveImage()
         default:
             super.doCommand(by: selector)
         }
@@ -1526,8 +1594,28 @@ final class TableCellEditor: NSTextView {
     @objc func moveLinesDown(_ sender: Any?) { moveToEndOfParagraph(sender) }
 
     override func paste(_ sender: Any?) {
+        // Images go in the cell in place of its text.
+        if let table, let cell = table.active, table.pasteImages(from: NoteTextView.imagePasteboard, at: cell) { return }
         guard let text = NSPasteboard.general.string(forType: .string) else { return super.paste(sender) }
         paste(text: text)
+    }
+
+    // In a cell with an image, which has no text to select, the image is what's copied and deleted.
+
+    override func copy(_ sender: Any?) {
+        guard let table, let image = table.activeImage else { return super.copy(sender) }
+        table.copyImage(image)
+    }
+
+    override func cut(_ sender: Any?) {
+        guard let table, let image = table.activeImage else { return super.cut(sender) }
+        table.copyImage(image)
+        table.removeActiveImage()
+    }
+
+    override func delete(_ sender: Any?) {
+        guard let table, table.activeImage != nil else { return super.delete(sender) }
+        table.removeActiveImage()
     }
 
     /// Text with tabs or line breaks fills cells, a row per line and a column per tab, starting
