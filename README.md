@@ -40,6 +40,7 @@ scripts/build.sh install    # also copies it to /Applications
 | Leave a table | ⌘Return (to the line after it), ⌘↑ from the top row (to the line before it), Escape (selects the whole table) |
 | Paste rows and columns into a table | Paste text with tabs and line breaks (from a spreadsheet, say): each line fills a row and each tab starts a new column, from the current cell, adding rows and columns as needed |
 | Select several cells, rows or columns | Drag across cells, Shift-click a cell, or press Shift and an arrow in a cell whose text is all selected. Click a row or column's grab handle to select it (Shift-click for more). Delete empties the selected cells; ⌘C and ⌘X copy them as tab-separated text |
+| Bold, italic or code in a table | ⌘B and ⌘I (or the title bar and Format menu) format the selected text in a cell, or what you type next; with several cells selected, they format all of their text. Type `` ` `` around text, or select it and type `` ` ``, for code (or ⌥⌘C) |
 | Move a row or column | ⌃⌥⌘ and an arrow, or drag its grab handle |
 | Resize a column or row | Drag the right edge of a column's handle or the lower edge of a row's, or ⌃⌘ and an arrow |
 | Freeze rows or columns, insert or delete them, set a maximum size | Right-click a grab handle |
@@ -110,7 +111,9 @@ A table starts as a single cell, like a tiny spreadsheet in the note. Going into
 
 A cell can hold several lines: ⇧Return breaks the line. Each column is only as wide as its widest cell, up to a maximum (about 16 characters, until you set another), past which its text wraps; each row is as tall as its tallest cell, or a maximum you set. A slim grab handle sits above each column and beside each row: drag one to move its column or row, drag its outer edge to set the maximum size, or right-click it to insert or delete, freeze, or type in an exact maximum. ⌃⌘ and an arrow does the same for the cell you're in, 10 points at a time.
 
-A table wider than the note runs on under the note's edge; scroll sideways over it to see the rest. Up to three rows and three columns can be frozen. Frozen columns stay put while the rest of the table scrolls under them, and frozen rows stick to the top of the note while the table scrolls up past them, just like the grab handles do. Undo takes back a cell's whole edit at once. Copied to another app, a table becomes a Markdown table, and pasting a Markdown table into a note makes it a table again. Archive search finds text in tables.
+A table wider than the note runs on under the note's edge; scroll sideways over it to see the rest. Up to three rows and three columns can be frozen. Frozen columns stay put while the rest of the table scrolls under them, and frozen rows stick to the top of the note while the table scrolls up past them, just like the grab handles do. Undo takes back a cell's whole edit at once.
+
+Text in a cell can be bold, italic or inline code, just like the note's text. ⌘B and ⌘I (or the title bar's buttons, or the Format menu) apply to the selected text in the cell you're in, or to what you type next, each as its own undo step; with several cells, rows or columns selected, they format all their text at once, and Code (⌥⌘C) makes each cell's whole text code. Code is never bold or italic. Copying text or cells keeps their formatting: pasted into another cell, a table, a note or another app (as rich text), it stays bold or italic, and bold or italic text from a note or another app keeps it in a cell. Copied to another app, a table becomes a Markdown table, with `**bold**` and `*italic*`, and pasting a Markdown table into a note makes it a table again. Archive search finds text in tables.
 
 ## Where notes live
 
