@@ -181,7 +181,7 @@ struct TableImageTests {
         e.event { table.activate(e.cell(0, 0)) }
         expect(table.activeImage == image)
         // No caret shows over the image.
-        expect(table.editor.insertionPointColor == .clear)
+        expect(!table.editor.showsCaret)
         e.typeInCell("z")
         expect(e.cells == [["z", "b"]] && table.content.allImages.isEmpty)
         e.undo.undo()

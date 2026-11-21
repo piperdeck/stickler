@@ -498,7 +498,7 @@ final class TableView: NSView {
     private func loadEditor() {
         guard let cell = active else { return }
         // A cell with an image shows no caret: typing replaces the image, as it would selected text.
-        editor.insertionPointColor = activeImage != nil ? .clear : Theme.text
+        editor.showsCaret = activeImage == nil
         let text = content.cells[cell.row][cell.column]
         guard editor.string != text || editor.font != font else { return }
         editor.isLoading = true
@@ -522,7 +522,7 @@ final class TableView: NSView {
         block.content.cells[cell.row][cell.column] = editor.string
         if activeImage != nil {
             block.content.images[cell.row][cell.column] = nil
-            editor.insertionPointColor = Theme.text
+            editor.showsCaret = true
         }
         textView.tableDidChange(block)
     }
@@ -535,7 +535,7 @@ final class TableView: NSView {
             if cell.row >= content.rowCount || cell.column >= content.columnCount {
                 active = Cell(row: min(cell.row, content.rowCount - 1), column: min(cell.column, content.columnCount - 1))
             }
-            editor.insertionPointColor = activeImage != nil ? .clear : Theme.text
+            editor.showsCaret = activeImage == nil
             if let cell = active, editor.string != content.cells[cell.row][cell.column] {
                 let selection = editor.selectedRange()
                 loadEditor()
@@ -1507,6 +1507,15 @@ final class TableCellEditor: NSTextView {
         isContinuousSpellCheckingEnabled = false
         smartInsertDeleteEnabled = false
         focusRingType = .none
+        caretColor = insertionPointColor
+    }
+
+    /// The caret's usual color.
+    private var caretColor: NSColor = .textColor
+
+    /// Whether the caret shows. In a cell with an image, which has no text, it doesn't.
+    var showsCaret: Bool = true {
+        didSet { if showsCaret != oldValue { insertionPointColor = showsCaret ? caretColor : .clear } }
     }
 
     override init(frame frameRect: NSRect, textContainer container: NSTextContainer?) {
