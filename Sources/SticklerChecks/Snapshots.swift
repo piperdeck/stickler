@@ -220,8 +220,12 @@ enum Snapshots {
     /// Tables: a small one with a frozen header row, and one wider than the note with a frozen column.
     static func tablesNote() -> Note {
         let text = "# Trip\n\u{FFFC}\nPacking\n\u{FFFC}\nend"
-        let budget = TableContent(cells: [["Item", "Cost", "Who"], ["Train", "84.50", "Sam"], ["Hotel, two nights by the sea", "310", "Alex"],
-                                          ["Dinner", "62", ""]], frozenRows: 1)
+        // The hotel's cell starts with a link chip.
+        var hotel = [[NoteLink]](repeating: [], count: 3)
+        hotel[0] = [NoteLink(location: 0, url: "https://example.com/seaview", title: "Seaview Hotel")]
+        let budget = TableContent(cells: [["Item", "Cost", "Who"], ["Train", "84.50", "Sam"], ["\u{FFFC}, two nights by the sea", "310", "Alex"],
+                                          ["Dinner", "62", ""]],
+                                  links: [[[], [], []], [[], [], []], hotel, [[], [], []]], frozenRows: 1)
         let wide = TableContent(cells: [["Day", "Morning", "Afternoon", "Evening", "Notes"],
                                         ["Fri", "Leave early", "Check in", "Walk the pier", "Bring the good camera and spare batteries"],
                                         ["Sat", "Market", "Museum", "Concert", "Tickets are in the email from June"]],
