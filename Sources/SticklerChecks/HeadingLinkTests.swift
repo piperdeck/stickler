@@ -256,4 +256,18 @@ let headingLinkChecks: [(String, () throws -> Void)] = [
     ("HeadingLinkTests.menuListsHeadingsAndGivesThemAnchors", { try HeadingLinkTests().menuListsHeadingsAndGivesThemAnchors() }),
     ("HeadingLinkTests.followingALinkToAnotherNoteOpensIt", { HeadingLinkTests().followingALinkToAnotherNoteOpensIt() }),
     ("HeadingLinkTests.exportedAndCopiedLinks", { HeadingLinkTests().exportedAndCopiedLinks() }),
+    ("HeadingLinkTests.notesTitledByLinksToEachOtherDoNotLoop", { HeadingLinkTests().notesTitledByLinksToEachOtherDoNotLoop() }),
 ]
+
+extension HeadingLinkTests {
+    func notesTitledByLinksToEachOtherDoNotLoop() {
+        defer { cleanUp() }
+        let notes = makeNotes()
+        let a = notes.newNote(), b = notes.newNote()
+        let toB = insertChip(NoteLinkTarget(note: b.note.id).url, into: a.textView)
+        _ = insertChip(NoteLinkTarget(note: a.note.id).url, into: b.textView)
+        expect(!toB.displayTitle.isEmpty)
+        a.window?.close()
+        b.window?.close()
+    }
+}

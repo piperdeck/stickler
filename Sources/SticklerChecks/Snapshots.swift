@@ -119,7 +119,8 @@ enum Snapshots {
     /// Link chips: with and without icons, in a heading, a list, and with a long title.
     static func linksNote() -> Note {
         let c = "\u{FFFC}"
-        let text = "## Reading \(c)\nStart with \(c) then the guide.\n• \(c)\n• Later: \(c)"
+        let id = UUID()
+        let text = "## Reading \(c)\nStart with \(c) then the guide.\n• \(c)\n• Later: \(c)\nBack to \(c)"
         let icon = NSImage(size: NSSize(width: 64, height: 64), flipped: false) { r in
             NSColor.systemOrange.setFill()
             NSBezierPath(roundedRect: r, xRadius: 14, yRadius: 14).fill()
@@ -142,8 +143,9 @@ enum Snapshots {
             NoteLink(location: locations[2], url: "https://example.com/a/very/long/path",
                      title: "A remarkably long page title that will not fit on one line of a note", icon: LinkChip.pngData(icon)),
             NoteLink(location: locations[3], url: "https://news.ycombinator.com", title: ""),
+            NoteLink(location: locations[4], url: NoteLinkTarget(note: id, fragment: "hreading").url, title: "Reading"),
         ]
-        var note = Note(text: text, links: links)
+        var note = Note(id: id, text: text, links: links, anchors: [NoteAnchor(location: 0, id: "hreading")])
         note.frame = NSRect(x: 200, y: 300, width: 300, height: 200)
         return note
     }
@@ -465,10 +467,16 @@ enum Snapshots {
             try capture(toasted.window!, to: out.appendingPathComponent("note-toast-\(name).png"))
 
             let chip = LinkChip(url: "https://swift.org", title: "Swift")
-            let editor = LinkChipEditor(chip: chip, isNew: false) { _ in }
+            let editor = LinkChipEditor(chip: chip, isNew: false, targetMenu: { _ in NSMenu() }) { _ in }
             let editorWindow = NSWindow(contentViewController: editor)
             editorWindow.appearance = NSAppearance(named: appearance)
             try capture(editorWindow, to: out.appendingPathComponent("link-editor-\(name).png"))
+
+            let headingChip = LinkChip(url: NoteLinkTarget(note: UUID(), fragment: "habc1234").url)
+            let headingEditor = LinkChipEditor(chip: headingChip, isNew: false, targetMenu: { _ in NSMenu() }) { _ in }
+            let headingWindow = NSWindow(contentViewController: headingEditor)
+            headingWindow.appearance = NSAppearance(named: appearance)
+            try capture(headingWindow, to: out.appendingPathComponent("link-editor-heading-\(name).png"))
 
             let folds = NoteWindowController(note: foldsNote(), store: store)
             folds.window?.appearance = NSAppearance(named: appearance)

@@ -233,6 +233,8 @@ public final class NotesController {
 // MARK: - Links to notes and headings
 
 extension NotesController: NoteLinkProvider {
+    nonisolated(unsafe) private static var resolvingTitles = Set<UUID>()
+
     /// A note's headings: from its window while it's open, so they're always up to date.
     private func headings(of id: UUID) -> [NoteHeading]? {
         if let controller = controllers[id] { return controller.textView.headings }
@@ -245,6 +247,10 @@ extension NotesController: NoteLinkProvider {
     }
 
     func title(for target: NoteLinkTarget) -> String? {
+        // A note whose title holds a link to a note whose title links back can't go round forever.
+        guard !NotesController.resolvingTitles.contains(target.note) else { return nil }
+        NotesController.resolvingTitles.insert(target.note)
+        defer { NotesController.resolvingTitles.remove(target.note) }
         guard let fragment = target.fragment else { return title(of: target.note) }
         return headings(of: target.note).flatMap { HeadingLinks.resolve(fragment, in: $0)?.text }
     }
