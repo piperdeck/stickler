@@ -8,6 +8,7 @@ public final class NotesController {
 
     public init(store: NoteStore) {
         self.store = store
+        NoteTextView.noteLinks = self
     }
 
     public var hasOpenNotes: Bool { !controllers.isEmpty }
@@ -177,14 +178,17 @@ public final class NotesController {
         }
     }
 
-    /// Brings a note to the front, restoring it from the archive if need be. Used by
-    /// stickler://note/<id> links.
-    public func open(_ id: UUID) {
-        if let controller = controllers[id] {
-            controller.window?.makeKeyAndOrderFront(nil)
-        } else if let note = store.note(id) {
+    /// Brings a note to the front, restoring it from the archive if need be, and shows the
+    /// heading `heading` names (its anchor, or its Markdown name or text), if it's given.
+    /// Used by stickler://note/<id> and stickler://note/<id>#<heading> links.
+    @discardableResult
+    public func open(_ id: UUID, heading: String? = nil) -> Bool {
+        if controllers[id] == nil, let note = store.note(id) {
             if note.isArchived { restore([id]) } else { show(note, makeKey: true) }
         }
+        guard let controller = controllers[id] else { return false }
+        controller.reveal(heading: heading)
+        return true
     }
 
     public func showArchive() {
@@ -223,5 +227,57 @@ public final class NotesController {
                             width: size.width, height: size.height)
         store.save(note)
         return note
+    }
+}
+
+// MARK: - Links to notes and headings
+
+extension NotesController: NoteLinkProvider {
+    /// A note's headings: from its window while it's open, so they're always up to date.
+    private func headings(of id: UUID) -> [NoteHeading]? {
+        if let controller = controllers[id] { return controller.textView.headings }
+        return store.note(id).map(HeadingLinks.headings(of:))
+    }
+
+    private func title(of id: UUID) -> String? {
+        guard let note = controllers[id]?.note ?? store.note(id) else { return nil }
+        let title = (controllers[id]?.window?.title).flatMap { $0.isEmpty ? nil : $0 } ?? note.title
+        return title.isEmpty ? "New Note" : title
+    }
+
+    func title(for target: NoteLinkTarget) -> String? {
+        guard let fragment = target.fragment else { return title(of: target.note) }
+        return headings(of: target.note).flatMap { HeadingLinks.resolve(fragment, in: $0)?.text }
+    }
+
+    func open(_ target: NoteLinkTarget) -> Bool { open(target.note, heading: target.fragment) }
+
+    func linkableNotes() -> [LinkableNote] {
+        let open = store.openNotes
+            .filter { note in
+                controllers[note.id].map { !$0.textView.plainText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                    ?? !note.isBlank
+            }
+            .compactMap { note -> LinkableNote? in
+                guard let title = title(of: note.id) else { return nil }
+                return LinkableNote(id: note.id, title: title, isArchived: false, headings: headings(of: note.id) ?? [])
+            }
+            .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        let archived = store.archivedNotes.filter { !$0.isBlank }.prefix(50).map { note in
+            LinkableNote(id: note.id, title: note.title.isEmpty ? "New Note" : note.title, isArchived: true,
+                         headings: HeadingLinks.headings(of: note))
+        }
+        return open + archived
+    }
+
+    func anchor(for heading: NoteHeading, inNote id: UUID) -> String? {
+        if let controller = controllers[id] { return controller.textView.ensureAnchor(forParagraphAt: heading.location) }
+        guard var note = store.note(id) else { return nil }
+        if let existing = HeadingLinks.headings(of: note).first(where: { $0.location == heading.location })?.anchor { return existing }
+        let anchor = HeadingLinks.newAnchorID()
+        note.anchors.append(NoteAnchor(location: heading.location, id: anchor))
+        note.anchors.sort { $0.location < $1.location }
+        store.save(note)
+        return anchor
     }
 }

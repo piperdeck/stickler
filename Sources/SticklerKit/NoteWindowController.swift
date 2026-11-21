@@ -73,8 +73,10 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         chrome.bar.controller = self
         chrome.titleField.delegate = self
         chrome.titleField.onDoubleClick = { [weak self] in self?.beginEditingTitle() }
+        textView.noteID = note.id
         textView.setContent(NoteDocument.attributedString(note))
         textView.onFoldChange = { [weak self] in self?.scheduleSave() }
+        textView.onAnchorChange = { [weak self] in self?.scheduleSave() }
         let id = note.id
         textView.otherNotesTags = { [weak store] in store?.tagLists(excluding: id) ?? [] }
         textView.onChipChange = { [weak self] in
@@ -183,6 +185,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         note.tables = textView.tables
         note.stamps = textView.stamps
         note.collapsed = textView.collapsedParagraphs
+        note.anchors = textView.anchors
         note.fontSize = Double(textView.style.fontSize)
         note.font = textView.style.family
         note.frame = expandedFrame ?? note.frame
@@ -434,6 +437,21 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         guard isPeeking, !chrome.isPointerInside, !chrome.holdsBar, !chrome.titleField.isEditing else { return }
         if peekHeld, NSApp.isActive, window?.isKeyWindow == true { return }
         setPeeking(false)
+    }
+
+    /// Brings the note forward for a link to it, opening it up if it's collapsed, and shows
+    /// the heading the link names, if any. False when there's no such heading.
+    @discardableResult
+    func reveal(heading fragment: String?) -> Bool {
+        if isCollapsed, !isPeeking {
+            setPeeking(true, animated: false)
+            peekHeld = true
+        }
+        if !NSApp.isActive { NSApp.activate() }
+        window?.makeKeyAndOrderFront(nil)
+        window?.makeFirstResponder(textView)
+        guard let fragment else { return true }
+        return textView.revealHeading(fragment)
     }
 
     /// A click or key press in an open collapsed note keeps it open while it has focus.

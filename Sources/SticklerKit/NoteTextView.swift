@@ -75,6 +75,14 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     var tablePositioningScheduled = false
     /// The image being cropped, while one is.
     var cropSession: ImageCropSession?
+    /// The note this text belongs to, which links to its own headings name.
+    public var noteID: UUID?
+    /// The headings, worked out once after each edit.
+    var headingCache: [NoteHeading]?
+    /// Called when a heading is given an anchor, which isn't an edit but is saved.
+    var onAnchorChange: (() -> Void)?
+    /// Where links to other notes are looked up and followed. The notes controller.
+    nonisolated(unsafe) static weak var noteLinks: NoteLinkProvider?
 
     var noteLayoutManager: NoteLayoutManager { layoutManager as! NoteLayoutManager }
 
@@ -109,6 +117,10 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         ownedStorage.delegate = self
         for name in [Notification.Name.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
             NotificationCenter.default.addObserver(self, selector: #selector(undoneOrRedone(_:)), name: name, object: nil)
+        }
+        // Chips showing another note's title or heading follow it as it changes.
+        for name in [Notification.Name.noteHeadingsDidChange, .noteStoreDidChange] {
+            NotificationCenter.default.addObserver(self, selector: #selector(refreshNoteLinkChips(_:)), name: name, object: nil)
         }
         configure()
         updateDragTypeRegistration()
@@ -185,9 +197,11 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         ownedStorage.endEditing()
         isRestyling = false
         hoveredFold = nil
+        headingCache = nil
         refreshFolds()
         refreshWidgets()
         positionTables()
+        refreshNoteLinkChips()
         breakUndoCoalescing()
         undoManager?.removeAllActions()
         setSelectedRange(NSRange(location: ownedStorage.length, length: 0))
@@ -292,6 +306,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         refreshWidgets()
         // Tables move with the text around them.
         positionTables()
+        // Anchors stay one to a paragraph, and chips showing a heading's text follow it.
+        refreshAnchors()
     }
 
     public override func didChangeText() {
@@ -313,6 +329,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         get { super.typingAttributes }
         set {
             var attrs = Self.withoutDerivedKeys(newValue)
+            // What's typed never becomes part of a link's target by being typed beside it.
+            attrs[.stAnchor] = nil
             attrs[.paragraphStyle] = style.paragraphStyle(indent: 0, hasMarker: false)
             if newValue[.stCodeBlock] != nil || newValue[.stInlineCode] != nil {
                 // Code is never bold, italic or highlighted.
@@ -1703,7 +1721,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         hoveredChip = attachment
     }
 
-    private func open(_ chip: LinkChip) {
+    func open(_ chip: LinkChip) {
+        if let target = NoteLinkTarget(chip.url) { return follow(target) }
         guard !chip.url.isEmpty, let url = URL(string: chip.url) else { NSSound.beep(); return }
         NSWorkspace.shared.open(url)
     }
@@ -2265,6 +2284,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
                 fragment.insert(NSAttributedString(string: "\n", attributes: attrs), at: 0)
             }
             let range = NSRange(location: target, length: 0)
+            HeadingLinks.removeDuplicateAnchors(in: fragment, existing: ownedStorage)
             guard shouldChangeText(in: range, replacementString: fragment.string) else { return }
             ownedStorage.replaceCharacters(in: range, with: fragment)
             didChangeText()
@@ -2866,6 +2886,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             mode = .keep
         }
         NoteDocument.normalizeLists(incoming, firstLine: mode)
+        HeadingLinks.removeDuplicateAnchors(in: incoming, existing: ownedStorage)
         guard shouldChangeText(in: range, replacementString: incoming.string) else { return }
         ownedStorage.replaceCharacters(in: range, with: incoming)
         didChangeText()

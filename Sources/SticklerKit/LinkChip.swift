@@ -43,9 +43,18 @@ final class LinkChip: NSObject {
 
     var displayTitle: String { Self.displayTitle(title: title, url: url) }
 
+    /// Whether the chip links to a note, or a heading in one, rather than a web page.
+    var isNoteLink: Bool { NoteLinkTarget(url) != nil }
+
     static func displayTitle(title: String, url: String) -> String {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty { return trimmed }
+        // A link to a note or a heading with no title of its own shows what it links to, as
+        // that is now.
+        if let target = NoteLinkTarget(url) {
+            if let found = NoteTextView.noteLinks?.title(for: target), !found.isEmpty { return found }
+            return target.isHeading ? "Missing Heading" : "Missing Note"
+        }
         if let host = URL(string: url)?.host, !host.isEmpty {
             return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
         }
@@ -74,8 +83,8 @@ final class LinkChip: NSObject {
         return "https://" + trimmed
     }
 
-    /// `[title](https://…)` in plain text.
-    static let markdownPattern = try! NSRegularExpression(pattern: #"\[([^\[\]\n]*)\]\((https?://[^\s()]+)\)"#)
+    /// `[title](https://…)` in plain text, or `[title](stickler://note/…)`.
+    static let markdownPattern = try! NSRegularExpression(pattern: #"\[([^\[\]\n]*)\]\(((?:https?|stickler)://[^\s()]+)\)"#)
 
     // MARK: Icons
 
@@ -104,11 +113,23 @@ final class LinkChip: NSObject {
     static func thumbnail(_ image: NSImage) -> NSImage? { pngData(image).flatMap(NSImage.init(data:)) }
 
     /// Shown until (or instead of) the page's own icon.
-    static let placeholderIcon: NSImage = {
-        let image = NSImage(systemSymbolName: "globe", accessibilityDescription: "Link") ?? NSImage()
+    static let placeholderIcon: NSImage = symbol("globe", "Link")
+    /// Shown for a link to a heading.
+    static let headingIcon: NSImage = symbol("number", "Heading")
+    /// Shown for a link to a note.
+    static let noteIcon: NSImage = symbol("note.text", "Note")
+
+    private static func symbol(_ name: String, _ description: String) -> NSImage {
+        let image = NSImage(systemSymbolName: name, accessibilityDescription: description) ?? NSImage()
         image.isTemplate = true
         return image
-    }()
+    }
+
+    /// The icon shown when the chip has none of its own.
+    var placeholder: NSImage {
+        guard let target = NoteLinkTarget(url) else { return Self.placeholderIcon }
+        return target.isHeading ? Self.headingIcon : Self.noteIcon
+    }
 }
 
 // MARK: - Fetching titles and icons
@@ -285,8 +306,9 @@ final class LinkChipCell: NSTextAttachmentCell {
             icon.draw(in: iconRect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
             NSGraphicsContext.restoreGraphicsState()
         } else {
-            let symbol = LinkChip.placeholderIcon.withSymbolConfiguration(.init(pointSize: m.iconSide * 0.85, weight: .regular))
-                ?? LinkChip.placeholderIcon
+            let placeholder = chip.placeholder
+            let symbol = placeholder.withSymbolConfiguration(.init(pointSize: m.iconSide * 0.85, weight: .regular))
+                ?? placeholder
             let tinted = NSImage(size: iconRect.size, flipped: false) { r in
                 let s = symbol.size
                 let fit = min(r.width / max(s.width, 1), r.height / max(s.height, 1))

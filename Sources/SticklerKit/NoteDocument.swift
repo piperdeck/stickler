@@ -8,6 +8,7 @@ enum NoteDocument {
         let s = attributedString(text: note.text, bold: note.bold, italic: note.italic, highlights: note.highlights,
                                  links: note.links, images: note.images, widgets: note.widgets, tables: note.tables,
                                  stamps: note.stamps)
+        HeadingLinks.apply(note.anchors, to: s)
         let ns = s.string as NSString
         for start in note.collapsed where start >= 0 && start < ns.length {
             let para = ns.paragraphRange(for: NSRange(location: start, length: 0))
@@ -312,7 +313,8 @@ enum NoteDocument {
     static func fragmentData(for s: NSAttributedString) -> Data? {
         let note = Note(text: s.string, bold: spans(of: .stBold, in: s), italic: spans(of: .stItalic, in: s),
                         highlights: highlights(in: s),
-                        links: links(in: s), images: images(in: s), widgets: widgets(in: s), tables: tables(in: s), stamps: stamps(in: s))
+                        links: links(in: s), images: images(in: s), widgets: widgets(in: s), tables: tables(in: s), stamps: stamps(in: s),
+                        anchors: HeadingLinks.anchors(in: s))
         return try? JSONEncoder().encode(note)
     }
 
@@ -406,7 +408,9 @@ enum NoteDocument {
         let s = attributedString(text: note.text, bold: note.bold, italic: note.italic, highlights: note.highlights,
                                  links: note.links, images: note.images, widgets: note.widgets, tables: note.tables,
                                  stamps: note.stamps)
-        var text = markdownExport(flatteningChips(forOtherApps(emphasizing(s)))).string
+        // Links to headings in this note go to them by their Markdown names.
+        let local = HeadingLinks.localizingLinks(s, noteID: note.id, headings: HeadingLinks.headings(of: note))
+        var text = markdownExport(flatteningChips(forOtherApps(emphasizing(local)))).string
         if !text.isEmpty, !text.hasSuffix("\n") { text += "\n" }
         return text
     }
@@ -606,11 +610,21 @@ enum NoteDocument {
             s.setAttributedString(LinkChipAttachment.string(for: chip, attributes: attrs))
             return [chip]
         }
+        let trimmed = s.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        if NoteLinkTarget(trimmed) != nil {
+            let attrs = s.length > 0 ? s.attributes(at: 0, effectiveRange: nil) : [:]
+            s.setAttributedString(LinkChipAttachment.string(for: LinkChip(url: trimmed), attributes: attrs))
+            return []
+        }
         var chips: [LinkChip] = []
         let matches = LinkChip.markdownPattern.matches(in: s.string, range: NSRange(location: 0, length: s.length))
         for match in matches.reversed() {
             let ns = s.string as NSString
-            let chip = LinkChip(url: ns.substring(with: match.range(at: 2)), title: ns.substring(with: match.range(at: 1)))
+            let url = ns.substring(with: match.range(at: 2))
+            var title = ns.substring(with: match.range(at: 1))
+            // A link to a note or heading titled just what it links to keeps following it.
+            if let target = NoteLinkTarget(url), NoteTextView.noteLinks?.title(for: target) == title { title = "" }
+            let chip = LinkChip(url: url, title: title)
             let attrs = s.attributes(at: match.range.location, effectiveRange: nil)
             s.replaceCharacters(in: match.range, with: LinkChipAttachment.string(for: chip, attributes: attrs))
             chips.insert(chip, at: 0)
