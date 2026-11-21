@@ -58,7 +58,8 @@ struct TableFormattingTests {
         let future = #"{"location": 0, "cells": [["abc"]], "formatting": [[{"glow": [[0, 2]]}]]}"#.data(using: .utf8)!
         let kept = try JSONDecoder().decode(NoteTable.self, from: future)
         expect(kept.content.formatting[0][0]["glow"] == [Span(0, 2)])
-        expect(String(data: try JSONEncoder().encode(kept), encoding: .utf8)?.contains("glow") == true)
+        let reencoded = try JSONEncoder().encode(kept)
+        expect(String(data: reencoded, encoding: .utf8)?.contains("glow") == true)
     }
 
     func markdownWritesEmphasis() {
@@ -149,7 +150,7 @@ struct TableFormattingTests {
     }
 
     func copyAndPasteKeepFormatting() throws {
-        let (e, window) = editor([["big deal", ""], ["", ""]]) {
+        let (e, window) = editor([["big deal", "x"], ["y", "z"]]) {
             $0.formatting[0][0] = CellFormatting(["bold": [Span(0, 3)]])
         }
         defer { window.close() }
@@ -162,6 +163,7 @@ struct TableFormattingTests {
         for type in table.editor.writablePasteboardTypes { expect(table.editor.writeSelection(to: pb, type: type)) }
         expect(pb.string(forType: .string) == "big d")
         table.activate(e.cell(0, 1))
+        table.editor.setSelectedRange(NSRange(location: 0, length: 1))
         e.event { table.editor.paste(from: pb) }
         expect(e.cells[0][1] == "big d" && table.content.formatting[0][1] == bold([Span(0, 3)]))
         // Cells copied together paste as cells.
@@ -183,6 +185,7 @@ struct TableFormattingTests {
         pb3.declareTypes([.rtf], owner: nil)
         pb3.setData(try require(rich.rtf(from: NSRange(location: 0, length: rich.length), documentAttributes: [:])), forType: .rtf)
         table.activate(e.cell(1, 1))
+        table.editor.setSelectedRange(NSRange(location: 0, length: (e.cells[1][1] as NSString).length))
         e.event { table.editor.paste(from: pb3) }
         expect(e.cells[1][1] == "Hi there" && table.content.formatting[1][1] == bold([Span(0, 8)]))
     }
