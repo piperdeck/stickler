@@ -65,7 +65,7 @@ extension NoteTextView {
                 tableViews[id] = view
             }
             view.isHidden = noteLayoutManager.isFolded(index)
-            view.font = style.regular
+            view.fonts = CellFonts(style)
             let line = rect(forCharacterAt: index)
             let frame = NSRect(x: 0, y: line.minY, width: bounds.width, height: view.layout.size.height)
             if view.frame != frame { view.frame = frame }

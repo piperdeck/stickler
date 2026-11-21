@@ -231,8 +231,11 @@ enum Snapshots {
     /// Tables: a small one with a frozen header row, and one wider than the note with a frozen column.
     static func tablesNote() -> Note {
         let text = "# Trip\n\u{FFFC}\nPacking\n\u{FFFC}\nend"
-        let budget = TableContent(cells: [["Item", "Cost", "Who"], ["Train", "84.50", "Sam"], ["Hotel, two nights by the sea", "310", "Alex"],
+        var budget = TableContent(cells: [["Item", "Cost", "Who"], ["Train", "84.50", "Sam"], ["Hotel, two nights by the sea `B&B`", "310", "Alex"],
                                           ["Dinner", "62", ""]], frozenRows: 1)
+        // Bold headers, an italic phrase and some code, to show formatting in cells.
+        budget.formatting[0] = [CellFormatting(["bold": [Span(0, 4)]]), CellFormatting(["bold": [Span(0, 4)]]), CellFormatting(["bold": [Span(0, 3)]])]
+        budget.formatting[2][0] = CellFormatting(["italic": [Span(6, 21)]])
         let wide = TableContent(cells: [["Day", "Morning", "Afternoon", "Evening", "Notes"],
                                         ["Fri", "Leave early", "Check in", "Walk the pier", "Bring the good camera and spare batteries"],
                                         ["Sat", "Market", "Museum", "Concert", "Tickets are in the email from June"]],
