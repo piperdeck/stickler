@@ -192,6 +192,25 @@ struct TableLinkTests {
         }
     }
 
+    func commandKWithCellsSelectedLinksTheFirst() throws {
+        try withClipboard("https://first.dev") {
+            try withPresenter { shown in
+                let e = Editor()
+                e.loadWithTable("@table", cells: [["one", "two"]])
+                let table = try require(e.table)
+                table.selectCells(TableView.CellRange(anchor: e.cell(0, 0), head: e.cell(0, 1)))
+                e.event { table.insertLink(nil) }
+                let (chip, isNew, finish) = try require(shown())
+                expect(isNew && chip.title == "one" && chip.url == "https://first.dev")
+                expect(e.active == e.cell(0, 0) && e.cells == [[Self.chip, "two"]])
+                finish(LinkChipEditor.Result(url: "https://first.dev", title: "one", icon: nil, iconEdited: false))
+                expect(table.content.links[0][0].first?.title == "one")
+                // Nothing went into the note's own text.
+                expect(e.text == "\u{FFFC}")
+            }
+        }
+    }
+
     func editingAChipInACellIsUndoable() throws {
         LinkChipTests.stubLookups()
         try withPresenter { shown in
@@ -245,6 +264,7 @@ let tableLinkChecks: [(String, () throws -> Void)] = [
     ("TableLinkTests.copyingFromACellGivesAddresses", { try TableLinkTests().copyingFromACellGivesAddresses() }),
     ("TableLinkTests.commandKInACellMakesAChip", { try TableLinkTests().commandKInACellMakesAChip() }),
     ("TableLinkTests.commandKCancelledInACellLeavesNothing", { try TableLinkTests().commandKCancelledInACellLeavesNothing() }),
+    ("TableLinkTests.commandKWithCellsSelectedLinksTheFirst", { try TableLinkTests().commandKWithCellsSelectedLinksTheFirst() }),
     ("TableLinkTests.editingAChipInACellIsUndoable", { try TableLinkTests().editingAChipInACellIsUndoable() }),
     ("TableLinkTests.chipsInCellsCanBeFoundUnderThePointer", { try TableLinkTests().chipsInCellsCanBeFoundUnderThePointer() }),
 ]

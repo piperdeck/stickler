@@ -914,6 +914,12 @@ final class TableView: NSView {
     @objc override func deleteForward(_ sender: Any?) { clearSelectedCells() }
     @objc func delete(_ sender: Any?) { clearSelectedCells() }
     @objc override func cancelOperation(_ sender: Any?) { textView?.selectTable(self) }
+    /// ⌘K with cells selected makes a link in the first of them, titled with its text.
+    @objc func insertLink(_ sender: Any?) {
+        guard let selection = cellSelection else { return }
+        activate(selection.topLeft)
+        editor.insertLink(sender)
+    }
     @objc override func insertNewline(_ sender: Any?) { if let s = cellSelection { activate(s.topLeft) } }
     @objc override func insertTab(_ sender: Any?) { if let s = cellSelection { activate(s.topLeft) } }
 
@@ -1006,12 +1012,13 @@ final class TableView: NSView {
             textView?.mouseDown(with: event)
             return
         }
+        // Clicking a chip opens its link, as it does in the note's text.
+        if event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty, event.clickCount == 1,
+           let (cell, index, _) = chip(at: point), let link = link(in: cell, at: index) {
+            return open(link)
+        }
         guard textView.isEditable else { return }
         switch hit {
-        case .cell where event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty
-            && event.clickCount == 1 && chip(at: point) != nil:
-            // Clicking a chip opens its link, as it does in the note's text.
-            if let (cell, index, _) = chip(at: point), let link = link(in: cell, at: index) { open(link) }
         case .cell(let cell):
             if event.modifierFlags.contains(.shift), let anchor = cellSelection?.anchor ?? active {
                 selectCells(CellRange(anchor: anchor, head: cell))
@@ -1174,13 +1181,17 @@ final class TableView: NSView {
         let point = convert(event.locationInWindow, from: nil)
         guard tableArea.contains(point) else {
             setHoveredChip(nil)
+            editor.setHoveredChip(nil)
             return setHovered(nil)
         }
         let hit = hit(at: point)
         setHovered(hit)
         let chip = chip(at: point)
         setHoveredChip(chip.map { ($0.cell, $0.index) })
-        if chip != nil {
+        // The cell being edited has its chips in its editor.
+        let editorChip = active != nil && !editorClip.isHidden ? editor.chip(at: editor.convert(point, from: self))?.1 : nil
+        editor.setHoveredChip(editorChip)
+        if chip != nil || editorChip != nil {
             NSCursor.pointingHand.set()
         } else if textView?.isEditable == true {
             cursor(for: hit).set()
@@ -1201,6 +1212,7 @@ final class TableView: NSView {
     override func mouseExited(with event: NSEvent) {
         setHovered(nil)
         setHoveredChip(nil)
+        editor.setHoveredChip(nil)
     }
 
     private func setHoveredChip(_ chip: (cell: Cell, index: Int)?) {
@@ -1577,18 +1589,8 @@ final class TableCellEditor: NSTextView {
 
     private weak var hoveredChip: LinkChipAttachment?
 
-    override func mouseMoved(with event: NSEvent) {
-        let found = chip(at: convert(event.locationInWindow, from: nil))
-        setHoveredChip(found?.1)
-        if found != nil { NSCursor.pointingHand.set() } else { super.mouseMoved(with: event) }
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        setHoveredChip(nil)
-        super.mouseExited(with: event)
-    }
-
-    private func setHoveredChip(_ attachment: LinkChipAttachment?) {
+    /// Shows the chip under the pointer (the table tracks it) as hovered.
+    func setHoveredChip(_ attachment: LinkChipAttachment?) {
         guard attachment !== hoveredChip else { return }
         for (candidate, on) in [(hoveredChip, false), (attachment, true)] {
             guard let candidate, let cell = candidate.attachmentCell as? LinkChipCell else { continue }
