@@ -119,6 +119,8 @@ struct SettingsView: View {
                 }
                 Toggle("Allow spell checking", isOn: $settings.allowSpellcheck)
             }
+
+            StampFormatSection(settings: settings)
         }
         .formStyle(.grouped)
         .frame(width: 460)
@@ -179,6 +181,7 @@ struct WidgetSettingsView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
             }
+
         }
         .formStyle(.grouped)
         .frame(width: 460)
@@ -188,6 +191,56 @@ struct WidgetSettingsView: View {
     private func binding(for name: String) -> Binding<String> {
         Binding(get: { settings.widgetAliasText[name] ?? "" },
                 set: { settings.widgetAliasText[name] = $0 })
+    }
+}
+
+/// Settings ▸ General ▸ Date Stamps: how `:now` and `:today` are written for other apps.
+struct StampFormatSection: View {
+    @ObservedObject var settings: Settings
+    /// The example every format is shown with.
+    private let sample = Date()
+
+    var body: some View {
+        Section {
+            Picker("Format", selection: $settings.stampFormat) {
+                ForEach(StampFormat.allCases, id: \.self) { format in
+                    if format == .custom {
+                        Divider()
+                        Text(format.title).tag(format)
+                    } else {
+                        Text("\(format.title)  ·  \(example(format, .now))").tag(format)
+                    }
+                }
+            }
+            if settings.stampFormat == .custom {
+                TextField(text: $settings.stampCustomDateTime, prompt: Text(StampFormat.defaultCustomDateTime)) {
+                    Text(":now").font(.body.monospaced())
+                }
+                TextField(text: $settings.stampCustomDate, prompt: Text(StampFormat.defaultCustomDate)) {
+                    Text(":today").font(.body.monospaced())
+                }
+            }
+            LabeledContent("Example") {
+                Text("[\(example(settings.stampFormat, .now))]  [\(example(settings.stampFormat, .today))]")
+                    .font(.body.monospaced())
+                    .textSelection(.enabled)
+            }
+        } header: {
+            Text("Date Stamps")
+        } footer: {
+            Text("How :now and :today are written, between square brackets, when copied to other apps or exported. "
+                + "Pasting one back makes the stamp again."
+                + (settings.stampFormat == .custom ? " Patterns use Unicode date symbols, like yyyy-MM-dd HH:mm." : ""))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func example(_ format: StampFormat, _ kind: NoteStamp.Kind) -> String {
+        format.string(from: sample, kind: kind)
     }
 }
 

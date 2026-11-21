@@ -181,6 +181,17 @@ enum Snapshots {
         return note
     }
 
+    /// Date stamps, inline in the text.
+    static func stampsNote() -> Note {
+        let text = "Standup notes\n• Called Sam at \u{FFFC} about the launch\n[ ] Ship by \u{FFFC}"
+        let ns = text as NSString
+        let first = ns.range(of: "\u{FFFC}").location
+        let second = ns.range(of: "\u{FFFC}", options: .backwards).location
+        return Note(text: text, stamps: [NoteStamp(location: first, kind: .now, date: StampTests.sample),
+                                         NoteStamp(location: second, kind: .today, date: StampTests.sample.addingTimeInterval(86_400 * 3))],
+                    frame: CGRect(x: 200, y: 200, width: 340, height: 180))
+    }
+
     /// Widgets: two sums that both see one list, a word count, math and an end.
     static func widgetsNote() -> Note {
         let text = """
@@ -397,6 +408,15 @@ enum Snapshots {
             let mathWindow = NSWindow(contentViewController: mathOptions)
             mathWindow.appearance = NSAppearance(named: appearance)
             try capture(mathWindow, to: out.appendingPathComponent("math-options-\(name).png"))
+
+            let stampEditor = StampEditor(value: .init(kind: .now, date: StampTests.sample)) { _ in }
+            let stampWindow = NSWindow(contentViewController: stampEditor)
+            stampWindow.appearance = NSAppearance(named: appearance)
+            try capture(stampWindow, to: out.appendingPathComponent("stamp-editor-\(name).png"))
+
+            let stamped = NoteWindowController(note: stampsNote(), store: store)
+            stamped.window?.appearance = NSAppearance(named: appearance)
+            try capture(stamped.window!, to: out.appendingPathComponent("note-stamps-\(name).png"))
 
             let format = ExportFormatView()
             format.select("text")

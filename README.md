@@ -35,6 +35,8 @@ scripts/build.sh install    # also copies it to /Applications
 | Crop an image | Right-click it and choose Crop, drag the crop's edges or corners (or drag inside it to move the image under it), then click Done (or press Return; Escape cancels). Or hold ⌘ and drag the image's edge or corner to crop it in one go. Remove Crop, or ⌘-double-clicking the image, shows the whole image again |
 | Change an image | Right-click it: maximum width, fill width, crop, alignment, a background color behind transparent images, Copy Image, Save Image… |
 | Add a widget (sum, word count, math, paste, end, rule) | Type `:` at the start of an empty line and pick one from the list (↑/↓ and Return, or click), or type its whole name and a space, like `:sum ` |
+| Stamp the date and time, or just the date | Type `:now` or `:today` and a space, anywhere a word could start (or pick one from the `:` list) |
+| Change a date stamp | Click it to pick another day (and time), or press Now / Today to set it to this moment. The menu at the top of the picker, or right-clicking the stamp, turns a `:now` into a `:today` and back |
 | Make a widget look the other way | Click the arrow on its right |
 | Count characters instead of words | Click a `:wc` |
 | Show math answers as fractions | Click a `:math` |
@@ -65,6 +67,7 @@ scripts/build.sh install    # also copies it to /Applications
 | Search the archive | ⇧⌘A |
 | Show only archived notes with a tag | Pick it from the # menu in the archive's toolbar, or type `#` and the tag in the search field |
 | Switch to the window you used before, or the one used longest ago | ⌘\` / ⇧⌘\` (keep pressing to go through them all; closing a note likewise returns you to the one you used before, pinned or not) |
+| Show archived notes stamped on certain days | The calendar menu in the archive's toolbar: today, this week, the past 30 days, a custom range… |
 | Pin a note above other apps' windows | The pin at the right of the title bar, or ⌥⌘P |
 | Collapse a note down to a slim strip | The chevron beside the close button (it points down while the note stays open and right while it's collapsed), Note ▸ Collapse Note, or ⌃⌘C (the same again expands it) |
 | Change a note's color or font | The color and Aa buttons in the title bar, or Note ▸ Color, Format ▸ Font |
@@ -100,6 +103,7 @@ Stickler ▸ Settings… (⌘,) has two sections. **General** holds:
 - **Auto-hide title bars** (on by default): turned off, every note keeps its title bar showing, with the text starting below it.
 - **Smart quotes and brackets** (on by default): brackets, quotes and backticks close themselves as you type.
 - **Allow spell checking** (on by default): spelling is checked, and corrected if macOS is set to, as you type.
+- **Date Stamps**: how `:now` and `:today` are written when copied to other apps or exported: ISO 8601 (`2026-11-19 14:30`, the default), ISO 8601 with the weekday (`2026-11-19 Thu 14:30`, as Org mode writes them), ISO 8601 with seconds and time zone (`2026-11-19T14:30:00-08:00`), the system's short, medium or long style, or patterns of your own (`dd.MM.yyyy HH:mm`).
 
 **Widgets** holds aliases: other names to type after the colon for each widget and for tables, separated by commas (`total, add` for `:sum`, say). Aliases are offered in the `:` list alongside the real names, and a pasted line that spells one makes the widget. An alias can't be a widget's own name, and only the first widget to claim a name gets it.
 
@@ -111,7 +115,7 @@ In the archive, double-click a note (or press Return) to put it back on the desk
 
 ## Exporting
 
-An exported note is plain text in Markdown, whichever extension it's given: headings keep their `#` marks, lists become `- `, `- [ ] ` and `- [x] `, quotes stay `> ` (a quote nested in another becomes `> > `), bold and italic are written as `**` and `*`, highlights as `==`, links as `[title](address)`, tags as `#tag`, widgets as their names, rules as `---` and tables as Markdown tables (a line break in a cell as `<br>`). Images are left out. Use Selection for Find is ⌥⌘E, since ⌘E exports.
+An exported note is plain text in Markdown, whichever extension it's given: headings keep their `#` marks, lists become `- `, `- [ ] ` and `- [x] `, quotes stay `> ` (a quote nested in another becomes `> > `), bold and italic are written as `**` and `*`, highlights as `==`, links as `[title](address)`, tags as `#tag`, widgets as their names, rules as `---`, date stamps between square brackets (`[2026-11-19 14:30]`) and tables as Markdown tables (a line break in a cell as `<br>`). Images are left out. Use Selection for Find is ⌥⌘E, since ⌘E exports.
 
 ## Note widgets
 
@@ -130,6 +134,14 @@ A widget sits on a line of its own and works on the text below it (or above it, 
 
 Answers and highlights are only shown, never written into the text. Copied to another app, a widget becomes its name (`:sum`, or `:sum ↑` when it looks up), and a rule becomes `---`; pasting a line like that into a note makes the widget again (a Markdown rule of three or more `-`, `*` or `_` makes a rule), except inside a code block.
 
+## Date stamps
+
+`:now` stamps the date and time, and `:today` just the date. Unlike widgets, a stamp sits in the text like a word (or a link chip), so it can go in a list item or a sentence: `Called Sam at :now ` makes one, and so does choosing it from the list that opens as you type `:n` after a space. A stamp is the moment it was made, and it stays that way; it never updates itself. Click it to pick another day or time, or press Now (Today, for a `:today`) to set it to this moment. The menu at the top of the picker turns a `:now` into a `:today` or back, as does the stamp's right-click menu, which can also set it to now or copy it as text. A `:today` keeps the time it was made, unshown, so turning it back into a `:now` loses nothing.
+
+Copied to another app or exported, a stamp is written between square brackets in the format chosen in Settings, `[2026-11-19 14:30]` or `[2026-11-19]` to begin with. Pasting text like that into a note (in any of the formats Settings offers) makes the stamp again. Archive search finds notes by their stamps too, as shown or as written out (`2026-11-19`).
+
+In the archive, the calendar menu in the toolbar lists only notes with a stamp on the days chosen: today, yesterday, this week, the past 7 days, this month, the past 30 days, this year, or a custom range of days; Any Date Stamp lists every note that has one. It works together with search.
+
 ## Tables
 
 A table starts as a single cell, like a tiny spreadsheet in the note. Going into a cell, by clicking it or with the keyboard, selects its text, so typing replaces it. Tab from the last column adds a column and Return from the last row adds a row; ⌘↓ from the last row leaves the table instead. Empty columns at the right and empty rows at the bottom are dropped once the cursor isn't in them. The arrow keys move into a table from the line above or below it (→ from the end of the line before goes to the start of the first cell, ← from the start of the line after to the end of the last), and through it as though its cells were one text: ← at the start of a cell goes to the end of the cell before, → at the end to the start of the next (both wrapping between rows, and leaving the table from its first or last cell), ↑ at the start to the end of the cell above, and ↓ at the end to the start of the cell below. Out of the top or bottom row they go to the line above or below the table (or into a table right there); where there's no line to go to, one is made.
@@ -140,7 +152,7 @@ A table wider than the note runs on under the note's edge; scroll sideways over 
 
 ## Where notes live
 
-Each note is one JSON file in `~/Library/Application Support/Stickler/Notes/`. Bold and italic are stored as `[location, length]` ranges, and highlights as `[location, length, "color"]`. The text is stored as-is: leading tabs are indentation, a line starting with `• `, `[ ] `, `[x] ` or `> ` is a bullet, checklist item or quote line, and one starting with `# `, `## ` or `### ` is a heading. A tag is saved as its text, `#garden`. Link chips, images, note widgets and tables are each one U+FFFC character in the text, described in the note's `links`, `images`, `widgets` and `tables` lists by position. A cropped image has a `crop` with the part shown as fractions of the whole image (`x`, `y`, `width`, `height`, from its top-left corner). Pasted images are kept, unchanged, in `Images/` inside that folder, named by a hash of their contents; an image no note uses any more is deleted the next time Stickler starts.
+Each note is one JSON file in `~/Library/Application Support/Stickler/Notes/`. Bold and italic are stored as `[location, length]` ranges, and highlights as `[location, length, "color"]`. The text is stored as-is: leading tabs are indentation, a line starting with `• `, `[ ] `, `[x] ` or `> ` is a bullet, checklist item or quote line, and one starting with `# `, `## ` or `### ` is a heading. A tag is saved as its text, `#garden`. Link chips, images, note widgets, tables and date stamps are each one U+FFFC character in the text, described in the note's `links`, `images`, `widgets`, `tables` and `stamps` lists by position. A cropped image has a `crop` with the part shown as fractions of the whole image (`x`, `y`, `width`, `height`, from its top-left corner). Pasted images are kept, unchanged, in `Images/` inside that folder, named by a hash of their contents; an image no note uses any more is deleted the next time Stickler starts.
 
 ## Development
 
