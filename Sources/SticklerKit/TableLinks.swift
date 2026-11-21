@@ -240,12 +240,13 @@ extension TableView {
         let lookUpTitle = title.isEmpty
         let lookUpIcon = icon == nil && (urlChanged || result.iconEdited || isNew)
         let new = NoteLink(location: index, url: result.url, title: title, icon: icon)
-        guard new != old else { return }
         func apply(_ content: inout TableContent) {
             guard let i = content.links[cell.row][cell.column].firstIndex(where: { $0.location == index }) else { return }
             content.links[cell.row][cell.column][i] = new
         }
-        if isNew {
+        if new == old {
+            // Nothing changed (a new chip kept the address it started with).
+        } else if isNew {
             // Part of the step that inserted it.
             apply(&block.content)
             textView?.tableDidChange(block)
@@ -297,10 +298,10 @@ extension TableView {
 // MARK: - Chips in the cell editor
 
 extension TableCellEditor {
-    /// `text` as it goes into a cell when pasted: on one line, with an address on its own, or
+    /// `text` as it goes into a cell when pasted: an address on its own, or
     /// each Markdown link `[title](https://…)`, as a chip.
     static func chipping(_ text: String) -> NSMutableAttributedString {
-        let s = NSMutableAttributedString(string: singleLine(text))
+        let s = NSMutableAttributedString(string: text)
         NoteDocument.makeChips(in: s)
         return s
     }
@@ -376,20 +377,13 @@ extension TableCellEditor {
         table.editChip(in: cell, at: sel.location, isNew: true)
     }
 
-    /// Copies the selection for other apps: chips as Markdown links, or a chip on its own as its address.
-    override func copy(_ sender: Any?) {
-        guard let storage = textStorage else { return }
+    /// What's copied (or dragged) for other apps: chips as Markdown links, or a chip on its
+    /// own as its address. Pasted into a cell, they become chips again.
+    override func writeSelection(to pboard: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
+        guard let storage = textStorage else { return false }
         let sel = selectedRange()
-        guard sel.length > 0 else { return }
-        let selected = storage.attributedSubstring(from: sel)
-        let text = NoteDocument.flatteningChips(selected).string
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-    }
-
-    override func cut(_ sender: Any?) {
-        guard selectedRange().length > 0 else { return }
-        copy(sender)
-        insertText("", replacementRange: selectedRange())
+        guard sel.length > 0, NSMaxRange(sel) <= storage.length else { return false }
+        pboard.clearContents()
+        return pboard.setString(NoteDocument.flatteningChips(storage.attributedSubstring(from: sel)).string, forType: .string)
     }
 }

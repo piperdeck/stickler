@@ -1635,7 +1635,7 @@ final class TableCellEditor: NSTextView {
             table.pasteCells(grid, at: cell)
         } else {
             // An address on its own, and Markdown links, become chips.
-            let s = Self.chipping(text)
+            let s = Self.chipping(Self.singleLine(text))
             insertChipped(s)
             table?.lookUpMissing(in: NoteDocument.links(in: s))
         }

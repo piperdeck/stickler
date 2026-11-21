@@ -229,7 +229,11 @@ final class TableBlock: NSObject {
 
     func noteTable(at location: Int) -> NoteTable { NoteTable(location: location, content: content) }
 
-    func duplicate() -> TableBlock { TableBlock(content) }
+    func duplicate() -> TableBlock {
+        let copy = TableBlock(content)
+        copy.needsLookUp = needsLookUp
+        return copy
+    }
 
     private var cachedLayout: TableLayout?
 

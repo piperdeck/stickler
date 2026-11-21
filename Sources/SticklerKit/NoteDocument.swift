@@ -81,7 +81,7 @@ enum NoteDocument {
             let prefix = LineParser.parse(ns, paragraphRange: para)
             // Chips already made of the links in it are read as the Markdown links they were.
             lines.append((para, NSRange(location: para.location, length: prefix.contentEnd - para.location),
-                          flatteningChips(s.attributedSubstring(from: prefix.contentRange), alone: false).string))
+                          chipsAsMarkdown(s.attributedSubstring(from: prefix.contentRange))))
             loc = NSMaxRange(para)
         }
         var found: [(NSRange, TableContent)] = []
@@ -318,11 +318,11 @@ enum NoteDocument {
 
     /// Replaces each chip with what other apps should see: its Markdown, or its bare address
     /// when the chip is all there is.
-    static func flatteningChips(_ s: NSAttributedString, alone: Bool = true) -> NSAttributedString {
+    static func flatteningChips(_ s: NSAttributedString) -> NSAttributedString {
         let links = links(in: s)
         guard !links.isEmpty else { return s }
         let out = NSMutableAttributedString(attributedString: s)
-        let loneChip = alone && links.count == 1 && s.length == 1
+        let loneChip = links.count == 1 && s.length == 1
         for link in links.reversed() {
             var attrs = out.attributes(at: link.location, effectiveRange: nil)
             attrs[.attachment] = nil
@@ -332,6 +332,16 @@ enum NoteDocument {
                                   with: NSAttributedString(string: text, attributes: attrs))
         }
         return out
+    }
+
+    /// The text of `s` with each chip as the Markdown link it was made from, `[title](address)`
+    /// (with its title as it is, even empty).
+    static func chipsAsMarkdown(_ s: NSAttributedString) -> String {
+        let out = NSMutableString(string: s.string)
+        for link in links(in: s).reversed() {
+            out.replaceCharacters(in: NSRange(location: link.location, length: 1), with: "[\(link.title)](\(link.url))")
+        }
+        return out as String
     }
 
     /// For RTF: each chip becomes its title, linked to its address.
