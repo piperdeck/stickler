@@ -71,6 +71,8 @@ final class TableView: NSView {
     private var sessionRegistered = false
 
     private var hovered: TableHit?
+    /// The chip the pointer is over, in a cell that isn't being edited.
+    private var hoveredChip: (cell: Cell, index: Int)?
     /// The guide shown while a column or row's maximum size is dragged: where it would be.
     private var resizeGuide: (column: Int?, row: Int?, size: CGFloat)?
     /// Where a dragged row or column would go: before the column or row at this index.
@@ -88,6 +90,11 @@ final class TableView: NSView {
         // Tables saved before pruning existed may end in empty rows or columns.
         var content = block.content
         if content.pruneEmptyEdges() { block.content = content }
+        // A table pasted from Markdown has chips whose pages haven't been looked up.
+        if block.needsLookUp {
+            block.needsLookUp = false
+            lookUpMissing(in: content.allLinks)
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -294,8 +301,16 @@ final class TableView: NSView {
         let text = content.cells[element.row][element.column]
         guard !text.isEmpty else { return }
         element.rect.clip()
-        CellText.draw(text, font: font, color: Theme.text, width: element.rect.width - 2 * m.padX,
-                      at: NSPoint(x: element.rect.minX + m.padX, y: element.rect.minY + m.padY))
+        let origin = NSPoint(x: element.rect.minX + m.padX, y: element.rect.minY + m.padY)
+        guard content.hasLinks(row: element.row, column: element.column) else {
+            return CellText.draw(text, font: font, color: Theme.text, width: element.rect.width - 2 * m.padX, at: origin)
+        }
+        let styled = content.displayText(row: element.row, column: element.column, font: font)
+        if let hovered = hoveredChip, hovered.cell == Cell(row: element.row, column: element.column), hovered.index < styled.length,
+           let attachment = styled.attribute(.attachment, at: hovered.index, effectiveRange: nil) as? LinkChipAttachment {
+            (attachment.attachmentCell as? LinkChipCell)?.isHovered = true
+        }
+        CellText.draw(styled, width: element.rect.width - 2 * m.padX, at: origin)
     }
 
     private func drawHandle(_ element: Element, tableActive: Bool) {
@@ -370,7 +385,7 @@ final class TableView: NSView {
     private func editorFrame(for element: Element) -> NSRect {
         var rect = element.rect
         guard element.column >= 0, element.column < layout.columnWidths.count else { return rect }
-        let needed = layout.contentHeight(editor.string, column: element.column) + 2 * layout.metrics.padY
+        let needed = layout.contentHeight(editor.textStorage ?? NSAttributedString(), column: element.column) + 2 * layout.metrics.padY
         if needed > rect.height { rect.size.height = needed }
         return rect
     }
@@ -458,16 +473,23 @@ final class TableView: NSView {
 
     private func loadEditor() {
         guard let cell = active else { return }
-        let text = content.cells[cell.row][cell.column]
-        guard editor.string != text || editor.font != font else { return }
+        guard !editorMatchesCell || editor.font != font else { return }
         editor.isLoading = true
-        editor.textStorage?.setAttributedString(NSAttributedString(string: text, attributes: CellText.attributes(font)))
+        editor.textStorage?.setAttributedString(content.displayText(row: cell.row, column: cell.column, font: font))
         editor.typingAttributes = CellText.attributes(font)
         editor.isLoading = false
     }
 
+    /// Whether the editor holds the active cell's text and chips.
+    private var editorMatchesCell: Bool {
+        guard let cell = active, cell.row < content.rowCount, cell.column < content.columnCount else { return true }
+        guard editor.string == content.cells[cell.row][cell.column] else { return false }
+        let links = content.hasLinks(row: cell.row, column: cell.column) ? content.links[cell.row][cell.column] : []
+        return NoteDocument.links(in: editor.textStorage ?? NSAttributedString()) == links
+    }
+
     /// A new cell starts a new undoable edit.
-    private func commitSession() {
+    func commitSession() {
         sessionStart = content
         sessionRegistered = false
     }
@@ -478,7 +500,7 @@ final class TableView: NSView {
             textView.registerTableUndo(block, restoring: start, actionName: "Typing")
             sessionRegistered = true
         }
-        block.content.cells[cell.row][cell.column] = editor.string
+        block.content.setCell(editor.textStorage ?? NSAttributedString(), row: cell.row, column: cell.column)
         textView.tableDidChange(block)
     }
 
@@ -490,7 +512,7 @@ final class TableView: NSView {
             if cell.row >= content.rowCount || cell.column >= content.columnCount {
                 active = Cell(row: min(cell.row, content.rowCount - 1), column: min(cell.column, content.columnCount - 1))
             }
-            if let cell = active, editor.string != content.cells[cell.row][cell.column] {
+            if active != nil, !editorMatchesCell {
                 let selection = editor.selectedRange()
                 loadEditor()
                 let length = (editor.string as NSString).length
@@ -834,17 +856,18 @@ final class TableView: NSView {
             while content.rowCount <= end.row { content.insertRow(at: content.rowCount) }
             while content.columnCount <= end.column { content.insertColumn(at: content.columnCount) }
             for (r, row) in grid.enumerated() {
-                for (c, text) in row.enumerated() { content.cells[origin.row + r][origin.column + c] = text }
+                for (c, text) in row.enumerated() { content.setPasted(text, row: origin.row + r, column: origin.column + c) }
             }
         }
         selectCells(CellRange(anchor: origin, head: end))
+        lookUpMissing(in: content.allLinks)
     }
 
     /// The selected cells' text, a row per line and a tab between columns.
     var selectedCellsText: String? {
         guard let selection = cellSelection else { return nil }
         return selection.rows.map { row in
-            selection.columns.map { content.cells[row][$0] }.joined(separator: "\t")
+            selection.columns.map { content.markdownText(row: row, column: $0) }.joined(separator: "\t")
         }.joined(separator: "\n")
     }
 
@@ -853,7 +876,9 @@ final class TableView: NSView {
         guard let selection = cellSelection else { return }
         update(actionName) { content in
             for row in selection.rows where row < content.rowCount {
-                for column in selection.columns where column < content.columnCount { content.cells[row][column] = "" }
+                for column in selection.columns where column < content.columnCount {
+                    content.setCell(NSAttributedString(), row: row, column: column)
+                }
             }
         }
         needsDisplay = true
@@ -983,6 +1008,10 @@ final class TableView: NSView {
         }
         guard textView.isEditable else { return }
         switch hit {
+        case .cell where event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty
+            && event.clickCount == 1 && chip(at: point) != nil:
+            // Clicking a chip opens its link, as it does in the note's text.
+            if let (cell, index, _) = chip(at: point), let link = link(in: cell, at: index) { open(link) }
         case .cell(let cell):
             if event.modifierFlags.contains(.shift), let anchor = cellSelection?.anchor ?? active {
                 selectCells(CellRange(anchor: anchor, head: cell))
@@ -1143,22 +1172,42 @@ final class TableView: NSView {
 
     override func mouseMoved(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
-        guard tableArea.contains(point) else { return setHovered(nil) }
+        guard tableArea.contains(point) else {
+            setHoveredChip(nil)
+            return setHovered(nil)
+        }
         let hit = hit(at: point)
         setHovered(hit)
-        if textView?.isEditable == true { cursor(for: hit).set() }
+        let chip = chip(at: point)
+        setHoveredChip(chip.map { ($0.cell, $0.index) })
+        if chip != nil {
+            NSCursor.pointingHand.set()
+        } else if textView?.isEditable == true {
+            cursor(for: hit).set()
+        }
     }
 
     override func cursorUpdate(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
-        if tableArea.contains(point), textView?.isEditable == true {
+        if tableArea.contains(point), chip(at: point) != nil {
+            NSCursor.pointingHand.set()
+        } else if tableArea.contains(point), textView?.isEditable == true {
             cursor(for: hit(at: point)).set()
         } else {
             super.cursorUpdate(with: event)
         }
     }
 
-    override func mouseExited(with event: NSEvent) { setHovered(nil) }
+    override func mouseExited(with event: NSEvent) {
+        setHovered(nil)
+        setHoveredChip(nil)
+    }
+
+    private func setHoveredChip(_ chip: (cell: Cell, index: Int)?) {
+        guard chip?.cell != hoveredChip?.cell || chip?.index != hoveredChip?.index else { return }
+        hoveredChip = chip
+        needsDisplay = true
+    }
 
     // MARK: Scrolling
 
@@ -1212,6 +1261,11 @@ final class TableView: NSView {
         guard let textView, textView.isEditable else { return nil }
         let point = convert(event.locationInWindow, from: nil)
         guard let hit = hit(at: point) else { return nil }
+        // Right-clicking a chip edits it instead.
+        if let (cell, index, _) = chip(at: point) {
+            DispatchQueue.main.async { [weak self] in self?.editChip(in: cell, at: index, isNew: false) }
+            return nil
+        }
         let menu = NSMenu()
         menu.autoenablesItems = false
         func add(_ title: String, _ action: Selector, _ index: Int, enabled: Bool = true, on: Bool = false,
@@ -1479,7 +1533,7 @@ final class TableCellEditor: NSTextView {
         case #selector(TableCellEditor.redo(_:)):
             (item as? NSMenuItem)?.title = noteUndoManager?.redoMenuItemTitle ?? "Redo"
             return noteUndoManager?.canRedo == true
-        case #selector(moveLinesUp(_:)), #selector(moveLinesDown(_:)):
+        case #selector(moveLinesUp(_:)), #selector(moveLinesDown(_:)), #selector(insertLink(_:)):
             return table != nil
         default:
             return super.validateUserInterfaceItem(item)
@@ -1500,6 +1554,50 @@ final class TableCellEditor: NSTextView {
     override func keyDown(with event: NSEvent) {
         if !hasMarkedText(), let table, table.handleKey(event) { return }
         super.keyDown(with: event)
+    }
+
+    /// Clicking a chip opens its link, as in the note's text.
+    override func mouseDown(with event: NSEvent) {
+        if !event.modifierFlags.contains(.control), event.clickCount == 1,
+           let (index, _) = chip(at: convert(event.locationInWindow, from: nil)),
+           let table, let cell = table.active, let link = table.link(in: cell, at: index) {
+            return table.open(link)
+        }
+        super.mouseDown(with: event)
+    }
+
+    /// Right-clicking a chip edits it.
+    override func menu(for event: NSEvent) -> NSMenu? {
+        if let (index, _) = chip(at: convert(event.locationInWindow, from: nil)), let table, let cell = table.active {
+            DispatchQueue.main.async { table.editChip(in: cell, at: index, isNew: false) }
+            return nil
+        }
+        return super.menu(for: event)
+    }
+
+    private weak var hoveredChip: LinkChipAttachment?
+
+    override func mouseMoved(with event: NSEvent) {
+        let found = chip(at: convert(event.locationInWindow, from: nil))
+        setHoveredChip(found?.1)
+        if found != nil { NSCursor.pointingHand.set() } else { super.mouseMoved(with: event) }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        setHoveredChip(nil)
+        super.mouseExited(with: event)
+    }
+
+    private func setHoveredChip(_ attachment: LinkChipAttachment?) {
+        guard attachment !== hoveredChip else { return }
+        for (candidate, on) in [(hoveredChip, false), (attachment, true)] {
+            guard let candidate, let cell = candidate.attachmentCell as? LinkChipCell else { continue }
+            cell.isHovered = on
+            if let index = location(of: candidate.chip) {
+                layoutManager?.invalidateDisplay(forCharacterRange: NSRange(location: index, length: 1))
+            }
+        }
+        hoveredChip = attachment
     }
 
     override func doCommand(by selector: Selector) {
@@ -1536,7 +1634,10 @@ final class TableCellEditor: NSTextView {
         if let grid = TableView.grid(from: text), let table, let cell = table.active {
             table.pasteCells(grid, at: cell)
         } else {
-            insertText(Self.singleLine(text), replacementRange: selectedRange())
+            // An address on its own, and Markdown links, become chips.
+            let s = Self.chipping(text)
+            insertChipped(s)
+            table?.lookUpMissing(in: NoteDocument.links(in: s))
         }
     }
 

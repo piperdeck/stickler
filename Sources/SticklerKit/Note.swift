@@ -249,7 +249,7 @@ public struct Note: Codable, Identifiable, Equatable {
     /// Whether every word in `terms` appears in the note's text, link titles or addresses, or tables.
     /// A term like `#name` instead matches a note with a tag that starts with `name`.
     public func matches(_ terms: [String]) -> Bool {
-        let cells = tables.flatMap { $0.content.cells.flatMap { $0 } }
+        let cells = tables.flatMap(\.content.searchableCells)
         let haystack = ([displayText] + links.map(\.url) + cells + stamps.map(\.text)).joined(separator: "\n")
         return terms.allSatisfy { term in
             if term.count > 1, term.hasPrefix("#") { return hasTag(startingWith: String(term.dropFirst())) }

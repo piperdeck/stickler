@@ -7,6 +7,9 @@ public struct TableContent: Codable, Equatable {
 
     /// The cells' text, row by row. Always rectangular, with at least one cell.
     public var cells: [[String]]
+    /// The link chips in each cell, the same shape as `cells`. Each is a U+FFFC in its cell's
+    /// text, at its `location` there.
+    public var links: [[[NoteLink]]]
     /// The widest each column is drawn, in points. Nil: the default maximum. A column is only
     /// as wide as its widest cell needs, up to this.
     public var columnWidths: [Double?]
@@ -17,9 +20,10 @@ public struct TableContent: Codable, Equatable {
     /// How many columns, from the left, stay in view while the rest scrolls under them.
     public var frozenColumns: Int
 
-    public init(cells: [[String]] = [[""]], columnWidths: [Double?]? = nil, rowHeights: [Double?]? = nil,
-                frozenRows: Int = 0, frozenColumns: Int = 0) {
+    public init(cells: [[String]] = [[""]], links: [[[NoteLink]]]? = nil, columnWidths: [Double?]? = nil,
+                rowHeights: [Double?]? = nil, frozenRows: Int = 0, frozenColumns: Int = 0) {
         self.cells = cells
+        self.links = links ?? []
         self.columnWidths = columnWidths ?? []
         self.rowHeights = rowHeights ?? []
         self.frozenRows = frozenRows
@@ -36,6 +40,7 @@ public struct TableContent: Codable, Equatable {
         if cells.isEmpty { cells = [[""]] }
         let columns = max(1, cells.map(\.count).max() ?? 1)
         cells = cells.map { $0 + Array(repeating: "", count: columns - $0.count) }
+        normalizeLinks()
         columnWidths = Array((columnWidths + Array(repeating: nil, count: max(0, columns - columnWidths.count))).prefix(columns))
         rowHeights = Array((rowHeights + Array(repeating: nil, count: max(0, cells.count - rowHeights.count))).prefix(cells.count))
         frozenRows = min(max(0, frozenRows), Self.maxFrozen, cells.count)
@@ -45,6 +50,7 @@ public struct TableContent: Codable, Equatable {
     public mutating func insertRow(at index: Int) {
         let i = min(max(0, index), rowCount)
         cells.insert(Array(repeating: "", count: columnCount), at: i)
+        links.insert(Array(repeating: [], count: columnCount), at: i)
         rowHeights.insert(nil, at: i)
         if i < frozenRows { frozenRows = min(frozenRows + 1, Self.maxFrozen) }
         normalize()
@@ -53,6 +59,7 @@ public struct TableContent: Codable, Equatable {
     public mutating func insertColumn(at index: Int) {
         let i = min(max(0, index), columnCount)
         for r in cells.indices { cells[r].insert("", at: i) }
+        for r in links.indices { links[r].insert([], at: i) }
         columnWidths.insert(nil, at: i)
         if i < frozenColumns { frozenColumns = min(frozenColumns + 1, Self.maxFrozen) }
         normalize()
@@ -62,6 +69,7 @@ public struct TableContent: Codable, Equatable {
     public mutating func removeRow(at index: Int) {
         guard rowCount > 1, cells.indices.contains(index) else { return }
         cells.remove(at: index)
+        links.remove(at: index)
         rowHeights.remove(at: index)
         if index < frozenRows { frozenRows -= 1 }
         normalize()
@@ -71,6 +79,7 @@ public struct TableContent: Codable, Equatable {
     public mutating func removeColumn(at index: Int) {
         guard columnCount > 1, (0..<columnCount).contains(index) else { return }
         for r in cells.indices { cells[r].remove(at: index) }
+        for r in links.indices { links[r].remove(at: index) }
         columnWidths.remove(at: index)
         if index < frozenColumns { frozenColumns -= 1 }
         normalize()
@@ -81,6 +90,7 @@ public struct TableContent: Codable, Equatable {
     public mutating func moveRow(_ from: Int, to: Int) {
         guard cells.indices.contains(from), cells.indices.contains(to), from != to else { return }
         cells.insert(cells.remove(at: from), at: to)
+        links.insert(links.remove(at: from), at: to)
         rowHeights.insert(rowHeights.remove(at: from), at: to)
     }
 
@@ -88,6 +98,7 @@ public struct TableContent: Codable, Equatable {
         let columns = 0..<columnCount
         guard columns.contains(from), columns.contains(to), from != to else { return }
         for r in cells.indices { cells[r].insert(cells[r].remove(at: from), at: to) }
+        for r in links.indices { links[r].insert(links[r].remove(at: from), at: to) }
         columnWidths.insert(columnWidths.remove(at: from), at: to)
     }
 
@@ -108,16 +119,17 @@ public struct TableContent: Codable, Equatable {
         return pruned
     }
 
-    /// The table as a Markdown table, for other apps.
+    /// The table as a Markdown table, for other apps. Link chips are written `[title](address)`.
     public var markdown: String {
-        func line(_ row: [String]) -> String {
-            "| " + row.map {
-                $0.replacingOccurrences(of: "|", with: "\\|").replacingOccurrences(of: "\n", with: " ")
+        func line(_ row: Int) -> String {
+            "| " + (0..<columnCount).map {
+                markdownText(row: row, column: $0)
+                    .replacingOccurrences(of: "|", with: "\\|").replacingOccurrences(of: "\n", with: " ")
                     .replacingOccurrences(of: CellText.softBreak, with: "<br>")
             }.joined(separator: " | ") + " |"
         }
-        var lines = [line(cells[0]), "|" + Array(repeating: " --- |", count: columnCount).joined()]
-        lines += cells.dropFirst().map(line)
+        var lines = [line(0), "|" + Array(repeating: " --- |", count: columnCount).joined()]
+        lines += (1..<rowCount).map(line)
         return lines.joined(separator: "\n")
     }
 
@@ -156,7 +168,7 @@ public struct TableContent: Codable, Equatable {
             guard let row = cells(line) else { return nil }
             rows.append(row)
         }
-        return TableContent(cells: rows)
+        return TableContent(markdownCells: rows)
     }
 }
 
@@ -171,12 +183,14 @@ public struct NoteTable: Codable, Equatable {
         self.content = content
     }
 
-    enum CodingKeys: String, CodingKey { case location, cells, columnWidths, rowHeights, frozenRows, frozenColumns }
+    enum CodingKeys: String, CodingKey { case location, cells, links, columnWidths, rowHeights, frozenRows, frozenColumns }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         location = try c.decode(Int.self, forKey: .location)
-        content = TableContent(cells: (try? c.decodeIfPresent([[String]].self, forKey: .cells)) ?? [[""]],
+        let cells = (try? c.decodeIfPresent([[String]].self, forKey: .cells)) ?? [[""]]
+        content = TableContent(cells: cells,
+                               links: CellLink.grid((try? c.decodeIfPresent([CellLink].self, forKey: .links)) ?? [], shape: cells),
                                columnWidths: try? c.decodeIfPresent([Double?].self, forKey: .columnWidths),
                                rowHeights: try? c.decodeIfPresent([Double?].self, forKey: .rowHeights),
                                frozenRows: (try? c.decodeIfPresent(Int.self, forKey: .frozenRows)) ?? 0,
@@ -187,6 +201,8 @@ public struct NoteTable: Codable, Equatable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(location, forKey: .location)
         try c.encode(content.cells, forKey: .cells)
+        let links = CellLink.list(content.links)
+        if !links.isEmpty { try c.encode(links, forKey: .links) }
         if content.columnWidths.contains(where: { $0 != nil }) { try c.encode(content.columnWidths, forKey: .columnWidths) }
         if content.rowHeights.contains(where: { $0 != nil }) { try c.encode(content.rowHeights, forKey: .rowHeights) }
         if content.frozenRows > 0 { try c.encode(content.frozenRows, forKey: .frozenRows) }
@@ -202,6 +218,8 @@ final class TableBlock: NSObject {
     var content: TableContent {
         didSet { cachedLayout = nil }
     }
+    /// Set for a table made from pasted Markdown, whose chips' pages are still to be looked up.
+    var needsLookUp = false
 
     init(_ content: TableContent = TableContent()) {
         self.content = content
@@ -274,14 +292,14 @@ struct TableLayout {
         var widths: [CGFloat] = []
         for c in 0..<content.columnCount {
             let limit = content.columnWidths[c].map { CGFloat($0) } ?? m.defaultMaxColumnWidth
-            let widest = content.cells.map { CellText.size($0[c], font: m.font, width: nil).width }.max() ?? 0
+            let widest = (0..<content.rowCount).map { CellText.size(content, row: $0, column: c, font: m.font, width: nil).width }.max() ?? 0
             widths.append(max(m.minColumnWidth, min(ceil(widest) + 2 * m.padX, max(limit, m.minColumnWidth))).rounded())
         }
         var heights: [CGFloat] = []
         for r in 0..<content.rowCount {
             var tallest = m.lineHeight
             for c in 0..<content.columnCount where !content.cells[r][c].isEmpty {
-                tallest = max(tallest, CellText.size(content.cells[r][c], font: m.font, width: widths[c] - 2 * m.padX).height)
+                tallest = max(tallest, CellText.size(content, row: r, column: c, font: m.font, width: widths[c] - 2 * m.padX).height)
             }
             let natural = ceil(tallest) + 2 * m.padY
             let limit = content.rowHeights[r].map { max(CGFloat($0), m.minRowHeight) } ?? .greatestFiniteMagnitude
@@ -303,9 +321,9 @@ struct TableLayout {
     }
 
     /// The natural height of a cell's text (without padding), wrapped at its column's width.
-    func contentHeight(_ text: String, column: Int) -> CGFloat {
-        guard !text.isEmpty else { return metrics.lineHeight }
-        return ceil(CellText.size(text, font: metrics.font, width: columnWidths[column] - 2 * metrics.padX).height)
+    func contentHeight(_ text: NSAttributedString, column: Int) -> CGFloat {
+        guard text.length > 0 else { return metrics.lineHeight }
+        return ceil(CellText.size(text, width: columnWidths[column] - 2 * metrics.padX, font: metrics.font).height)
     }
 }
 
@@ -332,25 +350,56 @@ enum CellText {
         [.font: font, .foregroundColor: color]
     }
 
-    private static func set(_ text: String, font: NSFont, width: CGFloat?, color: NSColor = Theme.text) -> NSRange {
+    private static func set(_ text: NSAttributedString, width: CGFloat?) -> NSRange {
         _ = layoutManager
         container.size = NSSize(width: width.map { max($0, 1) } ?? .greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
-        storage.setAttributedString(NSAttributedString(string: text, attributes: attributes(font, color: color)))
+        storage.setAttributedString(text)
         layoutManager.ensureLayout(for: container)
         return layoutManager.glyphRange(for: container)
     }
 
     /// The size of `text` set in `font`, wrapped at `width` (nil: on one line).
     static func size(_ text: String, font: NSFont, width: CGFloat?) -> NSSize {
-        _ = set(text, font: font, width: width)
+        size(NSAttributedString(string: text, attributes: attributes(font)), width: width, font: font)
+    }
+
+    /// The size of `text` (already set in its fonts), wrapped at `width` (nil: on one line).
+    static func size(_ text: NSAttributedString, width: CGFloat?, font: NSFont) -> NSSize {
+        _ = set(text, width: width)
         let used = layoutManager.usedRect(for: container)
         return NSSize(width: used.width, height: max(used.height, lineHeight(font)))
     }
 
+    /// The size of a cell's text, link chips and all.
+    static func size(_ content: TableContent, row: Int, column: Int, font: NSFont, width: CGFloat?) -> NSSize {
+        guard content.hasLinks(row: row, column: column) else { return size(content.cells[row][column], font: font, width: width) }
+        return size(content.displayText(row: row, column: column, font: font), width: width, font: font)
+    }
+
     static func draw(_ text: String, font: NSFont, color: NSColor, width: CGFloat, at point: NSPoint) {
         guard !text.isEmpty else { return }
-        let glyphs = set(text, font: font, width: width, color: color)
+        draw(NSAttributedString(string: text, attributes: attributes(font, color: color)), width: width, at: point)
+    }
+
+    /// Draws `text` (already set in its fonts), link chips and all.
+    static func draw(_ text: NSAttributedString, width: CGFloat, at point: NSPoint) {
+        guard text.length > 0 else { return }
+        let glyphs = set(text, width: width)
         layoutManager.drawGlyphs(forGlyphRange: glyphs, at: point)
+    }
+
+    /// The character of `text`, wrapped at `width`, drawn under `point` (relative to where the
+    /// text starts), if it's an attachment such as a link chip, with where it's drawn.
+    static func attachment(in text: NSAttributedString, width: CGFloat, at point: NSPoint) -> (index: Int, rect: NSRect)? {
+        guard text.length > 0 else { return nil }
+        let glyphs = set(text, width: width)
+        guard glyphs.length > 0 else { return nil }
+        let glyph = layoutManager.glyphIndex(for: point, in: container, fractionOfDistanceThroughGlyph: nil)
+        guard glyph < NSMaxRange(glyphs) else { return nil }
+        let index = layoutManager.characterIndexForGlyph(at: glyph)
+        guard index < text.length, text.attribute(.attachment, at: index, effectiveRange: nil) != nil else { return nil }
+        let rect = layoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container)
+        return rect.contains(point) ? (index, rect) : nil
     }
 
     nonisolated(unsafe) private static var lineHeights: [NSFont: CGFloat] = [:]

@@ -79,8 +79,9 @@ enum NoteDocument {
         while loc < ns.length {
             let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
             let prefix = LineParser.parse(ns, paragraphRange: para)
+            // Chips already made of the links in it are read as the Markdown links they were.
             lines.append((para, NSRange(location: para.location, length: prefix.contentEnd - para.location),
-                          ns.substring(with: prefix.contentRange)))
+                          flatteningChips(s.attributedSubstring(from: prefix.contentRange), alone: false).string))
             loc = NSMaxRange(para)
         }
         var found: [(NSRange, TableContent)] = []
@@ -101,7 +102,9 @@ enum NoteDocument {
             attrs[.stBold] = nil
             attrs[.stItalic] = nil
             attrs[.stHighlight] = nil
-            s.replaceCharacters(in: range, with: TableAttachment.string(for: TableBlock(content), attributes: attrs))
+            let block = TableBlock(content)
+            block.needsLookUp = !content.allLinks.isEmpty
+            s.replaceCharacters(in: range, with: TableAttachment.string(for: block, attributes: attrs))
         }
     }
 
@@ -315,11 +318,11 @@ enum NoteDocument {
 
     /// Replaces each chip with what other apps should see: its Markdown, or its bare address
     /// when the chip is all there is.
-    static func flatteningChips(_ s: NSAttributedString) -> NSAttributedString {
+    static func flatteningChips(_ s: NSAttributedString, alone: Bool = true) -> NSAttributedString {
         let links = links(in: s)
         guard !links.isEmpty else { return s }
         let out = NSMutableAttributedString(attributedString: s)
-        let loneChip = links.count == 1 && s.length == 1
+        let loneChip = alone && links.count == 1 && s.length == 1
         for link in links.reversed() {
             var attrs = out.attributes(at: link.location, effectiveRange: nil)
             attrs[.attachment] = nil
