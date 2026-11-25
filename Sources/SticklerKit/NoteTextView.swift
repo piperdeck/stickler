@@ -445,6 +445,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         let typed = (string as? String) ?? (string as? NSAttributedString)?.string ?? ""
         let dashBullet = dashBulletCaret
         dashBulletCaret = nil
+        if replacementRange.location == NSNotFound, !hasMarkedText(), filterOperations(typing: typed) { return }
         if replacementRange.location == NSNotFound, !hasMarkedText(), completeWidget(onTyping: typed) { return }
         if replacementRange.location == NSNotFound, !hasMarkedText() { keepTypingOffWidgetLines() }
         // A character that can't be part of a tag finishes the one before the caret.
@@ -851,6 +852,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     public override func deleteBackward(_ sender: Any?) {
         // An answer isn't text, so there's nothing to delete; Delete just lets go of it.
         if selectedAnswer != nil { selectedAnswer = nil; return }
+        if !hasMarkedText(), filterOperations(typing: "") { return }
         let sel = selectedRange()
         dashBulletCaret = nil
         if sel.length == 0, selectedRanges.count == 1, !hasMarkedText() {

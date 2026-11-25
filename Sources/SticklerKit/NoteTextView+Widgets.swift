@@ -496,7 +496,8 @@ extension NoteTextView {
         if let completion = operationCompletion {
             return CompletionMenu.Content(
                 rows: completion.matches.map { CompletionMenu.Row(title: $0.template, detail: $0.name) },
-                selected: completion.selected, anchor: completion.range.location, atCaret: completion.explicit)
+                selected: completion.selected, anchor: completion.range.location, atCaret: completion.explicit,
+                filter: completion.explicit ? completion.query : nil)
         }
         if let completion = variableCompletion {
             return CompletionMenu.Content(
@@ -677,6 +678,9 @@ final class CompletionMenu: NSViewController {
         var anchor: Int
         /// Points at the caret just before `anchor`, rather than at the character there.
         var atCaret = false
+        /// For a list narrowed by typing that doesn't go into the note: what's been typed,
+        /// shown above the rows.
+        var filter: String?
     }
 
     private static var shown: (popover: NSPopover, menu: CompletionMenu, view: NoteTextView)?
@@ -703,7 +707,8 @@ final class CompletionMenu: NSViewController {
         }
         let anchor = content.atCaret ? view.caretRect(at: content.anchor) : view.rect(forCharacterAt: content.anchor)
         // Moving the highlight redraws the list in place; a different list gets a popover of its own size.
-        if let shown, shown.view === view, shown.menu.content.rows == content.rows, shown.menu.content.anchor == content.anchor {
+        if let shown, shown.view === view, shown.menu.content.rows == content.rows, shown.menu.content.anchor == content.anchor,
+           shown.menu.content.filter == content.filter {
             shown.menu.content = content
             shown.menu.reload()
             return
@@ -736,9 +741,22 @@ final class CompletionMenu: NSViewController {
         }
         // Sized from the rows: the popover pins its view's frame, so the stack can't report a
         // smaller size by itself when the list gets shorter.
-        let width = ceil(rows.map(\.fittingSize.width).max() ?? 0)
-        var height = stack.edgeInsets.top + stack.edgeInsets.bottom + stack.spacing * CGFloat(max(0, rows.count - 1))
-        for row in rows {
+        var views: [NSView] = rows
+        if let filter = content.filter {
+            let label = NSTextField(labelWithString: filter.isEmpty ? "Type to find an operation" : filter)
+            label.font = filter.isEmpty ? .systemFont(ofSize: 12) : .systemFont(ofSize: 12, weight: .medium)
+            label.textColor = filter.isEmpty ? .tertiaryLabelColor : .labelColor
+            let icon = NSImageView(image: NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: "Find")?
+                .withSymbolConfiguration(.init(pointSize: 11, weight: .medium)) ?? NSImage())
+            icon.contentTintColor = .secondaryLabelColor
+            let header = NSStackView(views: [icon, label])
+            header.spacing = 5
+            header.edgeInsets = NSEdgeInsets(top: 2, left: 8, bottom: 3, right: 10)
+            views.insert(header, at: 0)
+        }
+        let width = ceil(views.map(\.fittingSize.width).max() ?? 0)
+        var height = stack.edgeInsets.top + stack.edgeInsets.bottom + stack.spacing * CGFloat(max(0, views.count - 1))
+        for row in views {
             height += row.fittingSize.height
             stack.addArrangedSubview(row)
             row.widthAnchor.constraint(equalToConstant: width).isActive = true

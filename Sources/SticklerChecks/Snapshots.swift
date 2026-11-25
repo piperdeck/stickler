@@ -398,6 +398,13 @@ enum Snapshots {
             let operationWindow = NSWindow(contentViewController: operationMenu)
             operationWindow.appearance = NSAppearance(named: appearance)
             try capture(operationWindow, to: out.appendingPathComponent("math-operations-\(name).png"))
+            // Narrowed by typing, after ⌘.
+            let found = MathOperation.matching("sq").map { CompletionMenu.Row(title: $0.template, detail: $0.name) }
+            let foundMenu = CompletionMenu(content: CompletionMenu.Content(rows: found, selected: 0, anchor: 0, filter: "sq"),
+                                           textView: NoteTextView(frame: .zero))
+            let foundWindow = NSWindow(contentViewController: foundMenu)
+            foundWindow.appearance = NSAppearance(named: appearance)
+            try capture(foundWindow, to: out.appendingPathComponent("math-operations-typed-\(name).png"))
 
             let counts = CountOptionsEditor(options: .init(characters: true, whitespace: true, widgets: false)) { _ in }
             let countsWindow = NSWindow(contentViewController: counts)
