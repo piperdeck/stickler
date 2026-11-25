@@ -1285,6 +1285,12 @@ final class NoteTitleBar: NSView {
     }
 
     @objc private func collapseClicked(_ sender: BarButton) {
+        // Clicked in a note that isn't the one in use (say, a pinned note floating over
+        // another app), it becomes the one in use, as a click anywhere else in it would.
+        if let window, !(NSApp.isActive && window.isKeyWindow) {
+            NSApp.activate()
+            window.makeKeyAndOrderFront(nil)
+        }
         controller?.toggleCollapsed(sender)
     }
 
