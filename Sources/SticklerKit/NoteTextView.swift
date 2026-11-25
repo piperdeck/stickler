@@ -151,10 +151,16 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         refreshTypingAttributes()
     }
 
-    // Whatever is redrawn here may have a chevron beside it.
+    // Whatever is redrawn here may have a chevron beside it, out in the margin where the text's
+    // own redrawing doesn't reach, so the chevrons redraw across the whole width.
     public override func setNeedsDisplay(_ invalidRect: NSRect) {
         super.setNeedsDisplay(invalidRect)
-        chevronView.setNeedsDisplay(invalidRect)
+        chevronView.setNeedsDisplay(NSRect(x: bounds.minX, y: invalidRect.minY, width: bounds.width, height: invalidRect.height))
+    }
+
+    public override func setNeedsDisplay(_ rect: NSRect, avoidAdditionalLayout flag: Bool) {
+        super.setNeedsDisplay(rect, avoidAdditionalLayout: flag)
+        chevronView.setNeedsDisplay(NSRect(x: bounds.minX, y: rect.minY, width: bounds.width, height: rect.height))
     }
 
     public override var needsDisplay: Bool {
