@@ -2058,15 +2058,19 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         let item = NSPasteboardItem()
         item.setData(data, forType: NoteDocument.noteFragmentType)
         let text = NoteDocument.forOtherApps(fragment)
-        if text.length > 0 {
+        let blocks = imageBlocks(in: fragment)
+        let onlyImages = !blocks.isEmpty && isOnlyImages(fragment)
+        // Images alone go out as images: the blank lines between them aren't text to paste.
+        if !onlyImages, text.length > 0 {
             let plain = NoteDocument.forOtherApps(NoteDocument.markingHighlights(fragment))
             item.setString(NoteDocument.markdownExport(NoteDocument.flatteningChips(plain)).string, forType: .string)
             if let rtf = NoteDocument.rtfData(for: NoteDocument.markdownExport(NoteDocument.linkingChips(text)), fontSize: fontSize) {
                 item.setData(rtf, forType: .rtf)
             }
         }
-        let blocks = imageBlocks(in: fragment)
-        guard !blocks.isEmpty, isOnlyImages(fragment) else { return [item] }
+        guard onlyImages else { return [item] }
+        // Rich text apps read only the first item, so it also holds every image as RTFD.
+        if blocks.count > 1, let rtfd = rtfdData(for: blocks) { item.setData(rtfd, forType: .rtfd) }
         var items = [item]
         for (n, block) in blocks.enumerated() {
             let target = n == 0 ? item : NSPasteboardItem()
@@ -2074,6 +2078,21 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             if n > 0 { items.append(target) }
         }
         return items
+    }
+
+    /// The images as rich text, one to a line.
+    static func rtfdData(for blocks: [ImageBlock]) -> Data? {
+        let out = NSMutableAttributedString()
+        for (n, block) in blocks.enumerated() {
+            guard let (type, data) = imageRepresentations(block).first,
+                  let ext = UTType(type.rawValue)?.preferredFilenameExtension else { continue }
+            let wrapper = FileWrapper(regularFileWithContents: data)
+            wrapper.preferredFilename = "Image \(n + 1).\(ext)"
+            if out.length > 0 { out.append(NSAttributedString(string: "\n")) }
+            out.append(NSAttributedString(attachment: NSTextAttachment(fileWrapper: wrapper)))
+        }
+        guard out.length > 0 else { return nil }
+        return out.rtfd(from: NSRange(location: 0, length: out.length), documentAttributes: [:])
     }
 
     /// The images in `s`, in order.
@@ -2661,14 +2680,19 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         [NoteDocument.noteFragmentType, .rtf, .string]
     }
 
-    public override func writeSelection(to pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
-        let ranges = selectedRanges.map(\.rangeValue).filter { $0.length > 0 }
-        guard !ranges.isEmpty else { return false }
+    /// Everything selected, each selected range on a line of its own.
+    var selectedFragment: NSAttributedString {
         let joined = NSMutableAttributedString()
-        for (i, range) in ranges.enumerated() {
+        for (i, range) in selectedRanges.map(\.rangeValue).filter({ $0.length > 0 }).enumerated() {
             if i > 0 { joined.append(NSAttributedString(string: "\n")) }
             joined.append(ownedStorage.attributedSubstring(from: range))
         }
+        return joined
+    }
+
+    public override func writeSelection(to pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+        let joined = selectedFragment
+        guard joined.length > 0 else { return false }
         // Tags go out as their text; pasted back into a note, they're tags again.
         let selection = NoteDocument.expandingTags(joined)
         switch type {
@@ -2693,7 +2717,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         guard super.writeSelection(to: pboard, types: types) else { return false }
         if let (_, attachment) = selectedImage {
             writeImage(attachment.block, to: pboard, clearing: false)
-        } else if selectedRanges.count == 1, case let fragment = ownedStorage.attributedSubstring(from: selectedRange()),
+        } else if case let fragment = selectedFragment,
                   Self.imageBlocks(in: fragment).count > 1, Self.isOnlyImages(fragment) {
             // Several images: each is an item of its own, as when they're dragged, so other
             // apps get every one.

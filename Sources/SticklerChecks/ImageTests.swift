@@ -391,6 +391,24 @@ struct ImageTests {
         let items = pb.pasteboardItems ?? []
         expect(items.count == 2)
         expect(items.first?.data(forType: .png) == red && items.last?.data(forType: .png) == blue)
+        // Rich text apps, which read only the first item, get them all as RTFD, and no text.
+        let rtfd = try require(items.first?.data(forType: .rtfd).flatMap { NSAttributedString(rtfd: $0, documentAttributes: nil) })
+        var attachments = 0
+        rtfd.enumerateAttribute(.attachment, in: NSRange(location: 0, length: rtfd.length)) { value, _, _ in
+            if value != nil { attachments += 1 }
+        }
+        expect(attachments == 2)
+        expect(items.first?.string(forType: .string) == nil)
+        // A selection with blank space around the images, or images picked one by one, too.
+        for ranges in [[NSRange(location: 0, length: 4)], [NSRange(location: 0, length: 1), NSRange(location: 2, length: 1)]] {
+            e.view.selectedRanges = ranges.map { NSValue(range: $0) }
+            expect(e.view.writeSelection(to: pb, types: e.view.writablePasteboardTypes))
+            let items = pb.pasteboardItems ?? []
+            expect(items.count == 2 && items.first?.string(forType: .string) == nil)
+            expect(items.first?.data(forType: .png) == red && items.last?.data(forType: .png) == blue)
+        }
+        e.select(0, 3)
+        expect(e.view.writeSelection(to: pb, types: e.view.writablePasteboardTypes))
         // Another note puts each image on a line of its own, even when the caret is mid-line.
         let g = Editor()
         g.type("abcdef")
