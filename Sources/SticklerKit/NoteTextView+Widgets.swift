@@ -5,6 +5,9 @@ extension NSAttributedString.Key {
     static let stNumberHighlight = NSAttributedString.Key("app.stickler.numberHighlight")
     /// Display-only: the answer to a math line, drawn after this character. The value is a `String`.
     static let stMathAnswer = NSAttributedString.Key("app.stickler.mathAnswer")
+    /// On the character before a math answer (its `=`): the room kept after it for the answer,
+    /// made with kerning so lines wrap around the answer, and the `=` wraps along with it.
+    static let stMathAnswerRoom = NSAttributedString.Key("app.stickler.mathAnswerRoom")
 }
 
 /// What can be made by typing `:name` at the start of an empty line: a widget, or a table.
@@ -117,6 +120,11 @@ extension NoteTextView {
         ownedStorage.beginEditing()
         ownedStorage.removeAttribute(.stNumberHighlight, range: all)
         ownedStorage.removeAttribute(.stMathAnswer, range: all)
+        ownedStorage.enumerateAttribute(.stMathAnswerRoom, in: all, options: []) { value, range, _ in
+            guard value != nil else { return }
+            ownedStorage.removeAttribute(.kern, range: range)
+            ownedStorage.removeAttribute(.stMathAnswerRoom, range: range)
+        }
         ownedStorage.removeAttribute(.stMathTerm, range: all)
         for term in results.terms where NSMaxRange(term.range) <= ownedStorage.length {
             ownedStorage.addAttribute(.stMathTerm, value: term.isPlaceholder, range: term.range)
@@ -126,6 +134,9 @@ extension NoteTextView {
         }
         for answer in results.answers where answer.location >= 0 && answer.location < ownedStorage.length {
             ownedStorage.addAttribute(.stMathAnswer, value: answer.text, range: NSRange(location: answer.location, length: 1))
+            if let (location, room) = answerRoom(for: answer) {
+                ownedStorage.addAttributes([.kern: room, .stMathAnswerRoom: room], range: NSRange(location: location, length: 1))
+            }
         }
         ownedStorage.endEditing()
         isRestyling = false
@@ -139,6 +150,17 @@ extension NoteTextView {
             noteLayoutManager.invalidateLayout(forCharacterRange: NSRange(location: location, length: 1), actualCharacterRange: nil)
         }
         needsDisplay = true
+    }
+
+    /// Where the room for `answer` goes (the line's last character that isn't a space, its
+    /// `=`), and how wide it is: a space and the answer.
+    func answerRoom(for answer: WidgetEngine.Answer) -> (Int, CGFloat)? {
+        let para = ns.paragraphRange(for: NSRange(location: answer.location, length: 0))
+        var location = answer.location
+        while location > para.location, ns.character(at: location) == 0x20 || ns.character(at: location) == 0x09 { location -= 1 }
+        guard ns.character(at: location) != 0x20 else { return nil }
+        let font = ownedStorage.attribute(.font, at: location, effectiveRange: nil) as? NSFont ?? style.regular
+        return (location, NoteLayoutManager.answerWidth(answer.text, font: font))
     }
 
     // MARK: Keeping widgets on lines of their own

@@ -395,20 +395,44 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
     func mathAnswerLayout(at location: Int) -> (rect: NSRect, text: String, attributes: [NSAttributedString.Key: Any])? {
         guard let storage = textStorage, location < storage.length, let container = textContainers.first,
               let answer = storage.attribute(.stMathAnswer, at: location, effectiveRange: nil) as? String else { return nil }
-        let glyph = glyphIndexForCharacter(at: location)
+        let font = storage.attribute(.font, at: location, effectiveRange: nil) as? NSFont ?? style.regular
+        let attrs = Self.answerAttributes(font: font)
+        let size = (answer as NSString).size(withAttributes: attrs)
+        // It goes in the room kept for it after the line's `=` (see `stMathAnswerRoom`): the
+        // end of that room, less the answer's width, which lands a space after the `=`.
+        var anchor = location
+        let ns = storage.string as NSString
+        let para = ns.paragraphRange(for: NSRange(location: location, length: 0))
+        while anchor > para.location, storage.attribute(.stMathAnswerRoom, at: anchor, effectiveRange: nil) == nil { anchor -= 1 }
+        let room = storage.attribute(.stMathAnswerRoom, at: anchor, effectiveRange: nil) as? CGFloat
+        if room == nil { anchor = location }
+        let glyph = glyphIndexForCharacter(at: anchor)
         guard glyph < numberOfGlyphs else { return nil }
         let line = lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
-        let glyphRect = boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container)
-        let font = storage.attribute(.font, at: location, effectiveRange: nil) as? NSFont ?? style.regular
         let baseline = line.minY + self.location(forGlyphAt: glyph).y
-        let ns = storage.string as NSString
-        let gap = ns.character(at: location) == 0x20 ? 0 : (" " as NSString).size(withAttributes: [.font: font]).width
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask), .foregroundColor: Theme.mathAnswer,
-        ]
-        let size = (answer as NSString).size(withAttributes: attrs)
-        let rect = NSRect(x: glyphRect.maxX + gap, y: baseline - font.ascender, width: ceil(size.width), height: ceil(size.height))
+        let x: CGFloat
+        if let room {
+            let start = line.minX + self.location(forGlyphAt: glyph).x
+            let advance = (ns.substring(with: NSRange(location: anchor, length: 1)) as NSString).size(withAttributes: [.font: font]).width
+            x = start + advance + room - ceil(size.width)
+        } else {
+            let glyphRect = boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container)
+            let gap = ns.character(at: location) == 0x20 ? 0 : Self.spaceWidth(font)
+            x = glyphRect.maxX + gap
+        }
+        let rect = NSRect(x: x, y: baseline - font.ascender, width: ceil(size.width), height: ceil(size.height))
         return (rect, answer, attrs)
+    }
+
+    static func answerAttributes(font: NSFont) -> [NSAttributedString.Key: Any] {
+        [.font: NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask), .foregroundColor: Theme.mathAnswer]
+    }
+
+    static func spaceWidth(_ font: NSFont) -> CGFloat { (" " as NSString).size(withAttributes: [.font: font]).width }
+
+    /// The room an answer takes up after its `=`: a space, then the answer.
+    static func answerWidth(_ answer: String, font: NSFont) -> CGFloat {
+        spaceWidth(font) + ceil((answer as NSString).size(withAttributes: answerAttributes(font: font)).width)
     }
 
     /// Answers to math lines, drawn just after the line's last character. A selected answer
