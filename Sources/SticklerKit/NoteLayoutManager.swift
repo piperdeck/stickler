@@ -121,7 +121,6 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
                 NSBezierPath(roundedRect: box, xRadius: 6, yRadius: 6).fill()
             }
 
-            drawNumberHighlights(in: charRange, container: container, at: origin)
             drawMathTerms(in: charRange, container: container, at: origin)
             drawThreadLines(in: charRange, container: container, at: origin)
             drawQuoteBars(in: charRange, container: container, at: origin)
@@ -129,7 +128,7 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
     }
 
-    /// The rounded backgrounds behind inline code, and the highlights, in `rect` (the text view's
+    /// The rounded backgrounds behind inline code, the highlights, and numbers seen by sums, in `rect` (the text view's
     /// coordinates). The text view draws these itself, before the text: drawn here, a run at the
     /// start of a line would lose the left edge of its background, which reaches past the text
     /// and so past the container the text view clips the text's drawing to.
@@ -145,6 +144,7 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
             NSBezierPath(roundedRect: box, xRadius: 3.5, yRadius: 3.5).fill()
         }
         drawHighlights(in: charRange, container: container, at: origin)
+        drawNumberHighlights(in: charRange, container: container, at: origin)
     }
 
     /// The boxes around each run of text marked with `key`, one per line the run is on, in the
