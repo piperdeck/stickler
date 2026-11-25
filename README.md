@@ -29,7 +29,7 @@ scripts/build.sh install    # also copies it to /Applications
 | Insert a link | Paste a web address (it becomes a chip with the page's icon and title), or ⌘K. ⌘K starts from the address on the clipboard, and uses any selected text as the title |
 | Open a link | Click its chip |
 | Edit a link's title, address or icon | Right-click its chip (or select it and press ⌘K). Return keeps the changes, Escape discards them |
-| Add an image | Paste it (a screenshot, an image copied from a browser, or image files copied in the Finder), or drag it in from the Finder, a browser or Photos. PNG, JPEG, GIF, HEIC, WebP, TIFF, PDF and SVG all work |
+| Add an image | Paste it (a screenshot, an image copied from a browser, or image files copied in the Finder), or drag it in from the Finder, a browser or Photos. PNG, JPEG, GIF, HEIC, WebP, TIFF, PDF and SVG all work, and animated GIFs (and animated PNG and WebP) play |
 | Move text or images | Drag a selection (text, images or both), or an image on its own, to another place in the note or into another note. Hold ⌥ to copy instead. Bold, italic, links and image settings come along. Images go between paragraphs, shown by a line; text goes where the caret shows. Dropped into another app, it's always a copy |
 | Resize an image | Drag its edge or corner to set its maximum width. Double-click it to make it fill the note's width |
 | Crop an image | Right-click it and choose Crop, drag the crop's edges or corners (or drag inside it to move the image under it), then click Done (or press Return; Escape cancels). Or hold ⌘ and drag the image's edge or corner to crop it in one go. Remove Crop, or ⌘-double-clicking the image, shows the whole image again |

@@ -70,6 +70,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     var hasTables = false
     /// Watches the clipboard while the note holds a `:paste`.
     let clipboardWatch = ClipboardWatch()
+    let imageAnimator = ImageAnimator()
     var isPositioningTables = false
     var tablePositioningScheduled = false
     /// The image being cropped, while one is.
@@ -187,6 +188,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         refreshTypingAttributes()
         if let container = textContainer { layoutManager?.ensureLayout(for: container) }
         needsDisplay = true
+        updateImageAnimation()
     }
 
     /// The note as it's saved: as it's shown, but with each tag written out as `#name`. What's
@@ -290,6 +292,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         flushRestyle()
         super.didChangeText()
         updateWidgetCompletion()
+        updateImageAnimation()
     }
 
     // MARK: Typing attributes
@@ -1486,6 +1489,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         updateClipboardWatch()
+        updateImageAnimation()
     }
 
     /// The caret stays out of sight while an answer is selected. While bold is on it's thicker,

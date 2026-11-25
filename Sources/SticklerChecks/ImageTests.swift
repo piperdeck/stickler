@@ -377,6 +377,48 @@ struct ImageTests {
         expect(e.view.selectedRange() == NSRange(location: 1, length: 4))
     }
 
+    /// A two-frame animated GIF: red for 0.2s, then blue for 0.3s.
+    static func animatedGIF() -> Data {
+        let data = NSMutableData()
+        let dest = CGImageDestinationCreateWithData(data, UTType.gif.identifier as CFString, 2, nil)!
+        CGImageDestinationSetProperties(dest, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: 0]] as CFDictionary)
+        for (color, delay) in [(NSColor.systemRed, 0.2), (NSColor.systemBlue, 0.3)] {
+            let image = NSBitmapImageRep(data: png(width: 20, height: 10, color: color))!.cgImage!
+            CGImageDestinationAddImage(dest, image, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: delay]] as CFDictionary)
+        }
+        CGImageDestinationFinalize(dest)
+        return data as Data
+    }
+
+    /// A pasted animated GIF is kept as a GIF, even beside a still copy of it, and plays.
+    func animatedGIFsPlay() throws {
+        let gif = Self.animatedGIF()
+        let e = Editor()
+        // Browsers put a still bitmap beside the original.
+        let pb = pasteboard([(.png, Self.png(width: 20, height: 10)), (NSPasteboard.PasteboardType(UTType.gif.identifier), gif)])
+        defer { pb.releaseGlobally() }
+        e.event { _ = e.view.pasteImages(from: pb) }
+        let block = try require(attachment(e, at: 0)?.block)
+        expect(ImageStore.shared.type(of: block.file) == .gif)
+        expect(ImageStore.shared.data(for: block.file) == gif)
+        let animation = try require(block.animation)
+        expect(animation.frameCount == 2 && abs(animation.duration - 0.5) < 0.001)
+        expect(animation.frameIndex(at: 0.1) == 0 && animation.frameIndex(at: 0.3) == 1 && animation.frameIndex(at: 0.6) == 0)
+        expect(animation.frame(1, size: block.image?.size)?.size == block.image?.size)
+        // A still image has no frames to play.
+        paste(Self.png(width: 20, height: 10), into: e)
+        expect(e.view.animatedImages.count == 1)
+        // The note's clock runs only while it holds an animated image in a window.
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = e.view
+        e.view.updateImageAnimation()
+        expect(e.view.imageAnimator.timer != nil)
+        e.select(0, 1)
+        e.press(#selector(NSResponder.deleteBackward(_:)))
+        expect(e.view.animatedImages.isEmpty && e.view.imageAnimator.timer == nil)
+        window.contentView = nil
+    }
+
     func copyingSeveralImages() throws {
         let e = Editor()
         let red = Self.png(width: 30, height: 30), blue = Self.png(width: 20, height: 20, color: .systemBlue)
@@ -470,6 +512,7 @@ let imageChecks: [(String, () throws -> Void)] = [
     ("ImageTests.dragMathFollowsPointer", { ImageTests().dragMathFollowsPointer() }),
     ("ImageTests.copyingImages", { try ImageTests().copyingImages() }),
     ("ImageTests.shiftClickExtendsSelectionToImage", { try ImageTests().shiftClickExtendsSelectionToImage() }),
+    ("ImageTests.animatedGIFsPlay", { try ImageTests().animatedGIFsPlay() }),
     ("ImageTests.copyingSeveralImages", { try ImageTests().copyingSeveralImages() }),
     ("ImageTests.imagesSaveAndLoad", { try ImageTests().imagesSaveAndLoad() }),
     ("ImageTests.unusedImagesAreRemoved", { try ImageTests().unusedImagesAreRemoved() }),
