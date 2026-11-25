@@ -34,7 +34,7 @@ extension NoteTextView {
         while hash > prefix.contentStart, TagParser.isNameCharacter(ns.character(at: hash - 1)) { hash -= 1 }
         hash -= 1
         guard hash >= prefix.contentStart,
-              TagParser.canStart(ns, at: hash, lineStart: prefix.contentStart),
+              TagParser.canStart(ns, at: hash, lineStart: prefix.contentStart) || followsTag(hash),
               !CodeParser.inlineSpans(ns, in: prefix.contentRange).contains(where: { NSLocationInRange(hash, $0) })
         else { return nil }
 
@@ -72,12 +72,27 @@ extension NoteTextView {
         return candidate
     }
 
-    /// Replaces the typed tag, `#` and all, with the chosen tag.
+    /// Whether the `#` at `hash` comes straight after a tag, as when typing tags back to back.
+    func followsTag(_ hash: Int) -> Bool {
+        guard hash > 0, hash < ns.length, ns.character(at: hash) == 0x23 else { return false }
+        return ownedStorage.attribute(.attachment, at: hash - 1, effectiveRange: nil) is TagAttachment
+    }
+
+    /// Replaces the typed tag, `#` and all, with the chosen tag. One typed straight after
+    /// another tag gets a space between them, so it's still a tag of its own once saved.
     func insertTag(_ tag: TagCount, replacing range: NSRange) {
         hideCompletionMenu()
         let typed = NSRange(location: range.location - 1, length: range.length + 1)
+        let spaced = followsTag(typed.location)
         asSeparateUndoStep {
             replaceWithTags([(typed, tag.name)], actionName: "Complete Tag")
+            if spaced, shouldChangeText(in: NSRange(location: typed.location, length: 0), replacementString: " ") {
+                let caret = selectedRange()
+                ownedStorage.replaceCharacters(in: NSRange(location: typed.location, length: 0),
+                                               with: NSAttributedString(string: " ", attributes: attributesForInsertion(at: NSRange(location: typed.location, length: 0))))
+                didChangeText()
+                setSelectedRange(NSRange(location: caret.location + 1, length: 0))
+            }
         }
         // Completing never reopens the list for the same tag.
         hideCompletionMenu()
