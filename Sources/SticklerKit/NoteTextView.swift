@@ -1658,6 +1658,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     nonisolated(unsafe) static var presentChipEditor: ChipEditorPresenter = { view, chip, isNew, rect, finish in
         view.chipPopover = LinkChipEditor.show(for: chip, isNew: isNew, relativeTo: rect, of: view,
                                                targetMenu: { [weak view] pick in view?.linkTargetMenu(pick: pick) ?? NSMenu() },
+                                               suggestions: { [weak view] in view?.linkSuggestions() ?? [] },
                                                openAddress: { [weak view] address in view?.open(LinkChip(url: address)) },
                                                onFinish: finish)
     }

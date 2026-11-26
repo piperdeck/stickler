@@ -252,7 +252,8 @@ extension NotesController: NoteLinkProvider {
         NotesController.resolvingTitles.insert(target.note)
         defer { NotesController.resolvingTitles.remove(target.note) }
         guard let fragment = target.fragment else { return title(of: target.note) }
-        return headings(of: target.note).flatMap { HeadingLinks.resolve(fragment, in: $0)?.text }
+        guard let heading = headings(of: target.note).flatMap({ HeadingLinks.resolve(fragment, in: $0) }) else { return nil }
+        return HeadingLinks.title(note: title(of: target.note), heading: heading.text)
     }
 
     func open(_ target: NoteLinkTarget) -> Bool { open(target.note, heading: target.fragment) }
