@@ -2084,12 +2084,43 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         // Rich text apps read only the first item, so it also holds every image as RTFD.
         if blocks.count > 1, let rtfd = rtfdData(for: blocks) { item.setData(rtfd, forType: .rtfd) }
         var items = [item]
+        let files = imageFiles(for: blocks)
         for (n, block) in blocks.enumerated() {
             let target = n == 0 ? item : NSPasteboardItem()
             for (type, data) in imageRepresentations(block) { target.setData(data, forType: type) }
+            // Most apps (the Finder, Mail, Messages) only take several images at once as files.
+            if let url = files[n] { target.setString(url.absoluteString, forType: .fileURL) }
             if n > 0 { items.append(target) }
         }
         return items
+    }
+
+    /// Where copied and dragged images are written as files for other apps.
+    static var imageFilesFolder: URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("Stickler Images", isDirectory: true)
+    }
+
+    /// Writes each image to a file of its own, in a new folder, for other apps to take. Folders
+    /// left from copies made over a day ago are cleared away.
+    static func imageFiles(for blocks: [ImageBlock]) -> [URL?] {
+        let fm = FileManager.default
+        let root = imageFilesFolder
+        let old = Date().addingTimeInterval(-24 * 60 * 60)
+        for url in (try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.creationDateKey])) ?? [] {
+            if let made = try? url.resourceValues(forKeys: [.creationDateKey]).creationDate, made < old {
+                try? fm.removeItem(at: url)
+            }
+        }
+        let folder = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        guard (try? fm.createDirectory(at: folder, withIntermediateDirectories: true)) != nil else {
+            return blocks.map { _ in nil }
+        }
+        return blocks.enumerated().map { n, block in
+            guard let (type, data) = imageRepresentations(block).first,
+                  let ext = UTType(type.rawValue)?.preferredFilenameExtension else { return nil }
+            let url = folder.appendingPathComponent(blocks.count == 1 ? "Image.\(ext)" : "Image \(n + 1).\(ext)")
+            return (try? data.write(to: url)) != nil ? url : nil
+        }
     }
 
     /// The images as rich text, one to a line.

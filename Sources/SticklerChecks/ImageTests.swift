@@ -441,6 +441,11 @@ struct ImageTests {
         }
         expect(attachments == 2)
         expect(items.first?.string(forType: .string) == nil)
+        // And as files, which is how most apps take several images at once.
+        let urls = items.compactMap { $0.string(forType: .fileURL).flatMap(URL.init(string:)) }
+        expect(urls.count == 2)
+        expect(urls.map { try? Data(contentsOf: $0) } == [red, blue])
+        expect(urls.allSatisfy { $0.pathExtension == "png" })
         // A selection with blank space around the images, or images picked one by one, too.
         for ranges in [[NSRange(location: 0, length: 4)], [NSRange(location: 0, length: 1), NSRange(location: 2, length: 1)]] {
             e.view.selectedRanges = ranges.map { NSValue(range: $0) }
