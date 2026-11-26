@@ -40,7 +40,21 @@ final class TableView: NSView {
     /// itself takes the keys.
     private(set) var cellSelection: CellRange?
     let editor = TableCellEditor()
-    private let editorClip = TableClipView()
+    let editorClip = TableClipView()
+
+    /// The cursors added with ⌘-click besides the editor's own selection, which is the
+    /// primary cursor. See TableView+MultiCursor.
+    var extraCellCursors: [CellCursor] = []
+    /// Where the primary cursor's selection started, once there are several cursors.
+    var primaryCellAnchor: Int?
+    /// The run of typing (or deleting) at several cursors that one undo takes back.
+    var cellEditRun: CellEditRun?
+    /// Set while the cursors' own edits change the table.
+    var isEditingAtCellCursors = false
+    /// The extra cursors' carets, over the cells and the editor.
+    let extraCaretsView = ExtraCaretsView()
+    var hasEditorHighlights = false
+    var extraHighlightsEmphasized = false
 
     /// Where the table starts across the view, before scrolling sideways: the start of its line.
     var contentX: CGFloat = 0 {
@@ -92,6 +106,9 @@ final class TableView: NSView {
         editorClip.isHidden = true
         editorClip.addSubview(editor)
         addSubview(editorClip)
+        extraCaretsView.host = self
+        extraCaretsView.autoresizingMask = [.width, .height]
+        addSubview(extraCaretsView)
         // Tables saved before pruning existed may end in empty rows or columns.
         var content = block.content
         if content.pruneEmptyEdges() { block.content = content }
@@ -354,6 +371,22 @@ final class TableView: NSView {
             NSGraphicsContext.restoreGraphicsState()
         }
 
+        // Cells with extra cursors in them are outlined like the one being edited, in the
+        // extra carets' color.
+        var outlined: [Cell] = []
+        for c in extraCellCursors where c.cell != active && !outlined.contains(c.cell)
+            && c.cell.row < content.rowCount && c.cell.column < content.columnCount {
+            outlined.append(c.cell)
+            let element = element(row: c.cell.row, column: c.cell.column, sticky: sticky)
+            NSGraphicsContext.saveGraphicsState()
+            element.clip.clip()
+            let outline = NSBezierPath(rect: element.rect.insetBy(dx: 1, dy: 1))
+            outline.lineWidth = 2
+            extraCaretsView.color.setStroke()
+            outline.stroke()
+            NSGraphicsContext.restoreGraphicsState()
+        }
+
         if let cell = active, cell.row < content.rowCount, cell.column < content.columnCount {
             let element = element(row: cell.row, column: cell.column, sticky: sticky)
             NSGraphicsContext.saveGraphicsState()
@@ -421,6 +454,8 @@ final class TableView: NSView {
                 (attachment.attachmentCell as? LinkChipCell)?.isHovered = true
             }
         }
+        drawExtraSelections(in: Cell(row: element.row, column: element.column), text: styled,
+                            width: element.rect.width - 2 * m.padX, origin: origin)
         CellText.draw(styled, width: element.rect.width - 2 * m.padX, at: origin, codeBackground: textView?.palette.codeBackground)
     }
 
@@ -536,6 +571,7 @@ final class TableView: NSView {
     }
 
     func layoutEditor() {
+        defer { refreshCellCursorDisplay() }
         guard let cell = active, cell.row < content.rowCount, cell.column < content.columnCount else {
             editorClip.isHidden = true
             return
@@ -602,6 +638,7 @@ final class TableView: NSView {
     /// Stops editing, keeping what was typed.
     func deactivate() {
         guard active != nil else { return }
+        clearExtraCellCursors()
         commitSession()
         active = nil
         startCell = nil
@@ -615,8 +652,9 @@ final class TableView: NSView {
     func pruneEmptyEdges() {
         guard !holdsPruning else { return }
         var pruned = content
-        let keepRow = [active?.row, cellSelection?.rows.upperBound].compactMap { $0 }.max()
-        let keepColumn = [active?.column, cellSelection?.columns.upperBound].compactMap { $0 }.max()
+        let keepRow = ([active?.row, cellSelection?.rows.upperBound].compactMap { $0 } + extraCellCursors.map(\.cell.row)).max()
+        let keepColumn = ([active?.column, cellSelection?.columns.upperBound].compactMap { $0 }
+                          + extraCellCursors.map(\.cell.column)).max()
         guard pruned.pruneEmptyEdges(keepingRow: keepRow, keepingColumn: keepColumn) else { return }
         block.content = pruned
         commitSession()
@@ -650,6 +688,7 @@ final class TableView: NSView {
     }
 
     func editorTextDidChange() {
+        cellEditRun = nil
         guard let cell = active, let textView, cell.row < content.rowCount, cell.column < content.columnCount else { return }
         if !sessionRegistered, let start = sessionStart {
             textView.registerTableUndo(block, restoring: start, actionName: "Typing")
@@ -681,6 +720,7 @@ final class TableView: NSView {
         if let selection = cellSelection {
             cellSelection = clamped(selection)
         }
+        cellCursorsFollowContent()
         // Undo or redo can bring back empty rows or columns the cursor isn't in.
         if active == nil && cellSelection == nil { pruneEmptyEdges() }
         setScrollX(scrollX)
@@ -869,6 +909,7 @@ final class TableView: NSView {
 
     /// The keys a cell handles before its text does. Returns false for anything else.
     func handleKey(_ event: NSEvent) -> Bool {
+        if hasExtraCursors, let handled = handleMultiCursorKey(event) { return handled }
         let flags = event.modifierFlags.intersection([.shift, .control, .option, .command])
         let arrows: [UInt16: Direction] = [123: .left, 124: .right, 125: .down, 126: .up]
         switch event.keyCode {
@@ -1196,6 +1237,15 @@ final class TableView: NSView {
             return open(link)
         }
         guard textView.isEditable else { return }
+        // ⌘-click adds a cursor (⌘-drag a selection) in a cell of text. A click without ⌘ goes back to one.
+        if case .cell(let cell) = hit, event.modifierFlags.intersection([.shift, .command, .option, .control]) == [.command],
+           content.image(row: cell.row, column: cell.column) == nil {
+            if event.clickCount == 1, let (_, index, _) = chip(at: point), let link = link(in: cell, at: index) {
+                return open(link)
+            }
+            return addCellCursor(with: event)
+        }
+        clearExtraCellCursors()
         switch hit {
         case .cell(let cell):
             // Selected cells holding images can be dragged out to another note or app.
@@ -1791,6 +1841,8 @@ final class TableCellEditor: NSTextView {
     /// While bold is on the caret is thicker, while italic is on it leans, and while
     /// highlighting is on a dot of the highlight's color hangs from its foot, as in a note.
     override func drawInsertionPoint(in rect: NSRect, color: NSColor, turnedOn flag: Bool) {
+        lastCaretWidth = rect.width
+        table?.extraCaretsView.textViewDrewCaret(in: rect, on: flag && showsCaret)
         let shape = caretShape
         guard flag, showsCaret, shape.bold || shape.italic || shape.highlight != nil else {
             caretOverlay.caret = nil
@@ -1799,6 +1851,15 @@ final class TableCellEditor: NSTextView {
         super.drawInsertionPoint(in: rect, color: color, turnedOn: false)
         caretOverlay.caret = CaretOverlayView.Caret(rect: rect, color: color, bold: shape.bold, italic: shape.italic,
                                                     highlight: shape.highlight)
+    }
+
+    /// The width of the caret last drawn, which the extra carets match.
+    var lastCaretWidth: CGFloat = 1
+
+    /// The extra cursors' carets blink along with this one.
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        if selectedRanges.count == 1, selectedRange().length == 0 { table?.extraCaretsView.textViewDrew(dirtyRect) }
     }
 
     /// What's typed next: bold, italic, highlighted, or any mix. Nothing while text is selected.
@@ -1854,6 +1915,8 @@ final class TableCellEditor: NSTextView {
             return true
         case #selector(paste(_:)) where table?.active != nil && TableView.hasImages(NoteTextView.imagePasteboard):
             return true
+        case #selector(copy(_:)) where table?.hasExtraCursors == true, #selector(cut(_:)) where table?.hasExtraCursors == true:
+            return table?.cellCopyRanges.isEmpty == false
         default:
             return super.validateUserInterfaceItem(item)
         }
@@ -1913,6 +1976,11 @@ final class TableCellEditor: NSTextView {
     /// Typing a backtick with text selected makes the text code, as in a note.
     override func insertText(_ string: Any, replacementRange: NSRange) {
         let text = (string as? String) ?? (string as? NSAttributedString)?.string
+        if let table, table.hasExtraCursors, let text {
+            if replacementRange.location == NSNotFound, !hasMarkedText() { return table.insertAtCellCursors(text) }
+            // Composed characters and the like go in at the primary cursor alone.
+            table.clearExtraCellCursors()
+        }
         let sel = replacementRange.location == NSNotFound ? selectedRange() : replacementRange
         if text == "`", sel.length > 0, !hasMarkedText(), !(textStorage?.string ?? "").isEmpty {
             setSelectedRange(sel)
@@ -1941,6 +2009,12 @@ final class TableCellEditor: NSTextView {
             return table.open(link)
         }
         if let table, table.handleImageCropClick(event, at: table.convert(event.locationInWindow, from: nil)) { return }
+        // ⌘-click adds another cursor; a click without it goes back to one.
+        if let table, event.modifierFlags.intersection([.shift, .command, .option, .control]) == [.command],
+           table.activeImage == nil {
+            return table.addCellCursor(with: event)
+        }
+        table?.clearExtraCellCursors()
         super.mouseDown(with: event)
     }
 
@@ -2009,6 +2083,7 @@ final class TableCellEditor: NSTextView {
 
     override func doCommand(by selector: Selector) {
         guard let table, !hasMarkedText() else { return super.doCommand(by: selector) }
+        if table.hasExtraCursors, table.handleCellCursorCommand(selector) { return }
         switch selector {
         case #selector(insertNewline(_:)), #selector(insertNewlineIgnoringFieldEditor(_:)):
             table.navigate(.down, via: .returnKey)
@@ -2028,12 +2103,27 @@ final class TableCellEditor: NSTextView {
         }
     }
 
+    /// Select All, and typing that's being composed, go back to a single cursor.
+    override func selectAll(_ sender: Any?) {
+        table?.clearExtraCellCursors()
+        super.selectAll(sender)
+    }
+
+    override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        table?.clearExtraCellCursors()
+        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+    }
+
     // ⌥↑ and ⌥↓ are the note's Move Line Up and Down; in a cell they do what they do in any
     // text, moving to the start or end of the paragraph.
     @objc func moveLinesUp(_ sender: Any?) { moveToBeginningOfParagraph(sender) }
     @objc func moveLinesDown(_ sender: Any?) { moveToEndOfParagraph(sender) }
 
     override func paste(_ sender: Any?) {
+        if let table, table.hasExtraCursors {
+            if table.pasteAtCellCursors(from: .general) { return }
+            table.clearExtraCellCursors()
+        }
         // Images go in the cell in place of its text.
         if !TableClip.hasCells(NoteTextView.imagePasteboard), let table, let cell = table.active,
            table.pasteImages(from: NoteTextView.imagePasteboard, at: cell) { return }
@@ -2042,6 +2132,7 @@ final class TableCellEditor: NSTextView {
 
     override func pasteAsPlainText(_ sender: Any?) {
         guard let text = NSPasteboard.general.string(forType: .string) else { return }
+        if let table, table.hasExtraCursors, table.pasteAtCellCursors(text: text) { return }
         paste(text: text)
     }
 
@@ -2050,11 +2141,16 @@ final class TableCellEditor: NSTextView {
     // In a cell with an image, which has no text to select, the image is what's copied and deleted.
 
     override func copy(_ sender: Any?) {
+        if let table, table.hasExtraCursors {
+            if !table.copyAtCellCursors(to: .general) { NSSound.beep() }
+            return
+        }
         guard let table, let image = table.activeImage else { return super.copy(sender) }
         table.copyImage(image)
     }
 
     override func cut(_ sender: Any?) {
+        if let table, table.hasExtraCursors { return table.cutAtCellCursors(to: .general) }
         guard let table, let image = table.activeImage else { return super.cut(sender) }
         table.copyImage(image)
         table.removeActiveImage()

@@ -76,6 +76,26 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     /// The image being cropped, while one is.
     var cropSession: ImageCropSession?
 
+    /// The cursors added with ⌘-click, besides the text view's own selection.
+    var extraCursors: [TextCursor] = []
+    /// Where the primary cursor's selection started, once there are several cursors.
+    var primaryAnchor: Int?
+    /// Set while the selection is moved through the cursors one by one, or set from them,
+    /// so the extra cursors aren't dropped as they would be for a click.
+    var isDrivingCursors = false
+    /// Set while text is changed at every cursor, which places the cursors itself.
+    var isEditingAtCursors = false
+    /// Set from a change made elsewhere until the text view has placed its selection after it.
+    var isFollowingEdit = false
+    /// The typing (or deleting) at several cursors that one undo will take back.
+    var multiEditRun: MultiEditRun?
+    var hasExtraHighlights = false
+    var extraHighlightsEmphasized = false
+    var extraCursorRefreshScheduled = false
+    /// The width of the caret the text view last drew, which the extra carets match.
+    var lastCaretWidth: CGFloat = 1
+    let extraCaretsView = ExtraCaretsView()
+
     var noteLayoutManager: NoteLayoutManager { layoutManager as! NoteLayoutManager }
 
     /// The note's paper color, which a few drawn details (like the check mark) depend on.
@@ -147,7 +167,22 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         caretOverlay.frame = bounds
         caretOverlay.autoresizingMask = [.width, .height]
         addSubview(caretOverlay)
-        noteLayoutManager.onLayoutComplete = { [weak self] in self?.setNeedsTablePositioning() }
+        extraCaretsView.host = self
+        extraCaretsView.frame = bounds
+        extraCaretsView.autoresizingMask = [.width, .height]
+        addSubview(extraCaretsView)
+        noteLayoutManager.onLayoutComplete = { [weak self] in
+            guard let self else { return }
+            self.setNeedsTablePositioning()
+            // Extra carets move with the text when it's laid out again (when the note is resized, say).
+            if self.hasExtraCursors, !self.extraCursorRefreshScheduled {
+                self.extraCursorRefreshScheduled = true
+                DispatchQueue.main.async { [weak self] in
+                    self?.extraCursorRefreshScheduled = false
+                    self?.refreshExtraCursorDisplay()
+                }
+            }
+        }
         refreshTypingAttributes()
     }
 
@@ -185,6 +220,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         ownedStorage.endEditing()
         isRestyling = false
         hoveredFold = nil
+        clearExtraCursors()
         refreshFolds()
         refreshWidgets()
         positionTables()
@@ -234,6 +270,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
     public func textStorage(_ textStorage: NSTextStorage, didProcessEditing editedMask: NSTextStorageEditActions,
                             range editedRange: NSRange, changeInLength delta: Int) {
+        if editedMask.contains(.editedCharacters) { textDidChangeUnderCursors(editedRange: editedRange, delta: delta) }
         guard !isRestyling else { return }
         if let pending = pendingRestyle {
             pendingRestyle = delta == 0 ? NSUnionRange(pending, editedRange)
@@ -297,6 +334,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     public override func didChangeText() {
         flushRestyle()
         super.didChangeText()
+        isFollowingEdit = false
         updateWidgetCompletion()
         updateImageAnimation()
     }
@@ -445,6 +483,11 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         let typed = (string as? String) ?? (string as? NSAttributedString)?.string ?? ""
         let dashBullet = dashBulletCaret
         dashBulletCaret = nil
+        if hasExtraCursors {
+            if replacementRange.location == NSNotFound, !hasMarkedText() { return insertAtCursors(typed) }
+            if hasMarkedText() { return commitMarkedTextAtCursors(string, typed: typed, replacementRange: replacementRange) }
+            clearExtraCursors()
+        }
         if replacementRange.location == NSNotFound, !hasMarkedText(), filterOperations(typing: typed) { return }
         if replacementRange.location == NSNotFound, !hasMarkedText(), completeWidget(onTyping: typed) { return }
         if replacementRange.location == NSNotFound, !hasMarkedText() { keepTypingOffWidgetLines() }
@@ -608,11 +651,53 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     /// While the list of widgets is showing, it gets the arrow keys, Return, Tab and Escape.
     public override func doCommand(by selector: Selector) {
         if handleWidgetMenuCommand(selector) { return }
+        if hasExtraCursors, handleMultiCursorCommand(selector) { return }
         super.doCommand(by: selector)
+    }
+
+    public override func cut(_ sender: Any?) {
+        guard hasExtraCursors else { return super.cut(sender) }
+        cutAtCursors(to: .general)
+    }
+
+    /// While a dead key is held, the accent shows at the primary cursor; the finished
+    /// character is typed at all of them.
+    public override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        guard hasExtraCursors else { return super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange) }
+        isDrivingCursors = true
+        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+        isDrivingCursors = false
+        refreshExtraCursorDisplay()
+    }
+
+    public override func unmarkText() {
+        isDrivingCursors = hasExtraCursors
+        super.unmarkText()
+        isDrivingCursors = false
+    }
+
+    private func commitMarkedTextAtCursors(_ string: Any, typed: String, replacementRange: NSRange) {
+        isDrivingCursors = true
+        super.insertText(string, replacementRange: replacementRange)
+        isDrivingCursors = false
+        // The primary cursor has its text; the others get it as an edit of their own.
+        let (cursors, primary) = cursorsWithPrimary()
+        let pieces = cursors.enumerated().map { i, cursor -> (NSRange, NSAttributedString)? in
+            guard i != primary else { return nil }
+            return (cursor.range, NSAttributedString(string: typed, attributes: attributesForInsertion(at: cursor.range)))
+        }
+        performMultiEdit(pieces, cursors: cursors, primary: primary, kind: .typing)
+    }
+
+    public override func becomeFirstResponder() -> Bool {
+        let became = super.becomeFirstResponder()
+        if became, hasExtraCursors { refreshExtraCursorDisplay() }
+        return became
     }
 
     public override func resignFirstResponder() -> Bool {
         let resigned = super.resignFirstResponder()
+        if resigned, hasExtraCursors { DispatchQueue.main.async { [weak self] in self?.refreshExtraCursorDisplay() } }
         if resigned {
             caretOverlay.caret = nil
             hideCompletionMenu()
@@ -898,6 +983,11 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     // MARK: Keeping the caret out of markers
 
     public override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool) {
+        if !isDrivingCursors, !isEditingAtCursors, !isFollowingEdit {
+            // A click (without ⌘), or anything else that sets the selection, leaves one cursor.
+            clearExtraCursors()
+            primaryAnchor = nil
+        }
         var adjusted = ranges
         if let caret = dashBulletCaret, ranges.first?.rangeValue != NSRange(location: caret, length: 0) {
             dashBulletCaret = nil
@@ -1043,6 +1133,10 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             let before = selectedRange()
             super.mouseDown(with: event)
             selectClickedTerm(term, selectionBefore: before)
+            return
+        }
+        if isEditable, event.modifierFlags.intersection([.shift, .command, .option, .control]) == .command {
+            addCursor(with: event)
             return
         }
         super.mouseDown(with: event)
@@ -1499,11 +1593,17 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
     public override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
         if item.action == #selector(copy(_:)), selectedAnswer != nil { return true }
+        if hasExtraCursors, item.action == #selector(copy(_:)) || item.action == #selector(cut(_:)) {
+            return !copyRanges.isEmpty && (item.action == #selector(copy(_:)) || isEditable)
+        }
         return validateFormatItem(item) ?? super.validateUserInterfaceItem(item)
     }
 
     public override func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(copy(_:)), selectedAnswer != nil { return true }
+        if hasExtraCursors, item.action == #selector(copy(_:)) || item.action == #selector(cut(_:)) {
+            return !copyRanges.isEmpty && (item.action == #selector(copy(_:)) || isEditable)
+        }
         return validateFormatItem(item) ?? super.validateMenuItem(item)
     }
 
@@ -1512,6 +1612,10 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
     /// With a math answer selected, copies the answer.
     public override func copy(_ sender: Any?) {
+        if hasExtraCursors, selectedAnswer == nil {
+            if !copyAtCursors(to: .general) { NSSound.beep() }
+            return
+        }
         guard let answer = selectedAnswerText else { return super.copy(sender) }
         let pboard = Self.answerPasteboard
         pboard.clearContents()
@@ -1529,6 +1633,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     /// the highlight's color hangs from its foot.
     public override func drawInsertionPoint(in rect: NSRect, color: NSColor, turnedOn flag: Bool) {
         let on = flag && selectedAnswer == nil
+        lastCaretWidth = rect.width
+        extraCaretsView.textViewDrewCaret(in: rect, on: on)
         let shape = caretShape
         guard on, shape.bold || shape.italic || shape.highlight != nil else {
             caretOverlay.caret = nil
@@ -2003,6 +2109,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
     public override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
+        if selectedRanges.count == 1, selectedRange().length == 0 { extraCaretsView.textViewDrew(dirtyRect) }
         guard let target = dropIndicator, let container = textContainer else { return }
         NSColor.controlAccentColor.set()
         guard case .gap(let slot) = target else {
@@ -2758,10 +2865,10 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         [NoteDocument.noteFragmentType, .rtf, .string]
     }
 
-    /// Everything selected, each selected range on a line of its own.
+    /// Everything selected, at every cursor, each selected range on a line of its own.
     var selectedFragment: NSAttributedString {
         let joined = NSMutableAttributedString()
-        for (i, range) in selectedRanges.map(\.rangeValue).filter({ $0.length > 0 }).enumerated() {
+        for (i, range) in copyRanges.enumerated() {
             if i > 0 { joined.append(NSAttributedString(string: "\n")) }
             joined.append(ownedStorage.attributedSubstring(from: range))
         }
@@ -2807,6 +2914,10 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     }
 
     public override func paste(_ sender: Any?) {
+        if hasExtraCursors {
+            if pasteAtCursors(from: .general) { return }
+            clearExtraCursors()
+        }
         if !pasteImages(from: Self.imagePasteboard) { super.paste(sender) }
     }
 

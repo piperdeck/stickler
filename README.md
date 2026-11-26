@@ -59,6 +59,7 @@ scripts/build.sh install    # also copies it to /Applications
 | Code block | Type ```` ``` ```` on its own line and press Return, or select whole lines and type `` ` `` |
 | Wrap a selection in brackets or quotes | Select it and type `(`, `[`, `{`, `"`, `'` or `` ` `` |
 | Check an item off | Click its circle, or ⇧⌘U. Hold ⌥ (⌥-click, or ⌥⇧⌘U) to set the items nested under it the same way |
+| Type in several places at once | ⌘-click to add another cursor (⌘-drag adds a selection; ⌘-click a cursor again to take it away), in the note's text or in a table's cells. Click without ⌘, or press Escape, to go back to one |
 | Undo | ⌘Z, or the undo arrow in the bar at the top of the note (it shows when the pointer reaches the top edge) |
 | Indent, outdent | Tab, Shift-Tab. The lines nested under a line always come along |
 | Move lines up or down | ⌥↑ / ⌥↓ (moves the line with the caret, or every line the selection touches). The lines nested under them come along, and they hop over a line at their own level together with whatever is nested under it, never landing in between |
@@ -95,6 +96,16 @@ Images sit on lines of their own, never beside text. A pasted image is shown at 
 Cropping never changes the image's file: the note remembers which part to show, so a crop can be widened again, or removed, at any time. While cropping, the note fades and the whole image shows faintly around the part that's kept, even where it spreads over the text, and the image stays at the same scale, so it gets smaller as it's cropped (an image set to fill the width fills it again when you're done). A cropped image copied or dragged into another app, or saved with Save Image…, is just the part that's shown, as a PNG; copied into another note, it keeps the whole image and its crop.
 
 Brackets, quotes and backticks close themselves as you type; typing the closing character steps over the one that was added for you, and Backspace on an empty pair removes both. The title bar stays out of sight until the pointer reaches the top edge of a note.
+
+## Several cursors
+
+⌘-click puts another cursor in the text, alongside the ones already there, and ⌘-drag adds another selection. ⌘-clicking inside a selection puts a caret there in its place. Whatever you type then goes in at every cursor, replacing their selections; Backspace, Delete and the arrow keys (with Shift too, and with ⌥ or ⌘ to go by words or lines) act at each of them, Return carries on each one's list, and Tab and Shift-Tab indent or outdent every line with a cursor on it. Cursors that run into each other become one. A run of typing at several cursors is undone in one go, and undo puts the cursors back where they were.
+
+Copy takes every cursor's selection, in order, one per line. Paste shares out text of several lines a line per cursor, from the top: if there are more lines than cursors the last cursor takes the rest, and if there are more cursors than lines the extra ones get nothing. Text with no line break in it goes in at every cursor. (Images and tables are pasted at the newest cursor only.)
+
+In a table, ⌘-click puts another cursor in a cell (the one you're typing in, or any other cell of text): in a cell without one it selects the cell's text, as clicking into a cell does, and in a cell that has one it's a caret where you click (in place of the selection, if you click in one). ⌘-drag adds a selection within a cell. Each cell with a cursor in it is outlined, the extra ones in the text's color. Typing, Backspace and Delete, the arrow keys, ⇧Return, copy, cut and paste act at every cursor, as they do in the note's text; ← at the start of a cell's text and → at its end carry on into the cell before or after, ↑ and ↓ go to the cell above or below, and Tab, ⇧Tab, Return and ⌘ with an arrow take every cursor to the next cell that way, selecting its text. A cursor at the table's edge stays where it is, so no rows or columns are added. Pasted lines (or cells copied from a table) are shared out a line per cursor. A table's cursors stay in that table: ⌘-clicking a cell starts afresh from the note's cursors, and ⌘-clicking the note's text from the table's.
+
+⌘-clicking a link chip still opens it, and ⌘-clicking an image still selects it. Clicking without ⌘, Escape, or anything else that sets the selection (⌘A, Find) goes back to a single cursor. While there are several cursors, the `:` widget list and automatic pairing of brackets and quotes stay out of the way, and spelling is underlined but not corrected.
 
 ## Settings
 

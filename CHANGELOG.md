@@ -24,6 +24,12 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …).
   - Or hold ⌘ and drag an image's edge or corner to crop it in one go.
   - The note lays the image out as it'll be while you drag, so the edge you drag stays put and the image moves around it. An image that fills the width keeps filling it.
   - Remove Crop, or ⌘-double-clicking the image, shows the whole image again. Copying or saving a cropped image gives other apps just the part that's shown.
+- Several cursors, to type in several places at once:
+  - ⌘-click adds a cursor and ⌘-drag a selection; ⌘-clicking a caret again takes it away, and ⌘-clicking inside a selection puts a caret there in its place. Click without ⌘, or press Escape, to go back to one.
+  - Typing, Backspace and Delete, the arrow keys (with Shift, ⌥ and ⌘), Return, Tab and Shift-Tab act at every cursor. A run of typing is undone in one go, and undo puts the cursors back.
+  - Copy takes every selection, one per line; Paste shares out several lines a line per cursor, and puts a single line in at every one.
+  - The extra carets are drawn in the text's color and blink along with the real one.
+  - In tables too: ⌘-clicking a cell selects its text, and each cell with a cursor is outlined. Tab, Return and ⌘-arrows take every cursor to the next cell.
 
 ## 0.3.1 - 2026-11-20
 
