@@ -150,8 +150,11 @@ final class TableView: NSView {
     /// The title bar's cover, as what sticks to the top of the note keeps clear of it. When
     /// the bar hides with the pointer over the handles or frozen rows it moved down (on its
     /// way to them, from the bar), they stay put until the pointer leaves them.
-    private var barCover: CGFloat { heldBarCover ?? textView?.titleBarCover ?? 0 }
+    private var barCover: CGFloat { heldBarCover ?? appliedBarCover }
     private var heldBarCover: CGFloat?
+    /// The bar's cover as last followed: the note's own has already changed by the time the
+    /// table hears of it, and the table's still laid out for the old one.
+    private var appliedBarCover: CGFloat = 0
 
     /// The handles along the top and the frozen rows, as drawn: what sticks to the top of the note.
     private var stuckArea: NSRect {
@@ -163,23 +166,32 @@ final class TableView: NSView {
 
     /// Whether the pointer is over the handles or frozen rows.
     private var isPointerOverStuckArea: Bool {
-        guard let window, stickyOffset > 0 else { return false }
-        return stuckArea.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil))
+        guard stickyOffset > 0, let pointer = pointerLocation else { return false }
+        return stuckArea.contains(pointer)
     }
+
+    /// Where the pointer is, in this view. Checks stand in their own.
+    var pointerLocation: NSPoint? {
+        get { pointerOverride ?? window.map { convert($0.mouseLocationOutsideOfEventStream, from: nil) } }
+        set { pointerOverride = newValue }
+    }
+    private var pointerOverride: NSPoint?
 
     /// Follows the title bar coming and going (see `barCover`).
     func titleBarCoverDidChange() {
         let cover = textView?.titleBarCover ?? 0
+        // Checked against where things are now, before they move.
         if cover < barCover, isPointerOverStuckArea {
             if heldBarCover == nil { heldBarCover = barCover }
         } else {
             heldBarCover = nil
         }
+        appliedBarCover = cover
         updateStickiness()
     }
 
     /// Lets what was held below the title bar go back up, once the pointer has left it.
-    private func releaseHeldCover() {
+    func releaseHeldCover() {
         guard heldBarCover != nil, !isPointerOverStuckArea else { return }
         heldBarCover = nil
         updateStickiness()

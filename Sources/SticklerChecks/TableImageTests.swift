@@ -400,11 +400,28 @@ struct TableImageTests {
         // While the title bar shows, what sticks to the top of the note moves down out from under it.
         clip.scroll(to: NSPoint(x: 0, y: view.convert(NSPoint(x: 0, y: rowTop + 20), from: table).y))
         view.enclosingScrollView?.reflectScrolledClipView(clip)
+        // (The bar may be showing for good, if an earlier check turned auto-hiding off.)
+        view.titleBarCover = 0
         let sticky = table.stickyOffset
+        table.pointerLocation = NSPoint(x: table.rect(of: short).midX, y: table.rect(of: short).maxY + 500)
         view.titleBarCover = 28
         expect(table.stickyOffset == sticky + 28)
         view.titleBarCover = 0
         expect(table.stickyOffset == sticky)
+        // With the pointer on the handles moved down, they stay put as the bar hides…
+        view.titleBarCover = 28
+        let m2 = table.layout.metrics
+        let handles = NSPoint(x: table.rect(of: short).midX, y: m2.topPad + table.stickyOffset + m2.handle / 2)
+        table.pointerLocation = handles
+        view.titleBarCover = 0
+        expect(table.stickyOffset == sticky + 28)
+        table.releaseHeldCover()
+        expect(table.stickyOffset == sticky + 28)
+        // …and go back once it moves off them.
+        table.pointerLocation = NSPoint(x: handles.x, y: handles.y + 200)
+        table.releaseHeldCover()
+        expect(table.stickyOffset == sticky)
+        table.pointerLocation = nil
         // A table below the bar isn't moved by it.
         clip.scroll(to: .zero)
         view.enclosingScrollView?.reflectScrolledClipView(clip)
