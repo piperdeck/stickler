@@ -1,0 +1,57 @@
+import AppKit
+
+/// Keeps a note's animated images (GIFs, say) moving while it's on screen.
+final class ImageAnimator {
+    var timer: Timer?
+
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+    }
+
+    deinit { timer?.invalidate() }
+}
+
+extension NoteTextView {
+    /// The animated images in the note, with where each is in the text.
+    var animatedImages: [(Int, ImageBlock)] {
+        var found: [(Int, ImageBlock)] = []
+        ownedStorage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: ownedStorage.length), options: []) { value, range, _ in
+            guard let block = (value as? ImageAttachment)?.block, block.animation != nil else { return }
+            found.append((range.location, block))
+        }
+        return found
+    }
+
+    /// Starts the clock if the note holds animated images and is in a window, and stops it otherwise.
+    func updateImageAnimation() {
+        let shortest = window == nil ? nil : animatedImages.compactMap { $0.1.animation?.shortestFrame }.min()
+        guard let shortest else { return imageAnimator.stop() }
+        let interval = max(1.0 / 60, shortest / 2)
+        if let timer = imageAnimator.timer, abs(timer.timeInterval - interval) < 0.001 { return }
+        imageAnimator.stop()
+        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.advanceImageAnimation() }
+        }
+        timer.tolerance = interval / 4
+        RunLoop.main.add(timer, forMode: .common)
+        imageAnimator.timer = timer
+    }
+
+    /// Redraws each animated image that's on screen and due a new frame.
+    private func advanceImageAnimation() {
+        guard let window, window.isVisible, window.occlusionState.contains(.visible),
+              let container = textContainer, let layout = layoutManager else { return }
+        let images = animatedImages
+        guard !images.isEmpty else { return imageAnimator.stop() }
+        let now = CACurrentMediaTime()
+        let visible = visibleRect
+        for (location, block) in images where !block.isBeingCropped {
+            guard let animation = block.animation, animation.frameIndex(at: now) != block.frameShown else { continue }
+            let glyphs = layout.glyphRange(forCharacterRange: NSRange(location: location, length: 1), actualCharacterRange: nil)
+            let rect = layout.boundingRect(forGlyphRange: glyphs, in: container)
+                .offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
+            if rect.intersects(visible) { setNeedsDisplay(rect) }
+        }
+    }
+}

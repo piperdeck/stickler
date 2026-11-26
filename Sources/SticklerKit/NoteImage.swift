@@ -146,6 +146,16 @@ public final class ImageStore {
 
     public func data(for file: String) -> Data? { try? Data(contentsOf: url(for: file)) }
 
+    private var animations: [String: ImageAnimation?] = [:]
+
+    /// The frames of an animated image (a GIF, say), or nil if it's a still.
+    func animation(for file: String) -> ImageAnimation? {
+        if let cached = animations[file] { return cached }
+        let animation = ImageAnimation(url: url(for: file))
+        animations[file] = animation
+        return animation
+    }
+
     func image(for file: String) -> NSImage? {
         if let cached = cache[file] { return cached }
         guard let image = NSImage(contentsOf: url(for: file)) else { return nil }
@@ -164,6 +174,7 @@ public final class ImageStore {
         for file in files where !used.contains(file) && !file.hasPrefix(".") {
             try? FileManager.default.removeItem(at: url(for: file))
             cache[file] = nil
+            animations[file] = nil
         }
     }
 }
@@ -171,8 +182,9 @@ public final class ImageStore {
 // MARK: - Reading images from the pasteboard
 
 enum ImagePasteboard {
-    /// Image formats in the order they're preferred: vectors first, then lossless, then the rest.
-    static let types: [UTType] = [.svg, .pdf, .png, .jpeg, .gif, .heic, .webP, .tiff, .bmp]
+    /// Image formats in the order they're preferred: vectors first, then GIF (which apps only
+    /// offer when it's the original, and which may be animated), then lossless, then the rest.
+    static let types: [UTType] = [.svg, .pdf, .gif, .png, .jpeg, .heic, .webP, .tiff, .bmp]
 
     struct Item {
         var data: Data
@@ -284,6 +296,10 @@ final class ImageBlock: NSObject {
         didSet { if crop != oldValue { croppedCache = nil } }
     }
     let image: NSImage?
+    /// The frames, for an animated image.
+    let animation: ImageAnimation?
+    /// The frame last drawn, so the note only redraws an animated image when its frame changes.
+    var frameShown = 0
     /// Set while the image is being dragged somewhere else in the note.
     var isBeingMoved = false
     /// Set while it's being cropped, when the crop overlay draws it instead.
@@ -301,6 +317,14 @@ final class ImageBlock: NSObject {
         self.background = background
         self.crop = crop.flatMap(Self.normalized)
         image = store.image(for: file)
+        animation = store.animation(for: file)
+    }
+
+    /// The image to draw now: an animated image's current frame.
+    var currentImage: NSImage? {
+        guard let animation else { return image }
+        frameShown = animation.frameIndex(at: CACurrentMediaTime())
+        return animation.frame(frameShown, size: image?.size)
     }
 
     convenience init(_ image: NoteImage) {
@@ -425,6 +449,72 @@ final class ImageBlock: NSObject {
     }
 }
 
+// MARK: - Animated images
+
+/// The frames of an animated image (GIF, animated PNG or WebP) and how long each shows.
+/// Frames are decoded as they're first drawn. It loops forever, as browsers do.
+final class ImageAnimation {
+    private let source: CGImageSource
+    /// When each frame ends, from the start of a loop.
+    private let ends: [CFTimeInterval]
+    private var frames: [Int: NSImage] = [:]
+
+    var frameCount: Int { ends.count }
+    var duration: CFTimeInterval { ends.last ?? 0 }
+    /// The shortest time any frame shows, which is how often the note checks for a new one.
+    let shortestFrame: CFTimeInterval
+
+    init?(url: URL) {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        let count = CGImageSourceGetCount(source)
+        guard count > 1 else { return nil }
+        var ends: [CFTimeInterval] = []
+        var total: CFTimeInterval = 0
+        var shortest = CFTimeInterval.infinity
+        for i in 0..<count {
+            let delay = Self.delay(of: source, at: i)
+            total += delay
+            shortest = min(shortest, delay)
+            ends.append(total)
+        }
+        self.source = source
+        self.ends = ends
+        shortestFrame = shortest
+    }
+
+    /// How long frame `i` shows. Like browsers, very short delays (often 0, meaning "as fast as
+    /// possible") are taken as a tenth of a second.
+    private static func delay(of source: CGImageSource, at i: Int) -> CFTimeInterval {
+        let props = CGImageSourceCopyPropertiesAtIndex(source, i, nil) as? [CFString: Any] ?? [:]
+        let keys: [(CFString, CFString, CFString)] = [
+            (kCGImagePropertyGIFDictionary, kCGImagePropertyGIFUnclampedDelayTime, kCGImagePropertyGIFDelayTime),
+            (kCGImagePropertyPNGDictionary, kCGImagePropertyAPNGUnclampedDelayTime, kCGImagePropertyAPNGDelayTime),
+            (kCGImagePropertyWebPDictionary, kCGImagePropertyWebPUnclampedDelayTime, kCGImagePropertyWebPDelayTime),
+        ]
+        for (dict, unclamped, clamped) in keys {
+            guard let d = props[dict] as? [CFString: Any] else { continue }
+            let value = (d[unclamped] as? Double).flatMap { $0 > 0 ? $0 : nil } ?? (d[clamped] as? Double) ?? 0
+            return value < 0.02 ? 0.1 : value
+        }
+        return 0.1
+    }
+
+    /// The frame showing at `time` (in seconds, from any fixed start).
+    func frameIndex(at time: CFTimeInterval) -> Int {
+        guard duration > 0 else { return 0 }
+        let t = time.truncatingRemainder(dividingBy: duration)
+        return ends.firstIndex { t < $0 } ?? (frameCount - 1)
+    }
+
+    func frame(_ i: Int, size: NSSize?) -> NSImage? {
+        if let frame = frames[i] { return frame }
+        guard let cg = CGImageSourceCreateImageAtIndex(source, i, nil) else { return nil }
+        let frame = NSImage(cgImage: cg, size: size ?? NSSize(width: cg.width, height: cg.height))
+        frames[i] = frame
+        return frame
+    }
+}
+
 // MARK: - Attachment and drawing
 
 /// The attachment behind each image character. Its cell draws the image as a block across
@@ -532,7 +622,7 @@ final class ImageCell: NSTextAttachmentCell {
             rect.fill()
             NSShadow().set()
         }
-        if let image = block.image {
+        if let image = block.currentImage {
             image.draw(in: rect, from: block.sourceRect, operation: .sourceOver, fraction: 1, respectFlipped: true,
                        hints: [.interpolation: NSImageInterpolation.high.rawValue])
         } else {

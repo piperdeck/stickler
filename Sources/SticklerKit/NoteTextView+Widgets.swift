@@ -5,6 +5,9 @@ extension NSAttributedString.Key {
     static let stNumberHighlight = NSAttributedString.Key("app.stickler.numberHighlight")
     /// Display-only: the answer to a math line, drawn after this character. The value is a `String`.
     static let stMathAnswer = NSAttributedString.Key("app.stickler.mathAnswer")
+    /// On the character before a math answer (its `=`): the room kept after it for the answer,
+    /// made with kerning so lines wrap around the answer, and the `=` wraps along with it.
+    static let stMathAnswerRoom = NSAttributedString.Key("app.stickler.mathAnswerRoom")
 }
 
 /// What can be made by typing `:name` at the start of an empty line: a widget, or a table.
@@ -117,6 +120,11 @@ extension NoteTextView {
         ownedStorage.beginEditing()
         ownedStorage.removeAttribute(.stNumberHighlight, range: all)
         ownedStorage.removeAttribute(.stMathAnswer, range: all)
+        ownedStorage.enumerateAttribute(.stMathAnswerRoom, in: all, options: []) { value, range, _ in
+            guard value != nil else { return }
+            ownedStorage.removeAttribute(.kern, range: range)
+            ownedStorage.removeAttribute(.stMathAnswerRoom, range: range)
+        }
         ownedStorage.removeAttribute(.stMathTerm, range: all)
         for term in results.terms where NSMaxRange(term.range) <= ownedStorage.length {
             ownedStorage.addAttribute(.stMathTerm, value: term.isPlaceholder, range: term.range)
@@ -126,6 +134,9 @@ extension NoteTextView {
         }
         for answer in results.answers where answer.location >= 0 && answer.location < ownedStorage.length {
             ownedStorage.addAttribute(.stMathAnswer, value: answer.text, range: NSRange(location: answer.location, length: 1))
+            if let (location, room) = answerRoom(for: answer) {
+                ownedStorage.addAttributes([.kern: room, .stMathAnswerRoom: room], range: NSRange(location: location, length: 1))
+            }
         }
         ownedStorage.endEditing()
         isRestyling = false
@@ -139,6 +150,17 @@ extension NoteTextView {
             noteLayoutManager.invalidateLayout(forCharacterRange: NSRange(location: location, length: 1), actualCharacterRange: nil)
         }
         needsDisplay = true
+    }
+
+    /// Where the room for `answer` goes (the line's last character that isn't a space, its
+    /// `=`), and how wide it is: a space and the answer.
+    func answerRoom(for answer: WidgetEngine.Answer) -> (Int, CGFloat)? {
+        let para = ns.paragraphRange(for: NSRange(location: answer.location, length: 0))
+        var location = answer.location
+        while location > para.location, ns.character(at: location) == 0x20 || ns.character(at: location) == 0x09 { location -= 1 }
+        guard ns.character(at: location) != 0x20 else { return nil }
+        let font = ownedStorage.attribute(.font, at: location, effectiveRange: nil) as? NSFont ?? style.regular
+        return (location, NoteLayoutManager.answerWidth(answer.text, font: font))
     }
 
     // MARK: Keeping widgets on lines of their own
@@ -474,7 +496,8 @@ extension NoteTextView {
         if let completion = operationCompletion {
             return CompletionMenu.Content(
                 rows: completion.matches.map { CompletionMenu.Row(title: $0.template, detail: $0.name) },
-                selected: completion.selected, anchor: completion.range.location, atCaret: completion.explicit)
+                selected: completion.selected, anchor: completion.range.location, atCaret: completion.explicit,
+                filter: completion.explicit ? completion.query : nil)
         }
         if let completion = variableCompletion {
             return CompletionMenu.Content(
@@ -655,6 +678,9 @@ final class CompletionMenu: NSViewController {
         var anchor: Int
         /// Points at the caret just before `anchor`, rather than at the character there.
         var atCaret = false
+        /// For a list narrowed by typing that doesn't go into the note: what's been typed,
+        /// shown above the rows.
+        var filter: String?
     }
 
     private static var shown: (popover: NSPopover, menu: CompletionMenu, view: NoteTextView)?
@@ -681,7 +707,8 @@ final class CompletionMenu: NSViewController {
         }
         let anchor = content.atCaret ? view.caretRect(at: content.anchor) : view.rect(forCharacterAt: content.anchor)
         // Moving the highlight redraws the list in place; a different list gets a popover of its own size.
-        if let shown, shown.view === view, shown.menu.content.rows == content.rows, shown.menu.content.anchor == content.anchor {
+        if let shown, shown.view === view, shown.menu.content.rows == content.rows, shown.menu.content.anchor == content.anchor,
+           shown.menu.content.filter == content.filter {
             shown.menu.content = content
             shown.menu.reload()
             return
@@ -714,9 +741,22 @@ final class CompletionMenu: NSViewController {
         }
         // Sized from the rows: the popover pins its view's frame, so the stack can't report a
         // smaller size by itself when the list gets shorter.
-        let width = ceil(rows.map(\.fittingSize.width).max() ?? 0)
-        var height = stack.edgeInsets.top + stack.edgeInsets.bottom + stack.spacing * CGFloat(max(0, rows.count - 1))
-        for row in rows {
+        var views: [NSView] = rows
+        if let filter = content.filter {
+            let label = NSTextField(labelWithString: filter.isEmpty ? "Type to find an operation" : filter)
+            label.font = filter.isEmpty ? .systemFont(ofSize: 12) : .systemFont(ofSize: 12, weight: .medium)
+            label.textColor = filter.isEmpty ? .tertiaryLabelColor : .labelColor
+            let icon = NSImageView(image: NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: "Find")?
+                .withSymbolConfiguration(.init(pointSize: 11, weight: .medium)) ?? NSImage())
+            icon.contentTintColor = .secondaryLabelColor
+            let header = NSStackView(views: [icon, label])
+            header.spacing = 5
+            header.edgeInsets = NSEdgeInsets(top: 2, left: 8, bottom: 3, right: 10)
+            views.insert(header, at: 0)
+        }
+        let width = ceil(views.map(\.fittingSize.width).max() ?? 0)
+        var height = stack.edgeInsets.top + stack.edgeInsets.bottom + stack.spacing * CGFloat(max(0, views.count - 1))
+        for row in views {
             height += row.fittingSize.height
             stack.addArrangedSubview(row)
             row.widthAnchor.constraint(equalToConstant: width).isActive = true

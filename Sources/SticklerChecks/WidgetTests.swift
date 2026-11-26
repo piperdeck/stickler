@@ -345,6 +345,39 @@ struct WidgetEditorTests {
         expect(e.attribute(.stMathAnswer, at: end) as? String == "42")
     }
 
+    /// Lines wrap with room for their answers, and the `=` goes with its answer.
+    func answersTakeRoomInTheLine() throws {
+        let e = Editor()
+        e.loadWithWidgets(":math\n6 * 7 =\n6 * 7 = ")
+        let ns = e.text as NSString
+        let first = ns.range(of: "=").location
+        let second = ns.range(of: "=", options: .backwards).location
+        let font = try require(e.attribute(.font, at: first) as? NSFont)
+        let room = NoteLayoutManager.answerWidth("42", font: font)
+        expect(e.attribute(.kern, at: first) as? CGFloat == room)
+        // A trailing space after the `=` doesn't change where the room goes.
+        expect(e.attribute(.kern, at: second) as? CGFloat == room && e.attribute(.kern, at: second + 1) == nil)
+        // The answer sits a space after the `=`, inside the room.
+        let lm = e.view.noteLayoutManager
+        let glyph = lm.glyphIndexForCharacter(at: first)
+        let equalsEnd = lm.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).minX + lm.location(forGlyphAt: glyph).x
+            + ("=" as NSString).size(withAttributes: [.font: font]).width
+        let answer = try require(lm.mathAnswerLayout(at: first)?.rect)
+        expect(abs(answer.minX - (equalsEnd + NoteLayoutManager.spaceWidth(font))) < 0.5)
+        // Narrow enough that the line only fits without its answer, the `=` goes down with it.
+        let width = ("6 * 7 =" as NSString).size(withAttributes: [.font: font]).width + 4
+        e.view.textContainer?.widthTracksTextView = false
+        e.view.textContainer?.size = NSSize(width: width, height: .greatestFiniteMagnitude)
+        lm.ensureLayout(for: e.view.textContainer!)
+        let six = lm.lineFragmentRect(forGlyphAt: lm.glyphIndexForCharacter(at: first - 6), effectiveRange: nil)
+        let equals = lm.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+        expect(equals.minY > six.minY)
+        // Without an answer, there's no room kept.
+        e.select((e.text as NSString).length)
+        e.type("x")
+        expect(e.attribute(.kern, at: second) == nil)
+    }
+
     func typingBesideWidgetStartsNewLine() {
         let e = Editor()
         e.loadWithWidgets(":wc")
@@ -506,6 +539,7 @@ let widgetChecks: [(String, () throws -> Void)] = [
     ("WidgetEditorTests.countingWidgetsCountsEachAsOne", { WidgetEditorTests().countingWidgetsCountsEachAsOne() }),
     ("WidgetEditorTests.clickingAWordCountOpensItsOptions", { try WidgetEditorTests().clickingAWordCountOpensItsOptions() }),
     ("WidgetEditorTests.clickingMathOpensItsOptions", { try WidgetEditorTests().clickingMathOpensItsOptions() }),
+    ("WidgetEditorTests.answersTakeRoomInTheLine", { try WidgetEditorTests().answersTakeRoomInTheLine() }),
     ("WidgetEditorTests.mathAnswersAreMarked", { WidgetEditorTests().mathAnswersAreMarked() }),
     ("WidgetEditorTests.typingBesideWidgetStartsNewLine", { WidgetEditorTests().typingBesideWidgetStartsNewLine() }),
     ("WidgetEditorTests.backspaceAfterWidgetSelectsIt", { WidgetEditorTests().backspaceAfterWidgetSelectsIt() }),

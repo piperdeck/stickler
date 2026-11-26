@@ -70,6 +70,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     var hasTables = false
     /// Watches the clipboard while the note holds a `:paste`.
     let clipboardWatch = ClipboardWatch()
+    let imageAnimator = ImageAnimator()
     var isPositioningTables = false
     var tablePositioningScheduled = false
     /// The image being cropped, while one is.
@@ -150,10 +151,16 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         refreshTypingAttributes()
     }
 
-    // Whatever is redrawn here may have a chevron beside it.
+    // Whatever is redrawn here may have a chevron beside it, out in the margin where the text's
+    // own redrawing doesn't reach, so the chevrons redraw across the whole width.
     public override func setNeedsDisplay(_ invalidRect: NSRect) {
         super.setNeedsDisplay(invalidRect)
-        chevronView.setNeedsDisplay(invalidRect)
+        chevronView.setNeedsDisplay(NSRect(x: bounds.minX, y: invalidRect.minY, width: bounds.width, height: invalidRect.height))
+    }
+
+    public override func setNeedsDisplay(_ rect: NSRect, avoidAdditionalLayout flag: Bool) {
+        super.setNeedsDisplay(rect, avoidAdditionalLayout: flag)
+        chevronView.setNeedsDisplay(NSRect(x: bounds.minX, y: rect.minY, width: bounds.width, height: rect.height))
     }
 
     public override var needsDisplay: Bool {
@@ -187,6 +194,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         refreshTypingAttributes()
         if let container = textContainer { layoutManager?.ensureLayout(for: container) }
         needsDisplay = true
+        updateImageAnimation()
     }
 
     /// The note as it's saved: as it's shown, but with each tag written out as `#name`. What's
@@ -290,6 +298,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         flushRestyle()
         super.didChangeText()
         updateWidgetCompletion()
+        updateImageAnimation()
     }
 
     // MARK: Typing attributes
@@ -328,7 +337,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     static func withoutDerivedKeys(_ attrs: [NSAttributedString.Key: Any]) -> [NSAttributedString.Key: Any] {
         var attrs = attrs
         for key in [NSAttributedString.Key.stMarker, .stCodeBlock, .stInlineCode, .stAutoCloser, .attachment,
-                    .stNumberHighlight, .stMathAnswer, .stMathTerm, .stCollapsed, .stFolded, .kern] { attrs[key] = nil }
+                    .stNumberHighlight, .stMathAnswer, .stMathAnswerRoom, .stMathTerm, .stCollapsed, .stFolded, .kern] { attrs[key] = nil }
         return attrs
     }
 
@@ -436,6 +445,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         let typed = (string as? String) ?? (string as? NSAttributedString)?.string ?? ""
         let dashBullet = dashBulletCaret
         dashBulletCaret = nil
+        if replacementRange.location == NSNotFound, !hasMarkedText(), filterOperations(typing: typed) { return }
         if replacementRange.location == NSNotFound, !hasMarkedText(), completeWidget(onTyping: typed) { return }
         if replacementRange.location == NSNotFound, !hasMarkedText() { keepTypingOffWidgetLines() }
         // A character that can't be part of a tag finishes the one before the caret.
@@ -842,6 +852,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     public override func deleteBackward(_ sender: Any?) {
         // An answer isn't text, so there's nothing to delete; Delete just lets go of it.
         if selectedAnswer != nil { selectedAnswer = nil; return }
+        if !hasMarkedText(), filterOperations(typing: "") { return }
         let sel = selectedRange()
         dashBulletCaret = nil
         if sel.length == 0, selectedRanges.count == 1, !hasMarkedText() {
@@ -1492,6 +1503,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         updateClipboardWatch()
+        updateImageAnimation()
     }
 
     /// The caret stays out of sight while an answer is selected. While bold is on it's thicker,
@@ -2070,22 +2082,72 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         let item = NSPasteboardItem()
         item.setData(data, forType: NoteDocument.noteFragmentType)
         let text = NoteDocument.forOtherApps(fragment)
-        if text.length > 0 {
+        let blocks = imageBlocks(in: fragment)
+        let onlyImages = !blocks.isEmpty && isOnlyImages(fragment)
+        // Images alone go out as images: the blank lines between them aren't text to paste.
+        if !onlyImages, text.length > 0 {
             let plain = NoteDocument.forOtherApps(NoteDocument.markingHighlights(fragment))
             item.setString(NoteDocument.markdownExport(NoteDocument.flatteningChips(plain)).string, forType: .string)
             if let rtf = NoteDocument.rtfData(for: NoteDocument.markdownExport(NoteDocument.linkingChips(text)), fontSize: fontSize) {
                 item.setData(rtf, forType: .rtf)
             }
         }
-        let blocks = imageBlocks(in: fragment)
-        guard !blocks.isEmpty, isOnlyImages(fragment) else { return [item] }
+        guard onlyImages else { return [item] }
+        // Rich text apps read only the first item, so it also holds every image as RTFD.
+        if blocks.count > 1, let rtfd = rtfdData(for: blocks) { item.setData(rtfd, forType: .rtfd) }
         var items = [item]
+        let files = imageFiles(for: blocks)
         for (n, block) in blocks.enumerated() {
             let target = n == 0 ? item : NSPasteboardItem()
             for (type, data) in imageRepresentations(block) { target.setData(data, forType: type) }
+            // Most apps (the Finder, Mail, Messages) only take several images at once as files.
+            if let url = files[n] { target.setString(url.absoluteString, forType: .fileURL) }
             if n > 0 { items.append(target) }
         }
         return items
+    }
+
+    /// Where copied and dragged images are written as files for other apps.
+    static var imageFilesFolder: URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("Stickler Images", isDirectory: true)
+    }
+
+    /// Writes each image to a file of its own, in a new folder, for other apps to take. Folders
+    /// left from copies made over a day ago are cleared away.
+    static func imageFiles(for blocks: [ImageBlock]) -> [URL?] {
+        let fm = FileManager.default
+        let root = imageFilesFolder
+        let old = Date().addingTimeInterval(-24 * 60 * 60)
+        for url in (try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.creationDateKey])) ?? [] {
+            if let made = try? url.resourceValues(forKeys: [.creationDateKey]).creationDate, made < old {
+                try? fm.removeItem(at: url)
+            }
+        }
+        let folder = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        guard (try? fm.createDirectory(at: folder, withIntermediateDirectories: true)) != nil else {
+            return blocks.map { _ in nil }
+        }
+        return blocks.enumerated().map { n, block in
+            guard let (type, data) = imageRepresentations(block).first,
+                  let ext = UTType(type.rawValue)?.preferredFilenameExtension else { return nil }
+            let url = folder.appendingPathComponent(blocks.count == 1 ? "Image.\(ext)" : "Image \(n + 1).\(ext)")
+            return (try? data.write(to: url)) != nil ? url : nil
+        }
+    }
+
+    /// The images as rich text, one to a line.
+    static func rtfdData(for blocks: [ImageBlock]) -> Data? {
+        let out = NSMutableAttributedString()
+        for (n, block) in blocks.enumerated() {
+            guard let (type, data) = imageRepresentations(block).first,
+                  let ext = UTType(type.rawValue)?.preferredFilenameExtension else { continue }
+            let wrapper = FileWrapper(regularFileWithContents: data)
+            wrapper.preferredFilename = "Image \(n + 1).\(ext)"
+            if out.length > 0 { out.append(NSAttributedString(string: "\n")) }
+            out.append(NSAttributedString(attachment: NSTextAttachment(fileWrapper: wrapper)))
+        }
+        guard out.length > 0 else { return nil }
+        return out.rtfd(from: NSRange(location: 0, length: out.length), documentAttributes: [:])
     }
 
     /// The images in `s`, in order.
@@ -2678,14 +2740,19 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         [NoteDocument.noteFragmentType, .rtf, .string]
     }
 
-    public override func writeSelection(to pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
-        let ranges = selectedRanges.map(\.rangeValue).filter { $0.length > 0 }
-        guard !ranges.isEmpty else { return false }
+    /// Everything selected, each selected range on a line of its own.
+    var selectedFragment: NSAttributedString {
         let joined = NSMutableAttributedString()
-        for (i, range) in ranges.enumerated() {
+        for (i, range) in selectedRanges.map(\.rangeValue).filter({ $0.length > 0 }).enumerated() {
             if i > 0 { joined.append(NSAttributedString(string: "\n")) }
             joined.append(ownedStorage.attributedSubstring(from: range))
         }
+        return joined
+    }
+
+    public override func writeSelection(to pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+        let joined = selectedFragment
+        guard joined.length > 0 else { return false }
         // Tags go out as their text; pasted back into a note, they're tags again.
         let selection = NoteDocument.expandingTags(joined)
         switch type {
@@ -2710,7 +2777,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         guard super.writeSelection(to: pboard, types: types) else { return false }
         if let (_, attachment) = selectedImage {
             writeImage(attachment.block, to: pboard, clearing: false)
-        } else if selectedRanges.count == 1, case let fragment = ownedStorage.attributedSubstring(from: selectedRange()),
+        } else if case let fragment = selectedFragment,
                   Self.imageBlocks(in: fragment).count > 1, Self.isOnlyImages(fragment) {
             // Several images: each is an item of its own, as when they're dragged, so other
             // apps get every one.

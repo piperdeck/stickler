@@ -158,6 +158,39 @@ struct MathHelperTests {
         expect(!f.view.validateMenuItem(NSMenuItem(title: "", action: #selector(NoteTextView.showMathOperations(_:)), keyEquivalent: "")))
     }
 
+    /// Typing with the ⌘. list open finds an operation by name, without typing into the note.
+    func typingNarrowsTheShortcutList() {
+        let e = Editor()
+        e.loadWithWidgets(":math\n9 =")
+        let nine = (e.text as NSString).range(of: "9")
+        e.select(nine.location, 1)
+        e.view.showMathOperations(nil)
+        expect(e.view.completionMenuContent?.filter == "")
+        e.type("sq")
+        expect(e.text.hasSuffix("\n9 ="))
+        expect(e.view.operationCompletion?.matches.map(\.name) == ["Square", "Square root"])
+        expect(e.view.completionMenuContent?.filter == "sq")
+        e.type("uare r")
+        expect(e.view.operationCompletion?.matches.map(\.name) == ["Square root"])
+        // Delete takes the typing back first.
+        for _ in 0..<5 { e.backspace() }
+        expect(e.view.operationCompletion?.query == "squ" && e.text.hasSuffix("\n9 ="))
+        // Nothing matches: nothing changes.
+        e.type("z")
+        expect(e.view.operationCompletion?.query == "squ")
+        e.type("are r")
+        e.returnKey()
+        expect(e.text.hasSuffix("\nsqrt(9) ="))
+        expect(e.view.operationCompletion == nil)
+
+        // A number typed first goes into the note, as usual.
+        let f = Editor()
+        f.loadWithWidgets(":math\n")
+        f.view.showMathOperations(nil)
+        f.type("5")
+        expect(f.text.hasSuffix("\n5") && f.view.operationCompletion == nil)
+    }
+
     func choosingAnOperationPutsTheListAway() {
         let present = NoteTextView.presentCompletionMenu
         defer { NoteTextView.presentCompletionMenu = present }
@@ -275,6 +308,7 @@ let mathHelperChecks: [(String, () throws -> Void)] = [
     ("MathHelperTests.aNumberBeforeTakesTheFirstSlot", { MathHelperTests().aNumberBeforeTakesTheFirstSlot() }),
     ("MathHelperTests.escapePutsTheListAway", { MathHelperTests().escapePutsTheListAway() }),
     ("MathHelperTests.shortcutWrapsTheSelection", { MathHelperTests().shortcutWrapsTheSelection() }),
+    ("MathHelperTests.typingNarrowsTheShortcutList", { MathHelperTests().typingNarrowsTheShortcutList() }),
     ("MathHelperTests.choosingAnOperationPutsTheListAway", { MathHelperTests().choosingAnOperationPutsTheListAway() }),
     ("MathHelperTests.operationsKeepTheirPlaceInTheExpression", { MathHelperTests().operationsKeepTheirPlaceInTheExpression() }),
     ("MathHelperTests.clickingANumberSelectsIt", { try MathHelperTests().clickingANumberSelectsIt() }),

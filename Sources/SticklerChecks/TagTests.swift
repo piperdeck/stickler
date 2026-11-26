@@ -146,6 +146,22 @@ struct TagTests {
         expect(e.view.tagCompletion == nil)
     }
 
+    /// A `#` typed straight after a tag offers tags too, and the one chosen stays a tag of
+    /// its own once saved.
+    func hashAfterATagOffersTags() {
+        let e = Editor()
+        e.view.otherNotesTags = { [["work", "weekend"], ["work"]] }
+        e.type("a #home ")
+        expect(tagNames(e) == ["home"])
+        e.press(#selector(NSResponder.deleteBackward(_:)))
+        e.type("#w")
+        expect(e.view.tagCompletion?.matches.map(\.name) == ["work", "weekend"])
+        e.returnKey()
+        expect(tagNames(e) == ["home", "work"])
+        expect(e.view.plainText == "a #home #work")
+        expect(TagParser.tags(in: e.view.plainText) == ["home", "work"])
+    }
+
     func tagsInThisNoteAreOfferedToo() {
         let e = Editor()
         e.type("#garden\nnext #g")
@@ -275,6 +291,7 @@ let tagChecks: [(String, () throws -> Void)] = [
     ("TagTests.countsTagsAcrossNotes", { TagTests().countsTagsAcrossNotes() }),
     ("TagTests.typingATagOffersKnownTags", { TagTests().typingATagOffersKnownTags() }),
     ("TagTests.tagsInThisNoteAreOfferedToo", { TagTests().tagsInThisNoteAreOfferedToo() }),
+    ("TagTests.hashAfterATagOffersTags", { TagTests().hashAfterATagOffersTags() }),
     ("TagTests.noTagListInCodeHeadingsOrMidWord", { TagTests().noTagListInCodeHeadingsOrMidWord() }),
     ("TagTests.escapePutsTheTagListAway", { TagTests().escapePutsTheTagListAway() }),
     ("TagTests.archiveSearchFiltersByTag", { TagTests().archiveSearchFiltersByTag() }),
