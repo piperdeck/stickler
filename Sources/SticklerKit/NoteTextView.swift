@@ -2918,6 +2918,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         }
         guard let menu = super.menu(for: event) else { return nil }
         addHighlightItems(to: menu, for: event)
+        addHeadingLinkItem(to: menu, for: event)
         let unwanted: Set<Selector> = [
             #selector(NSFontManager.orderFrontFontPanel(_:)),
             #selector(NSTextView.changeLayoutOrientation(_:)),

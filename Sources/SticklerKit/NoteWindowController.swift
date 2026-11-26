@@ -728,13 +728,19 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
             }
         }
         if !menu.items.isEmpty { menu.addItem(.separator()) }
-        for (name, action) in [("Set Title…", #selector(editTitle(_:))), ("Export…", #selector(exportNote(_:))),
+        for (name, action) in [("Set Title…", #selector(editTitle(_:))), ("Copy Link to This Note", #selector(copyNoteLink(_:))),
+                               ("Export…", #selector(exportNote(_:))),
                                ("Show in Finder", #selector(showInFinder(_:)))] {
             let entry = NSMenuItem(title: name, action: action, keyEquivalent: "")
             entry.target = self
             menu.addItem(entry)
         }
         return menu
+    }
+
+    /// Copies a link to this note, which pasted into a note becomes a chip.
+    @objc func copyNoteLink(_ sender: Any?) {
+        NoteTextView.copyLink(to: NoteLinkTarget(note: note.id))
     }
 
     private func submenuItem(_ menu: NSMenu) -> NSMenuItem {

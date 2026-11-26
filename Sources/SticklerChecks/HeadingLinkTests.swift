@@ -259,6 +259,8 @@ let headingLinkChecks: [(String, () throws -> Void)] = [
     ("HeadingLinkTests.notesTitledByLinksToEachOtherDoNotLoop", { HeadingLinkTests().notesTitledByLinksToEachOtherDoNotLoop() }),
     ("HeadingLinkTests.headingTitlesNameTheirNote", { HeadingLinkTests().headingTitlesNameTheirNote() }),
     ("HeadingLinkTests.typingAnAddressSuggestsNotesAndHeadings", { try HeadingLinkTests().typingAnAddressSuggestsNotesAndHeadings() }),
+    ("HeadingLinkTests.copiedLinksPasteAsChips", { try HeadingLinkTests().copiedLinksPasteAsChips() }),
+    ("HeadingLinkTests.deadLinksAreMarked", { HeadingLinkTests().deadLinksAreMarked() }),
 ]
 
 extension HeadingLinkTests {
@@ -329,5 +331,44 @@ extension NSView {
             if let found = sub.firstDescendant(where: match) { return found }
         }
         return nil
+    }
+}
+
+extension HeadingLinkTests {
+    func copiedLinksPasteAsChips() throws {
+        defer { cleanUp() }
+        let notes = makeNotes()
+        let first = notes.newNote()
+        load("Plans\nintro\n## Later\nmore\n", into: first.textView)
+        let ns = first.textView.string as NSString
+        // Only headings have links to copy, from anywhere in their line.
+        expect(first.textView.linkToHeading(at: ns.range(of: "intro").location) == nil)
+        let target = try require(first.textView.linkToHeading(at: ns.range(of: "Later").location + 2))
+        expect(target.fragment == first.textView.headings.last?.anchor && target.note == first.note.id)
+        let pb = NSPasteboard(name: NSPasteboard.Name("stickler-test-\(UUID().uuidString)"))
+        defer { pb.releaseGlobally() }
+        NoteTextView.copyLink(to: target, pasteboard: pb)
+        expect(pb.string(forType: .string) == target.url)
+        // Pasted into another note, it's a chip titled after the heading.
+        let second = notes.newNote()
+        _ = second.textView.readSelection(from: pb, type: .string)
+        let link = try require(NoteDocument.links(in: second.textView.ownedStorage).first)
+        expect(link.url == target.url && link.displayTitle == "Plans | Later")
+        first.window?.close()
+        second.window?.close()
+    }
+
+    func deadLinksAreMarked() {
+        defer { cleanUp() }
+        let notes = makeNotes()
+        let controller = notes.newNote()
+        load("# Here\n", into: controller.textView)
+        let anchor = controller.textView.ensureAnchor(forParagraphAt: 0)
+        let live = LinkChip(url: NoteLinkTarget(note: controller.note.id, fragment: anchor).url, title: "Mine")
+        expect(!live.isDeadLink && !LinkChip(url: NoteLinkTarget(note: controller.note.id).url).isDeadLink)
+        expect(LinkChip(url: NoteLinkTarget(note: controller.note.id, fragment: "hgone").url, title: "Mine").isDeadLink)
+        expect(LinkChip(url: NoteLinkTarget(note: UUID()).url).isDeadLink)
+        expect(!LinkChip(url: "https://example.com").isDeadLink)
+        controller.window?.close()
     }
 }

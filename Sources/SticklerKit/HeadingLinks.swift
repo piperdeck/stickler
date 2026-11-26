@@ -358,14 +358,14 @@ extension NoteTextView {
         }
     }
 
-    /// Chips that show a note's title or a heading's text are laid out again, since those may
-    /// have changed.
+    /// Chips linking to notes or headings are laid out again, since the titles they show, or
+    /// whether what they link to is still there, may have changed.
     @objc func refreshNoteLinkChips(_ notification: Notification? = nil) {
         guard ownedStorage.length > 0 else { return }
         var ranges: [NSRange] = []
         ownedStorage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: ownedStorage.length), options: []) { value, range, _ in
-            guard let chip = (value as? LinkChipAttachment)?.chip, chip.isNoteLink,
-                  chip.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            // Those with titles of their own too, since they're greyed out once what they link to is gone.
+            guard let chip = (value as? LinkChipAttachment)?.chip, chip.isNoteLink else { return }
             ranges.append(range)
         }
         for range in ranges {
@@ -406,6 +406,46 @@ extension NoteTextView {
         let text = NSRange(location: start, length: max(0, prefix.contentEnd - start))
         if text.length > 0, window?.isVisible == true { showFindIndicator(for: text) }
         return true
+    }
+
+    // MARK: Copying links
+
+    /// Puts a link to `target` on the pasteboard as its address, which pasted into a note
+    /// becomes a chip.
+    static func copyLink(to target: NoteLinkTarget, pasteboard: NSPasteboard = .general) {
+        pasteboard.clearContents()
+        pasteboard.setString(target.url, forType: .string)
+        pasteboard.setString(target.url, forType: .URL)
+    }
+
+    /// The heading whose paragraph holds `index`.
+    func heading(at index: Int) -> NoteHeading? {
+        guard ns.length > 0 else { return nil }
+        let para = ns.paragraphRange(for: NSRange(location: min(index, ns.length - 1), length: 0))
+        return headings.first { $0.location == para.location }
+    }
+
+    /// The link to the heading whose paragraph holds `index`, giving it an anchor if it has none.
+    func linkToHeading(at index: Int) -> NoteLinkTarget? {
+        guard let noteID, let heading = heading(at: index),
+              let anchor = ensureAnchor(forParagraphAt: heading.location) else { return nil }
+        return NoteLinkTarget(note: noteID, fragment: anchor)
+    }
+
+    /// Right-clicking a heading offers to copy a link to it.
+    func addHeadingLinkItem(to menu: NSMenu, for event: NSEvent) {
+        let index = characterIndexForInsertion(at: convert(event.locationInWindow, from: nil))
+        guard noteID != nil, heading(at: index) != nil else { return }
+        let item = NSMenuItem(title: "Copy Link to This Heading", action: #selector(copyHeadingLink(_:)), keyEquivalent: "")
+        item.target = self
+        item.representedObject = index
+        menu.insertItem(item, at: 0)
+        menu.insertItem(.separator(), at: 1)
+    }
+
+    @objc func copyHeadingLink(_ sender: NSMenuItem) {
+        guard let index = sender.representedObject as? Int, let target = linkToHeading(at: index) else { return NSSound.beep() }
+        Self.copyLink(to: target)
     }
 
     /// Everywhere a link can go: this note's headings, then other notes (open, then archived),
