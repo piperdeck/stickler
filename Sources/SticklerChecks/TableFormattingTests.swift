@@ -246,6 +246,32 @@ struct TableFormattingTests {
         let decoded = try JSONDecoder().decode(NoteTable.self, from: data)
         expect(decoded.content.attributedText(row: 0, column: 0).attribute(.stHighlight, at: 0, effectiveRange: nil) as? String == "green")
     }
+
+    func caretShowsFormattingInCells() throws {
+        NoteTextView.highlightDefaults = UserDefaults(suiteName: "stickler-checks-\(UUID().uuidString)")!
+        let (e, window) = editor([["words"]])
+        defer { window.close() }
+        let table = try require(e.table)
+        table.activate(e.cell(0, 0), caret: .end)
+        let rect = NSRect(x: 10, y: 2, width: 2, height: 16)
+        let editor = table.editor
+        editor.drawInsertionPoint(in: rect, color: .textColor, turnedOn: true)
+        expect(editor.caretOverlay.caret == nil)
+        e.event { e.view.toggleBold(nil) }
+        e.event { e.view.toggleHighlight(nil) }
+        editor.drawInsertionPoint(in: rect, color: .textColor, turnedOn: true)
+        let caret = try require(editor.caretOverlay.caret)
+        expect(caret.bold && !caret.italic && caret.highlight == .yellow)
+        // Bolder than a bold caret in a note, since a cell's caret is thicker to begin with.
+        expect(caret.boldening > NoteTextView.caretBoldening)
+        let width = NoteTextView.caretPath(in: rect, bold: true, italic: false, boldening: caret.boldening).bounds.width
+        expect(width == rect.width + TableCellEditor.caretBoldening)
+        // It blinks off, and it's plain again over a selection or in code.
+        editor.drawInsertionPoint(in: rect, color: .textColor, turnedOn: false)
+        expect(editor.caretOverlay.caret == nil)
+        editor.setSelectedRange(NSRange(location: 0, length: 2))
+        expect(editor.caretShape == NoteTextView.CaretShape())
+    }
 }
 
 @MainActor
@@ -259,4 +285,5 @@ let tableFormattingChecks: [(String, () throws -> Void)] = [
     ("TableFormattingTests.copyAndPasteKeepFormatting", { try TableFormattingTests().copyAndPasteKeepFormatting() }),
     ("TableFormattingTests.highlightsInCells", { try TableFormattingTests().highlightsInCells() }),
     ("TableFormattingTests.highlightsSaveWithTheirCells", { try TableFormattingTests().highlightsSaveWithTheirCells() }),
+    ("TableFormattingTests.caretShowsFormattingInCells", { try TableFormattingTests().caretShowsFormattingInCells() }),
 ]

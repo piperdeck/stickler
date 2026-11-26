@@ -1526,10 +1526,14 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     /// How far an italic caret leans: about the slant of the system font's italic.
     static let caretSlant: CGFloat = 0.2
 
-    /// The caret drawn in `rect` (a regular caret's rectangle, in this flipped view).
-    static func caretPath(in rect: NSRect, bold: Bool, italic: Bool) -> NSBezierPath {
+    /// The caret drawn in `rect` (a regular caret's rectangle, in this flipped view), made
+    /// `boldening` points thicker when it's bold.
+    /// How much thicker than a regular caret a bold one is.
+    static let caretBoldening: CGFloat = 1.5
+
+    static func caretPath(in rect: NSRect, bold: Bool, italic: Bool, boldening: CGFloat = caretBoldening) -> NSBezierPath {
         let regular = max(rect.width, 1)
-        let width = bold ? regular + 1.5 : regular
+        let width = bold ? regular + boldening : regular
         // The lean pivots on the caret's middle, so it stays centred on the gap between letters.
         let lean = italic ? rect.height * caretSlant / 2 : 0
         let x = rect.midX - width / 2
@@ -2826,6 +2830,8 @@ final class CaretOverlayView: NSView {
         var bold: Bool
         var italic: Bool
         var highlight: HighlightColor?
+        /// How much thicker it is when bold.
+        var boldening: CGFloat = NoteTextView.caretBoldening
     }
 
     var caret: Caret? {
@@ -2840,7 +2846,7 @@ final class CaretOverlayView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     private func area(of caret: Caret) -> NSRect {
-        var area = NoteTextView.caretPath(in: caret.rect, bold: caret.bold, italic: caret.italic).bounds
+        var area = NoteTextView.caretPath(in: caret.rect, bold: caret.bold, italic: caret.italic, boldening: caret.boldening).bounds
         if caret.highlight != nil { area = area.union(NoteTextView.caretDotRect(in: caret.rect, italic: caret.italic)) }
         return area.insetBy(dx: -2, dy: -2)
     }
@@ -2848,14 +2854,14 @@ final class CaretOverlayView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         // Only while the note's text has the keyboard, in case the caret stopped without saying so.
         guard let caret, let window, window.isKeyWindow, window.firstResponder === superview else { return }
-        Self.draw(caret, paper: (superview as? NoteTextView)?.palette.paper ?? Theme.paper,
-                  dark: Theme.isDark(effectiveAppearance))
+        let note = superview as? NoteTextView ?? (superview as? TableCellEditor)?.table?.textView
+        Self.draw(caret, paper: note?.palette.paper ?? Theme.paper, dark: Theme.isDark(effectiveAppearance))
     }
 
     /// Draws `caret` into the current context, on a note of color `paper`.
     static func draw(_ caret: Caret, paper: NSColor, dark: Bool) {
         caret.color.setFill()
-        NoteTextView.caretPath(in: caret.rect, bold: caret.bold, italic: caret.italic).fill()
+        NoteTextView.caretPath(in: caret.rect, bold: caret.bold, italic: caret.italic, boldening: caret.boldening).fill()
         guard let highlight = caret.highlight, let context = NSGraphicsContext.current else { return }
         // Bordered at a regular caret's width, even when the caret itself is bold.
         let border = max(caret.rect.width, 1)

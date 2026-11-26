@@ -1592,6 +1592,36 @@ final class TableCellEditor: NSTextView {
         smartInsertDeleteEnabled = false
         focusRingType = .none
         caretColor = insertionPointColor
+        caretOverlay.frame = bounds
+        caretOverlay.autoresizingMask = [.width, .height]
+        addSubview(caretOverlay)
+    }
+
+    /// Draws the caret while bold, italic or highlighting is on, shaped as it is in a note.
+    let caretOverlay = CaretOverlayView()
+
+    /// A cell's caret is drawn thicker than the note's, so its bold has further to go to show.
+    static let caretBoldening: CGFloat = 2.5
+
+    /// While bold is on the caret is thicker, while italic is on it leans, and while
+    /// highlighting is on a dot of the highlight's color hangs from its foot, as in a note.
+    override func drawInsertionPoint(in rect: NSRect, color: NSColor, turnedOn flag: Bool) {
+        let shape = caretShape
+        guard flag, showsCaret, shape.bold || shape.italic || shape.highlight != nil else {
+            caretOverlay.caret = nil
+            return super.drawInsertionPoint(in: rect, color: color, turnedOn: flag)
+        }
+        super.drawInsertionPoint(in: rect, color: color, turnedOn: false)
+        caretOverlay.caret = CaretOverlayView.Caret(rect: rect, color: color, bold: shape.bold, italic: shape.italic,
+                                                    highlight: shape.highlight, boldening: Self.caretBoldening)
+    }
+
+    /// What's typed next: bold, italic, highlighted, or any mix. Nothing while text is selected.
+    var caretShape: NoteTextView.CaretShape {
+        guard selectedRange().length == 0, selectedRanges.count == 1 else { return NoteTextView.CaretShape() }
+        let attrs = typingAttributes
+        return NoteTextView.CaretShape(bold: attrs[.stBold] != nil, italic: attrs[.stItalic] != nil,
+                                       highlight: (attrs[.stHighlight] as? String).flatMap(HighlightColor.init(rawValue:)))
     }
 
     /// The caret's usual color.
@@ -1676,11 +1706,16 @@ final class TableCellEditor: NSTextView {
             }
             var attrs = CellText.attributes(fonts.font(bold: flags[.stBold] != nil, italic: flags[.stItalic] != nil))
             attrs.merge(flags) { $1 }
+            let oldShape = caretShape
             super.typingAttributes = attrs
+            // The caret takes its new shape straight away.
+            if window != nil, caretShape != oldShape { updateInsertionPointStateAndRestartTimer(true) }
         }
     }
 
     override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool) {
+        // A moved caret is drawn afresh where it lands.
+        caretOverlay.caret = nil
         super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
         if !stillSelecting { refreshFormattingControls() }
     }
@@ -1703,6 +1738,7 @@ final class TableCellEditor: NSTextView {
 
     override func resignFirstResponder() -> Bool {
         let resigned = super.resignFirstResponder()
+        if resigned { caretOverlay.caret = nil }
         if resigned { table?.editorDidResign() }
         return resigned
     }
