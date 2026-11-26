@@ -371,6 +371,22 @@ final class TableView: NSView {
             NSGraphicsContext.restoreGraphicsState()
         }
 
+        // Cells with extra cursors in them are outlined like the one being edited, in the
+        // extra carets' color.
+        var outlined: [Cell] = []
+        for c in extraCellCursors where c.cell != active && !outlined.contains(c.cell)
+            && c.cell.row < content.rowCount && c.cell.column < content.columnCount {
+            outlined.append(c.cell)
+            let element = element(row: c.cell.row, column: c.cell.column, sticky: sticky)
+            NSGraphicsContext.saveGraphicsState()
+            element.clip.clip()
+            let outline = NSBezierPath(rect: element.rect.insetBy(dx: 1, dy: 1))
+            outline.lineWidth = 2
+            extraCaretsView.color.setStroke()
+            outline.stroke()
+            NSGraphicsContext.restoreGraphicsState()
+        }
+
         if let cell = active, cell.row < content.rowCount, cell.column < content.columnCount {
             let element = element(row: cell.row, column: cell.column, sticky: sticky)
             NSGraphicsContext.saveGraphicsState()

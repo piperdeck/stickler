@@ -84,6 +84,8 @@ extension TableView: ExtraCaretsHost {
         editor.setSelectedRange(main.range)
         reveal(main.cell)
         refreshCellCursorDisplay()
+        // The cells with cursors in them are outlined.
+        needsDisplay = true
     }
 
     /// Goes back to just the primary cursor.
@@ -111,25 +113,52 @@ extension TableView: ExtraCaretsHost {
 
     // MARK: Adding cursors
 
-    /// ⌘-click adds a cursor where it lands; ⌘-drag adds a selection within the cell. The new
+    /// ⌘-click adds a cursor: in a cell without one it selects the cell's text, as clicking
+    /// into a cell does, and in a cell that has one already it's a caret where it lands, in
+    /// place of any selection it lands in. ⌘-drag adds a selection within the cell. The new
     /// cursor is the primary one. ⌘-clicking one of several carets takes it away again.
     func addCellCursor(with event: NSEvent) {
         guard let window, let textView, textView.isEditable else { return }
         let point = convert(event.locationInWindow, from: nil)
         guard case .cell(let cell)? = hit(at: point), content.image(row: cell.row, column: cell.column) == nil else { return }
-        let before = cellCursorsWithPrimary()
         let start = insertionIndex(in: cell, at: point)
+        let (before, isNewCell) = commandClick(in: cell, at: start)
         var dragged = false
-        setCellCursors(before.cursors + [CellCursor(cell, .caret(start))], primary: before.cursors.count)
         while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
             if next.type == .leftMouseUp { break }
             textView.autoscroll(with: next)
             let head = insertionIndex(in: cell, at: convert(next.locationInWindow, from: nil))
             dragged = dragged || head != start
+            guard dragged else { continue }
             setCellCursors(before.cursors + [CellCursor(cell, TextCursor(anchor: start, head: head))], primary: before.cursors.count)
         }
         cellEditRun = nil
-        if !dragged, event.clickCount == 1 { toggleOffCellCursor(CellCursor(cell, .caret(start)), in: before) }
+        if !dragged, !isNewCell, event.clickCount == 1 { toggleOffCellCursor(CellCursor(cell, .caret(start)), in: before) }
+    }
+
+    /// A ⌘-click at `index` in `cell`: adds a cursor there, which selects all the cell's text
+    /// if it had no cursor in it (`isNewCell`), and is a caret in place of any selection it
+    /// lands in if it had. Returns the cursors there were, less that selection.
+    @discardableResult
+    func commandClick(in cell: Cell, at index: Int) -> (before: (cursors: [CellCursor], primary: Int), isNewCell: Bool) {
+        let existing = cellCursorsWithPrimary()
+        let isNewCell = !existing.cursors.contains { $0.cell == cell }
+        let before = Self.removingSelection(at: CellCursor(cell, .caret(index)), from: existing)
+        let first = isNewCell ? TextCursor(NSRange(location: 0, length: textLength(of: cell))) : .caret(index)
+        setCellCursors(before.cursors + [CellCursor(cell, first)], primary: before.cursors.count)
+        return (before, isNewCell)
+    }
+
+    /// `existing` without the selection that `click` (a caret) lands in, if it lands in one.
+    static func removingSelection(at click: CellCursor, from existing: (cursors: [CellCursor], primary: Int))
+        -> (cursors: [CellCursor], primary: Int) {
+        guard let index = existing.cursors.firstIndex(where: {
+            $0.cell == click.cell && $0.range.length > 0
+                && click.range.location >= $0.range.location && click.range.location <= NSMaxRange($0.range)
+        }) else { return existing }
+        var rest = existing.cursors
+        rest.remove(at: index)
+        return (rest, existing.primary - (index < existing.primary ? 1 : 0))
     }
 
     /// A ⌘-click on a caret that was already there, when there are others, removes it.

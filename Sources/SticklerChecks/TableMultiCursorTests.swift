@@ -160,6 +160,28 @@ struct TableMultiCursorTests {
         expect(e.cells == [["z", "b"], ["c", "z"]])
     }
 
+    func commandClickSelectsANewCellOrPlacesACaret() throws {
+        let e = load([["one", "two"], ["three", "four"]])
+        let table = try require(e.table)
+        place(e, [(e.cell(0, 0), caret(1))])
+        // ⌘-clicking another cell selects all its text, as clicking into a cell does.
+        table.commandClick(in: e.cell(1, 1), at: 2)
+        expect(cursors(e) == ["0,0@1+0", "1,1@0+4"])
+        // ⌘-clicking in that selection puts a caret there in its place.
+        table.commandClick(in: e.cell(1, 1), at: 2)
+        expect(cursors(e) == ["0,0@1+0", "1,1@2+0"])
+        // ⌘-clicking a cell that already has a cursor adds a caret.
+        table.commandClick(in: e.cell(0, 0), at: 3)
+        expect(cursors(e) == ["0,0@1+0", "0,0@3+0", "1,1@2+0"])
+        expect(table.active == e.cell(0, 0) && table.editor.selectedRange() == caret(3))
+        // With just one cursor, a selected cell, ⌘-clicking in it places the caret too.
+        e.pressInCell(#selector(NSResponder.cancelOperation(_:)))
+        e.event { table.activate(e.cell(1, 0)) }
+        expect(table.editor.selectedRange() == NSRange(location: 0, length: 5))
+        table.commandClick(in: e.cell(1, 0), at: 2)
+        expect(cursors(e) == ["1,0@2+0"])
+    }
+
     func extraCaretsAreDrawn() throws {
         let e = load([["one", "two"], ["three", "four"]])
         let table = try require(e.table)
@@ -186,5 +208,6 @@ let tableMultiCursorChecks: [(String, () throws -> Void)] = [
     ("TableMultiCursorTests.copyAndPasteShareOutLines", { try TableMultiCursorTests().copyAndPasteShareOutLines() }),
     ("TableMultiCursorTests.escapeAndLeavingGoBackToOneCursor", { try TableMultiCursorTests().escapeAndLeavingGoBackToOneCursor() }),
     ("TableMultiCursorTests.emptyEdgeCellsWithCursorsAreKept", { try TableMultiCursorTests().emptyEdgeCellsWithCursorsAreKept() }),
+    ("TableMultiCursorTests.commandClickSelectsANewCellOrPlacesACaret", { try TableMultiCursorTests().commandClickSelectsANewCellOrPlacesACaret() }),
     ("TableMultiCursorTests.extraCaretsAreDrawn", { try TableMultiCursorTests().extraCaretsAreDrawn() }),
 ]

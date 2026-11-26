@@ -143,13 +143,13 @@ extension NoteTextView {
 
     // MARK: Adding cursors
 
-    /// ⌘-click adds a cursor where it lands; ⌘-drag adds a selection. ⌘-clicking one of
-    /// several carets takes it away again.
+    /// ⌘-click adds a cursor where it lands, in place of any selection it lands in; ⌘-drag
+    /// adds a selection. ⌘-clicking one of several carets takes it away again.
     func addCursor(with event: NSEvent) {
         guard let window else { return }
         window.makeFirstResponder(self)
         let start = characterIndexForInsertion(at: convert(event.locationInWindow, from: nil))
-        let before = cursorsWithPrimary()
+        let before = Self.removingSelection(at: start, from: cursorsWithPrimary())
         var head = start
         var dragged = false
         addCursor(TextCursor.caret(start), to: before)
@@ -161,6 +161,17 @@ extension NoteTextView {
             addCursor(TextCursor(anchor: start, head: head), to: before)
         }
         if !dragged, event.clickCount == 1 { toggleOffCursor(at: start, in: before) }
+    }
+
+    /// `existing` without the selection that `location` lands in, if it lands in one.
+    static func removingSelection(at location: Int, from existing: (cursors: [TextCursor], primary: Int))
+        -> (cursors: [TextCursor], primary: Int) {
+        guard let index = existing.cursors.firstIndex(where: {
+            $0.range.length > 0 && location >= $0.range.location && location <= NSMaxRange($0.range)
+        }) else { return existing }
+        var rest = existing.cursors
+        rest.remove(at: index)
+        return (rest, existing.primary - (index < existing.primary ? 1 : 0))
     }
 
     /// Adds `cursor` to `existing` (as they were before the click), making it the primary one.

@@ -191,6 +191,21 @@ struct MultiCursorTests {
         expect(carets(e) == [caret(1), caret(9)])
     }
 
+    func commandClickInSelectionPlacesCaret() {
+        let e = Editor()
+        e.load("one two three")
+        place(e, [NSRange(location: 0, length: 3), NSRange(location: 8, length: 5)])
+        // A ⌘-click inside a selection puts a caret there in its place.
+        e.view.addCursor(.caret(10), to: NoteTextView.removingSelection(at: 10, from: e.view.cursorsWithPrimary()))
+        expect(carets(e) == [NSRange(location: 0, length: 3), caret(10)])
+        e.view.addCursor(.caret(1), to: NoteTextView.removingSelection(at: 1, from: e.view.cursorsWithPrimary()))
+        expect(carets(e) == [caret(1), caret(10)])
+        // With a single selection, too.
+        e.select(4, 3)
+        e.view.addCursor(.caret(5), to: NoteTextView.removingSelection(at: 5, from: e.view.cursorsWithPrimary()))
+        expect(carets(e) == [caret(5)])
+    }
+
     func extraCursorsFollowOtherEdits() {
         let e = Editor()
         e.load("abc def")
@@ -242,6 +257,7 @@ let multiCursorChecks: [(String, () throws -> Void)] = [
     ("MultiCursorTests.pasteOfOneLineGoesEverywhere", { MultiCursorTests().pasteOfOneLineGoesEverywhere() }),
     ("MultiCursorTests.escapeAndClickLeaveOneCursor", { MultiCursorTests().escapeAndClickLeaveOneCursor() }),
     ("MultiCursorTests.commandClickOnCaretRemovesIt", { MultiCursorTests().commandClickOnCaretRemovesIt() }),
+    ("MultiCursorTests.commandClickInSelectionPlacesCaret", { MultiCursorTests().commandClickInSelectionPlacesCaret() }),
     ("MultiCursorTests.extraCursorsFollowOtherEdits", { MultiCursorTests().extraCursorsFollowOtherEdits() }),
     ("MultiCursorTests.extraCaretsAreDrawn", { MultiCursorTests().extraCaretsAreDrawn() }),
 ]
