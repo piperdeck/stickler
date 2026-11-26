@@ -241,6 +241,45 @@ struct TableImageTests {
         expect(other.items.isEmpty)
     }
 
+    func croppingACellsImage() throws {
+        let image = TableImage(file: try file(40, 20))
+        let e = Editor()
+        e.loadWithTable("@table", cells: [["a", "b"]]) { $0.setImage(image, row: 0, column: 1) }
+        let table = try require(e.table)
+        let cell = e.cell(0, 1)
+        e.event { table.activate(cell) }
+        let menu = NSMenu()
+        table.addImageItems(to: menu, for: cell)
+        expect(menu.item(withTitle: "Crop") != nil && menu.item(withTitle: "Remove Crop") == nil)
+        let shown = e.view.convert(try require(table.imageRect(of: cell)), from: table)
+        let aspect = image.aspect
+        // Crop mode shows the whole image where it is, and the cell leaves it to the overlay.
+        let session = try require(e.view.beginCrop(in: table, cell: cell, quick: false))
+        expect(table.croppingCell == cell && session.overlay.superview === e.view)
+        expect(e.view.cropFrames()?.crop == shown && e.view.cropFrames()?.full == shown)
+        // The image stays put, so the crop moves over it.
+        session.crop = NSRect(x: 0.5, y: 0, width: 0.5, height: 1)
+        let frames = try require(e.view.cropFrames())
+        expect(frames.full == shown && frames.crop.minX == shown.midX && frames.crop.width == shown.width / 2)
+        // Escape leaves it as it was.
+        e.view.endCrop(commit: false)
+        expect(e.view.cropSession == nil && table.croppingCell == nil && table.content.image(row: 0, column: 1)?.crop == nil)
+        // Done applies it, as one undoable step; the cropped image fills its column again.
+        let again = try require(e.view.beginCrop(in: table, cell: cell, quick: false))
+        again.crop = NSRect(x: 0.5, y: 0, width: 0.5, height: 1)
+        e.event { e.view.endCrop(commit: true) }
+        let cropped = try require(table.content.image(row: 0, column: 1))
+        expect(cropped.crop == NoteImage.Crop(x: 0.5, y: 0, width: 0.5, height: 1))
+        expect(abs(cropped.aspect - aspect * 2) < 0.01)
+        expect(table.imageRect(of: cell)?.width == shown.width)
+        expect(table.active == cell)
+        let cropMenu = NSMenu()
+        table.addImageItems(to: cropMenu, for: cell)
+        expect(cropMenu.item(withTitle: "Remove Crop") != nil)
+        e.undo.undo()
+        expect(table.content.image(row: 0, column: 1)?.crop == nil)
+    }
+
     private func menuItem(_ action: Selector) -> NSMenuItem {
         NSMenuItem(title: "", action: action, keyEquivalent: "")
     }
@@ -256,4 +295,5 @@ let tableImageChecks: [(String, () throws -> Void)] = [
     ("TableImageTests.imagesCopiedFromANoteKeepTheirCrop", { try TableImageTests().imagesCopiedFromANoteKeepTheirCrop() }),
     ("TableImageTests.typingReplacesTheImageAndDeleteRemovesIt", { try TableImageTests().typingReplacesTheImageAndDeleteRemovesIt() }),
     ("TableImageTests.copyingAndChangingACellsImage", { try TableImageTests().copyingAndChangingACellsImage() }),
+    ("TableImageTests.croppingACellsImage", { try TableImageTests().croppingACellsImage() }),
 ]

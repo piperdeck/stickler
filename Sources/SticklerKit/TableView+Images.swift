@@ -98,7 +98,7 @@ extension TableView {
         init(_ cell: Cell) { self.cell = cell }
     }
 
-    /// The items for an image's cell: its background, its crop, copying and saving it, and
+    /// The items for an image's cell: cropping it, its background, copying and saving it, and
     /// deleting it. (It has no width or alignment of its own: it fills its column.)
     func addImageItems(to menu: NSMenu, for cell: Cell) {
         guard let image = content.image(row: cell.row, column: cell.column) else { return }
@@ -111,8 +111,9 @@ extension TableView {
             item.representedObject = box
             return item
         }
-        if image.crop != nil {
-            _ = add("Remove Crop", #selector(removeCellImageCrop(_:)))
+        if imageBlock(for: image).image != nil || image.crop != nil {
+            if imageBlock(for: image).image != nil { _ = add("Crop", #selector(cropCellImage(_:))) }
+            if image.crop != nil { _ = add("Remove Crop", #selector(removeCellImageCrop(_:))) }
             menu.addItem(.separator())
         }
         let backgrounds = NSMenu()
@@ -138,6 +139,11 @@ extension TableView {
         updateImage(at: cell, actionName: "Image Background") { $0?.background = all.indices.contains(tag) ? all[tag] : nil }
     }
 
+    @objc func cropCellImage(_ sender: Any?) {
+        guard let cell = imageCell(sender) else { return }
+        textView?.beginCrop(in: self, cell: cell, quick: false)
+    }
+
     @objc func removeCellImageCrop(_ sender: Any?) {
         guard let cell = imageCell(sender) else { return }
         updateImage(at: cell, actionName: "Remove Crop") { $0?.crop = nil }
@@ -156,5 +162,90 @@ extension TableView {
     @objc func deleteCellImage(_ sender: Any?) {
         guard let cell = imageCell(sender) else { return }
         updateImage(at: cell, actionName: "Delete Image") { $0 = nil }
+    }
+}
+
+// MARK: - Cropping
+
+extension TableView {
+    /// Where the image in `cell` is drawn, in the table's coordinates, if the cell holds one.
+    func imageRect(of cell: Cell) -> NSRect? {
+        guard cell.row < content.rowCount, cell.column < content.columnCount,
+              let image = content.image(row: cell.row, column: cell.column) else { return nil }
+        return layout.imageRect(image, inCell: rect(of: cell))
+    }
+
+    /// ⌘-dragging an edge of a cell's image crops it, and ⌘-double-clicking it shows the whole
+    /// image again, as for an image in the note. Returns whether the click was taken.
+    func handleImageCropClick(_ event: NSEvent, in cell: Cell, at point: NSPoint) -> Bool {
+        guard event.modifierFlags.contains(.command), let textView, textView.isEditable,
+              let image = content.image(row: cell.row, column: cell.column), let rect = imageRect(of: cell) else { return false }
+        if event.clickCount == 2 {
+            if active != cell { activate(cell) }
+            if image.crop != nil { updateImage(at: cell, actionName: "Remove Crop") { $0?.crop = nil } }
+            return true
+        }
+        guard event.clickCount == 1, imageBlock(for: image).image != nil,
+              let edge = ImageEdge.at(point, of: rect) else { return false }
+        if active != cell { activate(cell) }
+        textView.quickCrop(in: self, cell: cell, edge: edge, from: event)
+        return true
+    }
+}
+
+extension NoteTextView {
+    /// Starts cropping the image in a table's `cell`: the whole image shows, faded around the
+    /// part that's kept, over a faded note. The image stays where it is while it's cropped.
+    @discardableResult
+    func beginCrop(in table: TableView, cell: TableView.Cell, quick: Bool) -> ImageCropSession? {
+        guard isEditable, table.textView === self,
+              let image = table.content.image(row: cell.row, column: cell.column),
+              table.imageBlock(for: image).image != nil, let shown = table.imageRect(of: cell) else { return nil }
+        endCrop(commit: true)
+        let overlay = ImageCropOverlay(textView: self, isQuick: quick)
+        let session = ImageCropSession(table: table, cell: cell, image: image, isQuick: quick, overlay: overlay)
+        session.fixedFull = ImageCrop.fullRect(shown: convert(shown, from: table), crop: session.start)
+        session.onChange = { [weak session] in session?.overlay.refresh() }
+        cropSession = session
+        table.croppingCell = cell
+        overlay.frame = bounds
+        overlay.autoresizingMask = [.width, .height]
+        addSubview(overlay)
+        // Menu commands skip the note's text while cropping, so nothing edits it underneath.
+        overlay.nextResponder = window
+        overlay.refresh()
+        if !quick {
+            window?.makeFirstResponder(overlay)
+            if let frames = cropFrames() { scrollToVisible(frames.crop.union(overlay.doneButton.frame).insetBy(dx: -8, dy: -8)) }
+        }
+        return session
+    }
+
+    /// Leaves crop mode for an image in a table, applying the crop as one undoable change (or
+    /// not, with `commit` false). The image then fills its column again, cropped.
+    func endTableCrop(_ session: ImageCropSession, commit: Bool) {
+        cropSession = nil
+        session.onChange = nil
+        let overlayHadKeyboard = window?.firstResponder === session.overlay
+        session.overlay.removeFromSuperview()
+        guard let table = session.table, let cell = session.cell else {
+            if overlayHadKeyboard { window?.makeFirstResponder(self) }
+            return
+        }
+        table.croppingCell = nil
+        let crop = ImageBlock.normalized(session.crop)
+        let current = table.content.image(row: cell.row, column: cell.column)
+        if commit, current != nil, crop != current?.crop?.rect {
+            table.updateImage(at: cell, actionName: "Crop Image") { $0?.crop = crop.map(NoteImage.Crop.init) }
+        }
+        // The cell goes back to being edited, as it was before cropping took the keyboard.
+        if overlayHadKeyboard || table.active == cell { table.activate(cell, caret: .keep) }
+    }
+
+    /// ⌘-dragging an edge of an image in a table crops it just while the mouse is down.
+    func quickCrop(in table: TableView, cell: TableView.Cell, edge: ImageEdge, from event: NSEvent) {
+        guard beginCrop(in: table, cell: cell, quick: true) != nil else { return }
+        trackCropDrag(edge: edge, from: event)
+        endCrop(commit: true)
     }
 }

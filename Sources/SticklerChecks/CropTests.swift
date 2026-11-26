@@ -96,7 +96,7 @@ struct CropTests {
         // Escape (or Undo) leaves it as it was.
         e.view.endCrop(commit: false)
         expect(e.view.images.first?.crop == image.crop)
-        expect(!again.attachment.block.isBeingCropped && e.view.cropSession == nil)
+        expect(!again.block.isBeingCropped && e.view.cropSession == nil)
 
         e.undo.undo()
         expect(e.view.images.first?.crop == nil && e.view.images.first?.maxWidth == 100)

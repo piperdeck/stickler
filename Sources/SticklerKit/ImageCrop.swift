@@ -56,9 +56,20 @@ enum ImageCrop {
 
 // MARK: - Crop mode
 
-/// An image being cropped. Its crop only changes in the note when cropping finishes.
+/// An image being cropped: one in the note's text, or one in a table's cell. Its crop only
+/// changes in the note when cropping finishes.
 final class ImageCropSession {
-    let attachment: ImageAttachment
+    /// The image in the note's text, if that's what's being cropped.
+    let attachment: ImageAttachment?
+    /// The table and cell holding the image, if it's in a table.
+    private(set) weak var table: TableView?
+    let cell: TableView.Cell?
+    /// The image, for drawing.
+    let block: ImageBlock
+    /// Where the whole image is drawn, for an image in a table. A table's image stays put while
+    /// it's cropped (the cell is laid out afresh when cropping finishes), so the crop moves over it.
+    var fixedFull: NSRect?
+    var isInTable: Bool { cell != nil }
     /// The crop when cropping began, which places the whole image on screen.
     let start: NSRect
     /// The crop as it's being dragged. The note lays the image out with it as it changes.
@@ -76,7 +87,20 @@ final class ImageCropSession {
 
     init(attachment: ImageAttachment, isQuick: Bool, overlay: ImageCropOverlay) {
         self.attachment = attachment
+        cell = nil
+        block = attachment.block
         start = attachment.block.crop ?? ImageCrop.whole
+        crop = start
+        self.isQuick = isQuick
+        self.overlay = overlay
+    }
+
+    init(table: TableView, cell: TableView.Cell, image: TableImage, isQuick: Bool, overlay: ImageCropOverlay) {
+        attachment = nil
+        self.table = table
+        self.cell = cell
+        block = image.block
+        start = image.crop?.rect ?? ImageCrop.whole
         crop = start
         self.isQuick = isQuick
         self.overlay = overlay
@@ -141,10 +165,11 @@ extension NoteTextView {
 
     /// Lays the image out as it'll be with the session's crop, at the scale it's shown at.
     func previewCrop(of session: ImageCropSession) {
+        guard let attachment = session.attachment else { return session.overlay.refresh() }
         // An image that fills the width keeps filling it, so it grows as the crop narrows.
-        let block = session.attachment.block
+        let block = attachment.block
         block.cropPreview = (session.crop, block.maxWidth == nil ? nil : session.fullWidth * session.crop.width)
-        guard let index = location(of: session.attachment) else { return }
+        guard let index = location(of: attachment) else { return }
         relayoutImage(at: index)
         session.overlay.refresh()
     }
@@ -152,9 +177,11 @@ extension NoteTextView {
     /// The whole image and the crop within it, on screen, while cropping. The crop is where the
     /// note lays the cropped image out, and the whole image is placed around it.
     func cropFrames() -> (full: NSRect, crop: NSRect)? {
-        guard let session = cropSession, let index = location(of: session.attachment) else { return nil }
+        guard let session = cropSession else { return nil }
+        if let full = session.fixedFull { return (full, ImageCrop.rect(of: session.crop, in: full)) }
+        guard let attachment = session.attachment, let index = location(of: attachment) else { return nil }
         if let container = textContainer { noteLayoutManager.ensureLayout(for: container) }
-        let shown = session.attachment.block.imageRect(inCell: rect(forCharacterAt: index))
+        let shown = attachment.block.imageRect(inCell: rect(forCharacterAt: index))
         let full = ImageCrop.fullRect(shown: shown, crop: session.crop)
         return (full, shown)
     }
@@ -163,16 +190,18 @@ extension NoteTextView {
     /// The image keeps its scale, so it's shown just as it looked while cropping.
     func endCrop(commit: Bool) {
         guard let session = cropSession else { return }
+        if session.isInTable { return endTableCrop(session, commit: commit) }
+        guard let attachment = session.attachment else { return }
         let frames = cropFrames()
         cropSession = nil
-        let block = session.attachment.block
+        let block = attachment.block
         block.isBeingCropped = false
         block.cropPreview = nil
         session.onChange = nil
         let overlayHadKeyboard = window?.firstResponder === session.overlay
         session.overlay.removeFromSuperview()
         if overlayHadKeyboard { window?.makeFirstResponder(self) }
-        guard let index = location(of: session.attachment) else { return needsDisplay = true }
+        guard let index = location(of: attachment) else { return needsDisplay = true }
         let crop = ImageBlock.normalized(session.crop)
         guard commit, crop != block.crop else {
             setSelectedRange(NSRange(location: index, length: 1))
@@ -214,8 +243,10 @@ extension NoteTextView {
             moved = true
             session.isDragging = true
             // The crop stays where the note puts it, so moving it drags the image along under it.
+            // (A table's image stays put, so there the crop moves over it instead.)
+            let pan = session.isInTable ? delta : NSPoint(x: -delta.x, y: -delta.y)
             session.crop = edge.map { ImageCrop.dragged(start, edge: $0, by: delta, in: frames.full) }
-                ?? ImageCrop.panned(start, by: NSPoint(x: -delta.x, y: -delta.y), in: frames.full)
+                ?? ImageCrop.panned(start, by: pan, in: frames.full)
             autoscroll(with: next)
             window.displayIfNeeded()
         }
@@ -357,8 +388,8 @@ final class ImageCropOverlay: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let textView, let session, let frames = textView.cropFrames(),
-              let image = session.attachment.block.image else { return }
-        let block = session.attachment.block
+              let image = session.block.image else { return }
+        let block = session.block
         let context = NSGraphicsContext.current?.cgContext
         let hints: [NSImageRep.HintKey: Any] = [.interpolation: NSImageInterpolation.high.rawValue]
 

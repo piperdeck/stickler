@@ -29,6 +29,10 @@ final class TableView: NSView {
     let block: TableBlock
     /// The cell being edited.
     private(set) var active: Cell?
+    /// The cell whose image is being cropped, which the crop overlay draws in its place.
+    var croppingCell: Cell? {
+        didSet { if croppingCell != oldValue { needsDisplay = true } }
+    }
     /// Where a run of Tab and Return began: the cell entered any other way. Return goes down
     /// to the next row in its column, as in a spreadsheet, and it's faintly marked meanwhile.
     private(set) var startCell: Cell?
@@ -298,6 +302,8 @@ final class TableView: NSView {
 
     private func drawCell(_ element: Element, metrics m: TableMetrics) {
         if let image = content.image(row: element.row, column: element.column) {
+            // An image being cropped is drawn by the crop overlay instead.
+            if croppingCell == Cell(row: element.row, column: element.column) { return }
             return drawImage(image, in: element)
         }
         // The cell being edited shows its editor instead.
@@ -1068,6 +1074,7 @@ final class TableView: NSView {
             return open(link)
         }
         guard textView.isEditable else { return }
+        if case .cell(let cell) = hit, handleImageCropClick(event, in: cell, at: point) { return }
         switch hit {
         case .cell(let cell):
             if event.modifierFlags.contains(.shift), let anchor = cellSelection?.anchor ?? active {
