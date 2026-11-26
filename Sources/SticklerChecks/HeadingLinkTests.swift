@@ -125,7 +125,7 @@ struct HeadingLinkTests {
         view.setCollapsed(true, [NSRange(location: 0, length: 8)])
         expect(!view.foldedRanges.isEmpty)
         let chip = insertChip(NoteLinkTarget(note: controller.note.id, fragment: anchor).url, into: view)
-        expect(chip.displayTitle == "Intro | Details")
+        expect(chip.displayTitle == "Intro # Details")
         view.open(chip)
         expect(view.foldedRanges.isEmpty)
         expect(view.selectedRange() == NSRange(location: details + 10, length: 0))
@@ -153,7 +153,7 @@ struct HeadingLinkTests {
         controller.window?.close()
     }
 
-    func menuListsHeadingsAndGivesThemAnchors() throws {
+    func suggestionsListHeadingsAndGiveThemAnchors() throws {
         defer { cleanUp() }
         let notes = makeNotes()
         let first = notes.newNote()
@@ -161,39 +161,29 @@ struct HeadingLinkTests {
         let second = notes.newNote()
         load("Recipes\n## Soup\n### Stock\n", into: second.textView)
         notes.store.save(Note(text: "# Old Plans\nstuff", archivedAt: Date()))
-        var picked: [(String, String)] = []
-        let menu = first.textView.linkTargetMenu { picked.append(($0, $1)) }
-        let titles = menu.items.map(\.title); print(titles)
-        expect(titles.contains("This Note") && titles.contains("Mine") && titles.contains("Other Notes"))
-        expect(titles.contains("Recipes") && titles.contains("Archived Notes"))
+        let all = first.textView.linkSuggestions()
+        // This note first, then the open notes, then archived ones, each with its headings.
+        expect(all.map(\.title) == ["Mine", "Mine", "Recipes", "Recipes # Soup", "Recipes # Stock", "Old Plans", "Old Plans"])
+        expect(all.map(\.isHeading) == [false, true, false, true, true, false, true])
+        expect(all[0].isThisNote && all[1].isThisNote && !all[2].isThisNote && all[5].isArchived)
+        expect(all[4].level == 3)
 
         // A heading in this note.
-        let mine = try require(menu.items.first { $0.title == "Mine" })
-        menu.performActionForItem(at: menu.index(of: mine))
+        let own = try require(all[1].choose())
         let ownAnchor = try require(first.textView.anchors.first?.id)
-        expect(picked.last.map { $0.0 } == NoteLinkTarget(note: first.note.id, fragment: ownAnchor).url)
-        expect(picked.last?.1 == "Mine")
-
+        expect(own.address == NoteLinkTarget(note: first.note.id, fragment: ownAnchor).url && own.title == "Mine")
         // A heading in another open note, which gets its anchor there.
-        let recipes = try require(menu.items.first { $0.title == "Recipes" }?.submenu)
-        expect(recipes.items.map(\.title) == ["Whole Note", "", "Soup", "Stock"])
-        expect(recipes.items[3].indentationLevel == 2)
-        recipes.performActionForItem(at: 3)
-        let stock = try require(second.textView.headings.last?.anchor)
-        expect(picked.last.map { $0.0 } == NoteLinkTarget(note: second.note.id, fragment: stock).url)
-        recipes.performActionForItem(at: 0)
-        expect(picked.last.map { $0.0 } == NoteLinkTarget(note: second.note.id).url)
-        expect(picked.last?.1 == "Recipes")
-
+        let stock = try require(all[4].choose())
+        let stockAnchor = try require(second.textView.headings.last?.anchor)
+        expect(stock.address == NoteLinkTarget(note: second.note.id, fragment: stockAnchor).url)
+        expect(stock.title == "Recipes # Stock")
+        let whole = try require(all[2].choose())
+        expect(whole.address == NoteLinkTarget(note: second.note.id).url && whole.title == "Recipes")
         // One in an archived note, saved straight to it.
-        let archive = try require(menu.items.first { $0.title == "Archived Notes" }?.submenu)
-        let old = try require(archive.items.first { $0.title == "Old Plans" })
-        // With nothing but its heading under the title, it still lists the heading.
-        let oldMenu = try require(old.submenu)
-        oldMenu.performActionForItem(at: 2)
+        let old = try require(all[6].choose())
         let archived = try require(notes.store.archivedNotes.first)
         expect(archived.anchors.count == 1)
-        expect(picked.last.map { $0.0 } == NoteLinkTarget(note: archived.id, fragment: archived.anchors[0].id).url)
+        expect(old.address == NoteLinkTarget(note: archived.id, fragment: archived.anchors[0].id).url)
         first.window?.close()
         second.window?.close()
     }
@@ -209,7 +199,7 @@ struct HeadingLinkTests {
         second.textView.setCollapsed(true, [NSRange(location: 0, length: 6)])
         second.setCollapsed(true, animated: false)
         let chip = insertChip(NoteLinkTarget(note: second.note.id, fragment: anchor).url, into: first.textView)
-        expect(chip.displayTitle == "Top | Deep")
+        expect(chip.displayTitle == "Top # Deep")
         first.textView.open(chip)
         expect(second.isPeeking)
         expect(second.textView.foldedRanges.isEmpty)
@@ -253,7 +243,7 @@ let headingLinkChecks: [(String, () throws -> Void)] = [
     ("HeadingLinkTests.pastedCopiesDoNotStealTheAnchor", { HeadingLinkTests().pastedCopiesDoNotStealTheAnchor() }),
     ("HeadingLinkTests.followingALinkInTheSameNoteRevealsTheHeading", { HeadingLinkTests().followingALinkInTheSameNoteRevealsTheHeading() }),
     ("HeadingLinkTests.chipTitlesFollowTheHeading", { HeadingLinkTests().chipTitlesFollowTheHeading() }),
-    ("HeadingLinkTests.menuListsHeadingsAndGivesThemAnchors", { try HeadingLinkTests().menuListsHeadingsAndGivesThemAnchors() }),
+    ("HeadingLinkTests.suggestionsListHeadingsAndGiveThemAnchors", { try HeadingLinkTests().suggestionsListHeadingsAndGiveThemAnchors() }),
     ("HeadingLinkTests.followingALinkToAnotherNoteOpensIt", { HeadingLinkTests().followingALinkToAnotherNoteOpensIt() }),
     ("HeadingLinkTests.exportedAndCopiedLinks", { HeadingLinkTests().exportedAndCopiedLinks() }),
     ("HeadingLinkTests.notesTitledByLinksToEachOtherDoNotLoop", { HeadingLinkTests().notesTitledByLinksToEachOtherDoNotLoop() }),
@@ -278,44 +268,49 @@ extension HeadingLinkTests {
 
 extension HeadingLinkTests {
     func headingTitlesNameTheirNote() {
-        expect(HeadingLinks.title(note: "Recipes", heading: "Soup") == "Recipes | Soup")
+        let soup = LinkTitle(note: "Recipes", heading: "Soup")
+        expect(soup.text == "Recipes # Soup" && soup.notePart == "Recipes")
         // A heading that's the note's title too is named once.
-        expect(HeadingLinks.title(note: "Groceries", heading: "groceries") == "groceries")
-        expect(HeadingLinks.title(note: nil, heading: "Soup") == "Soup")
+        expect(LinkTitle(note: "Groceries", heading: "groceries").text == "groceries")
+        expect(LinkTitle(note: "Groceries", heading: "groceries").notePart == nil)
+        expect(LinkTitle(note: "Recipes").text == "Recipes" && LinkTitle(note: "Recipes").notePart == nil)
     }
 
     func typingAnAddressSuggestsNotesAndHeadings() throws {
         defer { cleanUp() }
         let notes = makeNotes()
         let first = notes.newNote()
-        load("# Mine\n## Shopping\nbody\n", into: first.textView)
+        load("Groceries\n## Shopping\nbody\n", into: first.textView)
         let second = notes.newNote()
-        load("Recipes\n## Soup\n### Stock\n", into: second.textView)
+        load("Recipes\n## Soup\n### Stock\n## Bread\n", into: second.textView)
         let all = first.textView.linkSuggestions()
-        expect(all.map(\.title) == ["Mine", "Mine | Shopping", "Recipes", "Recipes | Soup", "Recipes | Stock"])
+        expect(all.map(\.title) == ["Groceries", "Groceries # Shopping", "Recipes", "Recipes # Soup", "Recipes # Stock", "Recipes # Bread"])
 
-        let titles = { (q: String) in LinkChipEditor.filter(all, by: q).map(\.title) }
-        expect(titles("") == [])
-        expect(titles("soup") == ["Recipes | Soup"])
-        // Every word has to be there, in any order.
-        expect(titles("stock rec") == ["Recipes | Stock"])
-        // What starts with the query comes first.
-        expect(titles("s") == ["Mine | Shopping", "Recipes | Soup", "Recipes | Stock", "Recipes"])
+        let rows = { (q: String) in LinkSuggestion.filter(all, by: q).map { $0.heading.map { "  " + $0 } ?? $0.note } }
+        expect(rows("") == [])
+        // A heading comes under its note, even when the note doesn't match itself.
+        expect(rows("soup") == ["Recipes", "  Soup"])
+        // A note's own name lists it, not all its headings.
+        expect(rows("recipes") == ["Recipes"])
+        // Words can be split between the note's name and the heading, in any order.
+        expect(rows("stock rec") == ["Recipes", "  Stock"])
+        // Notes where something starts with what's typed come first.
+        expect(rows("s") == ["Groceries", "  Shopping", "Recipes", "  Soup", "  Stock"])
         // Web addresses aren't looked up.
-        expect(titles("soup.com") == [] && titles("https://soup") == [])
+        expect(rows("soup.com") == [] && rows("https://soup") == [])
 
-        // In the editor: typing shows them, Return picks the highlighted one.
+        // In the editor: typing shows them, picking one fills in the address.
         var result: LinkChipEditor.Result?
         let editor = LinkChipEditor(chip: LinkChip(url: ""), isNew: true,
                                     suggestions: { first.textView.linkSuggestions() }) { result = $0 }
         _ = editor.view
-        let url = try require(editor.view.firstDescendant { ($0 as? NSTextField)?.placeholderString == "https://" } as? NSTextField)
+        let url = try require(editor.view.firstDescendant { ($0 as? NSTextField)?.placeholderString == "Start typing to search notes…" } as? NSTextField)
         url.stringValue = "stock"
         editor.updateSuggestions()
-        expect(editor.isShowingSuggestions && editor.shownSuggestions.map(\.title) == ["Recipes | Stock"])
-        editor.pickSuggestion(at: 0)
+        expect(editor.isShowingSuggestions && editor.shownSuggestions.map(\.title) == ["Recipes", "Recipes # Stock"])
+        editor.pickSuggestion(at: 1)
         expect(!editor.isShowingSuggestions)
-        let stock = try require(second.textView.headings.last?.anchor)
+        let stock = try require(second.textView.headings[1].anchor)
         expect(url.stringValue == NoteLinkTarget(note: second.note.id, fragment: stock).url)
         editor.cancelOperation(nil)
         expect(result == nil)
@@ -353,7 +348,7 @@ extension HeadingLinkTests {
         let second = notes.newNote()
         _ = second.textView.readSelection(from: pb, type: .string)
         let link = try require(NoteDocument.links(in: second.textView.ownedStorage).first)
-        expect(link.url == target.url && link.displayTitle == "Plans | Later")
+        expect(link.url == target.url && link.displayTitle == "Plans # Later")
         first.window?.close()
         second.window?.close()
     }

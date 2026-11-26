@@ -46,6 +46,12 @@ final class LinkChip: NSObject {
     /// Whether the chip links to a note, or a heading in one, rather than a web page.
     var isNoteLink: Bool { NoteLinkTarget(url) != nil }
 
+    /// For a link to a note or heading with no title of its own, what it shows, in parts.
+    var linkTitle: LinkTitle? {
+        guard title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let target = NoteLinkTarget(url) else { return nil }
+        return NoteTextView.noteLinks?.linkTitle(for: target)
+    }
+
     /// Whether the chip links to a note, or a heading, that isn't there any more.
     var isDeadLink: Bool {
         guard let target = NoteLinkTarget(url), let links = NoteTextView.noteLinks else { return false }
@@ -121,7 +127,6 @@ final class LinkChip: NSObject {
     /// Shown until (or instead of) the page's own icon.
     static let placeholderIcon: NSImage = symbol("globe", "Link")
     /// Shown for a link to a heading.
-    static let headingIcon: NSImage = symbol("number", "Heading")
     /// Shown for a link to a note.
     static let noteIcon: NSImage = symbol("note.text", "Note")
 
@@ -135,8 +140,7 @@ final class LinkChip: NSObject {
     static let deadLinkIcon: NSImage = symbol("xmark.circle", "Missing")
 
     var placeholder: NSImage {
-        guard let target = NoteLinkTarget(url) else { return Self.placeholderIcon }
-        return target.isHeading ? Self.headingIcon : Self.noteIcon
+        NoteLinkTarget(url) == nil ? Self.placeholderIcon : Self.noteIcon
     }
 }
 
@@ -336,7 +340,13 @@ final class LinkChipCell: NSTextAttachmentCell {
         let titleWidth = max(0, rect.maxX - m.padX - titleX)
         let lineHeight = ceil(font.ascender - font.descender)
         let titleRect = NSRect(x: titleX, y: rect.minY + (rect.height - lineHeight) / 2, width: titleWidth, height: lineHeight)
-        (chip.displayTitle as NSString).draw(with: titleRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
-                                             attributes: titleAttributes(font, dead: dead))
+        let attributes = titleAttributes(font, dead: dead)
+        let title = NSMutableAttributedString(string: chip.displayTitle, attributes: attributes)
+        // A heading's note comes first, with a faded # between them.
+        if let notePart = chip.linkTitle?.notePart, chip.displayTitle.hasPrefix(notePart + HeadingLinks.separator) {
+            title.addAttribute(.foregroundColor, value: NSColor.tertiaryLabelColor,
+                               range: NSRange(location: (notePart as NSString).length, length: (HeadingLinks.separator as NSString).length))
+        }
+        title.draw(with: titleRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
     }
 }

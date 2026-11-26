@@ -74,15 +74,41 @@ struct NoteLinkTarget: Equatable {
 /// What a note-link chip needs from the rest of the app: the notes and headings it can point
 /// to, and a way to follow it. The notes controller provides it.
 protocol NoteLinkProvider: AnyObject {
-    /// What a chip with no title of its own shows: the heading's text, or the note's title.
+    /// What a chip with no title of its own shows: the note's title, and the heading's text.
     /// Nil when the note, or the heading, isn't there any more.
-    func title(for target: NoteLinkTarget) -> String?
+    func linkTitle(for target: NoteLinkTarget) -> LinkTitle?
     /// Brings the note forward and shows the heading. False when there's no such note.
     func open(_ target: NoteLinkTarget) -> Bool
     /// Every note a link could go to, open ones first.
     func linkableNotes() -> [LinkableNote]
     /// The heading's anchor in that note, given it one if it has none yet.
     func anchor(for heading: NoteHeading, inNote id: UUID) -> String?
+}
+
+extension NoteLinkProvider {
+    /// What a chip with no title of its own shows, as text.
+    func title(for target: NoteLinkTarget) -> String? { linkTitle(for: target)?.text }
+}
+
+/// The title of a link to a note, or a heading in one, as it is now.
+struct LinkTitle: Equatable {
+    var note: String
+    /// Nil for a link to the whole note.
+    var heading: String?
+
+    /// The note's title, shown before the heading with a faded "#" between them. Nil for a link
+    /// to the whole note, or to a heading that's the note's title too.
+    var notePart: String? {
+        guard let heading, !note.isEmpty,
+              note.compare(heading, options: [.caseInsensitive, .diacriticInsensitive]) != .orderedSame else { return nil }
+        return note
+    }
+
+    /// "Note # Heading", just the heading when it's the note's title too, or the note's title.
+    var text: String {
+        guard let heading else { return note }
+        return notePart.map { $0 + HeadingLinks.separator + heading } ?? heading
+    }
 }
 
 struct LinkableNote {
@@ -167,13 +193,8 @@ enum HeadingLinks {
         NoteLinkTarget(url) == nil ? LinkChip.displayTitle(title: title, url: url) : title
     }
 
-    /// What a chip linking to a heading shows when it has no title of its own:
-    /// "<note title> | <heading>", or just the heading when it's the note's title too.
-    static func title(note: String?, heading: String) -> String {
-        guard let note, !note.isEmpty,
-              note.compare(heading, options: [.caseInsensitive, .diacriticInsensitive]) != .orderedSame else { return heading }
-        return "\(note) | \(heading)"
-    }
+    /// Between a note's title and a heading in a link's title.
+    static let separator = " # "
 
     /// The heading `fragment` names: by its anchor, else its slug, else its text.
     static func resolve(_ fragment: String, in headings: [NoteHeading]) -> NoteHeading? {
@@ -448,11 +469,15 @@ extension NoteTextView {
         Self.copyLink(to: target)
     }
 
-    /// Everywhere a link can go: this note's headings, then other notes (open, then archived),
-    /// each followed by its headings.
+    /// Everywhere a link can go: this note and its headings, then other notes (open, then
+    /// archived), each followed by its headings.
     func linkTargetOptions() -> [LinkTargetOption] {
-        let thisTitle = noteID.flatMap { Self.noteLinks?.title(for: NoteLinkTarget(note: $0)) } ?? ""
-        var options = headings.map { LinkTargetOption(note: nil, noteTitle: thisTitle, heading: $0, isArchived: false) }
+        var options: [LinkTargetOption] = []
+        if let noteID {
+            let title = Self.noteLinks?.title(for: NoteLinkTarget(note: noteID)) ?? "New Note"
+            options.append(LinkTargetOption(note: noteID, noteTitle: title, heading: nil, isArchived: false, isThisNote: true))
+            options += headings.map { LinkTargetOption(note: noteID, noteTitle: title, heading: $0, isArchived: false, isThisNote: true) }
+        }
         for note in (Self.noteLinks?.linkableNotes() ?? []) where note.id != noteID {
             options.append(LinkTargetOption(note: note.id, noteTitle: note.title, heading: nil, isArchived: note.isArchived))
             options += note.headings.map { LinkTargetOption(note: note.id, noteTitle: note.title, heading: $0, isArchived: note.isArchived) }
@@ -463,127 +488,38 @@ extension NoteTextView {
     /// The address of a link to `option`, giving its heading an anchor if it has none yet, and
     /// the title a chip with no title of its own shows.
     func link(to option: LinkTargetOption) -> (address: String, title: String)? {
-        guard let heading = option.heading else {
-            return option.note.map { (NoteLinkTarget(note: $0).url, option.title) }
-        }
-        let anchor: String?
-        if let id = option.note {
-            anchor = Self.noteLinks?.anchor(for: heading, inNote: id)
-        } else {
-            anchor = ensureAnchor(forParagraphAt: heading.location)
-        }
-        guard let anchor, let note = option.note ?? noteID else { return nil }
-        return (NoteLinkTarget(note: note, fragment: anchor).url, option.title)
+        guard let heading = option.heading else { return (NoteLinkTarget(note: option.note).url, option.title.text) }
+        let anchor = option.isThisNote ? ensureAnchor(forParagraphAt: heading.location)
+                                       : Self.noteLinks?.anchor(for: heading, inNote: option.note)
+        guard let anchor else { return nil }
+        return (NoteLinkTarget(note: option.note, fragment: anchor).url, option.title.text)
     }
 
     /// The link editor's list of places to link to, for filtering as the address is typed.
     func linkSuggestions() -> [LinkChipEditor.Suggestion] {
         linkTargetOptions().map { option in
-            LinkChipEditor.Suggestion(note: option.noteTitle, heading: option.heading?.text,
-                                      title: option.title, isArchived: option.isArchived) { [weak self] in
+            LinkChipEditor.Suggestion(note: option.noteTitle, heading: option.heading?.text, level: option.heading?.level ?? 0,
+                                      isArchived: option.isArchived, isThisNote: option.isThisNote) { [weak self] in
                 self?.link(to: option)
             }
         }
-    }
-
-    /// The menu of everywhere a link can go: this note's headings, then other notes (open, then
-    /// archived) with theirs. Picking one calls `pick` with the link's address and the text a
-    /// chip with no title would show.
-    func linkTargetMenu(pick: @escaping (String, String) -> Void) -> NSMenu {
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        let handler = LinkTargetMenuHandler(view: self, pick: pick)
-        let options = linkTargetOptions()
-        menu.addItem(.sectionHeader(title: "This Note"))
-        let own = options.filter { $0.note == nil }
-        if own.isEmpty {
-            let none = menu.addItem(withTitle: "No Headings", action: nil, keyEquivalent: "")
-            none.isEnabled = false
-        }
-        for option in own { menu.addItem(handler.item(for: option)) }
-        // Each note with the headings that follow it.
-        var notes: [(note: LinkTargetOption, headings: [LinkTargetOption])] = []
-        for option in options where option.note != nil {
-            if option.heading == nil { notes.append((option, [])) } else if !notes.isEmpty { notes[notes.count - 1].headings.append(option) }
-        }
-        let open = notes.filter { !$0.note.isArchived }, archived = notes.filter(\.note.isArchived)
-        if !open.isEmpty {
-            menu.addItem(.separator())
-            menu.addItem(.sectionHeader(title: "Other Notes"))
-            for note in open { menu.addItem(handler.item(for: note.note, headings: note.headings)) }
-        }
-        if !archived.isEmpty {
-            menu.addItem(.separator())
-            let archive = NSMenu()
-            archive.autoenablesItems = false
-            for note in archived { archive.addItem(handler.item(for: note.note, headings: note.headings)) }
-            menu.addItem(withTitle: "Archived Notes", action: nil, keyEquivalent: "").submenu = archive
-        }
-        // The menu holds on to its handler for as long as it's around.
-        objc_setAssociatedObject(menu, &LinkTargetMenuHandler.key, handler, .OBJC_ASSOCIATION_RETAIN)
-        return menu
     }
 }
 
 /// Somewhere a link can go: a note, or a heading in one.
 struct LinkTargetOption {
-    /// Nil for the note the link is in.
-    var note: UUID?
+    var note: UUID
     var noteTitle: String
     var heading: NoteHeading?
     var isArchived: Bool
+    /// The note the link is in.
+    var isThisNote = false
 
     /// What a chip linking here shows when it has no title of its own.
-    var title: String { heading.map { HeadingLinks.title(note: noteTitle, heading: $0.text) } ?? noteTitle }
+    var title: LinkTitle { LinkTitle(note: noteTitle, heading: heading?.text) }
 }
 
 extension Notification.Name {
     /// Posted by a note's text view when its headings' text changes.
     static let noteHeadingsDidChange = Notification.Name("SticklerNoteHeadingsDidChange")
-}
-
-/// Turns the link menu's items into addresses, giving headings anchors as they're picked.
-private final class LinkTargetMenuHandler: NSObject {
-    nonisolated(unsafe) static var key = 0
-    weak var view: NoteTextView?
-    let pick: (String, String) -> Void
-
-    init(view: NoteTextView, pick: @escaping (String, String) -> Void) {
-        self.view = view
-        self.pick = pick
-    }
-
-    private final class Choice {
-        let option: LinkTargetOption
-        init(_ option: LinkTargetOption) { self.option = option }
-    }
-
-    func item(for option: LinkTargetOption) -> NSMenuItem {
-        let item = NSMenuItem(title: option.heading?.text ?? option.noteTitle, action: #selector(chose(_:)), keyEquivalent: "")
-        item.target = self
-        item.indentationLevel = (option.heading?.level ?? 1) - 1
-        item.representedObject = Choice(option)
-        return item
-    }
-
-    /// A note, with a submenu of its headings when it has any.
-    func item(for note: LinkTargetOption, headings: [LinkTargetOption]) -> NSMenuItem {
-        let item = self.item(for: note)
-        guard !headings.isEmpty else { return item }
-        let sub = NSMenu()
-        sub.autoenablesItems = false
-        let top = self.item(for: note)
-        top.title = "Whole Note"
-        sub.addItem(top)
-        sub.addItem(.separator())
-        for heading in headings { sub.addItem(self.item(for: heading)) }
-        item.submenu = sub
-        return item
-    }
-
-    @objc func chose(_ sender: NSMenuItem) {
-        guard let choice = sender.representedObject as? Choice, let view else { return }
-        guard let link = view.link(to: choice.option) else { return NSSound.beep() }
-        pick(link.address, link.title)
-    }
 }

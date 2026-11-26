@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 
 /// The popover for editing a chip's icon, title and address. Return or clicking away keeps
 /// the changes; Escape throws them away.
-final class LinkChipEditor: NSViewController, NSTextFieldDelegate, NSPopoverDelegate, NSTableViewDataSource, NSTableViewDelegate {
+final class LinkChipEditor: NSViewController, NSTextFieldDelegate, NSPopoverDelegate {
     struct Result {
         var url: String
         var title: String
@@ -12,49 +12,20 @@ final class LinkChipEditor: NSViewController, NSTextFieldDelegate, NSPopoverDele
         var iconEdited: Bool
     }
 
-    /// Makes the menu of notes and headings to link to; picking one passes its address and
-    /// the title a chip with no title of its own would show.
-    typealias TargetMenu = (@escaping (String, String) -> Void) -> NSMenu
-
-    /// A note or heading the Link field offers as its address is typed.
-    struct Suggestion {
-        var note: String
-        /// Nil for the whole note.
-        var heading: String?
-        /// What a chip linking here shows with no title of its own.
-        var title: String
-        var isArchived: Bool
-        /// The link's address and title, once picked (giving a heading its anchor).
-        var choose: () -> (address: String, title: String)?
-    }
-
-    /// The suggestions matching `query`: those whose title holds every word of it. Nothing for
-    /// a query that looks like a web address.
-    static func filter(_ suggestions: [Suggestion], by query: String) -> [Suggestion] {
-        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty, !looksLikeAddress(query) else { return [] }
-        let words = query.split(whereSeparator: \.isWhitespace).map(String.init)
-        let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
-        let matches = suggestions.filter { s in words.allSatisfy { s.title.range(of: $0, options: options) != nil } }
-        // Those where the heading, or the note, starts with what was typed come first.
-        func startsWithQuery(_ s: Suggestion) -> Bool {
-            [s.heading, s.note].contains { $0?.range(of: query, options: options.union(.anchored)) != nil }
-        }
-        return Array((matches.filter(startsWithQuery) + matches.filter { !startsWithQuery($0) }).prefix(50))
-    }
-
-    private static func looksLikeAddress(_ text: String) -> Bool {
-        if text.contains("://") || text.lowercased().hasPrefix("www.") || text.lowercased().hasPrefix("mailto:") { return true }
-        return text.range(of: #"^\S+\.[A-Za-z]{2,}(/\S*)?$"#, options: .regularExpression) != nil
-    }
+    typealias Suggestion = LinkSuggestion
 
     private let chip: LinkChip
     private let isNew: Bool
-    private let targetMenu: TargetMenu?
     private let suggestions: (() -> [Suggestion])?
     private lazy var allSuggestions: [Suggestion] = suggestions?() ?? []
     /// What the list under the Link field shows.
-    private(set) var shownSuggestions: [Suggestion] = []
+    var shownSuggestions: [Suggestion] { isShowingSuggestions ? suggestionPanel.rows : [] }
+    private(set) var isShowingSuggestions = false
+    private lazy var suggestionPanel: LinkSuggestionPanel = {
+        let panel = LinkSuggestionPanel()
+        panel.onPick = { [weak self] row in self?.pickSuggestion(at: row) }
+        return panel
+    }()
     private let openAddress: ((String) -> Void)?
     private let onFinish: (Result?) -> Void
     private var cancelled = false
@@ -64,18 +35,11 @@ final class LinkChipEditor: NSViewController, NSTextFieldDelegate, NSPopoverDele
     private let iconWell = NSImageView()
     private let titleField = NSTextField()
     private let urlField = NSTextField()
-    private let headingButton = NSButton()
-    private let suggestionTable = NSTableView()
-    private let suggestionScroll = NSScrollView()
-    private var suggestionHeight: NSLayoutConstraint!
-    private var grid: NSGridView!
-    private static let suggestionRowHeight: CGFloat = 22
 
-    init(chip: LinkChip, isNew: Bool, targetMenu: TargetMenu? = nil, suggestions: (() -> [Suggestion])? = nil,
+    init(chip: LinkChip, isNew: Bool, suggestions: (() -> [Suggestion])? = nil,
          openAddress: ((String) -> Void)? = nil, onFinish: @escaping (Result?) -> Void) {
         self.chip = chip
         self.isNew = isNew
-        self.targetMenu = targetMenu
         self.suggestions = suggestions
         self.openAddress = openAddress
         self.onFinish = onFinish
@@ -99,7 +63,7 @@ final class LinkChipEditor: NSViewController, NSTextFieldDelegate, NSPopoverDele
         titleField.stringValue = chip.title
         titleField.placeholderString = chip.isNoteLink ? chip.displayTitle : "Title (from the page)"
         urlField.stringValue = chip.url
-        urlField.placeholderString = "https://"
+        urlField.placeholderString = suggestions == nil ? "https://" : "Start typing to search notes…"
         for field in [titleField, urlField] {
             field.delegate = self
             field.lineBreakMode = .byTruncatingTail
@@ -108,52 +72,16 @@ final class LinkChipEditor: NSViewController, NSTextFieldDelegate, NSPopoverDele
         }
         titleField.widthAnchor.constraint(equalToConstant: 260).isActive = true
 
-        // Picks a heading in this note or another, or another note, to link to.
-        headingButton.bezelStyle = .rounded
-        headingButton.controlSize = .small
-        headingButton.image = NSImage(systemSymbolName: "number", accessibilityDescription: "Link to a Heading")
-        headingButton.imagePosition = .imageOnly
-        headingButton.target = self
-        headingButton.action = #selector(showTargets(_:))
-        headingButton.toolTip = "Link to a heading in this note, or to another note or a heading in it"
-        headingButton.isHidden = targetMenu == nil
-        headingButton.setContentHuggingPriority(.required, for: .horizontal)
-        let linkRow = NSStackView(views: [urlField, headingButton])
-        linkRow.spacing = 4
-        linkRow.translatesAutoresizingMaskIntoConstraints = false
-        linkRow.widthAnchor.constraint(equalToConstant: 260).isActive = true
+        urlField.widthAnchor.constraint(equalToConstant: 260).isActive = true
 
-        // The notes and headings matching what's typed in the Link field.
-        let column = NSTableColumn(identifier: .init("suggestion"))
-        suggestionTable.addTableColumn(column)
-        suggestionTable.headerView = nil
-        suggestionTable.rowHeight = Self.suggestionRowHeight
-        suggestionTable.intercellSpacing = NSSize(width: 0, height: 0)
-        suggestionTable.style = .plain
-        suggestionTable.refusesFirstResponder = true
-        suggestionTable.dataSource = self
-        suggestionTable.delegate = self
-        suggestionTable.target = self
-        suggestionTable.action = #selector(suggestionClicked(_:))
-        suggestionScroll.documentView = suggestionTable
-        suggestionScroll.hasVerticalScroller = true
-        suggestionScroll.autohidesScrollers = true
-        suggestionScroll.borderType = .bezelBorder
-        suggestionScroll.translatesAutoresizingMaskIntoConstraints = false
-        suggestionScroll.widthAnchor.constraint(equalToConstant: 260).isActive = true
-        suggestionHeight = suggestionScroll.heightAnchor.constraint(equalToConstant: Self.suggestionRowHeight)
-        suggestionHeight.isActive = true
-
-        grid = NSGridView(views: [
+        let grid = NSGridView(views: [
             [label("Title"), titleField],
-            [label("Link"), linkRow],
-            [NSGridCell.emptyContentView, suggestionScroll],
+            [label("Link"), urlField],
         ])
         grid.rowSpacing = 8
         grid.columnSpacing = 8
         grid.column(at: 0).xPlacement = .trailing
         grid.rowAlignment = .firstBaseline
-        grid.row(at: 2).isHidden = true
 
         let top = NSStackView(views: [iconWell, grid])
         top.alignment = .centerY
@@ -224,13 +152,7 @@ final class LinkChipEditor: NSViewController, NSTextFieldDelegate, NSPopoverDele
         if let url = URL(string: address) { NSWorkspace.shared.open(url) }
     }
 
-    @objc private func showTargets(_ sender: Any?) {
-        guard let targetMenu else { return }
-        let menu = targetMenu { [weak self] address, title in self?.choose(address, title: title) }
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: headingButton.bounds.maxY + 4), in: headingButton)
-    }
-
-    /// Links to a note or heading picked from the menu. Unless a title was typed, the chip
+    /// Links to a note or heading picked from the suggestions. Unless a title was typed, the chip
     /// shows what it links to, and follows it when it changes.
     func choose(_ address: String, title: String) {
         let typed = titleField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -250,98 +172,31 @@ final class LinkChipEditor: NSViewController, NSTextFieldDelegate, NSPopoverDele
 
     // MARK: Suggestions
 
-    var isShowingSuggestions: Bool { !grid.row(at: 2).isHidden }
-
     /// Filters the list by what's in the Link field, showing it when anything matches.
     func updateSuggestions() {
-        shownSuggestions = suggestions == nil ? [] : Self.filter(allSuggestions, by: urlField.stringValue)
-        suggestionTable.reloadData()
-        if shownSuggestions.isEmpty { return hideSuggestions() }
-        suggestionHeight.constant = CGFloat(min(shownSuggestions.count, 8)) * Self.suggestionRowHeight + 2
-        suggestionTable.selectRowIndexes([0], byExtendingSelection: false)
-        suggestionTable.scrollRowToVisible(0)
-        setSuggestionsShown(true)
+        let rows = suggestions == nil ? [] : Suggestion.filter(allSuggestions, by: urlField.stringValue)
+        guard !rows.isEmpty else { return hideSuggestions() }
+        suggestionPanel.setRows(rows)
+        isShowingSuggestions = true
+        suggestionPanel.show(below: urlField)
+        // A click in the list isn't a click away from the editor.
+        presentingPopover?.behavior = .applicationDefined
     }
 
     private func hideSuggestions() {
-        shownSuggestions = []
-        suggestionTable.reloadData()
-        setSuggestionsShown(false)
-    }
-
-    private func setSuggestionsShown(_ shown: Bool) {
-        guard isShowingSuggestions != shown || shown else { return }
-        grid.row(at: 2).isHidden = !shown
-        view.layoutSubtreeIfNeeded()
-        preferredContentSize = view.fittingSize
-    }
-
-    private func moveSuggestion(by delta: Int) {
-        let count = shownSuggestions.count
-        guard count > 0 else { return }
-        let current = suggestionTable.selectedRow
-        let next = current < 0 ? (delta > 0 ? 0 : count - 1) : min(max(current + delta, 0), count - 1)
-        suggestionTable.selectRowIndexes([next], byExtendingSelection: false)
-        suggestionTable.scrollRowToVisible(next)
+        guard isShowingSuggestions else { return }
+        isShowingSuggestions = false
+        suggestionPanel.hide()
+        presentingPopover?.behavior = .transient
     }
 
     /// Links to the suggestion in that row.
     func pickSuggestion(at row: Int) {
-        guard shownSuggestions.indices.contains(row) else { return }
-        let suggestion = shownSuggestions[row]
+        let rows = shownSuggestions
+        guard rows.indices.contains(row) else { return }
         hideSuggestions()
-        guard let link = suggestion.choose() else { return NSSound.beep() }
+        guard let link = rows[row].choose() else { return NSSound.beep() }
         choose(link.address, title: link.title)
-    }
-
-    @objc private func suggestionClicked(_ sender: Any?) {
-        if suggestionTable.clickedRow >= 0 { pickSuggestion(at: suggestionTable.clickedRow) }
-    }
-
-    func numberOfRows(in tableView: NSTableView) -> Int { shownSuggestions.count }
-
-    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { SuggestionRowView() }
-
-    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        let suggestion = shownSuggestions[row]
-        let cell = tableView.makeView(withIdentifier: .init("suggestionCell"), owner: self) as? NSTableCellView ?? {
-            let cell = NSTableCellView()
-            cell.identifier = .init("suggestionCell")
-            let image = NSImageView()
-            let text = NSTextField(labelWithString: "")
-            text.lineBreakMode = .byTruncatingMiddle
-            text.cell?.truncatesLastVisibleLine = true
-            for v in [image, text] as [NSView] {
-                v.translatesAutoresizingMaskIntoConstraints = false
-                cell.addSubview(v)
-            }
-            text.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            NSLayoutConstraint.activate([
-                image.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 6),
-                image.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-                image.widthAnchor.constraint(equalToConstant: 16),
-                text.leadingAnchor.constraint(equalTo: image.trailingAnchor, constant: 5),
-                text.trailingAnchor.constraint(lessThanOrEqualTo: cell.trailingAnchor, constant: -6),
-                text.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-            ])
-            cell.imageView = image
-            cell.textField = text
-            return cell
-        }()
-        let symbol = suggestion.heading != nil ? "number" : suggestion.isArchived ? "archivebox" : "doc.text"
-        cell.imageView?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-        cell.imageView?.contentTintColor = .secondaryLabelColor
-        let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
-        let text = NSMutableAttributedString()
-        if let heading = suggestion.heading, suggestion.title != heading {
-            text.append(NSAttributedString(string: suggestion.note + " | ", attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor]))
-            text.append(NSAttributedString(string: heading, attributes: [.font: font, .foregroundColor: NSColor.labelColor]))
-        } else {
-            text.append(NSAttributedString(string: suggestion.title, attributes: [.font: font, .foregroundColor: NSColor.labelColor]))
-        }
-        cell.textField?.attributedStringValue = text
-        cell.toolTip = suggestion.title
-        return cell
     }
 
     func controlTextDidChange(_ obj: Notification) {
@@ -356,13 +211,13 @@ final class LinkChipEditor: NSViewController, NSTextFieldDelegate, NSPopoverDele
         let listing = control === urlField && isShowingSuggestions
         switch selector {
         case #selector(NSResponder.moveDown(_:)) where listing:
-            moveSuggestion(by: 1)
+            suggestionPanel.moveSelection(by: 1)
             return true
         case #selector(NSResponder.moveUp(_:)) where listing:
-            moveSuggestion(by: -1)
+            suggestionPanel.moveSelection(by: -1)
             return true
-        case #selector(NSResponder.insertNewline(_:)) where listing && suggestionTable.selectedRow >= 0:
-            pickSuggestion(at: suggestionTable.selectedRow)
+        case #selector(NSResponder.insertNewline(_:)) where listing && suggestionPanel.selectedRow >= 0:
+            pickSuggestion(at: suggestionPanel.selectedRow)
             return true
         case #selector(NSResponder.cancelOperation(_:)) where listing:
             hideSuggestions()
@@ -382,6 +237,7 @@ final class LinkChipEditor: NSViewController, NSTextFieldDelegate, NSPopoverDele
 
     private func close(cancelling: Bool) {
         cancelled = cancelling
+        hideSuggestions()
         if let popover = presentingPopover, popover.isShown {
             popover.performClose(nil)
         } else {
@@ -396,6 +252,7 @@ final class LinkChipEditor: NSViewController, NSTextFieldDelegate, NSPopoverDele
     func popoverDidClose(_ notification: Notification) { finish() }
 
     private func finish() {
+        hideSuggestions()
         guard !finished else { return }
         finished = true
         if cancelled { return onFinish(nil) }
@@ -407,10 +264,10 @@ final class LinkChipEditor: NSViewController, NSTextFieldDelegate, NSPopoverDele
     /// Shows the editor for the chip drawn at `rect` in `view`.
     @discardableResult
     static func show(for chip: LinkChip, isNew: Bool, relativeTo rect: NSRect, of view: NSView,
-                     targetMenu: TargetMenu? = nil, suggestions: (() -> [Suggestion])? = nil,
+                     suggestions: (() -> [Suggestion])? = nil,
                      openAddress: ((String) -> Void)? = nil,
                      onFinish: @escaping (Result?) -> Void) -> NSPopover {
-        let editor = LinkChipEditor(chip: chip, isNew: isNew, targetMenu: targetMenu, suggestions: suggestions,
+        let editor = LinkChipEditor(chip: chip, isNew: isNew, suggestions: suggestions,
                                     openAddress: openAddress, onFinish: onFinish)
         let popover = NSPopover()
         popover.behavior = .transient
@@ -419,14 +276,5 @@ final class LinkChipEditor: NSViewController, NSTextFieldDelegate, NSPopoverDele
         editor.presentingPopover = popover
         popover.show(relativeTo: rect, of: view, preferredEdge: .maxY)
         return popover
-    }
-}
-
-/// Draws the selected suggestion in the accent color even though the Link field, not the
-/// list, has the keyboard.
-private final class SuggestionRowView: NSTableRowView {
-    override var isEmphasized: Bool {
-        get { true }
-        set {}
     }
 }

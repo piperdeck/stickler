@@ -246,14 +246,15 @@ extension NotesController: NoteLinkProvider {
         return title.isEmpty ? "New Note" : title
     }
 
-    func title(for target: NoteLinkTarget) -> String? {
+    func linkTitle(for target: NoteLinkTarget) -> LinkTitle? {
         // A note whose title holds a link to a note whose title links back can't go round forever.
         guard !NotesController.resolvingTitles.contains(target.note) else { return nil }
         NotesController.resolvingTitles.insert(target.note)
         defer { NotesController.resolvingTitles.remove(target.note) }
-        guard let fragment = target.fragment else { return title(of: target.note) }
+        guard let note = title(of: target.note) else { return nil }
+        guard let fragment = target.fragment else { return LinkTitle(note: note) }
         guard let heading = headings(of: target.note).flatMap({ HeadingLinks.resolve(fragment, in: $0) }) else { return nil }
-        return HeadingLinks.title(note: title(of: target.note), heading: heading.text)
+        return LinkTitle(note: note, heading: heading.text)
     }
 
     func open(_ target: NoteLinkTarget) -> Bool { open(target.note, heading: target.fragment) }
