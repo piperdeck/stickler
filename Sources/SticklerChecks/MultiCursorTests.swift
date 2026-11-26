@@ -209,6 +209,15 @@ struct MultiCursorTests {
         expect(e.view.extraCaretsView.rects.count == 1)
         let rect = e.view.extraCaretsView.rects.first ?? .zero
         expect(rect.height > 0 && rect.minY > e.view.extraCaretRect(at: 1).minY)
+        // It's where, and as tall as, the text view's own caret would be: centred on a whole
+        // point so it's as crisp, and in the text's color rather than the caret's.
+        var count = 0
+        let lm0 = e.view.layoutManager!
+        let own = lm0.rectArray(forCharacterRange: caret(5), withinSelectedCharacterRange: caret(5),
+                                in: e.view.textContainer!, rectCount: &count)![0]
+        expect(rect.height == own.height && rect.minY == own.minY + e.view.textContainerOrigin.y)
+        expect((rect.midX).rounded() == rect.midX)
+        expect(e.view.extraCaretsView.color == Theme.text)
         let lm = e.view.layoutManager!
         expect(lm.temporaryAttribute(.backgroundColor, atCharacterIndex: 1, effectiveRange: nil) != nil)
         expect(lm.temporaryAttribute(.backgroundColor, atCharacterIndex: 2, effectiveRange: nil) == nil)

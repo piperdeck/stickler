@@ -222,7 +222,6 @@ extension NoteTextView {
             hasExtraHighlights = true
         }
         extraHighlightsEmphasized = emphasized
-        extraCaretsView.color = insertionPointColor
         extraCaretsView.rects = extraCursors.filter { $0.range.length == 0 && $0.head <= ns.length }
                                             .map { extraCaretRect(at: $0.head) }
     }
@@ -233,36 +232,18 @@ extension NoteTextView {
         if hasExtraHighlights, emphasized != extraHighlightsEmphasized { refreshExtraCursorDisplay() }
     }
 
-    /// Where a caret at `index` is drawn: the height of the text beside it, on its baseline.
+    /// Where a caret at `index` is drawn: just where the text view would draw its own caret
+    /// there, the same height, centred on the nearest whole point so it's as crisp.
     func extraCaretRect(at index: Int) -> NSRect {
-        guard let container = textContainer else { return .zero }
-        let layout = noteLayoutManager
+        guard let layout = layoutManager, let container = textContainer else { return .zero }
         let width = max(1, lastCaretWidth)
-        let fontIndex = index > 0 && (index >= ns.length || LineParser.isNewline(ns.character(at: index))) ? index - 1 : index
-        var font = style.regular
-        if fontIndex >= 0, fontIndex < ns.length, !LineParser.isNewline(ns.character(at: fontIndex)),
-           let f = ownedStorage.attribute(.font, at: fontIndex, effectiveRange: nil) as? NSFont {
-            font = f
-        }
-        let height = ceil(font.ascender - font.descender)
-        if index >= ns.length, layout.extraLineFragmentRect.height > 0 {
-            let line = layout.extraLineFragmentRect
-            return NSRect(x: line.minX + textContainerOrigin.x, y: line.minY + textContainerOrigin.y, width: width, height: height)
-        }
-        guard layout.numberOfGlyphs > 0 else {
-            return NSRect(x: textContainerOrigin.x, y: textContainerOrigin.y, width: width, height: height)
-        }
-        let atEnd = index >= ns.length
-        let glyph = layout.glyphIndexForCharacter(at: atEnd ? ns.length - 1 : index)
-        let fragment = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
-        let location = layout.location(forGlyphAt: glyph)
-        var x = fragment.minX + location.x
-        if atEnd {
-            x = layout.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container).maxX
-        }
-        let baseline = fragment.minY + location.y
-        return NSRect(x: x + textContainerOrigin.x, y: baseline - font.ascender + textContainerOrigin.y,
-                      width: width, height: height)
+        let caret = NSRange(location: min(index, ns.length), length: 0)
+        var count = 0
+        guard let rects = layout.rectArray(forCharacterRange: caret, withinSelectedCharacterRange: caret,
+                                           in: container, rectCount: &count), count > 0 else { return .zero }
+        let rect = rects[0]
+        return NSRect(x: (rect.minX + textContainerOrigin.x).rounded() - width / 2, y: rect.minY + textContainerOrigin.y,
+                      width: width, height: rect.height)
     }
 
     // MARK: Commands
@@ -644,32 +625,67 @@ extension NoteTextView {
     }
 }
 
-/// Draws the extra cursors' carets, blinking, over the text.
+/// Draws the extra cursors' carets over the text, in the text's color, blinking along with
+/// the text view's own caret.
 final class ExtraCaretsView: NSView {
     weak var textView: NoteTextView?
-    var color: NSColor = .textColor
+    var color: NSColor = Theme.text
 
     var rects: [NSRect] = [] {
         didSet {
             for rect in oldValue + rects { setNeedsDisplay(rect.insetBy(dx: -2, dy: -2)) }
-            restartBlinking()
+            // Moved or added carets show straight away, unless they're keeping time with the
+            // text view's caret, which shows straight away itself when it moves.
+            if !isFollowing { isOn = true }
+            scheduleBlink(after: isFollowing ? Self.blinkPeriod + Self.followSlack : Self.blinkPeriod)
         }
     }
 
-    private var isOn = true
+    /// How long AppKit's caret stays on, and then off.
+    static let blinkPeriod: TimeInterval = 0.56
+    /// How late the text view's caret can be before the carets blink by themselves.
+    static let followSlack: TimeInterval = 0.15
+
+    private(set) var isOn = true
+    private var lastFollowed: CFAbsoluteTime = -.infinity
     private var timer: Timer?
+
+    /// Whether the text view's caret has been seen blinking lately. It isn't while the
+    /// primary cursor is a selection, and then the carets blink by themselves.
+    private var isFollowing: Bool {
+        CFAbsoluteTimeGetCurrent() - lastFollowed < Self.blinkPeriod + Self.followSlack
+    }
 
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    /// Moved or added carets show straight away, then blink.
-    private func restartBlinking() {
-        isOn = true
-        timer?.invalidate()
-        timer = nil
-        guard !rects.isEmpty || textView?.hasExtraCursors == true else { return }
-        timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.blink() }
+    /// The text view drew its caret's spot with the caret `on` or off: the carets do the same,
+    /// so they come on together when it restarts after a click or a keystroke.
+    func followCaret(on: Bool) {
+        lastFollowed = CFAbsoluteTimeGetCurrent()
+        if on != isOn {
+            isOn = on
+            redraw()
+            textView?.refreshExtraHighlightEmphasis()
+        }
+        // Should the caret stop blinking, the carets carry on a little after it would have.
+        scheduleBlink(after: Self.blinkPeriod + Self.followSlack)
+    }
+
+    private func scheduleBlink(after delay: TimeInterval) {
+        guard textView?.hasExtraCursors == true else {
+            timer?.invalidate()
+            timer = nil
+            return
+        }
+        if let timer {
+            timer.fireDate = Date().addingTimeInterval(delay)
+        } else {
+            let timer = Timer(fire: Date().addingTimeInterval(delay), interval: Self.blinkPeriod, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.blink() }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            self.timer = timer
         }
     }
 
@@ -680,8 +696,12 @@ final class ExtraCaretsView: NSView {
             return
         }
         isOn.toggle()
-        for rect in rects { setNeedsDisplay(rect.insetBy(dx: -2, dy: -2)) }
+        redraw()
         textView.refreshExtraHighlightEmphasis()
+    }
+
+    private func redraw() {
+        for rect in rects { setNeedsDisplay(rect.insetBy(dx: -2, dy: -2)) }
     }
 
     override func draw(_ dirtyRect: NSRect) {
