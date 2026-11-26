@@ -280,6 +280,56 @@ struct TableImageTests {
         expect(table.content.image(row: 0, column: 1)?.crop == nil)
     }
 
+    func severalImagesCopiedOrDraggedOut() throws {
+        let red = ImageTests.png(width: 12, height: 12, color: .systemRed)
+        let blue = ImageTests.png(width: 12, height: 12, color: .systemBlue)
+        let first = TableImage(file: try require(ImageStore.shared.add(red, type: .png)))
+        let second = TableImage(file: try require(ImageStore.shared.add(blue, type: .png)))
+        let e = Editor()
+        e.loadWithTable("@table", cells: [["a", ""], ["b", ""], ["c", "d"]]) {
+            $0.setImage(first, row: 0, column: 1)
+            $0.setImage(second, row: 1, column: 1)
+        }
+        let table = try require(e.table)
+        e.event { table.selectCells(TableView.CellRange(anchor: e.cell(0, 1), head: e.cell(1, 1))) }
+        let cells = try require(table.selectedCells)
+        expect(TableView.imagesOnly(in: cells) == [first, second])
+        // Copied, other apps get every image, as an item of its own and as a file, and rich
+        // text apps get them all as RTFD; there's no stray text.
+        let pb = NSPasteboard(name: NSPasteboard.Name("stickler-test-\(UUID().uuidString)"))
+        defer { pb.releaseGlobally() }
+        TableClip.write(cells, to: pb, fontSize: 14)
+        table.writeImageItems(of: cells, to: pb)
+        let items = pb.pasteboardItems ?? []
+        expect(items.count == 2)
+        expect(items.first?.data(forType: .png) == red && items.last?.data(forType: .png) == blue)
+        expect(items.first?.string(forType: .string) == nil)
+        let urls = items.compactMap { $0.string(forType: .fileURL).flatMap(URL.init(string:)) }
+        expect(urls.map { try? Data(contentsOf: $0) } == [red, blue])
+        let rtfd = try require(items.first?.data(forType: .rtfd).flatMap { NSAttributedString(rtfd: $0, documentAttributes: nil) })
+        var attachments = 0
+        rtfd.enumerateAttribute(.attachment, in: NSRange(location: 0, length: rtfd.length)) { value, _, _ in
+            if value != nil { attachments += 1 }
+        }
+        expect(attachments == 2)
+        // A drag carries the same.
+        let dragged = table.imageItems([first, second], cells: cells)
+        expect(dragged.count == 2 && dragged.last?.data(forType: .png) == blue && dragged.last?.string(forType: .fileURL) != nil)
+        // A table gets them back as cells, images and all.
+        expect(TableClip.hasCells(pb))
+        guard case .cells(let copied)? = TableClip.read(from: pb) else { return expect(false) }
+        e.event { table.pasteCells(copied, at: e.cell(0, 0)) }
+        expect(table.content.image(row: 0, column: 0) == first && table.content.image(row: 1, column: 0) == second)
+        // A note gets the images, each on a line of its own.
+        let note = Editor()
+        note.event { _ = note.view.readSelection(from: pb, type: NoteDocument.noteFragmentType) }
+        expect(note.view.images.map(\.file) == [first.file, second.file])
+        // Cells with text among the images go out as text, as text and images from a note do.
+        e.event { table.selectCells(TableView.CellRange(anchor: e.cell(1, 1), head: e.cell(2, 1))) }
+        let mixed = try require(table.selectedCells)
+        expect(TableView.imagesOnly(in: mixed) == nil)
+    }
+
     private func menuItem(_ action: Selector) -> NSMenuItem {
         NSMenuItem(title: "", action: action, keyEquivalent: "")
     }
@@ -296,4 +346,5 @@ let tableImageChecks: [(String, () throws -> Void)] = [
     ("TableImageTests.typingReplacesTheImageAndDeleteRemovesIt", { try TableImageTests().typingReplacesTheImageAndDeleteRemovesIt() }),
     ("TableImageTests.copyingAndChangingACellsImage", { try TableImageTests().copyingAndChangingACellsImage() }),
     ("TableImageTests.croppingACellsImage", { try TableImageTests().croppingACellsImage() }),
+    ("TableImageTests.severalImagesCopiedOrDraggedOut", { try TableImageTests().severalImagesCopiedOrDraggedOut() }),
 ]

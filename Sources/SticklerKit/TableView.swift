@@ -896,17 +896,27 @@ final class TableView: NSView {
         pasteCells(grid.map { $0.map { NSAttributedString(string: $0) } }, at: origin)
     }
 
+    /// Puts cells copied from a table into this one, text, formatting, chips and images.
+    func pasteCells(_ cells: TableContent, at origin: Cell) {
+        pasteCells(TableClip.grid(of: cells), images: cells.images, at: origin)
+    }
+
     /// Puts `grid` (text with its formatting) into the table with its first cell at `origin`,
     /// adding rows and columns where it runs past the edge, as one undoable step, and selects the
-    /// cells it filled.
-    func pasteCells(_ grid: [[NSAttributedString]], at origin: Cell) {
+    /// cells it filled. Any `images` (in the grid's shape) go in their cells in place of text.
+    func pasteCells(_ grid: [[NSAttributedString]], images: [[TableImage?]]? = nil, at origin: Cell) {
         guard let width = grid.first?.count, width > 0 else { return }
         let end = Cell(row: origin.row + grid.count - 1, column: origin.column + width - 1)
         update("Paste") { content in
             while content.rowCount <= end.row { content.insertRow(at: content.rowCount) }
             while content.columnCount <= end.column { content.insertColumn(at: content.columnCount) }
             for (r, row) in grid.enumerated() {
-                for (c, text) in row.enumerated() { content.setPasted(text, row: origin.row + r, column: origin.column + c) }
+                for (c, text) in row.enumerated() {
+                    content.setPasted(text, row: origin.row + r, column: origin.column + c)
+                    if let images, r < images.count, c < images[r].count, let image = images[r][c] {
+                        content.setImage(image, row: origin.row + r, column: origin.column + c)
+                    }
+                }
             }
         }
         selectCells(CellRange(anchor: origin, head: end))
@@ -990,6 +1000,9 @@ final class TableView: NSView {
         }
         guard let cells = selectedCells else { return }
         TableClip.write(cells, to: .general, fontSize: font.pointSize)
+        // Cells holding nothing but images also give other apps every image, as images
+        // copied together from a note do.
+        writeImageItems(of: cells, to: .general)
     }
 
     @objc func cut(_ sender: Any?) {
@@ -1000,10 +1013,11 @@ final class TableView: NSView {
     /// Pasting starts at the first selected cell.
     @objc func paste(_ sender: Any?) {
         guard let selection = cellSelection else { return }
-        if pasteImages(from: NoteTextView.imagePasteboard, at: selection.topLeft) { return }
+        // Cells copied from a table paste as cells, even when they hold only images.
+        if !TableClip.hasCells(NoteTextView.imagePasteboard), pasteImages(from: NoteTextView.imagePasteboard, at: selection.topLeft) { return }
         switch TableClip.read(from: .general) {
         case .cells(let cells)?:
-            return pasteCells(TableClip.grid(of: cells), at: selection.topLeft)
+            return pasteCells(cells, at: selection.topLeft)
         case .text(let text, _)?:
             if let grid = Self.grid(from: text) { return pasteCells(grid, at: selection.topLeft) }
         case nil:
@@ -1077,6 +1091,12 @@ final class TableView: NSView {
         if case .cell(let cell) = hit, handleImageCropClick(event, in: cell, at: point) { return }
         switch hit {
         case .cell(let cell):
+            // Selected cells holding images can be dragged out to another note or app.
+            if !event.modifierFlags.contains(.shift), cellSelection?.contains(cell) == true,
+               let cells = selectedCells, Self.imagesOnly(in: cells) != nil {
+                if trackImageDrag(of: cells, from: event) { return }
+                return activate(cell)
+            }
             if event.modifierFlags.contains(.shift), let anchor = cellSelection?.anchor ?? active {
                 selectCells(CellRange(anchor: anchor, head: cell))
                 trackCellSelection(anchor: anchor, from: event)
@@ -1827,7 +1847,8 @@ final class TableCellEditor: NSTextView {
 
     override func paste(_ sender: Any?) {
         // Images go in the cell in place of its text.
-        if let table, let cell = table.active, table.pasteImages(from: NoteTextView.imagePasteboard, at: cell) { return }
+        if !TableClip.hasCells(NoteTextView.imagePasteboard), let table, let cell = table.active,
+           table.pasteImages(from: NoteTextView.imagePasteboard, at: cell) { return }
         paste(from: .general)
     }
 
@@ -1863,9 +1884,12 @@ final class TableCellEditor: NSTextView {
         guard let clip = TableClip.read(from: pboard) else { return NSSound.beep() }
         switch clip {
         case .cells(let cells) where cells.rowCount == 1 && cells.columnCount == 1:
+            if let image = cells.image(row: 0, column: 0), let table, let cell = table.active {
+                return table.putImages([image], at: cell, actionName: "Paste Image")
+            }
             insertCellText(cells.attributedText(row: 0, column: 0))
         case .cells(let cells):
-            if let table, let cell = table.active { table.pasteCells(TableClip.grid(of: cells), at: cell) }
+            if let table, let cell = table.active { table.pasteCells(cells, at: cell) }
         case .text(let text, let plain):
             if let grid = TableView.grid(from: text), let table, let cell = table.active {
                 table.pasteCells(grid, at: cell)

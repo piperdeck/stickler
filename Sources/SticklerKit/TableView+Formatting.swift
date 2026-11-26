@@ -485,6 +485,9 @@ enum TableClip {
     static let readableTypes: [NSPasteboard.PasteboardType] = [type] + NoteDocument.readableTypes
     static let writableTypes: [NSPasteboard.PasteboardType] = [type, NoteDocument.noteFragmentType, .rtf, .string]
 
+    /// Whether `pboard` holds cells copied from a table.
+    static func hasCells(_ pboard: NSPasteboard) -> Bool { pboard.availableType(from: [type]) != nil }
+
     static func read(from pboard: NSPasteboard, types: [NSPasteboard.PasteboardType] = readableTypes) -> TableClip? {
         guard let type = pboard.availableType(from: types) else { return nil }
         if type == Self.type {

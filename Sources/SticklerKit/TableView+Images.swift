@@ -249,3 +249,84 @@ extension NoteTextView {
         endCrop(commit: true)
     }
 }
+
+// MARK: - Copying and dragging several images out
+
+extension TableView: NSDraggingSource {
+    /// The images in `cells`, row by row, when they hold nothing else (empty cells aside).
+    static func imagesOnly(in cells: TableContent) -> [TableImage]? {
+        for row in 0..<cells.rowCount {
+            for column in 0..<cells.columnCount where cells.image(row: row, column: column) == nil {
+                if !cells.cells[row][column].isEmpty { return nil }
+            }
+        }
+        let images = cells.allImages
+        return images.isEmpty ? nil : images
+    }
+
+    /// `images` as a note's text holds them, one to a line, for the note's own format and for
+    /// other apps.
+    static func imageFragment(_ images: [TableImage]) -> NSAttributedString {
+        let out = NSMutableAttributedString()
+        for (n, image) in images.enumerated() {
+            if n > 0 { out.append(NSAttributedString(string: "\n")) }
+            out.append(ImageAttachment.string(for: image.block))
+        }
+        return out
+    }
+
+    /// What copying or dragging `images` gives: each image as an item of its own (and as a file),
+    /// the first also holding them all for notes and rich text apps, just as images copied or
+    /// dragged together out of a note's text. With `cells`, tables get them back as those cells.
+    func imageItems(_ images: [TableImage], cells: TableContent?) -> [NSPasteboardItem] {
+        let items = NoteTextView.dragItems(for: Self.imageFragment(images), fontSize: font.pointSize)
+        if let cells, let first = items.first, let data = try? JSONEncoder().encode(cells) {
+            first.setData(data, forType: TableClip.type)
+        }
+        return items
+    }
+
+    /// When `cells` hold only images, puts the images on `pboard` in place of the cells' text,
+    /// keeping the cells for tables.
+    func writeImageItems(of cells: TableContent, to pboard: NSPasteboard) {
+        guard let images = Self.imagesOnly(in: cells) else { return }
+        let items = imageItems(images, cells: cells)
+        guard !items.isEmpty else { return }
+        pboard.clearContents()
+        pboard.writeObjects(items)
+    }
+
+    /// Follows a press on the selected cells, holding images: dragging carries the images out
+    /// (copying them; they stay in the table). Returns false for a click that didn't drag.
+    func trackImageDrag(of cells: TableContent, from event: NSEvent) -> Bool {
+        guard let window, let selection = cellSelection, let images = Self.imagesOnly(in: cells) else { return false }
+        let origin = event.locationInWindow
+        while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]), next.type == .leftMouseDragged {
+            guard hypot(next.locationInWindow.x - origin.x, next.locationInWindow.y - origin.y) > 3 else { continue }
+            let items = imageItems(images, cells: cells)
+            // Each image's picture is dragged from where it is in the table.
+            var rects: [NSRect] = []
+            for row in selection.rows where row < content.rowCount {
+                for column in selection.columns where column < content.columnCount {
+                    if let rect = imageRect(of: Cell(row: row, column: column)) { rects.append(rect) }
+                }
+            }
+            var dragging: [NSDraggingItem] = []
+            for (n, item) in items.enumerated() {
+                let drag = NSDraggingItem(pasteboardWriter: item)
+                let rect = n < rects.count ? rects[n] : rects.last ?? NSRect(origin: convert(event.locationInWindow, from: nil), size: .zero)
+                let picture = n < images.count ? imageBlock(for: images[n]).shownImage : nil
+                drag.setDraggingFrame(rect, contents: picture)
+                dragging.append(drag)
+            }
+            guard !dragging.isEmpty else { return false }
+            beginDraggingSession(with: dragging, event: event, source: self)
+            return true
+        }
+        return false
+    }
+
+    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        .copy
+    }
+}
