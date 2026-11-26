@@ -24,6 +24,11 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …).
   - Or hold ⌘ and drag an image's edge or corner to crop it in one go.
   - The note lays the image out as it'll be while you drag, so the edge you drag stays put and the image moves around it. An image that fills the width keeps filling it.
   - Remove Crop, or ⌘-double-clicking the image, shows the whole image again. Copying or saving a cropped image gives other apps just the part that's shown.
+- Links to headings, in the same note or another one, and to other notes:
+  - In the link editor (⌘K, or right-click a chip), start typing in the Link field: a list under it shows the matching notes, with matching headings nested under each. ↑, ↓ and Return, or a click, pick one.
+  - Such a chip has a note icon and shows "Note # Heading" (with a faded #), following the note's title and the heading's text as they change. Clicking it brings the note forward, scrolls to the heading and expands any collapsed section hiding it.
+  - Right-click a heading for Copy Link to This Heading, or use Copy Link to This Note in a note's ⋯ menu; pasted into a note, the link becomes a chip.
+  - A link to a heading or note that's gone is greyed out with an ✕; right-click it to point it somewhere else.
 
 ## 0.3.1 - 2026-11-20
 
