@@ -240,6 +240,7 @@ enum Snapshots {
         // Bold headers, an italic phrase and some code, to show formatting in cells.
         budget.formatting[0] = [CellFormatting(["bold": [Span(0, 4)]]), CellFormatting(["bold": [Span(0, 4)]]), CellFormatting(["bold": [Span(0, 3)]])]
         budget.formatting[2][0] = CellFormatting(["italic": [Span(3, 21)]])
+        budget.formatting[2][1] = CellFormatting(["highlight-yellow": [Span(0, 3)]])
         let wide = TableContent(cells: [["Day", "Morning", "Afternoon", "Evening", "Notes"],
                                         ["Fri", "Leave early", "Check in", "Walk the pier", "Bring the good camera and spare batteries"],
                                         ["Sat", "Market", "Museum", "Concert", "Tickets are in the email from June"]],
