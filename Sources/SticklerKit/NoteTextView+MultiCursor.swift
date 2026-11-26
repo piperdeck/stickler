@@ -625,14 +625,25 @@ extension NoteTextView {
     }
 }
 
-/// Draws the extra cursors' carets over the text, in the text's color, blinking along with
-/// the text view's own caret.
+/// Where extra carets are drawn: a note's text, or a table whose cell is being edited.
+@MainActor
+protocol ExtraCaretsHost: AnyObject {
+    var hasExtraCursors: Bool { get }
+    /// Whether the extra carets show: while what they're in is being typed in.
+    var showsExtraCarets: Bool { get }
+    /// Selections go grey, like the main one, while nothing is being typed in.
+    func refreshExtraHighlightEmphasis()
+}
+
+/// Draws the extra cursors' carets, in the text's color, blinking along with the text view's
+/// own caret (the primary cursor's).
 final class ExtraCaretsView: NSView {
-    weak var textView: NoteTextView?
+    weak var host: ExtraCaretsHost?
     var color: NSColor = Theme.text
 
     var rects: [NSRect] = [] {
         didSet {
+            guard rects != oldValue else { return }
             for rect in oldValue + rects { setNeedsDisplay(rect.insetBy(dx: -2, dy: -2)) }
             // Moved or added carets show straight away, unless they're keeping time with the
             // text view's caret, which shows straight away itself when it moves.
@@ -650,6 +661,12 @@ final class ExtraCaretsView: NSView {
     private var lastFollowed: CFAbsoluteTime = -.infinity
     private var timer: Timer?
 
+    /// Where the text view last drew its caret (in its own coordinates), and whether it drew
+    /// it in the drawing being checked.
+    private var caretRect: NSRect?
+    private var drewCaret = false
+    private var isCheckingCaret = false
+
     /// Whether the text view's caret has been seen blinking lately. It isn't while the
     /// primary cursor is a selection, and then the carets blink by themselves.
     private var isFollowing: Bool {
@@ -659,6 +676,26 @@ final class ExtraCaretsView: NSView {
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+    /// Called from the text view's `drawInsertionPoint`: where its caret is, and whether it's on.
+    func textViewDrewCaret(in rect: NSRect, on: Bool) {
+        caretRect = rect
+        if on { drewCaret = true }
+    }
+
+    /// Called from the text view's `draw(_:)` while its selection is a caret. Its caret blinks
+    /// by redrawing its spot, drawing it there (just after `draw(_:)`) only while it's on. Once
+    /// it has, the extra carets go on or off with it.
+    func textViewDrew(_ dirtyRect: NSRect) {
+        guard host?.hasExtraCursors == true, let caretRect, dirtyRect.intersects(caretRect), !isCheckingCaret else { return }
+        isCheckingCaret = true
+        drewCaret = false
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            isCheckingCaret = false
+            if host?.hasExtraCursors == true { followCaret(on: drewCaret) }
+        }
+    }
+
     /// The text view drew its caret's spot with the caret `on` or off: the carets do the same,
     /// so they come on together when it restarts after a click or a keystroke.
     func followCaret(on: Bool) {
@@ -666,14 +703,14 @@ final class ExtraCaretsView: NSView {
         if on != isOn {
             isOn = on
             redraw()
-            textView?.refreshExtraHighlightEmphasis()
+            host?.refreshExtraHighlightEmphasis()
         }
         // Should the caret stop blinking, the carets carry on a little after it would have.
         scheduleBlink(after: Self.blinkPeriod + Self.followSlack)
     }
 
     private func scheduleBlink(after delay: TimeInterval) {
-        guard textView?.hasExtraCursors == true else {
+        guard host?.hasExtraCursors == true else {
             timer?.invalidate()
             timer = nil
             return
@@ -690,25 +727,29 @@ final class ExtraCaretsView: NSView {
     }
 
     private func blink() {
-        guard let textView, textView.hasExtraCursors else {
+        guard let host, host.hasExtraCursors else {
             timer?.invalidate()
             timer = nil
             return
         }
         isOn.toggle()
         redraw()
-        textView.refreshExtraHighlightEmphasis()
+        host.refreshExtraHighlightEmphasis()
     }
 
-    private func redraw() {
+    func redraw() {
         for rect in rects { setNeedsDisplay(rect.insetBy(dx: -2, dy: -2)) }
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard isOn, let window, window.isKeyWindow, window.firstResponder === superview else { return }
+        guard isOn, host?.showsExtraCarets == true else { return }
         color.setFill()
         for rect in rects where rect.intersects(dirtyRect) { rect.fill() }
     }
+}
+
+extension NoteTextView: ExtraCaretsHost {
+    var showsExtraCarets: Bool { window?.isKeyWindow == true && window?.firstResponder === self }
 }
 
 extension NoteTextView {

@@ -94,11 +94,6 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     var extraCursorRefreshScheduled = false
     /// The width of the caret the text view last drew, which the extra carets match.
     var lastCaretWidth: CGFloat = 1
-    /// Where the text view last drew its caret, and whether it drew it in the drawing that's
-    /// being checked: the extra carets blink along with it.
-    var lastCaretRect: NSRect?
-    var drewCaret = false
-    var isCheckingCaret = false
     let extraCaretsView = ExtraCaretsView()
 
     var noteLayoutManager: NoteLayoutManager { layoutManager as! NoteLayoutManager }
@@ -172,7 +167,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         caretOverlay.frame = bounds
         caretOverlay.autoresizingMask = [.width, .height]
         addSubview(caretOverlay)
-        extraCaretsView.textView = self
+        extraCaretsView.host = self
         extraCaretsView.frame = bounds
         extraCaretsView.autoresizingMask = [.width, .height]
         addSubview(extraCaretsView)
@@ -1639,8 +1634,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     public override func drawInsertionPoint(in rect: NSRect, color: NSColor, turnedOn flag: Bool) {
         let on = flag && selectedAnswer == nil
         lastCaretWidth = rect.width
-        lastCaretRect = rect
-        if on { drewCaret = true }
+        extraCaretsView.textViewDrewCaret(in: rect, on: on)
         let shape = caretShape
         guard on, shape.bold || shape.italic || shape.highlight != nil else {
             caretOverlay.caret = nil
@@ -2115,18 +2109,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
     public override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
-        // The caret blinks by redrawing its spot, drawing it there (just after this) only while
-        // it's on. Once it has, the extra carets go on or off with it.
-        if hasExtraCursors, selectedRanges.count == 1, selectedRange().length == 0,
-           let caret = lastCaretRect, dirtyRect.intersects(caret), !isCheckingCaret {
-            isCheckingCaret = true
-            drewCaret = false
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                isCheckingCaret = false
-                if hasExtraCursors { extraCaretsView.followCaret(on: drewCaret) }
-            }
-        }
+        if selectedRanges.count == 1, selectedRange().length == 0 { extraCaretsView.textViewDrew(dirtyRect) }
         guard let target = dropIndicator, let container = textContainer else { return }
         NSColor.controlAccentColor.set()
         guard case .gap(let slot) = target else {

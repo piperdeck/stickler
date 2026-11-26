@@ -810,6 +810,47 @@ enum CellText {
         return rect.contains(point) ? (index, rect) : nil
     }
 
+    /// Where a caret goes for a click at `point` (relative to where the text starts) in
+    /// `text`, wrapped at `width`.
+    static func insertionIndex(in text: NSAttributedString, width: CGFloat, at point: NSPoint) -> Int {
+        guard text.length > 0 else { return 0 }
+        _ = set(text, width: width)
+        var fraction: CGFloat = 0
+        let glyph = layoutManager.glyphIndex(for: point, in: container, fractionOfDistanceThroughGlyph: &fraction)
+        var index = layoutManager.characterIndexForGlyph(at: glyph)
+        guard index < text.length else { return text.length }
+        // Past the middle of a character, the caret goes after it; but not past a line's break.
+        let isBreak = (text.string as NSString).character(at: index) == 0x2028
+        if fraction > 0.5, !isBreak { index = NSMaxRange((text.string as NSString).rangeOfComposedCharacterSequence(at: index)) }
+        return min(index, text.length)
+    }
+
+    /// Where the cell editor would draw a caret at `index` in `text` (wrapped at `width`),
+    /// relative to where the text starts, with no width. An empty cell's caret is a line of
+    /// `font` tall.
+    static func caretRect(in text: NSAttributedString, width: CGFloat, at index: Int, font: NSFont) -> NSRect {
+        guard text.length > 0 else { return NSRect(x: 0, y: 0, width: 0, height: lineHeight(font)) }
+        _ = set(text, width: width)
+        let caret = NSRange(location: min(max(index, 0), text.length), length: 0)
+        var count = 0
+        guard let rects = layoutManager.rectArray(forCharacterRange: caret, withinSelectedCharacterRange: caret,
+                                                  in: container, rectCount: &count), count > 0 else {
+            return NSRect(x: 0, y: 0, width: 0, height: lineHeight(font))
+        }
+        return rects[0]
+    }
+
+    /// The rectangles a selection of `range` in `text` (wrapped at `width`) covers, relative
+    /// to where the text starts.
+    static func selectionRects(in text: NSAttributedString, width: CGFloat, range: NSRange) -> [NSRect] {
+        guard text.length > 0, range.length > 0, NSMaxRange(range) <= text.length else { return [] }
+        _ = set(text, width: width)
+        var count = 0
+        guard let rects = layoutManager.rectArray(forCharacterRange: range, withinSelectedCharacterRange: range,
+                                                  in: container, rectCount: &count) else { return [] }
+        return (0..<count).map { rects[$0] }
+    }
+
     nonisolated(unsafe) private static var lineHeights: [NSFont: CGFloat] = [:]
 
     static func lineHeight(_ font: NSFont) -> CGFloat {
