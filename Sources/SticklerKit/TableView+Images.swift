@@ -175,18 +175,31 @@ extension TableView {
         return layout.imageRect(image, inCell: rect(of: cell)).offsetBy(dx: 0, dy: contentShift(of: cell))
     }
 
+    /// The edge of a cell's image that `point` is on, from inside or outside the image (as
+    /// for an image in the note), if there's one there that can be cropped.
+    func imageEdge(at point: NSPoint) -> (cell: Cell, edge: ImageEdge)? {
+        for element in elements().reversed() where element.row >= 0 && element.column >= 0 {
+            let cell = Cell(row: element.row, column: element.column)
+            guard let image = content.image(row: cell.row, column: cell.column), imageBlock(for: image).image != nil,
+                  let rect = imageRect(of: cell), let edge = ImageEdge.at(point, of: rect),
+                  element.clip.insetBy(dx: -ImageEdge.tolerance, dy: -ImageEdge.tolerance).contains(point) else { continue }
+            return (cell, edge)
+        }
+        return nil
+    }
+
     /// ⌘-dragging an edge of a cell's image crops it, and ⌘-double-clicking it shows the whole
     /// image again, as for an image in the note. Returns whether the click was taken.
-    func handleImageCropClick(_ event: NSEvent, in cell: Cell, at point: NSPoint) -> Bool {
-        guard event.modifierFlags.contains(.command), let textView, textView.isEditable,
-              let image = content.image(row: cell.row, column: cell.column), let rect = imageRect(of: cell) else { return false }
+    func handleImageCropClick(_ event: NSEvent, at point: NSPoint) -> Bool {
+        guard event.modifierFlags.contains(.command), let textView, textView.isEditable else { return false }
         if event.clickCount == 2 {
+            guard case .cell(let cell)? = hit(at: point), let image = content.image(row: cell.row, column: cell.column)
+            else { return false }
             if active != cell { activate(cell) }
             if image.crop != nil { updateImage(at: cell, actionName: "Remove Crop") { $0?.crop = nil } }
             return true
         }
-        guard event.clickCount == 1, imageBlock(for: image).image != nil,
-              let edge = ImageEdge.at(point, of: rect) else { return false }
+        guard event.clickCount == 1, let (cell, edge) = imageEdge(at: point) else { return false }
         if active != cell { activate(cell) }
         textView.quickCrop(in: self, cell: cell, edge: edge, from: event)
         return true

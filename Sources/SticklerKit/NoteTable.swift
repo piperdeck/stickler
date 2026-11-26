@@ -646,15 +646,15 @@ struct TableLayout {
         }
         var heights: [CGFloat] = []
         for r in 0..<content.rowCount {
-            var tallest = m.lineHeight
+            var natural = m.minRowHeight
             for c in 0..<content.columnCount {
                 if let image = content.image(row: r, column: c) {
-                    tallest = max(tallest, Self.imageSize(image, columnWidth: widths[c], metrics: m).height)
+                    // An image fills its cell, up to the grid line along its top.
+                    natural = max(natural, ceil(Self.imageSize(image, columnWidth: widths[c], metrics: m).height) + Self.border)
                 } else if !content.cells[r][c].isEmpty {
-                    tallest = max(tallest, CellText.size(styled[r][c], width: widths[c] - 2 * m.padX).height)
+                    natural = max(natural, ceil(CellText.size(styled[r][c], width: widths[c] - 2 * m.padX).height) + 2 * m.padY)
                 }
             }
-            let natural = ceil(tallest) + 2 * m.padY
             let limit = content.rowHeights[r].map { max(CGFloat($0), m.minRowHeight) } ?? .greatestFiniteMagnitude
             heights.append(min(natural, limit).rounded())
         }
@@ -666,17 +666,20 @@ struct TableLayout {
         gridOrigin = NSPoint(x: m.handle + m.handleGap, y: m.topPad + m.handle + m.handleGap)
     }
 
-    /// How big an image is drawn in a column `columnWidth` wide: as wide as the column's text
-    /// would be, and as tall as that makes it.
+    /// How thick the grid's lines are. Each cell's are along its top and left edges.
+    static let border: CGFloat = 1
+
+    /// How big an image is drawn in a column `columnWidth` wide: filling the cell, inside its
+    /// grid lines, with no padding, and as tall as that makes it.
     static func imageSize(_ image: TableImage, columnWidth: CGFloat, metrics m: TableMetrics) -> NSSize {
-        let width = max(1, columnWidth - 2 * m.padX)
+        let width = max(1, columnWidth - border)
         return NSSize(width: width, height: (width * image.aspect).rounded())
     }
 
     /// Where a cell's image is drawn, in a cell drawn at `cell`.
     func imageRect(_ image: TableImage, inCell cell: NSRect) -> NSRect {
         let size = Self.imageSize(image, columnWidth: cell.width, metrics: metrics)
-        return NSRect(x: cell.minX + metrics.padX, y: cell.minY + metrics.padY, width: size.width, height: size.height)
+        return NSRect(x: cell.minX + Self.border, y: cell.minY + Self.border, width: size.width, height: size.height)
     }
 
     var gridSize: NSSize { NSSize(width: columnX.last ?? 0, height: rowY.last ?? 0) }

@@ -86,17 +86,18 @@ struct TableImageTests {
         expect(layout.columnWidths[1] == m.defaultMaxColumnWidth)
         expect(layout.columnWidths[2] == m.defaultMaxColumnWidth)
         let size = TableLayout.imageSize(small, columnWidth: layout.columnWidths[2], metrics: m)
-        expect(size.width == m.defaultMaxColumnWidth - 2 * m.padX)
+        // It fills its cell, inside the grid line along its top and left, with no padding.
+        expect(size.width == m.defaultMaxColumnWidth - TableLayout.border)
         expect(size.height == (size.width / 2).rounded())
-        expect(layout.rowHeights[0] == size.height + 2 * m.padY)
+        expect(layout.rowHeights[0] == size.height + TableLayout.border)
         // Setting the column's maximum sets the image's size.
         content.columnWidths[1] = 100
         content.columnWidths[2] = 100
         layout = TableLayout(content: content, metrics: m)
         expect(layout.columnWidths[1] == 100)
-        expect(layout.rowHeights[0] == ((100 - 2 * m.padX) / 2).rounded() + 2 * m.padY)
+        expect(layout.rowHeights[0] == ((100 - TableLayout.border) / 2).rounded() + TableLayout.border)
         let rect = layout.imageRect(wide, inCell: NSRect(x: 10, y: 20, width: 100, height: 60))
-        expect(rect.minX == 10 + m.padX && rect.minY == 20 + m.padY && rect.width == 100 - 2 * m.padX)
+        expect(rect.minX == 11 && rect.minY == 21 && rect.width == 99)
         // A crop changes its shape: the right half of a 2:1 image is square.
         var cropped = small
         cropped.crop = NoteImage.Crop(x: 0.5, y: 0, width: 0.5, height: 1)
@@ -383,6 +384,9 @@ struct TableImageTests {
         view.enclosingScrollView?.reflectScrolledClipView(clip)
         let shift = table.contentShift(of: short)
         expect(shift > 0)
+        // The text keeps its padding below the handles stuck along the top.
+        let handlesBottom = table.layout.metrics.topPad + table.stickyOffset + table.layout.metrics.handle + table.layout.metrics.handleGap
+        expect(table.rect(of: short).minY + shift == handlesBottom)
         expect(table.contentShift(of: TableView.Cell(row: 0, column: 0)) == 0)
         let movedImage = try require(table.imageRect(of: picture))
         expect(movedImage.minY == imageTop + table.contentShift(of: picture))

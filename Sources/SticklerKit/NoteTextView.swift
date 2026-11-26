@@ -1069,7 +1069,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     var titleBarCover: CGFloat = 0 {
         didSet {
             guard titleBarCover != oldValue else { return }
-            for table in tableViews.values { table.updateStickiness() }
+            for table in tableViews.values { table.titleBarCoverDidChange() }
         }
     }
 

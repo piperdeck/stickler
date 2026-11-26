@@ -142,9 +142,47 @@ final class TableView: NSView {
     private var visibleTop: CGFloat? {
         let visible = visibleRect
         guard !visible.isEmpty else { return nil }
-        guard let textView, textView.titleBarCover > 0 else { return visible.minY }
-        let barBottom = convert(NSPoint(x: 0, y: textView.visibleRect.minY + textView.titleBarCover), from: textView).y
+        guard let textView, barCover > 0 else { return visible.minY }
+        let barBottom = convert(NSPoint(x: 0, y: textView.visibleRect.minY + barCover), from: textView).y
         return max(visible.minY, barBottom)
+    }
+
+    /// The title bar's cover, as what sticks to the top of the note keeps clear of it. When
+    /// the bar hides with the pointer over the handles or frozen rows it moved down (on its
+    /// way to them, from the bar), they stay put until the pointer leaves them.
+    private var barCover: CGFloat { heldBarCover ?? textView?.titleBarCover ?? 0 }
+    private var heldBarCover: CGFloat?
+
+    /// The handles along the top and the frozen rows, as drawn: what sticks to the top of the note.
+    private var stuckArea: NSRect {
+        let sticky = stickyOffset
+        let top = layout.metrics.topPad + sticky
+        let area = tableArea
+        return NSRect(x: area.minX, y: top, width: area.width, height: max(0, frozenBottom(sticky) - top))
+    }
+
+    /// Whether the pointer is over the handles or frozen rows.
+    private var isPointerOverStuckArea: Bool {
+        guard let window, stickyOffset > 0 else { return false }
+        return stuckArea.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil))
+    }
+
+    /// Follows the title bar coming and going (see `barCover`).
+    func titleBarCoverDidChange() {
+        let cover = textView?.titleBarCover ?? 0
+        if cover < barCover, isPointerOverStuckArea {
+            if heldBarCover == nil { heldBarCover = barCover }
+        } else {
+            heldBarCover = nil
+        }
+        updateStickiness()
+    }
+
+    /// Lets what was held below the title bar go back up, once the pointer has left it.
+    private func releaseHeldCover() {
+        guard heldBarCover != nil, !isPointerOverStuckArea else { return }
+        heldBarCover = nil
+        updateStickiness()
     }
 
     /// Where the cells that scroll can first be seen: below the visible top, and below the
@@ -156,12 +194,15 @@ final class TableView: NSView {
     /// How far down a cell's contents, `height` tall, move within it so they stay in sight while
     /// the top of a taller row scrolls out of view: as far as the room their neighbors make
     /// for them in the row allows.
-    func contentShift(_ element: Element, height: CGFloat, sticky: CGFloat? = nil) -> CGFloat {
+    /// Text keeps the cell's padding above and below it; an image fills its cell, below the
+    /// grid line along its top.
+    func contentShift(_ element: Element, height: CGFloat, isImage: Bool = false, sticky: CGFloat? = nil) -> CGFloat {
         guard element.row >= 0, element.column >= 0, !isRowFrozen(element.row) else { return 0 }
-        let m = layout.metrics
-        let room = element.rect.height - 2 * m.padY - height
+        let padY = layout.metrics.padY
+        let room = element.rect.height - (isImage ? TableLayout.border : 2 * padY) - height
         guard room > 0, let top = scrollingTop(sticky: sticky ?? stickyOffset) else { return 0 }
-        return min(max(0, top - (element.rect.minY + m.padY)), room).rounded()
+        // They keep their space above them, from wherever the cell's top would be.
+        return min(max(0, top - element.rect.minY), room).rounded()
     }
 
     /// How tall a cell's contents are: its image, or its text.
@@ -178,8 +219,9 @@ final class TableView: NSView {
         guard cell.row < content.rowCount, cell.column < content.columnCount else { return 0 }
         let element = element(row: cell.row, column: cell.column)
         // Only a cell whose top has scrolled out of sight can move.
-        guard let top = scrollingTop(sticky: stickyOffset), element.rect.minY + layout.metrics.padY < top else { return 0 }
-        return contentShift(element, height: contentHeight(row: cell.row, column: cell.column))
+        guard let top = scrollingTop(sticky: stickyOffset), element.rect.minY < top else { return 0 }
+        return contentShift(element, height: contentHeight(row: cell.row, column: cell.column),
+                            isImage: content.image(row: cell.row, column: cell.column) != nil)
     }
 
     /// Where the frozen columns (and the row handles) end: anything scrolled sideways goes under them.
@@ -1130,6 +1172,8 @@ final class TableView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
+        // ⌘ on an image's edge crops it, from either side of the edge.
+        if handleImageCropClick(event, at: point) { return }
         guard let textView, let hit = hit(at: point) else {
             textView?.mouseDown(with: event)
             return
@@ -1140,7 +1184,6 @@ final class TableView: NSView {
             return open(link)
         }
         guard textView.isEditable else { return }
-        if case .cell(let cell) = hit, handleImageCropClick(event, in: cell, at: point) { return }
         switch hit {
         case .cell(let cell):
             // Selected cells holding images can be dragged out to another note or app.
@@ -1311,6 +1354,7 @@ final class TableView: NSView {
     var isCropping: Bool { textView?.cropSession != nil }
 
     override func mouseMoved(with event: NSEvent) {
+        releaseHeldCover()
         guard !isCropping else { return }
         let point = convert(event.locationInWindow, from: nil)
         guard tableArea.contains(point) else {
@@ -1351,11 +1395,8 @@ final class TableView: NSView {
     /// The cursor ⌘ calls for at `point`: over an edge of a cell's image, the one for
     /// dragging that edge to crop it, as over an image in the note.
     func specialCursor(at point: NSPoint, modifiers: NSEvent.ModifierFlags) -> NSCursor? {
-        guard modifiers.contains(.command), textView?.isEditable == true, textView?.cropSession == nil,
-              case .cell(let cell)? = hit(at: point), let rect = imageRect(of: cell),
-              let image = content.image(row: cell.row, column: cell.column), imageBlock(for: image).image != nil,
-              let edge = ImageEdge.at(point, of: rect) else { return nil }
-        return edge.cursor
+        guard modifiers.contains(.command), textView?.isEditable == true, textView?.cropSession == nil else { return nil }
+        return imageEdge(at: point)?.edge.cursor
     }
 
     /// Sets the ⌘ cursor for `event`'s location, if it calls for one.
@@ -1386,6 +1427,7 @@ final class TableView: NSView {
     }
 
     override func mouseExited(with event: NSEvent) {
+        releaseHeldCover()
         setHovered(nil)
         setHoveredChip(nil)
         editor.setHoveredChip(nil)
@@ -1886,8 +1928,7 @@ final class TableCellEditor: NSTextView {
            let table, let cell = table.active, let link = table.link(in: cell, at: index) {
             return table.open(link)
         }
-        if let table, let cell = table.active,
-           table.handleImageCropClick(event, in: cell, at: table.convert(event.locationInWindow, from: nil)) { return }
+        if let table, table.handleImageCropClick(event, at: table.convert(event.locationInWindow, from: nil)) { return }
         super.mouseDown(with: event)
     }
 
