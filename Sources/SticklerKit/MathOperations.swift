@@ -172,6 +172,34 @@ extension NoteTextView {
         showCompletionMenu()
     }
 
+    /// While the list opened with ⌘. is showing, what's typed narrows it down by name (it
+    /// doesn't go into the note), and Delete takes it back a letter at a time. Returns false
+    /// for anything the list doesn't take, which is typed as usual.
+    func filterOperations(typing typed: String) -> Bool {
+        guard let current = operationCompletion, current.explicit else { return false }
+        if typed.isEmpty {
+            guard !current.query.isEmpty else { return false }
+            setOperationFilter(String(current.query.dropLast()))
+            return true
+        }
+        // Names start with a letter; a number or a space typed first goes into the note.
+        let allowed = typed.allSatisfy { $0.isLetter || (!current.query.isEmpty && ($0.isNumber || $0 == " ")) }
+        guard allowed else { return false }
+        let query = current.query + typed
+        guard query.count <= 24 else { return true }
+        if MathOperation.matching(query).isEmpty { NSSound.beep() } else { setOperationFilter(query) }
+        return true
+    }
+
+    private func setOperationFilter(_ query: String) {
+        guard var completion = operationCompletion else { return }
+        completion.query = query
+        completion.matches = MathOperation.matching(query)
+        completion.selected = 0
+        operationCompletion = completion
+        showCompletionMenu()
+    }
+
     /// Where an operation chosen with ⌘. would go: the selection, if it's in a math area and
     /// on one line.
     var mathOperationTarget: NSRange? {

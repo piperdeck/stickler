@@ -19,6 +19,8 @@ enum WindowLevels {
                                           NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification]
         observers = names.map { center.addObserver(forName: $0, object: nil, queue: .main) { note in
             MainActor.assumeIsolated {
+                if note.name == NSApplication.didBecomeActiveNotification { WindowCycle.activated() }
+                if note.name == NSApplication.didResignActiveNotification { WindowCycle.left() }
                 if note.name == NSWindow.didBecomeKeyNotification, let window = note.object as? NSWindow {
                     WindowCycle.used(window)
                 }
@@ -36,10 +38,24 @@ enum WindowLevels {
         for window in NSApp.windows { apply(to: window) }
     }
 
+    /// The window being used: the key window, or while a sheet, popover, menu or panel has the
+    /// focus, the window it belongs to (or failing that, the one used last). So a note keeps
+    /// floating in front of pinned notes while its export sheet or a popover is up.
+    @MainActor static var windowInUse: NSWindow? {
+        if let key = NSApp.keyWindow {
+            var window: NSWindow? = key
+            while let w = window {
+                if manages(w) { return w }
+                window = w.sheetParent ?? w.parent
+            }
+        }
+        return WindowCycle.mostRecent
+    }
+
     @MainActor static func apply(to window: NSWindow?) {
         guard let window, manages(window) else { return }
         let pinned = (window.windowController as? NoteWindowController)?.isPinned ?? false
-        let floats = pinned || (NSApp.isActive && window.isKeyWindow)
+        let floats = pinned || (NSApp.isActive && window === windowInUse)
         let level: NSWindow.Level = floats ? .floating : .normal
         if window.level != level { window.level = level }
         // Mission Control and Spaces only manage normal-level windows by default, so a floating
@@ -102,6 +118,11 @@ enum WindowCycle {
         return ordered(open, byRecency: recent.compactMap(\.window))
     }
 
+    /// The window used last that's still on screen.
+    @MainActor static var mostRecent: NSWindow? {
+        recent.lazy.compactMap(\.window).first { $0.isVisible && !$0.isMiniaturized }
+    }
+
     /// Moves `window` to the front of the line, as it becomes key.
     @MainActor static func used(_ window: NSWindow) {
         guard WindowLevels.manages(window) else { return }
@@ -128,5 +149,32 @@ enum WindowCycle {
         guard NSApp.isActive, window.isKeyWindow,
               let next = candidates.first(where: { $0 !== window }) else { return }
         next.makeKeyAndOrderFront(nil)
+        // AppKit may still hand the focus to the frontmost window (a pinned note) as this one
+        // goes, so make sure once the close is done.
+        DispatchQueue.main.async {
+            guard NSApp.isActive, next.isVisible, NSApp.keyWindow !== next,
+                  NSApp.keyWindow.map(WindowLevels.manages) ?? true else { return }
+            next.makeKeyAndOrderFront(nil)
+        }
+    }
+
+    /// The window in use when Stickler was last left.
+    @MainActor private static var usedOnLeaving: Weak?
+
+    @MainActor static func left() {
+        usedOnLeaving = mostRecent.map(Weak.init)
+    }
+
+    /// Coming back to Stickler without clicking a window (from the Dock or ⌘⇥), AppKit focuses
+    /// the frontmost window, which is a pinned note whenever there is one. Go back to the
+    /// window used last instead.
+    @MainActor static func activated() {
+        guard NSEvent.pressedMouseButtons == 0, let last = usedOnLeaving?.window else { return }
+        // The focus may only settle once activating is done.
+        DispatchQueue.main.async {
+            guard NSApp.isActive, last.isVisible, let key = NSApp.keyWindow, key !== last,
+                  (key.windowController as? NoteWindowController)?.isPinned == true else { return }
+            last.makeKeyAndOrderFront(nil)
+        }
     }
 }
