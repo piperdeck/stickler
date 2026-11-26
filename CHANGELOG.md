@@ -30,6 +30,11 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …).
   - Copy takes every selection, one per line; Paste shares out several lines a line per cursor, and puts a single line in at every one.
   - The extra carets are drawn in the text's color and blink along with the real one.
   - In tables too: ⌘-clicking a cell selects its text, and each cell with a cursor is outlined. Tab, Return and ⌘-arrows take every cursor to the next cell.
+- Links to headings, in the same note or another one, and to other notes:
+  - In the link editor (⌘K, or right-click a chip), start typing in the Link field: a list under it shows the matching notes, with matching headings nested under each. ↑, ↓ and Return, or a click, pick one.
+  - Such a chip has a note icon and shows "Note # Heading" (with a faded #), following the note's title and the heading's text as they change. Clicking it brings the note forward, scrolls to the heading and expands any collapsed section hiding it.
+  - Right-click a heading for Copy Link to This Heading, or use Copy Link to This Note in a note's ⋯ menu; pasted into a note, the link becomes a chip.
+  - A link to a heading or note that's gone is greyed out with an ✕; right-click it to point it somewhere else.
 
 ## 0.3.1 - 2026-11-20
 

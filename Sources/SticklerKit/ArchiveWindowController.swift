@@ -232,6 +232,8 @@ final class ArchiveWindowController: NSWindowController, NSWindowDelegate, NSToo
             showEmptyState(nil, nil)
             let when = note.archivedAt ?? note.modifiedAt
             metaLabel.stringValue = "Archived \(when.formatted(date: .long, time: .shortened))"
+            // A link to one of its own headings scrolls the preview to it.
+            preview.noteID = note.id
             preview.setContent(NoteDocument.attributedString(note),
                                style: NoteStyle(fontSize: CGFloat(note.fontSize), family: note.font))
             preview.palette = NotePalette.of(note.color)

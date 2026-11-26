@@ -43,9 +43,30 @@ final class LinkChip: NSObject {
 
     var displayTitle: String { Self.displayTitle(title: title, url: url) }
 
+    /// Whether the chip links to a note, or a heading in one, rather than a web page.
+    var isNoteLink: Bool { NoteLinkTarget(url) != nil }
+
+    /// For a link to a note or heading with no title of its own, what it shows, in parts.
+    var linkTitle: LinkTitle? {
+        guard title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let target = NoteLinkTarget(url) else { return nil }
+        return NoteTextView.noteLinks?.linkTitle(for: target)
+    }
+
+    /// Whether the chip links to a note, or a heading, that isn't there any more.
+    var isDeadLink: Bool {
+        guard let target = NoteLinkTarget(url), let links = NoteTextView.noteLinks else { return false }
+        return links.title(for: target) == nil
+    }
+
     static func displayTitle(title: String, url: String) -> String {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty { return trimmed }
+        // A link to a note or a heading with no title of its own shows what it links to, as
+        // that is now.
+        if let target = NoteLinkTarget(url) {
+            if let found = NoteTextView.noteLinks?.title(for: target), !found.isEmpty { return found }
+            return target.isHeading ? "Missing Heading" : "Missing Note"
+        }
         if let host = URL(string: url)?.host, !host.isEmpty {
             return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
         }
@@ -74,8 +95,8 @@ final class LinkChip: NSObject {
         return "https://" + trimmed
     }
 
-    /// `[title](https://…)` in plain text.
-    static let markdownPattern = try! NSRegularExpression(pattern: #"\[([^\[\]\n]*)\]\((https?://[^\s()]+)\)"#)
+    /// `[title](https://…)` in plain text, or `[title](stickler://note/…)`.
+    static let markdownPattern = try! NSRegularExpression(pattern: #"\[([^\[\]\n]*)\]\(((?:https?|stickler)://[^\s()]+)\)"#)
 
     // MARK: Icons
 
@@ -104,11 +125,23 @@ final class LinkChip: NSObject {
     static func thumbnail(_ image: NSImage) -> NSImage? { pngData(image).flatMap(NSImage.init(data:)) }
 
     /// Shown until (or instead of) the page's own icon.
-    static let placeholderIcon: NSImage = {
-        let image = NSImage(systemSymbolName: "globe", accessibilityDescription: "Link") ?? NSImage()
+    static let placeholderIcon: NSImage = symbol("globe", "Link")
+    /// Shown for a link to a heading.
+    /// Shown for a link to a note.
+    static let noteIcon: NSImage = symbol("note.text", "Note")
+
+    private static func symbol(_ name: String, _ description: String) -> NSImage {
+        let image = NSImage(systemSymbolName: name, accessibilityDescription: description) ?? NSImage()
         image.isTemplate = true
         return image
-    }()
+    }
+
+    /// The icon shown when the chip has none of its own.
+    static let deadLinkIcon: NSImage = symbol("xmark.circle", "Missing")
+
+    var placeholder: NSImage {
+        NoteLinkTarget(url) == nil ? Self.placeholderIcon : Self.noteIcon
+    }
 }
 
 // MARK: - Fetching titles and icons
@@ -221,10 +254,10 @@ final class LinkChipCell: NSTextAttachmentCell {
 
     private static let plainFaces = NSCache<NSFont, NSFont>()
 
-    private func titleAttributes(_ font: NSFont) -> [NSAttributedString.Key: Any] {
+    private func titleAttributes(_ font: NSFont, dead: Bool = false) -> [NSAttributedString.Key: Any] {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byTruncatingTail
-        return [.font: font, .foregroundColor: NSColor.labelColor, .paragraphStyle: paragraph]
+        return [.font: font, .foregroundColor: dead ? NSColor.tertiaryLabelColor : NSColor.labelColor, .paragraphStyle: paragraph]
     }
 
     func frame(for font: NSFont, maxWidth: CGFloat) -> NSRect {
@@ -269,31 +302,34 @@ final class LinkChipCell: NSTextAttachmentCell {
 
     private func draw(_ rect: NSRect, font: NSFont, in view: NSView?) {
         let m = Self.metrics(for: font)
+        // A link to a note or heading that's gone is greyed out, with an ✕ for its icon.
+        let dead = chip.isDeadLink
         let box = rect.insetBy(dx: 0.5, dy: 0.5)
         let shape = NSBezierPath(roundedRect: box, xRadius: min(box.height / 2, font.pointSize * 0.45),
                                  yRadius: min(box.height / 2, font.pointSize * 0.45))
-        NSColor.labelColor.withAlphaComponent(isHovered ? 0.13 : 0.07).setFill()
+        NSColor.labelColor.withAlphaComponent(isHovered ? 0.13 : dead ? 0.03 : 0.07).setFill()
         shape.fill()
-        NSColor.labelColor.withAlphaComponent(0.16).setStroke()
+        NSColor.labelColor.withAlphaComponent(dead ? 0.1 : 0.16).setStroke()
         shape.lineWidth = 1
         shape.stroke()
 
         let iconRect = NSRect(x: rect.minX + m.padX, y: rect.midY - m.iconSide / 2, width: m.iconSide, height: m.iconSide)
-        if let icon = chip.icon {
+        if let icon = chip.icon, !dead {
             NSGraphicsContext.saveGraphicsState()
             NSBezierPath(roundedRect: iconRect, xRadius: m.iconSide * 0.2, yRadius: m.iconSide * 0.2).addClip()
             icon.draw(in: iconRect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
             NSGraphicsContext.restoreGraphicsState()
         } else {
-            let symbol = LinkChip.placeholderIcon.withSymbolConfiguration(.init(pointSize: m.iconSide * 0.85, weight: .regular))
-                ?? LinkChip.placeholderIcon
+            let placeholder = dead ? LinkChip.deadLinkIcon : chip.placeholder
+            let symbol = placeholder.withSymbolConfiguration(.init(pointSize: m.iconSide * 0.85, weight: .regular))
+                ?? placeholder
             let tinted = NSImage(size: iconRect.size, flipped: false) { r in
                 let s = symbol.size
                 let fit = min(r.width / max(s.width, 1), r.height / max(s.height, 1))
                 let drawn = NSRect(x: (r.width - s.width * fit) / 2, y: (r.height - s.height * fit) / 2,
                                    width: s.width * fit, height: s.height * fit)
                 symbol.draw(in: drawn)
-                NSColor.secondaryLabelColor.set()
+                (dead ? NSColor.tertiaryLabelColor : NSColor.secondaryLabelColor).set()
                 r.fill(using: .sourceAtop)
                 return true
             }
@@ -304,7 +340,13 @@ final class LinkChipCell: NSTextAttachmentCell {
         let titleWidth = max(0, rect.maxX - m.padX - titleX)
         let lineHeight = ceil(font.ascender - font.descender)
         let titleRect = NSRect(x: titleX, y: rect.minY + (rect.height - lineHeight) / 2, width: titleWidth, height: lineHeight)
-        (chip.displayTitle as NSString).draw(with: titleRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
-                                             attributes: titleAttributes(font))
+        let attributes = titleAttributes(font, dead: dead)
+        let title = NSMutableAttributedString(string: chip.displayTitle, attributes: attributes)
+        // A heading's note comes first, with a faded # between them.
+        if let notePart = chip.linkTitle?.notePart, chip.displayTitle.hasPrefix(notePart + HeadingLinks.separator) {
+            title.addAttribute(.foregroundColor, value: NSColor.tertiaryLabelColor,
+                               range: NSRange(location: (notePart as NSString).length, length: (HeadingLinks.separator as NSString).length))
+        }
+        title.draw(with: titleRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
     }
 }

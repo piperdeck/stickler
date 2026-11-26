@@ -49,10 +49,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
-    /// stickler://note/<id> opens a note.
+    /// stickler://note/<id> opens a note, and stickler://note/<id>#<heading> shows a heading in it.
     func application(_ application: NSApplication, open urls: [URL]) {
-        for url in urls where url.scheme == "stickler" && url.host == "note" {
-            if let id = UUID(uuidString: url.lastPathComponent) { notes.open(id) }
+        for url in urls {
+            if let target = NoteLinkTarget(url.absoluteString) { notes.open(target.note, heading: target.fragment) }
         }
         NSApp.activate()
     }

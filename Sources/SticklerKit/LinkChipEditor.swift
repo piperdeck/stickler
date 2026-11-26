@@ -12,8 +12,21 @@ final class LinkChipEditor: NSViewController, NSTextFieldDelegate, NSPopoverDele
         var iconEdited: Bool
     }
 
+    typealias Suggestion = LinkSuggestion
+
     private let chip: LinkChip
     private let isNew: Bool
+    private let suggestions: (() -> [Suggestion])?
+    private lazy var allSuggestions: [Suggestion] = suggestions?() ?? []
+    /// What the list under the Link field shows.
+    var shownSuggestions: [Suggestion] { isShowingSuggestions ? suggestionPanel.rows : [] }
+    private(set) var isShowingSuggestions = false
+    private lazy var suggestionPanel: LinkSuggestionPanel = {
+        let panel = LinkSuggestionPanel()
+        panel.onPick = { [weak self] row in self?.pickSuggestion(at: row) }
+        return panel
+    }()
+    private let openAddress: ((String) -> Void)?
     private let onFinish: (Result?) -> Void
     private var cancelled = false
     private var finished = false
@@ -23,9 +36,12 @@ final class LinkChipEditor: NSViewController, NSTextFieldDelegate, NSPopoverDele
     private let titleField = NSTextField()
     private let urlField = NSTextField()
 
-    init(chip: LinkChip, isNew: Bool, onFinish: @escaping (Result?) -> Void) {
+    init(chip: LinkChip, isNew: Bool, suggestions: (() -> [Suggestion])? = nil,
+         openAddress: ((String) -> Void)? = nil, onFinish: @escaping (Result?) -> Void) {
         self.chip = chip
         self.isNew = isNew
+        self.suggestions = suggestions
+        self.openAddress = openAddress
         self.onFinish = onFinish
         super.init(nibName: nil, bundle: nil)
     }
@@ -45,16 +61,18 @@ final class LinkChipEditor: NSViewController, NSTextFieldDelegate, NSPopoverDele
                                      iconWell.heightAnchor.constraint(equalToConstant: 52)])
 
         titleField.stringValue = chip.title
-        titleField.placeholderString = "Title (from the page)"
+        titleField.placeholderString = chip.isNoteLink ? chip.displayTitle : "Title (from the page)"
         urlField.stringValue = chip.url
-        urlField.placeholderString = "https://"
+        urlField.placeholderString = suggestions == nil ? "https://" : "Start typing to search notes…"
         for field in [titleField, urlField] {
             field.delegate = self
             field.lineBreakMode = .byTruncatingTail
             field.cell?.usesSingleLineMode = true
             field.translatesAutoresizingMaskIntoConstraints = false
-            field.widthAnchor.constraint(equalToConstant: 260).isActive = true
         }
+        titleField.widthAnchor.constraint(equalToConstant: 260).isActive = true
+
+        urlField.widthAnchor.constraint(equalToConstant: 260).isActive = true
 
         let grid = NSGridView(views: [
             [label("Title"), titleField],
@@ -130,13 +148,80 @@ final class LinkChipEditor: NSViewController, NSTextFieldDelegate, NSPopoverDele
 
     @objc private func openLink(_ sender: Any?) {
         let address = LinkChip.normalized(urlField.stringValue)
+        if let openAddress, NoteLinkTarget(address) != nil { return openAddress(address) }
         if let url = URL(string: address) { NSWorkspace.shared.open(url) }
+    }
+
+    /// Links to a note or heading picked from the suggestions. Unless a title was typed, the chip
+    /// shows what it links to, and follows it when it changes.
+    func choose(_ address: String, title: String) {
+        let typed = titleField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let current = LinkChip.normalized(urlField.stringValue)
+        // A title that came along with the old link (the page's, or the heading's) goes.
+        if typed == chip.title, !current.isEmpty, current == chip.url { titleField.stringValue = "" }
+        urlField.stringValue = address
+        titleField.placeholderString = title
+        if iconWell.image != nil, !iconEdited, NoteLinkTarget(chip.url) == nil {
+            iconWell.image = nil
+            iconEdited = true
+        }
+        view.window?.makeFirstResponder(titleField)
     }
 
     @objc private func done(_ sender: Any?) { close(cancelling: false) }
 
+    // MARK: Suggestions
+
+    /// Filters the list by what's in the Link field, showing it when anything matches.
+    func updateSuggestions() {
+        let rows = suggestions == nil ? [] : Suggestion.filter(allSuggestions, by: urlField.stringValue)
+        guard !rows.isEmpty else { return hideSuggestions() }
+        suggestionPanel.setRows(rows)
+        isShowingSuggestions = true
+        suggestionPanel.show(below: urlField)
+        // A click in the list isn't a click away from the editor.
+        presentingPopover?.behavior = .applicationDefined
+    }
+
+    private func hideSuggestions() {
+        guard isShowingSuggestions else { return }
+        isShowingSuggestions = false
+        suggestionPanel.hide()
+        presentingPopover?.behavior = .transient
+    }
+
+    /// Links to the suggestion in that row.
+    func pickSuggestion(at row: Int) {
+        let rows = shownSuggestions
+        guard rows.indices.contains(row) else { return }
+        hideSuggestions()
+        guard let link = rows[row].choose() else { return NSSound.beep() }
+        choose(link.address, title: link.title)
+    }
+
+    func controlTextDidChange(_ obj: Notification) {
+        if (obj.object as? NSTextField) === urlField { updateSuggestions() }
+    }
+
+    func controlTextDidEndEditing(_ obj: Notification) {
+        if (obj.object as? NSTextField) === urlField, isShowingSuggestions { hideSuggestions() }
+    }
+
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        let listing = control === urlField && isShowingSuggestions
         switch selector {
+        case #selector(NSResponder.moveDown(_:)) where listing:
+            suggestionPanel.moveSelection(by: 1)
+            return true
+        case #selector(NSResponder.moveUp(_:)) where listing:
+            suggestionPanel.moveSelection(by: -1)
+            return true
+        case #selector(NSResponder.insertNewline(_:)) where listing && suggestionPanel.selectedRow >= 0:
+            pickSuggestion(at: suggestionPanel.selectedRow)
+            return true
+        case #selector(NSResponder.cancelOperation(_:)) where listing:
+            hideSuggestions()
+            return true
         case #selector(NSResponder.insertNewline(_:)):
             close(cancelling: false)
             return true
@@ -152,6 +237,7 @@ final class LinkChipEditor: NSViewController, NSTextFieldDelegate, NSPopoverDele
 
     private func close(cancelling: Bool) {
         cancelled = cancelling
+        hideSuggestions()
         if let popover = presentingPopover, popover.isShown {
             popover.performClose(nil)
         } else {
@@ -166,6 +252,7 @@ final class LinkChipEditor: NSViewController, NSTextFieldDelegate, NSPopoverDele
     func popoverDidClose(_ notification: Notification) { finish() }
 
     private func finish() {
+        hideSuggestions()
         guard !finished else { return }
         finished = true
         if cancelled { return onFinish(nil) }
@@ -177,8 +264,11 @@ final class LinkChipEditor: NSViewController, NSTextFieldDelegate, NSPopoverDele
     /// Shows the editor for the chip drawn at `rect` in `view`.
     @discardableResult
     static func show(for chip: LinkChip, isNew: Bool, relativeTo rect: NSRect, of view: NSView,
+                     suggestions: (() -> [Suggestion])? = nil,
+                     openAddress: ((String) -> Void)? = nil,
                      onFinish: @escaping (Result?) -> Void) -> NSPopover {
-        let editor = LinkChipEditor(chip: chip, isNew: isNew, onFinish: onFinish)
+        let editor = LinkChipEditor(chip: chip, isNew: isNew, suggestions: suggestions,
+                                    openAddress: openAddress, onFinish: onFinish)
         let popover = NSPopover()
         popover.behavior = .transient
         popover.contentViewController = editor

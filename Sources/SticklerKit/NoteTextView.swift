@@ -75,6 +75,14 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     var tablePositioningScheduled = false
     /// The image being cropped, while one is.
     var cropSession: ImageCropSession?
+    /// The note this text belongs to, which links to its own headings name.
+    public var noteID: UUID?
+    /// The headings, worked out once after each edit.
+    var headingCache: [NoteHeading]?
+    /// Called when a heading is given an anchor, which isn't an edit but is saved.
+    var onAnchorChange: (() -> Void)?
+    /// Where links to other notes are looked up and followed. The notes controller.
+    nonisolated(unsafe) static weak var noteLinks: NoteLinkProvider?
 
     /// The cursors added with ⌘-click, besides the text view's own selection.
     var extraCursors: [TextCursor] = []
@@ -129,6 +137,10 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         ownedStorage.delegate = self
         for name in [Notification.Name.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
             NotificationCenter.default.addObserver(self, selector: #selector(undoneOrRedone(_:)), name: name, object: nil)
+        }
+        // Chips showing another note's title or heading follow it as it changes.
+        for name in [Notification.Name.noteHeadingsDidChange, .noteStoreDidChange] {
+            NotificationCenter.default.addObserver(self, selector: #selector(refreshNoteLinkChips(_:)), name: name, object: nil)
         }
         configure()
         updateDragTypeRegistration()
@@ -221,9 +233,11 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         isRestyling = false
         hoveredFold = nil
         clearExtraCursors()
+        headingCache = nil
         refreshFolds()
         refreshWidgets()
         positionTables()
+        refreshNoteLinkChips()
         breakUndoCoalescing()
         undoManager?.removeAllActions()
         setSelectedRange(NSRange(location: ownedStorage.length, length: 0))
@@ -329,6 +343,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         refreshWidgets()
         // Tables move with the text around them.
         positionTables()
+        // Anchors stay one to a paragraph, and chips showing a heading's text follow it.
+        refreshAnchors()
     }
 
     public override func didChangeText() {
@@ -351,6 +367,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         get { super.typingAttributes }
         set {
             var attrs = Self.withoutDerivedKeys(newValue)
+            // What's typed never becomes part of a link's target by being typed beside it.
+            attrs[.stAnchor] = nil
             attrs[.paragraphStyle] = style.paragraphStyle(indent: 0, hasMarker: false)
             if newValue[.stCodeBlock] != nil || newValue[.stInlineCode] != nil {
                 // Code is never bold, italic or highlighted.
@@ -1744,7 +1762,10 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
     /// Shows the chip editor. Checks swap it out so no popover appears.
     nonisolated(unsafe) static var presentChipEditor: ChipEditorPresenter = { view, chip, isNew, rect, finish in
-        view.chipPopover = LinkChipEditor.show(for: chip, isNew: isNew, relativeTo: rect, of: view, onFinish: finish)
+        view.chipPopover = LinkChipEditor.show(for: chip, isNew: isNew, relativeTo: rect, of: view,
+                                               suggestions: { [weak view] in view?.linkSuggestions() ?? [] },
+                                               openAddress: { [weak view] address in view?.open(LinkChip(url: address)) },
+                                               onFinish: finish)
     }
 
     /// Where ⌘K looks for an address to start the new chip with.
@@ -1809,7 +1830,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         hoveredChip = attachment
     }
 
-    private func open(_ chip: LinkChip) {
+    func open(_ chip: LinkChip) {
+        if let target = NoteLinkTarget(chip.url) { return follow(target) }
         guard !chip.url.isEmpty, let url = URL(string: chip.url) else { NSSound.beep(); return }
         NSWorkspace.shared.open(url)
     }
@@ -2372,6 +2394,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
                 fragment.insert(NSAttributedString(string: "\n", attributes: attrs), at: 0)
             }
             let range = NSRange(location: target, length: 0)
+            HeadingLinks.removeDuplicateAnchors(in: fragment, existing: ownedStorage)
             guard shouldChangeText(in: range, replacementString: fragment.string) else { return }
             ownedStorage.replaceCharacters(in: range, with: fragment)
             didChangeText()
@@ -2977,6 +3000,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             mode = .keep
         }
         NoteDocument.normalizeLists(incoming, firstLine: mode)
+        HeadingLinks.removeDuplicateAnchors(in: incoming, existing: ownedStorage)
         guard shouldChangeText(in: range, replacementString: incoming.string) else { return }
         ownedStorage.replaceCharacters(in: range, with: incoming)
         didChangeText()
@@ -3004,6 +3028,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         }
         guard let menu = super.menu(for: event) else { return nil }
         addHighlightItems(to: menu, for: event)
+        addHeadingLinkItem(to: menu, for: event)
         let unwanted: Set<Selector> = [
             #selector(NSFontManager.orderFrontFontPanel(_:)),
             #selector(NSTextView.changeLayoutOrientation(_:)),

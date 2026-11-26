@@ -124,6 +124,8 @@ public struct Note: Codable, Identifiable, Equatable {
     public var stamps: [NoteStamp]
     /// Start offsets of the paragraphs that are collapsed, hiding what's nested under them.
     public var collapsed: [Int]
+    /// The paragraphs (headings) that links point to, each with its id.
+    public var anchors: [NoteAnchor]
     public var fontSize: Double
     /// The note's window frame in screen coordinates.
     public var frame: CGRect?
@@ -142,7 +144,7 @@ public struct Note: Codable, Identifiable, Equatable {
     public var archivedAt: Date?
 
     public init(id: UUID = UUID(), text: String = "", bold: [Span] = [], italic: [Span] = [], highlights: [Highlight] = [], links: [NoteLink] = [],
-                images: [NoteImage] = [], widgets: [NoteWidget] = [], tables: [NoteTable] = [], stamps: [NoteStamp] = [], collapsed: [Int] = [], fontSize: Double = Note.defaultFontSize, frame: CGRect? = nil, pinned: Bool = false, collapsedToBar: Bool = false,
+                images: [NoteImage] = [], widgets: [NoteWidget] = [], tables: [NoteTable] = [], stamps: [NoteStamp] = [], collapsed: [Int] = [], anchors: [NoteAnchor] = [], fontSize: Double = Note.defaultFontSize, frame: CGRect? = nil, pinned: Bool = false, collapsedToBar: Bool = false,
                 color: NoteColor = .yellow, font: NoteFont = .sans, customTitle: String = "",
                 createdAt: Date = Date(), modifiedAt: Date = Date(), archivedAt: Date? = nil) {
         self.id = id
@@ -156,6 +158,7 @@ public struct Note: Codable, Identifiable, Equatable {
         self.tables = tables
         self.stamps = stamps
         self.collapsed = collapsed
+        self.anchors = anchors
         self.fontSize = fontSize
         self.frame = frame
         self.pinned = pinned
@@ -181,6 +184,7 @@ public struct Note: Codable, Identifiable, Equatable {
         tables = (try? c.decodeIfPresent([NoteTable].self, forKey: .tables)) ?? []
         stamps = (try? c.decodeIfPresent([NoteStamp].self, forKey: .stamps)) ?? []
         collapsed = (try? c.decodeIfPresent([Int].self, forKey: .collapsed)) ?? []
+        anchors = (try? c.decodeIfPresent([NoteAnchor].self, forKey: .anchors)) ?? []
         fontSize = try c.decodeIfPresent(Double.self, forKey: .fontSize) ?? Note.defaultFontSize
         frame = try c.decodeIfPresent(CGRect.self, forKey: .frame)
         // Pinning used to be called floating.
@@ -196,7 +200,7 @@ public struct Note: Codable, Identifiable, Equatable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, text, bold, italic, highlights, links, images, widgets, tables, stamps, collapsed, fontSize, frame, pinned, floating, collapsedToBar, color, font, customTitle
+        case id, text, bold, italic, highlights, links, images, widgets, tables, stamps, collapsed, anchors, fontSize, frame, pinned, floating, collapsedToBar, color, font, customTitle
         case createdAt, modifiedAt, archivedAt
     }
 
@@ -213,6 +217,7 @@ public struct Note: Codable, Identifiable, Equatable {
         if !tables.isEmpty { try c.encode(tables, forKey: .tables) }
         if !stamps.isEmpty { try c.encode(stamps, forKey: .stamps) }
         if !collapsed.isEmpty { try c.encode(collapsed, forKey: .collapsed) }
+        if !anchors.isEmpty { try c.encode(anchors, forKey: .anchors) }
         try c.encode(fontSize, forKey: .fontSize)
         try c.encodeIfPresent(frame, forKey: .frame)
         try c.encode(pinned, forKey: .pinned)

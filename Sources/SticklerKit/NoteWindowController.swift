@@ -73,8 +73,10 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         chrome.bar.controller = self
         chrome.titleField.delegate = self
         chrome.titleField.onDoubleClick = { [weak self] in self?.beginEditingTitle() }
+        textView.noteID = note.id
         textView.setContent(NoteDocument.attributedString(note))
         textView.onFoldChange = { [weak self] in self?.scheduleSave() }
+        textView.onAnchorChange = { [weak self] in self?.scheduleSave() }
         let id = note.id
         textView.otherNotesTags = { [weak store] in store?.tagLists(excluding: id) ?? [] }
         textView.onChipChange = { [weak self] in
@@ -160,11 +162,16 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         chrome.setCollapseBadgeVisible(isCollapsed)
     }
 
-    private func updateTitle() {
+    /// The note's title as its text stands: its own title, or its first line.
+    var liveTitle: String {
         var probe = Note(text: textView.plainText, links: textView.links, images: textView.images,
                          widgets: textView.widgets, tables: textView.tables, stamps: textView.stamps)
         probe.customTitle = note.customTitle
-        let title = probe.title
+        return probe.title
+    }
+
+    private func updateTitle() {
+        let title = liveTitle
         window?.title = title.isEmpty ? "New Note" : String(title.prefix(80))
         chrome.stripLabel.stringValue = window?.title ?? ""
     }
@@ -183,6 +190,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         note.tables = textView.tables
         note.stamps = textView.stamps
         note.collapsed = textView.collapsedParagraphs
+        note.anchors = textView.anchors
         note.fontSize = Double(textView.style.fontSize)
         note.font = textView.style.family
         note.frame = expandedFrame ?? note.frame
@@ -434,6 +442,21 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         guard isPeeking, !chrome.isPointerInside, !chrome.holdsBar, !chrome.titleField.isEditing else { return }
         if peekHeld, NSApp.isActive, window?.isKeyWindow == true { return }
         setPeeking(false)
+    }
+
+    /// Brings the note forward for a link to it, opening it up if it's collapsed, and shows
+    /// the heading the link names, if any. False when there's no such heading.
+    @discardableResult
+    func reveal(heading fragment: String?) -> Bool {
+        if isCollapsed, !isPeeking {
+            setPeeking(true, animated: false)
+            peekHeld = true
+        }
+        if !NSApp.isActive { NSApp.activate() }
+        window?.makeKeyAndOrderFront(nil)
+        window?.makeFirstResponder(textView)
+        guard let fragment else { return true }
+        return textView.revealHeading(fragment)
     }
 
     /// A click or key press in an open collapsed note keeps it open while it has focus.
@@ -705,13 +728,19 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
             }
         }
         if !menu.items.isEmpty { menu.addItem(.separator()) }
-        for (name, action) in [("Set Title…", #selector(editTitle(_:))), ("Export…", #selector(exportNote(_:))),
+        for (name, action) in [("Set Title…", #selector(editTitle(_:))), ("Copy Link to This Note", #selector(copyNoteLink(_:))),
+                               ("Export…", #selector(exportNote(_:))),
                                ("Show in Finder", #selector(showInFinder(_:)))] {
             let entry = NSMenuItem(title: name, action: action, keyEquivalent: "")
             entry.target = self
             menu.addItem(entry)
         }
         return menu
+    }
+
+    /// Copies a link to this note, which pasted into a note becomes a chip.
+    @objc func copyNoteLink(_ sender: Any?) {
+        NoteTextView.copyLink(to: NoteLinkTarget(note: note.id))
     }
 
     private func submenuItem(_ menu: NSMenu) -> NSMenuItem {
