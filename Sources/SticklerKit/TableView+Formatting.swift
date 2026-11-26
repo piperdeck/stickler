@@ -80,13 +80,19 @@ extension TableCellEditor {
         }
         let ranges = textOutsideCode(sel)
         if ranges.isEmpty { return NSSound.beep() }
-        let turnOn = !isApplied(key, in: ranges)
+        setFormat(key, to: isApplied(key, in: ranges) ? nil : true, in: ranges, actionName: actionName)
+    }
+
+    /// Sets `key` to `value` (nil takes it off) across `ranges`, as an undoable step of its own.
+    private func setFormat(_ key: NSAttributedString.Key, to value: Any?, in ranges: [NSRange], actionName: String) {
+        guard let textStorage, !ranges.isEmpty else { return }
+        let whole = ranges.dropFirst().reduce(ranges[0]) { NSUnionRange($0, $1) }
         separateEdit(actionName) {
-            guard shouldChangeText(in: sel, replacementString: nil) else { return }
+            guard shouldChangeText(in: whole, replacementString: nil) else { return }
             textStorage.beginEditing()
             for range in ranges {
-                if turnOn {
-                    textStorage.addAttribute(key, value: true, range: range)
+                if let value {
+                    textStorage.addAttribute(key, value: value, range: range)
                 } else {
                     textStorage.removeAttribute(key, range: range)
                 }
@@ -95,6 +101,100 @@ extension TableCellEditor {
             didChangeText()
         }
         refreshFormattingControls()
+    }
+
+    // MARK: Highlights
+
+    /// The highlight typed text gets, if highlighting is on.
+    var typingHighlight: HighlightColor? {
+        (typingAttributes[.stHighlight] as? String).flatMap(HighlightColor.init(rawValue:))
+    }
+
+    private func setTypingHighlight(_ color: HighlightColor?) {
+        var attrs = typingAttributes
+        attrs[.stHighlight] = color?.rawValue
+        typingAttributes = attrs
+        refreshFormattingControls()
+    }
+
+    /// The whole stretch of highlighting (in any colors) the character at `index` is in.
+    private func highlightRun(at index: Int) -> NSRange? {
+        guard let textStorage, index >= 0, index < textStorage.length,
+              textStorage.attribute(.stHighlight, at: index, effectiveRange: nil) != nil else { return nil }
+        var start = index, end = index + 1
+        while start > 0, textStorage.attribute(.stHighlight, at: start - 1, effectiveRange: nil) != nil { start -= 1 }
+        while end < textStorage.length, textStorage.attribute(.stHighlight, at: end, effectiveRange: nil) != nil { end += 1 }
+        return NSRange(location: start, length: end - start)
+    }
+
+    /// What a highlight color applies to, as in a note: the selection outside code, or with
+    /// only a caret, the highlight it's in (or right at the end of).
+    var highlightTargets: [NSRange] {
+        let sel = selectedRange()
+        if sel.length > 0 { return textOutsideCode(sel) }
+        for index in [sel.location, sel.location - 1] {
+            if let run = highlightRun(at: index) { return textOutsideCode(run) }
+        }
+        return []
+    }
+
+    /// The color all of `ranges` is highlighted in, if it's all one.
+    func uniformHighlightColor(in ranges: [NSRange]) -> HighlightColor? {
+        guard let textStorage else { return nil }
+        var found: HighlightColor?
+        for range in ranges where range.length > 0 {
+            var mixed = false
+            textStorage.enumerateAttribute(.stHighlight, in: range, options: []) { value, _, stop in
+                guard let raw = value as? String, let color = HighlightColor(rawValue: raw), found == nil || found == color else {
+                    mixed = true
+                    stop.pointee = true
+                    return
+                }
+                found = color
+            }
+            if mixed { return nil }
+        }
+        return found
+    }
+
+    /// Whether any of `ranges` is highlighted.
+    func hasHighlight(in ranges: [NSRange]) -> Bool {
+        guard let textStorage else { return false }
+        return ranges.contains { range in
+            var found = false
+            textStorage.enumerateAttribute(.stHighlight, in: range, options: []) { value, _, stop in
+                if value != nil { found = true; stop.pointee = true }
+            }
+            return found
+        }
+    }
+
+    /// ⇧⌘H: highlights the selection in the current color, or takes the highlight off if it's
+    /// all highlighted already; with nothing selected, highlighting turns on or off for what's typed next.
+    func toggleHighlight() {
+        guard isEditable else { return }
+        let sel = selectedRange()
+        if sel.length == 0 {
+            if isCaretInCode { return NSSound.beep() }
+            return setTypingHighlight(typingHighlight == nil ? NoteTextView.highlightColor : nil)
+        }
+        let ranges = textOutsideCode(sel)
+        if ranges.isEmpty { return NSSound.beep() }
+        let turnOn = !isApplied(.stHighlight, in: ranges)
+        setFormat(.stHighlight, to: turnOn ? NoteTextView.highlightColor.rawValue : nil, in: ranges,
+                  actionName: turnOn ? "Highlight" : "Remove Highlight")
+    }
+
+    /// Highlights the selection (or recolors the highlight the caret is in) in `color`, or with
+    /// nothing to apply it to, highlights what's typed next. Nil takes the highlight off.
+    func setHighlight(_ color: HighlightColor?) {
+        guard isEditable else { return }
+        let ranges = highlightTargets
+        if ranges.isEmpty {
+            if color != nil, isCaretInCode || selectedRange().length > 0 { return NSSound.beep() }
+            return setTypingHighlight(color)
+        }
+        setFormat(.stHighlight, to: color?.rawValue, in: ranges, actionName: color == nil ? "Remove Highlight" : "Highlight")
     }
 
     /// Turns the selection into inline code, or code back into text. With nothing selected, it
@@ -188,6 +288,77 @@ extension TableView {
         needsDisplay = true
     }
 
+    /// ⇧⌘H: the highlight on or off, for the selection in the cell being edited (or what's typed
+    /// next), or for all the text of the selected cells.
+    func toggleHighlight() {
+        if active != nil { return editor.toggleHighlight() }
+        setSelectedCellsHighlight(isFormatActive(.stHighlight) ? nil : NoteTextView.highlightColor)
+    }
+
+    /// Highlights in `color` (nil: takes the highlight off) the selection in the cell being
+    /// edited, or all the text of the selected cells.
+    func setHighlight(_ color: HighlightColor?) {
+        if active != nil { return editor.setHighlight(color) }
+        setSelectedCellsHighlight(color)
+    }
+
+    private func setSelectedCellsHighlight(_ color: HighlightColor?) {
+        guard let selection = cellSelection else { return }
+        update(color == nil ? "Remove Highlight" : "Highlight") { content in
+            for (row, column) in Self.cells(of: selection, in: content) {
+                let text = NSMutableAttributedString(attributedString: content.attributedText(row: row, column: column))
+                for range in Self.textOutsideCode(text.string) {
+                    if let color {
+                        text.addAttribute(.stHighlight, value: color.rawValue, range: range)
+                    } else {
+                        text.removeAttribute(.stHighlight, range: range)
+                    }
+                }
+                content.setText(text, row: row, column: column)
+            }
+        }
+        needsDisplay = true
+    }
+
+    /// The color everything the highlight colors apply to is highlighted in, if it's all one:
+    /// in the cell being edited (or what's typed next there), or in the selected cells.
+    var currentHighlightColor: HighlightColor? {
+        if active != nil {
+            let targets = editor.highlightTargets
+            return targets.isEmpty ? editor.typingHighlight : editor.uniformHighlightColor(in: targets)
+        }
+        guard let selection = cellSelection else { return nil }
+        var found: HighlightColor?
+        for (row, column) in Self.cells(of: selection, in: content) {
+            let text = content.attributedText(row: row, column: column)
+            for range in Self.textOutsideCode(text.string) {
+                var mixed = false
+                text.enumerateAttribute(.stHighlight, in: range, options: []) { value, _, stop in
+                    guard let raw = value as? String, let color = HighlightColor(rawValue: raw), found == nil || found == color else {
+                        mixed = true
+                        stop.pointee = true
+                        return
+                    }
+                    found = color
+                }
+                if mixed { return nil }
+            }
+        }
+        return found
+    }
+
+    /// Whether there's a highlight for Remove Highlight to take off.
+    var hasHighlightToRemove: Bool {
+        if active != nil {
+            let targets = editor.highlightTargets
+            return targets.isEmpty ? editor.typingHighlight != nil : editor.hasHighlight(in: targets)
+        }
+        guard let selection = cellSelection else { return false }
+        return Self.cells(of: selection, in: content).contains { row, column in
+            CellFormatting.kinds.contains { $0.key == .stHighlight && !content.formatting[row][column][$0.name].isEmpty }
+        }
+    }
+
     /// Code on or off: in the cell being edited, as in a note; for selected cells, each cell's
     /// whole text becomes code, or (when all of them already are) stops being code.
     func toggleCode() {
@@ -247,7 +418,7 @@ extension TableView {
         return !texts.isEmpty && texts.allSatisfy { Self.wholeCodeSpan($0) != nil }
     }
 
-    /// Validates Bold, Italic and Code for the table; nil for other items.
+    /// Validates Bold, Italic, Code and the highlight items for the table; nil for other items.
     func validateFormatItem(_ item: NSValidatedUserInterfaceItem) -> Bool? {
         let editable = textView?.isEditable == true
         switch item.action {
@@ -260,6 +431,15 @@ extension TableView {
         case #selector(NoteTextView.toggleCode(_:)):
             (item as? NSMenuItem)?.state = isSelectionCode ? .on : .off
             return editable
+        case #selector(NoteTextView.toggleHighlight(_:)):
+            (item as? NSMenuItem)?.state = isFormatActive(.stHighlight) ? .on : .off
+            return editable && canFormatSelection
+        case #selector(NoteTextView.setHighlightColor(_:)):
+            guard let menuItem = item as? NSMenuItem else { return editable }
+            menuItem.state = currentHighlightColor?.rawValue == menuItem.representedObject as? String ? .on : .off
+            return editable && canFormatSelection
+        case #selector(NoteTextView.removeHighlight(_:)):
+            return editable && hasHighlightToRemove
         default:
             return nil
         }

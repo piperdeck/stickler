@@ -1728,7 +1728,17 @@ final class TableCellEditor: NSTextView {
             DispatchQueue.main.async { table.editChip(in: cell, at: index, isNew: false) }
             return nil
         }
-        return super.menu(for: event)
+        let menu = super.menu(for: event)
+        // Over selected text, or with the caret in a highlight, the highlight colors come first,
+        // as they do in a note.
+        if let menu, isEditable, table?.activeImage == nil, !highlightTargets.isEmpty {
+            let colors = NSMenuItem(title: hasHighlight(in: highlightTargets) ? "Highlight Color" : "Highlight",
+                                    action: nil, keyEquivalent: "")
+            colors.submenu = NoteTextView.highlightColorMenu()
+            menu.insertItem(colors, at: 0)
+            menu.insertItem(.separator(), at: 1)
+        }
+        return menu
     }
 
     private weak var hoveredChip: LinkChipAttachment?

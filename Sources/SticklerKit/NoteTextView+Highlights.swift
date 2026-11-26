@@ -35,6 +35,8 @@ extension NoteTextView {
     /// whatever is typed next. Code is never highlighted.
     @objc public func toggleHighlight(_ sender: Any?) {
         guard isEditable else { return }
+        // In a table, it's the cell being edited, or the selected cells, that change.
+        if let table = editingTable { return table.toggleHighlight() }
         let selected = selectedRanges.map(\.rangeValue).filter { $0.length > 0 }
         if selected.isEmpty {
             if isCaretInCode { NSSound.beep(); return }
@@ -62,6 +64,7 @@ extension NoteTextView {
         }
         guard let raw = item?.representedObject as? String, let color = HighlightColor(rawValue: raw) else { return }
         Self.highlightColor = color
+        if let table = editingTable { return table.setHighlight(color) }
         let ranges = highlightTargets
         if ranges.isEmpty {
             if isCaretInCode { NSSound.beep(); return }
@@ -81,6 +84,7 @@ extension NoteTextView {
             applyHighlight(nil, to: choice.ranges)
             return
         }
+        if let table = editingTable { return table.setHighlight(nil) }
         let ranges = highlightTargets
         if ranges.isEmpty {
             var attrs = typingAttributes

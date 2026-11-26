@@ -55,7 +55,7 @@ public struct CellFormatting: Codable, Equatable {
     static let kinds: [Kind] = [
         Kind(name: "bold", key: .stBold),
         Kind(name: "italic", key: .stItalic),
-    ]
+    ] + HighlightColor.allCases.map { Kind(name: "highlight-\($0.rawValue)", key: .stHighlight, value: $0.rawValue) }
 
     /// The attributes that carry formatting, each once.
     static var keys: [NSAttributedString.Key] {
@@ -835,7 +835,49 @@ final class CellLayoutManager: NSLayoutManager {
                 }
             }
         }
+        drawHighlights(forGlyphRange: glyphsToShow, at: origin)
         super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
+    }
+
+    /// Highlighted text gets the highlighter-pen stroke it has in a note's text: one per line,
+    /// ending at the last word on it, and never over code. Link chips are highlighted too.
+    private func drawHighlights(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
+        guard let storage = textStorage, let container = textContainers.first else { return }
+        let ns = storage.string as NSString
+        let charRange = characterRange(forGlyphRange: glyphsToShow, actualGlyphRange: nil)
+        var pieces: [(NSRange, HighlightColor)] = []
+        storage.enumerateAttributes(in: charRange, options: []) { attrs, range, _ in
+            guard attrs[.stInlineCode] == nil, let raw = attrs[.stHighlight] as? String,
+                  let color = HighlightColor(rawValue: raw) else { return }
+            if let last = pieces.last, last.1 == color, NSMaxRange(last.0) == range.location {
+                pieces[pieces.count - 1].0.length += range.length
+            } else {
+                pieces.append((range, color))
+            }
+        }
+        for (piece, color) in pieces {
+            color.fill.setFill()
+            let glyphs = glyphRange(forCharacterRange: piece, actualCharacterRange: nil)
+            enumerateLineFragments(forGlyphRange: glyphs) { lineRect, _, _, lineGlyphs, _ in
+                let onLine = NSIntersectionRange(lineGlyphs, glyphs)
+                let chars = self.characterRange(forGlyphRange: onLine, actualGlyphRange: nil)
+                var length = chars.length
+                while length > 0, let scalar = UnicodeScalar(ns.character(at: chars.location + length - 1)),
+                      CharacterSet.whitespacesAndNewlines.contains(scalar) || scalar.value == 0x2028 { length -= 1 }
+                guard length > 0 else { return }
+                let trimmed = self.glyphRange(forCharacterRange: NSRange(location: chars.location, length: length), actualCharacterRange: nil)
+                var box = self.boundingRect(forGlyphRange: trimmed, in: container)
+                let font = storage.attribute(.font, at: chars.location, effectiveRange: nil) as? NSFont
+                if let font {
+                    // From ascender to descender around the baseline, as in a note.
+                    let baseline = lineRect.minY + self.location(forGlyphAt: trimmed.location).y
+                    box.origin.y = baseline - font.ascender
+                    box.size.height = font.ascender - font.descender
+                }
+                let rect = box.insetBy(dx: -1.5, dy: 0).offsetBy(dx: origin.x, dy: origin.y)
+                NSBezierPath(roundedRect: rect, xRadius: 2.5, yRadius: 2.5).fill()
+            }
+        }
     }
 }
 

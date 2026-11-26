@@ -189,6 +189,63 @@ struct TableFormattingTests {
         e.event { table.editor.paste(from: pb3) }
         expect(e.cells[1][1] == "Hi there" && table.content.formatting[1][1] == bold([Span(0, 8)]))
     }
+
+    func highlightsInCells() throws {
+        NoteTextView.highlightDefaults = UserDefaults(suiteName: "stickler-checks-\(UUID().uuidString)")!
+        let (e, window) = editor([["mark `code` here", "x"], ["y", "z"]])
+        defer { window.close() }
+        let table = try require(e.table)
+        table.activate(e.cell(0, 0))
+        // ⇧⌘H highlights the selection, but never its code.
+        e.event { e.view.toggleHighlight(nil) }
+        expect(table.content.formatting[0][0] == CellFormatting(["highlight-yellow": [Span(0, 5), Span(11, 5)]]))
+        expect(e.view.isActive(.stHighlight))
+        let toggle = NSMenuItem(title: "Highlight", action: #selector(NoteTextView.toggleHighlight(_:)), keyEquivalent: "")
+        expect(e.view.validateUserInterfaceItem(toggle) && toggle.state == .on)
+        // A color recolors it, and becomes the color new highlights get.
+        let pink = NSMenuItem(title: "Pink", action: #selector(NoteTextView.setHighlightColor(_:)), keyEquivalent: "")
+        pink.representedObject = HighlightColor.pink.rawValue
+        e.event { e.view.setHighlightColor(pink) }
+        expect(table.content.formatting[0][0]["highlight-pink"] == [Span(0, 5), Span(11, 5)])
+        expect(NoteTextView.highlightColor == .pink)
+        expect(e.view.validateUserInterfaceItem(pink) && pink.state == .on)
+        // With only the caret in it, Remove Highlight takes off the highlight it's in.
+        table.editor.setSelectedRange(NSRange(location: 2, length: 0))
+        let remove = NSMenuItem(title: "Remove Highlight", action: #selector(NoteTextView.removeHighlight(_:)), keyEquivalent: "")
+        expect(e.view.validateUserInterfaceItem(remove))
+        e.event { e.view.removeHighlight(nil) }
+        expect(table.content.formatting[0][0]["highlight-pink"] == [Span(11, 5)])
+        e.undo.undo()
+        expect(table.content.formatting[0][0]["highlight-pink"] == [Span(0, 5), Span(11, 5)])
+        // It's drawn, and it's written as Markdown's `==`, outside bold.
+        expect(table.layout.styledCells[0][0].attribute(.stHighlight, at: 1, effectiveRange: nil) as? String == "pink")
+        expect(table.content.markdownCell(row: 0, column: 0) == "==mark== `code` ==here==")
+        // With nothing selected, it's for what's typed next.
+        table.activate(e.cell(0, 1), caret: .end)
+        e.event { e.view.toggleHighlight(nil) }
+        e.typeInCell("!")
+        expect(table.content.formatting[0][1] == CellFormatting(["highlight-pink": [Span(1, 1)]]))
+        // Selected cells are highlighted together.
+        table.selectCells(TableView.CellRange(anchor: e.cell(1, 0), head: e.cell(1, 1)))
+        e.event { e.view.toggleHighlight(nil) }
+        expect(table.content.formatting[1][0] == CellFormatting(["highlight-pink": [Span(0, 1)]]))
+        expect(table.content.formatting[1][1] == CellFormatting(["highlight-pink": [Span(0, 1)]]))
+        e.event { e.view.toggleHighlight(nil) }
+        expect(table.content.formatting[1][0].isEmpty && table.content.formatting[1][1].isEmpty)
+        // Copied cells keep their highlights in a note.
+        table.selectCells(TableView.CellRange(anchor: e.cell(0, 0), head: e.cell(0, 0)))
+        let pb = pasteboard()
+        TableClip.write(try require(table.selectedCells), to: pb, fontSize: 14)
+        let fragment = try require(NoteDocument.read(from: pb, type: NoteDocument.noteFragmentType))
+        expect(fragment.attribute(.stHighlight, at: 0, effectiveRange: nil) as? String == "pink")
+    }
+
+    func highlightsSaveWithTheirCells() throws {
+        let content = TableContent(cells: [["ab"]], formatting: [[CellFormatting(["highlight-green": [Span(0, 2)]])]])
+        let data = try JSONEncoder().encode(NoteTable(location: 0, content: content))
+        let decoded = try JSONDecoder().decode(NoteTable.self, from: data)
+        expect(decoded.content.attributedText(row: 0, column: 0).attribute(.stHighlight, at: 0, effectiveRange: nil) as? String == "green")
+    }
 }
 
 @MainActor
@@ -200,4 +257,6 @@ let tableFormattingChecks: [(String, () throws -> Void)] = [
     ("TableFormattingTests.codeInCells", { try TableFormattingTests().codeInCells() }),
     ("TableFormattingTests.selectedCellsFormatTogether", { try TableFormattingTests().selectedCellsFormatTogether() }),
     ("TableFormattingTests.copyAndPasteKeepFormatting", { try TableFormattingTests().copyAndPasteKeepFormatting() }),
+    ("TableFormattingTests.highlightsInCells", { try TableFormattingTests().highlightsInCells() }),
+    ("TableFormattingTests.highlightsSaveWithTheirCells", { try TableFormattingTests().highlightsSaveWithTheirCells() }),
 ]
