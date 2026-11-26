@@ -1106,6 +1106,14 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         }
     }
 
+    /// ⌘ over an edge of a table's image shows the cursor for cropping it straight away.
+    public override func flagsChanged(with event: NSEvent) {
+        super.flagsChanged(with: event)
+        guard let window else { return }
+        let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        tableView(atPoint: point)?.refreshCursor(modifiers: event.modifierFlags)
+    }
+
     public override func mouseMoved(with event: NSEvent) {
         // While cropping, the crop overlay sets the cursor.
         guard cropSession == nil else { return }

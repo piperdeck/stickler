@@ -262,10 +262,8 @@ struct TableFormattingTests {
         editor.drawInsertionPoint(in: rect, color: .textColor, turnedOn: true)
         let caret = try require(editor.caretOverlay.caret)
         expect(caret.bold && !caret.italic && caret.highlight == .yellow)
-        // Bolder than a bold caret in a note, since a cell's caret is thicker to begin with.
-        expect(caret.boldening > NoteTextView.caretBoldening)
-        let width = NoteTextView.caretPath(in: rect, bold: true, italic: false, boldening: caret.boldening).bounds.width
-        expect(width == rect.width + TableCellEditor.caretBoldening)
+        // As bold as a bold caret in the note.
+        expect(caret.boldening == NoteTextView.caretBoldening)
         // It blinks off, and it's plain again over a selection or in code.
         editor.drawInsertionPoint(in: rect, color: .textColor, turnedOn: false)
         expect(editor.caretOverlay.caret == nil)

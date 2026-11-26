@@ -1269,7 +1269,9 @@ final class TableView: NSView {
         // The cell being edited has its chips in its editor.
         let editorChip = active != nil && !editorClip.isHidden ? editor.chip(at: editor.convert(point, from: self))?.1 : nil
         editor.setHoveredChip(editorChip)
-        if chip != nil || editorChip != nil {
+        if let special = specialCursor(at: point, modifiers: event.modifierFlags) {
+            special.set()
+        } else if chip != nil || editorChip != nil {
             NSCursor.pointingHand.set()
         } else if textView?.isEditable == true {
             cursor(for: hit).set()
@@ -1278,13 +1280,52 @@ final class TableView: NSView {
 
     override func cursorUpdate(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
-        if tableArea.contains(point), chip(at: point) != nil {
+        if tableArea.contains(point), let special = specialCursor(at: point, modifiers: event.modifierFlags) {
+            special.set()
+        } else if tableArea.contains(point), chip(at: point) != nil {
             NSCursor.pointingHand.set()
         } else if tableArea.contains(point), textView?.isEditable == true {
             cursor(for: hit(at: point)).set()
         } else {
             super.cursorUpdate(with: event)
         }
+    }
+
+    /// The cursor ⌘ calls for at `point`: over an edge of a cell's image, the one for
+    /// dragging that edge to crop it, as over an image in the note.
+    func specialCursor(at point: NSPoint, modifiers: NSEvent.ModifierFlags) -> NSCursor? {
+        guard modifiers.contains(.command), textView?.isEditable == true, textView?.cropSession == nil,
+              case .cell(let cell)? = hit(at: point), let rect = imageRect(of: cell),
+              let image = content.image(row: cell.row, column: cell.column), imageBlock(for: image).image != nil,
+              let edge = ImageEdge.at(point, of: rect) else { return nil }
+        return edge.cursor
+    }
+
+    /// Sets the ⌘ cursor for `event`'s location, if it calls for one.
+    func applySpecialCursor(for event: NSEvent) -> Bool {
+        let point = convert(event.locationInWindow, from: nil)
+        guard tableArea.contains(point), let cursor = specialCursor(at: point, modifiers: event.modifierFlags) else { return false }
+        cursor.set()
+        return true
+    }
+
+    /// Pressing or letting go of ⌘ changes the cursor over an image's edge straight away.
+    func refreshCursor(modifiers: NSEvent.ModifierFlags) {
+        guard let window, textView?.isEditable == true, textView?.cropSession == nil else { return }
+        let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        guard tableArea.contains(point), !isHidden else { return }
+        if let special = specialCursor(at: point, modifiers: modifiers) {
+            special.set()
+        } else if chip(at: point) == nil {
+            // Over the text of the cell being edited, the editor's own cursor.
+            let inEditor = active != nil && !editorClip.isHidden && editorClip.frame.contains(point) && activeImage == nil
+            (inEditor ? NSCursor.iBeam : cursor(for: hit(at: point))).set()
+        }
+    }
+
+    override func flagsChanged(with event: NSEvent) {
+        super.flagsChanged(with: event)
+        refreshCursor(modifiers: event.modifierFlags)
     }
 
     override func mouseExited(with event: NSEvent) {
@@ -1627,9 +1668,6 @@ final class TableCellEditor: NSTextView {
     /// Draws the caret while bold, italic or highlighting is on, shaped as it is in a note.
     let caretOverlay = CaretOverlayView()
 
-    /// A cell's caret is drawn thicker than the note's, so its bold has further to go to show.
-    static let caretBoldening: CGFloat = 2.5
-
     /// While bold is on the caret is thicker, while italic is on it leans, and while
     /// highlighting is on a dot of the highlight's color hangs from its foot, as in a note.
     override func drawInsertionPoint(in rect: NSRect, color: NSColor, turnedOn flag: Bool) {
@@ -1640,7 +1678,7 @@ final class TableCellEditor: NSTextView {
         }
         super.drawInsertionPoint(in: rect, color: color, turnedOn: false)
         caretOverlay.caret = CaretOverlayView.Caret(rect: rect, color: color, bold: shape.bold, italic: shape.italic,
-                                                    highlight: shape.highlight, boldening: Self.caretBoldening)
+                                                    highlight: shape.highlight)
     }
 
     /// What's typed next: bold, italic, highlighted, or any mix. Nothing while text is selected.
@@ -1782,6 +1820,8 @@ final class TableCellEditor: NSTextView {
            let table, let cell = table.active, let link = table.link(in: cell, at: index) {
             return table.open(link)
         }
+        if let table, let cell = table.active,
+           table.handleImageCropClick(event, in: cell, at: table.convert(event.locationInWindow, from: nil)) { return }
         super.mouseDown(with: event)
     }
 
@@ -1791,17 +1831,46 @@ final class TableCellEditor: NSTextView {
             DispatchQueue.main.async { table.editChip(in: cell, at: index, isNew: false) }
             return nil
         }
+        // The table's own items: the image's, if the cell holds one, and the row's and column's.
+        let tableMenu = table?.menu(for: event)
+        if table?.activeImage != nil { return tableMenu }
         let menu = super.menu(for: event)
         // Over selected text, or with the caret in a highlight, the highlight colors come first,
         // as they do in a note.
-        if let menu, isEditable, table?.activeImage == nil, !highlightTargets.isEmpty {
+        if let menu, isEditable, !highlightTargets.isEmpty {
             let colors = NSMenuItem(title: hasHighlight(in: highlightTargets) ? "Highlight Color" : "Highlight",
                                     action: nil, keyEquivalent: "")
             colors.submenu = NoteTextView.highlightColorMenu()
             menu.insertItem(colors, at: 0)
             menu.insertItem(.separator(), at: 1)
         }
+        guard let menu, let tableMenu, !tableMenu.items.isEmpty else { return menu ?? tableMenu }
+        menu.addItem(.separator())
+        for item in tableMenu.items {
+            tableMenu.removeItem(item)
+            // This menu enables its items itself, so one the table turned off has no action.
+            if !item.isEnabled, item.submenu == nil { item.action = nil }
+            menu.addItem(item)
+        }
         return menu
+    }
+
+    // An image's cell, being edited, is under the editor: ⌘ over the image's edges is for
+    // cropping it, as it is in any other cell.
+
+    override func mouseMoved(with event: NSEvent) {
+        if let table, table.applySpecialCursor(for: event) { return }
+        super.mouseMoved(with: event)
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        if let table, table.applySpecialCursor(for: event) { return }
+        super.cursorUpdate(with: event)
+    }
+
+    override func flagsChanged(with event: NSEvent) {
+        super.flagsChanged(with: event)
+        table?.refreshCursor(modifiers: event.modifierFlags)
     }
 
     private weak var hoveredChip: LinkChipAttachment?

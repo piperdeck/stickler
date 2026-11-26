@@ -330,6 +330,35 @@ struct TableImageTests {
         expect(TableView.imagesOnly(in: mixed) == nil)
     }
 
+    func cellBeingEditedKeepsItsMenuAndCropCursor() throws {
+        let image = TableImage(file: try file(40, 20))
+        let e = Editor()
+        e.loadWithTable("@table", cells: [["a", "b"]]) { $0.setImage(image, row: 0, column: 1) }
+        let table = try require(e.table)
+        func rightClick(at point: NSPoint) -> NSEvent {
+            NSEvent.mouseEvent(with: .rightMouseDown, location: table.convert(point, to: nil), modifierFlags: [], timestamp: 0,
+                               windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        }
+        // Right-clicking the image's cell while it's being edited still offers the image's items.
+        let imageCell = e.cell(0, 1)
+        let rect = try require(table.imageRect(of: imageCell))
+        e.event { table.activate(imageCell) }
+        let menu = try require(table.editor.menu(for: rightClick(at: NSPoint(x: rect.midX, y: rect.midY))))
+        expect(menu.item(withTitle: "Crop") != nil && menu.item(withTitle: "Insert Row Above") != nil)
+        // And a text cell's offers its text items, then the row's and column's.
+        let textRect = table.rect(of: e.cell(0, 0))
+        e.event { table.activate(e.cell(0, 0)) }
+        let textMenu = try require(table.editor.menu(for: rightClick(at: NSPoint(x: textRect.midX, y: textRect.midY))))
+        expect(textMenu.item(withTitle: "Insert Column Right") != nil && textMenu.item(withTitle: "Delete Table") != nil)
+        // The only row can't be deleted, though this menu turns its items on itself.
+        expect(textMenu.item(withTitle: "Delete Row")?.action == nil)
+        // ⌘ over the image's edge shows the cursor for cropping it; not without ⌘, nor inside it.
+        let edge = NSPoint(x: rect.maxX, y: rect.midY)
+        expect(table.specialCursor(at: edge, modifiers: .command) != nil)
+        expect(table.specialCursor(at: edge, modifiers: []) == nil)
+        expect(table.specialCursor(at: NSPoint(x: rect.midX, y: rect.midY), modifiers: .command) == nil)
+    }
+
     private func menuItem(_ action: Selector) -> NSMenuItem {
         NSMenuItem(title: "", action: action, keyEquivalent: "")
     }
@@ -347,4 +376,5 @@ let tableImageChecks: [(String, () throws -> Void)] = [
     ("TableImageTests.copyingAndChangingACellsImage", { try TableImageTests().copyingAndChangingACellsImage() }),
     ("TableImageTests.croppingACellsImage", { try TableImageTests().croppingACellsImage() }),
     ("TableImageTests.severalImagesCopiedOrDraggedOut", { try TableImageTests().severalImagesCopiedOrDraggedOut() }),
+    ("TableImageTests.cellBeingEditedKeepsItsMenuAndCropCursor", { try TableImageTests().cellBeingEditedKeepsItsMenuAndCropCursor() }),
 ]
