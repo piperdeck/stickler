@@ -132,10 +132,54 @@ final class TableView: NSView {
     /// the note while the rest of the table scrolls under them.
     var stickyOffset: CGFloat {
         let l = layout
-        let visible = visibleRect
-        guard !visible.isEmpty else { return 0 }
+        guard let top = visibleTop else { return 0 }
         let limit = l.gridSize.height - l.rowY[content.frozenRows]
-        return min(max(0, visible.minY - l.metrics.topPad), max(0, limit)).rounded()
+        return min(max(0, top - l.metrics.topPad), max(0, limit)).rounded()
+    }
+
+    /// The top of the part of the table that can be seen: the top of the note's visible text,
+    /// or below the title bar while it's showing. Nil when none of the table shows.
+    private var visibleTop: CGFloat? {
+        let visible = visibleRect
+        guard !visible.isEmpty else { return nil }
+        guard let textView, textView.titleBarCover > 0 else { return visible.minY }
+        let barBottom = convert(NSPoint(x: 0, y: textView.visibleRect.minY + textView.titleBarCover), from: textView).y
+        return max(visible.minY, barBottom)
+    }
+
+    /// Where the cells that scroll can first be seen: below the visible top, and below the
+    /// frozen rows and the handles stuck there.
+    private func scrollingTop(sticky: CGFloat) -> CGFloat? {
+        visibleTop.map { max($0, frozenBottom(sticky)) }
+    }
+
+    /// How far down a cell's contents, `height` tall, move within it so they stay in sight while
+    /// the top of a taller row scrolls out of view: as far as the room their neighbors make
+    /// for them in the row allows.
+    func contentShift(_ element: Element, height: CGFloat, sticky: CGFloat? = nil) -> CGFloat {
+        guard element.row >= 0, element.column >= 0, !isRowFrozen(element.row) else { return 0 }
+        let m = layout.metrics
+        let room = element.rect.height - 2 * m.padY - height
+        guard room > 0, let top = scrollingTop(sticky: sticky ?? stickyOffset) else { return 0 }
+        return min(max(0, top - (element.rect.minY + m.padY)), room).rounded()
+    }
+
+    /// How tall a cell's contents are: its image, or its text.
+    func contentHeight(row: Int, column: Int) -> CGFloat {
+        let l = layout
+        if let image = content.image(row: row, column: column) {
+            return TableLayout.imageSize(image, columnWidth: l.columnWidths[column], metrics: l.metrics).height
+        }
+        return l.contentHeight(l.styledCells[row][column], column: column)
+    }
+
+    /// How far down a cell's contents are moved to stay in sight (see `contentShift`).
+    func contentShift(of cell: Cell) -> CGFloat {
+        guard cell.row < content.rowCount, cell.column < content.columnCount else { return 0 }
+        let element = element(row: cell.row, column: cell.column)
+        // Only a cell whose top has scrolled out of sight can move.
+        guard let top = scrollingTop(sticky: stickyOffset), element.rect.minY + layout.metrics.padY < top else { return 0 }
+        return contentShift(element, height: contentHeight(row: cell.row, column: cell.column))
     }
 
     /// Where the frozen columns (and the row handles) end: anything scrolled sideways goes under them.
@@ -311,7 +355,8 @@ final class TableView: NSView {
         let text = layout.styledCells[element.row][element.column]
         guard text.length > 0 else { return }
         element.rect.clip()
-        let origin = NSPoint(x: element.rect.minX + m.padX, y: element.rect.minY + m.padY)
+        let shift = contentShift(of: Cell(row: element.row, column: element.column))
+        let origin = NSPoint(x: element.rect.minX + m.padX, y: element.rect.minY + m.padY + shift)
         var styled = text
         // A cell with chips is set afresh, so a hovered chip shows as hovered just this once.
         if let hovered = hoveredChip, hovered.cell == Cell(row: element.row, column: element.column),
@@ -328,6 +373,7 @@ final class TableView: NSView {
     /// A cell's image, across the cell's width, cut off where the row is set shorter than it.
     private func drawImage(_ image: TableImage, in element: Element) {
         let rect = layout.imageRect(image, inCell: element.rect)
+            .offsetBy(dx: 0, dy: contentShift(of: Cell(row: element.row, column: element.column)))
         let block = imageBlock(for: image)
         NSRect(x: element.rect.minX + 1, y: element.rect.minY + 1, width: element.rect.width - 1, height: element.rect.height - 1).clip()
         if let background = image.background {
@@ -442,7 +488,13 @@ final class TableView: NSView {
         }
         let element = element(row: cell.row, column: cell.column)
         editorClip.frame = element.clip
-        let frame = editorFrame(for: element)
+        var frame = editorFrame(for: element)
+        // Short text in a tall row stays in sight, as it does in the cells around it.
+        if frame.height <= element.rect.height, activeImage == nil {
+            let shift = contentShift(element, height: layout.contentHeight(editor.textStorage ?? NSAttributedString(), column: cell.column))
+            frame.origin.y += shift
+            frame.size.height -= shift
+        }
         editor.drawsBackground = frame.height > element.rect.height
         editor.backgroundColor = textView?.palette.paper ?? Theme.paper
         editor.codeBackground = textView?.palette.codeBackground
@@ -1255,7 +1307,11 @@ final class TableView: NSView {
         needsDisplay = true
     }
 
+    /// While an image is being cropped, the crop overlay sets the cursor.
+    var isCropping: Bool { textView?.cropSession != nil }
+
     override func mouseMoved(with event: NSEvent) {
+        guard !isCropping else { return }
         let point = convert(event.locationInWindow, from: nil)
         guard tableArea.contains(point) else {
             setHoveredChip(nil)
@@ -1279,6 +1335,7 @@ final class TableView: NSView {
     }
 
     override func cursorUpdate(with event: NSEvent) {
+        guard !isCropping else { return }
         let point = convert(event.locationInWindow, from: nil)
         if tableArea.contains(point), let special = specialCursor(at: point, modifiers: event.modifierFlags) {
             special.set()
@@ -1363,6 +1420,7 @@ final class TableView: NSView {
 
     private weak var observedClip: NSClipView?
     private var lastSticky: CGFloat = 0
+    private var lastScrollingTop: CGFloat?
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -1378,10 +1436,18 @@ final class TableView: NSView {
     }
 
     /// Scrolling the note moves the frozen rows and the handles along the top of the note.
-    @objc private func clipBoundsChanged(_ notification: Notification) {
+    @objc private func clipBoundsChanged(_ notification: Notification) { updateStickiness() }
+
+    /// Redraws what sticks in place as the note scrolls, or as the title bar comes and goes:
+    /// the frozen rows and handles, and the contents of cells in rows taller than they are.
+    func updateStickiness() {
         let sticky = stickyOffset
-        guard sticky != lastSticky else { return }
+        // Only while the top of what can be seen is within the grid can a cell's contents move.
+        let gridBottom = gridTop + layout.gridSize.height
+        let top = scrollingTop(sticky: sticky).map { min(max($0, gridTop), gridBottom).rounded() }
+        guard sticky != lastSticky || top != lastScrollingTop else { return }
         lastSticky = sticky
+        lastScrollingTop = top
         needsDisplay = true
         layoutEditor()
     }
@@ -1859,12 +1925,12 @@ final class TableCellEditor: NSTextView {
     // cropping it, as it is in any other cell.
 
     override func mouseMoved(with event: NSEvent) {
-        if let table, table.applySpecialCursor(for: event) { return }
+        if let table, table.isCropping || table.applySpecialCursor(for: event) { return }
         super.mouseMoved(with: event)
     }
 
     override func cursorUpdate(with event: NSEvent) {
-        if let table, table.applySpecialCursor(for: event) { return }
+        if let table, table.isCropping || table.applySpecialCursor(for: event) { return }
         super.cursorUpdate(with: event)
     }
 

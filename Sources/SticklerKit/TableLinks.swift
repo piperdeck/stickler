@@ -195,7 +195,7 @@ extension TableView {
         else { return nil }
         let r = rect(of: cell)
         let m = layout.metrics
-        let origin = NSPoint(x: r.minX + m.padX, y: r.minY + m.padY)
+        let origin = NSPoint(x: r.minX + m.padX, y: r.minY + m.padY + contentShift(of: cell))
         let text = content.displayText(row: cell.row, column: cell.column, fonts: m.fonts)
         guard let found = CellText.attachment(in: text, width: r.width - 2 * m.padX,
                                               at: NSPoint(x: point.x - origin.x, y: point.y - origin.y)),

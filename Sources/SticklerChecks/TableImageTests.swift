@@ -359,6 +359,56 @@ struct TableImageTests {
         expect(table.specialCursor(at: NSPoint(x: rect.midX, y: rect.midY), modifiers: .command) == nil)
     }
 
+    func shortContentsStayInSightInTallRows() throws {
+        let image = TableImage(file: try file(40, 20))
+        let tall = (1...12).map { "line \($0)" }.joined(separator: "\u{2028}")
+        var content = TableContent(cells: [[tall, "short", ""], ["a", "b", "c"]])
+        content.setImage(image, row: 0, column: 2)
+        let text = "Top\n\u{FFFC}\n" + String(repeating: "more\n", count: 80)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("stickler-sticky-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let controller = NoteWindowController(note: Note(text: text, tables: [NoteTable(location: 4, content: content)]),
+                                              store: NoteStore(directory: directory))
+        defer { controller.window?.close() }
+        let view = try require(controller.window?.contentView?.firstDescendant(of: NoteTextView.self))
+        view.positionTables()
+        let table = try require(view.tableView(at: 4))
+        let clip = try require(view.enclosingScrollView?.contentView)
+        let short = TableView.Cell(row: 0, column: 1), picture = TableView.Cell(row: 0, column: 2)
+        let rowTop = table.rect(of: short).minY
+        expect(table.contentShift(of: short) == 0)
+        let imageTop = try require(table.imageRect(of: picture)).minY
+        // Scrolled partway down the tall row, the short cells' contents come down with it…
+        clip.scroll(to: NSPoint(x: 0, y: view.convert(NSPoint(x: 0, y: rowTop + 60), from: table).y))
+        view.enclosingScrollView?.reflectScrolledClipView(clip)
+        let shift = table.contentShift(of: short)
+        expect(shift > 0)
+        expect(table.contentShift(of: TableView.Cell(row: 0, column: 0)) == 0)
+        let movedImage = try require(table.imageRect(of: picture))
+        expect(movedImage.minY == imageTop + table.contentShift(of: picture))
+        expect(table.contentShift(of: picture) > 0)
+        // …but never out of their cell.
+        clip.scroll(to: NSPoint(x: 0, y: view.convert(NSPoint(x: 0, y: rowTop + 1000), from: table).y))
+        view.enclosingScrollView?.reflectScrolledClipView(clip)
+        let m = table.layout.metrics
+        let cellRect = table.rect(of: short)
+        expect(table.contentShift(of: short) <= cellRect.height - 2 * m.padY - table.contentHeight(row: 0, column: 1))
+        // While the title bar shows, what sticks to the top of the note moves down out from under it.
+        clip.scroll(to: NSPoint(x: 0, y: view.convert(NSPoint(x: 0, y: rowTop + 20), from: table).y))
+        view.enclosingScrollView?.reflectScrolledClipView(clip)
+        let sticky = table.stickyOffset
+        view.titleBarCover = 28
+        expect(table.stickyOffset == sticky + 28)
+        view.titleBarCover = 0
+        expect(table.stickyOffset == sticky)
+        // A table below the bar isn't moved by it.
+        clip.scroll(to: .zero)
+        view.enclosingScrollView?.reflectScrolledClipView(clip)
+        let top = view.convert(NSPoint.zero, from: table).y
+        view.titleBarCover = max(0, top - 10)
+        expect(table.stickyOffset == 0)
+    }
+
     private func menuItem(_ action: Selector) -> NSMenuItem {
         NSMenuItem(title: "", action: action, keyEquivalent: "")
     }
@@ -377,4 +427,5 @@ let tableImageChecks: [(String, () throws -> Void)] = [
     ("TableImageTests.croppingACellsImage", { try TableImageTests().croppingACellsImage() }),
     ("TableImageTests.severalImagesCopiedOrDraggedOut", { try TableImageTests().severalImagesCopiedOrDraggedOut() }),
     ("TableImageTests.cellBeingEditedKeepsItsMenuAndCropCursor", { try TableImageTests().cellBeingEditedKeepsItsMenuAndCropCursor() }),
+    ("TableImageTests.shortContentsStayInSightInTallRows", { try TableImageTests().shortContentsStayInSightInTallRows() }),
 ]

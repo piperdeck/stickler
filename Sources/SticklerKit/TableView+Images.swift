@@ -172,7 +172,7 @@ extension TableView {
     func imageRect(of cell: Cell) -> NSRect? {
         guard cell.row < content.rowCount, cell.column < content.columnCount,
               let image = content.image(row: cell.row, column: cell.column) else { return nil }
-        return layout.imageRect(image, inCell: rect(of: cell))
+        return layout.imageRect(image, inCell: rect(of: cell)).offsetBy(dx: 0, dy: contentShift(of: cell))
     }
 
     /// ⌘-dragging an edge of a cell's image crops it, and ⌘-double-clicking it shows the whole

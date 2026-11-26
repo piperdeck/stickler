@@ -1063,6 +1063,16 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         checkboxHoverArea = area
     }
 
+    /// How much of the top of the visible text the title bar covers while it's showing (none
+    /// while it's hidden). Tables keep what sticks to the top of the note below it, so their
+    /// handles and frozen rows can still be reached.
+    var titleBarCover: CGFloat = 0 {
+        didSet {
+            guard titleBarCover != oldValue else { return }
+            for table in tableViews.values { table.updateStickiness() }
+        }
+    }
+
     /// Height of the strip along the top of the visible text that something else (the hover
     /// title bar) is covering. The pointer there is an arrow, not an I-beam.
     var coveredTopHeight: CGFloat = 0 {
