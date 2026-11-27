@@ -24,6 +24,11 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …).
   - Or hold ⌘ and drag an image's edge or corner to crop it in one go.
   - The note lays the image out as it'll be while you drag, so the edge you drag stays put and the image moves around it. An image that fills the width keeps filling it.
   - Remove Crop, or ⌘-double-clicking the image, shows the whole image again. Copying or saving a cropped image gives other apps just the part that's shown.
+- Numbered lists:
+  - Type a list's first label and a space at the start of a line (`1. `, `a) `, `(i) `, `A. `…), or `:numlist`, or press ⇧⌘8 for the selected lines. Return adds the next number, Tab nests a new list that starts from the beginning, and ⇧Tab moves an item back out to carry on the list there.
+  - Click a number to choose its sequence, continuing the numbered list above or starting over, and its style: numbers, roman numerals or letters, with a dot, `)`, both parentheses, a dash, nothing, or in a circle or a square, on a background in grey or a color. Each choice is drawn just as it will look, and the style applies to the whole list.
+  - Settings ▸ Widgets sets how new lists look at each of the first three levels of indentation.
+  - A list whose labels are wider than usual moves its text along to keep it lined up. Copied to other apps and exported, numbered lists become `1. ` lines, and pasting lines like those makes numbered lists again.
 
 ## 0.3.1 - 2026-11-20
 
