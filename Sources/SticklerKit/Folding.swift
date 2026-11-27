@@ -332,12 +332,20 @@ extension NoteTextView {
     static let chevronPadding: CGFloat = 3
 
     /// The stretch of thread lines left out around the chevron of `para`, in view coordinates:
-    /// the chevron and some room around it, and up to the top of its line at least, so a
-    /// thread starting at that line never shows above it.
+    /// the chevron and the same room above and below it. When its thread starts at that line,
+    /// the gap reaches up to the top of the line, so none of the thread shows above it.
     func threadGap(forParagraph para: NSRange) -> NSRect? {
         guard let rect = chevronRect(forParagraph: para) else { return nil }
         let pad = Self.chevronPadding
         var gap = rect.insetBy(dx: -pad, dy: -pad)
+        let lm = noteLayoutManager
+        let depth = lm.threadDepth(ofParagraph: para)
+        if depth > 0, para.location > 0 {
+            // The line shown above (past anything collapsed) carries the thread on down to it.
+            var above = para.location - 1
+            if let hidden = foldedRanges.first(where: { NSLocationInRange(above, $0) }) { above = max(0, hidden.location - 1) }
+            if lm.threadDepth(ofParagraph: ns.paragraphRange(for: NSRange(location: above, length: 0))) >= depth { return gap }
+        }
         let glyph = noteLayoutManager.glyphIndexForCharacter(at: para.location)
         if glyph < noteLayoutManager.numberOfGlyphs {
             let top = noteLayoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil, withoutAdditionalLayout: true).minY
