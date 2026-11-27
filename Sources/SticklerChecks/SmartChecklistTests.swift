@@ -346,6 +346,24 @@ struct SmartChecklistTests {
         expect(e.view.selectedRanges.map(\.rangeValue) == pieces)
     }
 
+    /// Typing on the line after a Done section that ends the note: the caret moves on past what's typed.
+    func typingAfterADoneSectionAtTheEndOfTheNote() {
+        let e = Editor.smart()
+        e.type("-[eggs\nmilk")
+        e.check(line: 0)
+        expect(e.checklist == ["[ ] milk", "Done", "[x] eggs", ""])
+        let end = (e.text as NSString).length
+        e.select(end)
+        e.type("xy")
+        expect(e.checklist == ["[ ] milk", "Done", "[x] eggs", "xy"])
+        expect(e.caret == end + 2)
+        // And it can be put anywhere in that line.
+        e.select(end + 1)
+        expect(e.caret == end + 1)
+        e.event { e.view.moveRight(nil) }
+        expect(e.caret == end + 2)
+    }
+
     func deleteAtTheEndOfTheHeaderDeletesTheSection() {
         let e = Editor.smart(["[ ] a", "[ ] b", "after"])
         e.check(line: 1)
@@ -410,9 +428,11 @@ struct SmartChecklistTests {
     ("SmartChecklistTests.turningItOnPutsCheckedItemsAway", { SmartChecklistTests().turningItOnPutsCheckedItemsAway() }),
     ("SmartChecklistTests.pastedCopiesGetTheirOwnIDs", { try SmartChecklistTests().pastedCopiesGetTheirOwnIDs() }),
     ("SmartChecklistTests.typingACheckedItemPutsItAway", { SmartChecklistTests().typingACheckedItemPutsItAway() }),
+    ("SmartChecklistTests.typingAfterADoneSectionAtTheEndOfTheNote", { SmartChecklistTests().typingAfterADoneSectionAtTheEndOfTheNote() }),
     ("SmartChecklistTests.theCaretStaysOffDoneItems", { SmartChecklistTests().theCaretStaysOffDoneItems() }),
     ("SmartChecklistTests.deleteAtTheEndOfTheHeaderDeletesTheSection", { SmartChecklistTests().deleteAtTheEndOfTheHeaderDeletesTheSection() }),
     ("SmartChecklistTests.deleteOnTheEmptyLineAfterADoneSectionGoesToItsHeader", { SmartChecklistTests().deleteOnTheEmptyLineAfterADoneSectionGoesToItsHeader() }),
     ("SmartChecklistTests.theDeleteButtonDeletesAnItemAndWhatsUnderIt", { SmartChecklistTests().theDeleteButtonDeletesAnItemAndWhatsUnderIt() }),
     ("SmartChecklistTests.checkedItemsStayPutWithTheSettingOff", { SmartChecklistTests().checkedItemsStayPutWithTheSettingOff() }),
 ]
+

@@ -410,8 +410,11 @@ extension NoteTextView {
         guard smartChecklistsEnabled, ranges.count == 1, let r = ranges.first?.rangeValue, r.length == 0 else { return ranges }
         guard let section = SmartChecklists.doneSections(in: ownedStorage).first(where: {
             let items = NSMaxRange(ns.paragraphRange(for: NSRange(location: $0.header, length: 0)))
+            // The end of the note is on the section's last item when the section ends the note
+            // (on a line of its own); after a line below the section, it's on that line.
             return r.location >= items && (r.location < NSMaxRange($0.range)
-                || (r.location == ns.length && !LineParser.isNewline(ns.character(at: ns.length - 1))))
+                || (r.location == ns.length && NSMaxRange($0.range) == ns.length
+                    && !LineParser.isNewline(ns.character(at: ns.length - 1))))
         }) else { return ranges }
         let headerEnd = LineParser.parse(ns, paragraphContaining: section.header).contentEnd
         let after = NSMaxRange(section.range)
