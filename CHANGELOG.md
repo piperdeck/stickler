@@ -55,6 +55,7 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …).
   - Struck-through text is a little fainter than quoted text, and while what you type will be struck through, a small ~ crosses the middle of the caret (thicker when bold, level when italic). Like bold, it stays on its line.
   - It's saved with the note, copied and pasted with its text, and exported and copied to other apps as `~~Markdown~~` (and as strikethrough in rich text). Code is never struck through.
 - Clear Formatting (⌘\\), in the Format menu and just below Format on right-clicking, takes bold, italic, strikethrough and highlighting off the selection, off what's typed next, or off all the text of selected table cells. Code, headings, lists, quotes and links stay.
+- Delete Note…, in red at the bottom of a note's ⋯ menu, deletes the note for good instead of archiving it, after asking first.
 
 ## 0.3.1 - 2026-11-20
 
