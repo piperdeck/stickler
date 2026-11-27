@@ -1,9 +1,12 @@
 import AppKit
 
-/// Watches the clipboard for a note holding a `:paste`. It only runs while the note is open
-/// on screen, and only looks at the clipboard's change count until something new is copied.
+/// Watches the clipboard for a note holding a `:paste`. It runs while the note is open (on
+/// screen or not: hidden with the app, say), and only looks at the clipboard's change count
+/// until something new is copied.
 final class ClipboardWatch {
     var timer: Timer?
+    /// Stops the watch when the note's window closes.
+    var closeObserver: NSObjectProtocol?
     /// Redraws the widgets' pulsing dots while watching.
     var pulse: Timer?
     /// The clipboard's change count when it was last looked at.
@@ -12,6 +15,8 @@ final class ClipboardWatch {
     var isRunning: Bool { timer != nil }
 
     func stop() {
+        if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
+        closeObserver = nil
         timer?.invalidate()
         timer = nil
         pulse?.invalidate()
@@ -19,6 +24,7 @@ final class ClipboardWatch {
     }
 
     deinit {
+        if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
         timer?.invalidate()
         pulse?.invalidate()
         // The menu bar icon goes once nothing is left watching.
@@ -77,6 +83,13 @@ extension NoteTextView {
         }
         RunLoop.main.add(pulse, forMode: .common)
         clipboardWatch.pulse = pulse
+        // A closed note's window lingers, still holding the note. Merely being off screen (the
+        // app hidden, or the window not yet shown as the app starts) doesn't stop the watch,
+        // since nothing would start it again when the note comes back.
+        clipboardWatch.closeObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.stopClipboardWatch() }
+        }
     }
 
     private func stopClipboardWatch() {
@@ -86,8 +99,7 @@ extension NoteTextView {
     }
 
     private func clipboardTick() {
-        // A closed note's window lingers; once it's gone from the screen the watch stops.
-        guard let window, window.isVisible || window.isMiniaturized, isEditable else { return stopClipboardWatch() }
+        guard window != nil, isEditable else { return stopClipboardWatch() }
         checkClipboard()
     }
 
