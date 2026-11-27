@@ -8,6 +8,10 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …).
 
 ## Unreleased
 
+### Tweaks
+
+- The right-click menu starts with Format, which now holds Highlight, with its colors (and Remove Highlight) under Highlight Color just below it. Right-clicking a highlight without selecting it still recolors or removes all of it, from Format ▸ Highlight Color.
+
 ### Features
 
 - Highlighting, in yellow, green, blue, pink or purple, each readable on every note color in light and dark mode:
@@ -24,6 +28,11 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …).
   - Or hold ⌘ and drag an image's edge or corner to crop it in one go.
   - The note lays the image out as it'll be while you drag, so the edge you drag stays put and the image moves around it. An image that fills the width keeps filling it.
   - Remove Crop, or ⌘-double-clicking the image, shows the whole image again. Copying or saving a cropped image gives other apps just the part that's shown.
+- Strikethrough, in notes and table cells:
+  - ⇧⌘X, Format ▸ Strikethrough, the right-click menu's Format submenu, or the Strikethrough button in the title bar, just after Italic.
+  - Struck-through text is a little fainter than quoted text, and while what you type will be struck through, a small ~ crosses the middle of the caret (thicker when bold, level when italic). Like bold, it stays on its line.
+  - It's saved with the note, copied and pasted with its text, and exported and copied to other apps as `~~Markdown~~` (and as strikethrough in rich text). Code is never struck through.
+- Clear Formatting (⌘\\), in the Format menu and just below Format on right-clicking, takes bold, italic, strikethrough and highlighting off the selection, off what's typed next, or off all the text of selected table cells. Code, headings, lists, quotes and links stay.
 
 ## 0.3.1 - 2026-11-20
 
