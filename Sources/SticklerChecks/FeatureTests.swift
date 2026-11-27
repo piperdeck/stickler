@@ -518,7 +518,8 @@ struct SettingsTests {
         // A size typed into Settings resizes it, keeping its top edge.
         let top = window.frame.maxY
         settings.defaultNoteHeight = 400
-        app.wait(0.1)
+        let t0 = Date()
+        while window.contentRect(forFrameRect: window.frame).height != 400, Date().timeIntervalSince(t0) < 2 { app.wait(0.02) }
         expect(window.contentRect(forFrameRect: window.frame).size == NSSize(width: 512, height: 400))
         expect(window.frame.maxY == top)
         expect(settings.defaultNoteSize == NSSize(width: 512, height: 400))

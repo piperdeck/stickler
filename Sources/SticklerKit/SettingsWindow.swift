@@ -28,11 +28,17 @@ final class SettingsWindowController: NSWindowController {
         let window = NSWindow(contentViewController: tabs)
         // Like other apps' settings, the window is titled by the tab showing.
         window.title = tabs.tabViewItems[0].label
-        window.styleMask = [.titled, .closable]
+        // Taller or shorter, by hand; a tab longer than the window scrolls.
+        window.styleMask = [.titled, .closable, .resizable]
         window.toolbarStyle = .preference
         window.isReleasedWhenClosed = false
         window.tabbingMode = .disallowed
         super.init(window: window)
+        NotificationCenter.default.addObserver(forName: NSWindow.didEndLiveResizeNotification, object: window,
+                                               queue: .main) { [tabs] _ in
+            // Easing between tabs counts as a live resize too.
+            if !tabs.isEasing { tabs.chosenHeight = window.frame.height }
+        }
     }
 
     /// SwiftUI sizes the form only once it's laid out, and the window grows downward from its
@@ -45,11 +51,13 @@ final class SettingsWindowController: NSWindowController {
         let screen = NSApp.keyWindow?.screen ?? NSScreen.main ?? window.screen
         guard let visible = screen?.visibleFrame else { window.center(); return }
         var frame = window.frame
-        frame.size.height = min(frame.height, visible.height)
+        frame.size.height = min(frame.height, visible.height, tabs.chosenHeight ?? .infinity)
         frame.origin.x = visible.midX - frame.width / 2
         // A little above center, as NSWindow.center() places windows.
         frame.origin.y = visible.minY + max(0, (visible.height - frame.height) * 2 / 3)
         window.setFrame(frame, display: false)
+        if tabs.chosenHeight == nil { tabs.chosenHeight = frame.height }
+        SettingsTabViewController.limitResizing(of: window, to: controller)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -329,23 +337,36 @@ struct StampFormatSection: View {
 }
 
 /// Switching tabs eases the window to the new tab's size, keeping its top edge where it is
-/// (and the window on screen), while the new tab fades in, rather than snapping.
+/// (and the window on screen), while the new tab fades in, rather than snapping. A tab taller
+/// than the window doesn't make it grow: it's no taller than it opened, or than it was last
+/// made by hand, and the tab scrolls.
 final class SettingsTabViewController: NSTabViewController {
     static let resizeDuration: TimeInterval = 0.22
+
+    /// The window's height as it opened or was last made by hand.
+    var chosenHeight: CGFloat?
+    private(set) var isEasing = false
 
     override func tabView(_ tabView: NSTabView, didSelect item: NSTabViewItem?) {
         super.tabView(tabView, didSelect: item)
         guard let controller = item?.viewController, let window = controller.view.window else { return }
         let view = controller.view
-        let target = Self.frame(fitting: controller, in: window)
-        guard target != window.frame else { return }
-        guard window.isVisible else { return window.setFrame(target, display: false) }
+        let target = Self.frame(fitting: controller, in: window, atMost: chosenHeight)
+        // The window can't be moved past its limits, even by hand; set them for the new tab once it's there.
+        window.contentMaxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
+        window.contentMinSize = .zero
+        let limit = { Self.limitResizing(of: window, to: controller) }
+        guard target != window.frame else { return limit() }
+        guard window.isVisible else { window.setFrame(target, display: false); return limit() }
         view.alphaValue = 0
+        isEasing = true
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = Self.resizeDuration
             context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             window.animator().setFrame(target, display: true)
-        }, completionHandler: {
+        }, completionHandler: { [weak self] in
+            self?.isEasing = false
+            limit()
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = 0.12
                 view.animator().alphaValue = 1
@@ -353,12 +374,13 @@ final class SettingsTabViewController: NSTabViewController {
         })
     }
 
-    /// The window frame that fits `view`'s content, with the top edge kept and the whole
-    /// window on its screen.
-    static func frame(fitting controller: NSViewController, in window: NSWindow) -> NSRect {
+    /// The window frame that fits `view`'s content, no taller than `height`, with the top
+    /// edge kept and the whole window on its screen.
+    static func frame(fitting controller: NSViewController, in window: NSWindow, atMost height: CGFloat? = nil) -> NSRect {
         let size = contentSize(of: controller)
         guard size.width > 0, size.height > 0 else { return window.frame }
         var frame = window.frameRect(forContentRect: NSRect(origin: .zero, size: size))
+        if let height { frame.size.height = min(frame.height, height) }
         frame.origin = NSPoint(x: window.frame.minX, y: window.frame.maxY - frame.height)
         if let visible = window.screen?.visibleFrame {
             frame.size.height = min(frame.height, visible.height)
@@ -366,6 +388,14 @@ final class SettingsTabViewController: NSTabViewController {
             if frame.maxY > visible.maxY { frame.origin.y = visible.maxY - frame.height }
         }
         return frame
+    }
+
+    /// By hand the window keeps its width, and goes no taller than the tab's form.
+    static func limitResizing(of window: NSWindow, to controller: NSViewController) {
+        let size = contentSize(of: controller)
+        guard size.width > 0, size.height > 0 else { return }
+        window.contentMinSize = NSSize(width: size.width, height: min(size.height, 160))
+        window.contentMaxSize = size
     }
 
     /// The size a tab's form wants to be.

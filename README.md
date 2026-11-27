@@ -119,7 +119,7 @@ In a table, ⌘-click puts another cursor in a cell (the one you're typing in, o
 
 ## Settings
 
-Stickler ▸ Settings… (⌘,) has four sections, each scrolling when the screen is too short for it. **General** holds:
+Stickler ▸ Settings… (⌘,) has four sections. The window can be made taller or shorter by hand, and switching to a longer section doesn't make it grow: a section taller than the window (or the screen) scrolls. **General** holds:
 
 - **Auto-hide title bars** (on by default): turned off, every note keeps its title bar showing, with the text starting below it.
 - **Automatically close quotation marks and brackets** (on by default): quotation marks, brackets and backticks close themselves as you type. With Edit ▸ Substitutions ▸ Smart Quotes on, quotation marks pair as curly ones (except in code).

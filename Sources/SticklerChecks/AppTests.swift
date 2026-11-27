@@ -311,33 +311,39 @@ struct AppTests {
         guard let window = controller.window, let visible = window.screen?.visibleFrame else { return expect(false) }
         expect(window.frame.height > 200)
         expect(visible.contains(window.frame))
-        // Other tabs fit on screen too. Switching eases the window to the new size, keeping its
-        // top edge (where there's room), rather than snapping to it.
+        expect(window.styleMask.contains(.resizable))
+        // Switching eases the window to the new tab's size, keeping its top edge, rather than
+        // snapping to it; but a taller tab doesn't make the window grow, and scrolls instead.
         let general = window.frame
-        controller.show(tab: "Export")
-        expect(window.frame == general)
-        wait(0.5)
-        let export = window.frame
-        expect(export.maxY == general.maxY)
-        expect(visible.contains(export))
-        // On a short screen both tabs are cut to its height, so there's no change of size to ease.
-        let bothFillScreen = export.height == visible.height && general.height == visible.height
-        expect(export.height > 150 && (bothFillScreen || export.height != general.height))
-        controller.show(tab: "General")
-        wait(0.08)
-        if !bothFillScreen {
-            expect(window.frame.height > min(export.height, general.height) && window.frame.height < max(export.height, general.height))
-        }
-        wait(0.5)
-        expect(window.frame == general)
-        // A tab taller than the screen is cut to it, and scrolls.
-        for tab in ["Appearance", "Widgets"] {
+        for tab in ["Export", "Appearance", "Widgets"] {
+            let before = window.frame
             controller.show(tab: tab)
+            expect(window.frame == before)
             wait(0.5)
+            expect(window.frame.maxY == general.maxY)
+            expect(window.frame.height <= general.height && window.frame.height > 150)
             expect(visible.contains(window.frame))
         }
+        let widgets = window.frame
         controller.show(tab: "General")
         wait(0.5)
+        expect(window.frame == general)
+        // Made shorter by hand, it stays that short; a short tab still shrinks it to fit.
+        var shorter = general
+        shorter.size.height -= 60
+        shorter.origin.y += 60
+        window.setFrame(shorter, display: false)
+        NotificationCenter.default.post(name: NSWindow.didEndLiveResizeNotification, object: window)
+        controller.show(tab: "Widgets")
+        wait(0.5)
+        expect(window.frame.height == min(shorter.height, widgets.height))
+        expect(window.contentMaxSize.height >= window.contentRect(forFrameRect: window.frame).height)
+        controller.show(tab: "General")
+        wait(0.5)
+        expect(window.frame.height == shorter.height)
+        // Put back for the next check.
+        window.setFrame(general, display: false)
+        NotificationCenter.default.post(name: NSWindow.didEndLiveResizeNotification, object: window)
     }
 
     func clickingCircleTogglesCheckbox() {
