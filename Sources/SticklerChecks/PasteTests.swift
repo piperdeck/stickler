@@ -64,6 +64,33 @@ struct PasteWidgetTests {
         expect(wrote)
         expect(shown(e) == "first\n<w>\n<w>\nlast")
         expect(e.view.textStorage!.attribute(.attachment, at: 6, effectiveRange: nil) is ImageAttachment)
+
+        // A browser copying a large image says so before the picture is written, and writing
+        // it doesn't count as a new copy: it's looked at again until it's there.
+        c.pb.clearContents()
+        c.pb.declareTypes([.png, .html], owner: nil)
+        c.pb.setString("<img src=\"https://example.com/b.png\">", forType: .html)
+        let count = c.pb.changeCount
+        e.event { wrote = e.view.checkClipboard() }
+        expect(!wrote)
+        expect(shown(e) == "first\n<w>\n<w>\nlast")
+        c.pb.setData(ImageTests.png(width: 30, height: 30), forType: .png)
+        expect(c.pb.changeCount == count)
+        e.event { wrote = e.view.checkClipboard() }
+        expect(wrote)
+        expect(shown(e) == "first\n<w>\n<w>\n<w>\nlast")
+        // Once written, it isn't written again.
+        e.event { wrote = e.view.checkClipboard() }
+        expect(!wrote)
+        // Nor is a copy that never has anything to write, once a little while has gone by.
+        c.pb.clearContents()
+        c.pb.setString("  ", forType: .string)
+        e.event { _ = e.view.checkClipboard() }
+        expect(e.view.clipboardWatch.retryUntil != nil)
+        e.view.clipboardWatch.retryUntil = Date().addingTimeInterval(-1)
+        c.pb.setString("late", forType: .string)
+        e.event { wrote = e.view.checkClipboard() }
+        expect(!wrote)
     }
 
     func insertsLinesGoingUp() {
