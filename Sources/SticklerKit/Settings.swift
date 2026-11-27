@@ -43,6 +43,7 @@ public final class Settings: ObservableObject {
         static let stampCustomDateTime = "stampCustomDateTime"
         static let stampCustomDate = "stampCustomDate"
         static let numlistLevels = "numlistLevels"
+        static let pdfStylesheetPath = "pdfStylesheetPath"
     }
 
     private func changed() {
@@ -183,6 +184,18 @@ public final class Settings: ObservableObject {
     public var smartChecklists: Bool {
         get { defaults.bool(forKey: Key.smartChecklists) }
         set { set(newValue, Key.smartChecklists) }
+    }
+
+    // MARK: Export
+
+    /// Where the stylesheet for PDF and HTML export is (a `~` stands for the home folder).
+    /// Empty: `ExportStyles.defaultPath`.
+    public var pdfStylesheetPath: String {
+        get { string(Key.pdfStylesheetPath) ?? ExportStyles.defaultPath }
+        set {
+            let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            set(trimmed.isEmpty || trimmed == ExportStyles.defaultPath ? nil : trimmed, Key.pdfStylesheetPath)
+        }
     }
 
     // MARK: Widgets
