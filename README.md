@@ -64,7 +64,7 @@ scripts/build.sh install    # also copies it to /Applications
 | Move lines up or down | ⌥↑ / ⌥↓ (moves the line with the caret, or every line the selection touches). The lines nested under them come along, and they hop over a line at their own level together with whatever is nested under it, never landing in between |
 | End a list or quote | Press Return on an empty item or quote line |
 | Archive a note | Close it (⌘W) |
-| Export a note as a Markdown text file | ⌘E, or Export… in the ⋯ menu. Pick .md, .txt or an extension of your own |
+| Export a note as a Markdown text file or a PDF | ⌘E, or Export… in the ⋯ menu. Pick .md, .txt, .pdf or an extension of your own |
 | Show a note's file in the Finder | Show in Finder in the ⋯ menu |
 | Search the archive | ⇧⌘A |
 | Show only archived notes with a tag | Pick it from the # menu in the archive's toolbar, or type `#` and the tag in the search field |
@@ -118,6 +118,8 @@ In the archive, double-click a note (or press Return) to put it back on the desk
 ## Exporting
 
 An exported note is plain text in Markdown, whichever extension it's given: headings keep their `#` marks, lists become `- `, `- [ ] ` and `- [x] `, quotes stay `> ` (a quote nested in another becomes `> > `), bold and italic are written as `**` and `*`, highlights as `==`, links as `[title](address)`, tags as `#tag`, widgets as their names, rules as `---`, date stamps between square brackets (`[2026-11-19 14:30]`) and tables as Markdown tables (a line break in a cell as `<br>`). Images are left out. Use Selection for Find is ⌥⌘E, since ⌘E exports.
+
+A PDF looks like the note: its font, headings, lists and checkboxes, link chips, images, widgets with their answers and highlights, and tables (without their grab handles), slightly smaller than on screen, as print usually is. It's laid out on Letter or A4 pages, whichever your region uses, with three-quarter-inch margins, and lines, table rows and images are never cut in two between pages (unless one is taller than a page); a heading at the foot of a page moves over to the next. Pages are white, or the note's color with **Note color background** ticked, and always in light mode. Collapsed sections are printed open. A table too wide for the page shrinks the whole note to fit, down to half size. Link chips, and web addresses written out in the text, can be clicked in the PDF.
 
 ## Note widgets
 
