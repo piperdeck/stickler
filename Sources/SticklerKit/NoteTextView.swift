@@ -29,6 +29,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     var checklistTidyScheduled = false
     /// The Done section under the pointer, whose chevron and menu button show.
     weak var hoveredDone: DoneBlock?
+    /// Where the checked item under the pointer starts; its ✕ shows.
+    var hoveredDoneItem: Int?
     /// Whether the text carries highlights or answers from widgets, which must be cleared
     /// when the last widget goes.
     var hasWidgetDecorations = false
@@ -253,6 +255,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         isRestyling = false
         hoveredFold = nil
         hoveredDone = nil
+        hoveredDoneItem = nil
         checklistsConformed = false
         clearExtraCursors()
         headingCache = nil
@@ -987,6 +990,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         // An answer isn't text, so there's nothing to delete; Delete just lets go of it.
         if selectedAnswer != nil { selectedAnswer = nil; return }
         if !hasMarkedText(), filterOperations(typing: "") { return }
+        if deleteBackwardAroundDone() { return }
         let sel = selectedRange()
         dashBulletCaret = nil
         if sel.length == 0, selectedRanges.count == 1, !hasMarkedText() {
@@ -1047,6 +1051,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             revealFolds(containing: adjusted.map(\.rangeValue))
         }
         adjusted = adjustingForFolds(adjusted, from: selectedRange())
+        if !stillSelecting { adjusted = keepingCaretOffDoneItems(adjusted, from: selectedRange().location) }
         if adjusted.count == 1, let r = adjusted.first?.rangeValue, r.length == 0, r.location <= ns.length {
             let prefix = linePrefix(containing: r.location)
             if prefix.length > 0, r.location >= prefix.start, r.location < prefix.contentStart {
@@ -1143,6 +1148,10 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         tagMakingPaused = false
         let point = convert(event.locationInWindow, from: nil)
         if !event.modifierFlags.contains(.control), handleImageMouseDown(event, at: point) { return }
+        if event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty, let item = doneItemDelete(at: point) {
+            deleteDoneItem(at: item)
+            return
+        }
         if event.modifierFlags.intersection([.shift, .command, .control]).isEmpty, let header = doneHeader(at: point) {
             if isEditable, header.menu.contains(point) {
                 showDoneMenu(header: header.paragraph.location, at: header.menu)
@@ -1294,6 +1303,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             setHoveredChip(nil)
             setHoveredFold(nil)
             setHoveredDone(nil)
+            setHoveredDoneItem(nil)
             if showingHandCursor { NSCursor.arrow.set() }
             showingHandCursor = false
             return
@@ -1304,9 +1314,11 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         setHoveredStamp(hoveredStamp?.attachment)
         setHoveredFold(foldableParagraph(at: point))
         setHoveredDone(hoveredDoneSection(at: point))
+        setHoveredDoneItem(isEditable ? doneItem(at: point)?.start : nil)
         let overCheckbox = (isEditable && (checkboxParagraph(at: point) != nil || widgetArrow(at: point) != nil || optionsChip(at: point) != nil
                                            || hoveredStamp != nil || numlistLabel(at: point) != nil))
             || hoveredChip != nil || chevronParagraph(at: point) != nil || doneHeader(at: point) != nil
+            || doneItemDelete(at: point) != nil
         var cursor: NSCursor? = overCheckbox ? .pointingHand : nil
         if let hit = image(at: point) {
             cursor = isEditable ? hit.edge?.cursor ?? .arrow : .arrow
@@ -1325,6 +1337,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         setHoveredStamp(nil)
         setHoveredFold(nil)
         setHoveredDone(nil)
+        setHoveredDoneItem(nil)
         if showingHandCursor { NSCursor.arrow.set() }
         showingHandCursor = false
     }

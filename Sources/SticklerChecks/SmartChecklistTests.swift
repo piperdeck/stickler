@@ -55,9 +55,10 @@ extension Editor {
     /// Clicks line `n`'s checkbox (by its menu command, with the caret on the line).
     func check(line n: Int, withChildren: Bool = false) {
         // Only an item that shows can be clicked.
-        let end = LineParser.parse(text as NSString, paragraphContaining: lineStart(n)).contentEnd
-        view.revealFolds(containing: [NSRange(location: end, length: 0)])
-        select(end)
+        let line = LineParser.parse(text as NSString, paragraphContaining: lineStart(n))
+        view.revealFolds(containing: [NSRange(location: line.contentEnd, length: 0)])
+        // A caret can't sit on a Done section's items, but their text can be selected.
+        select(line.contentStart, line.contentEnd - line.contentStart)
         event { withChildren ? view.toggleCheckedWithChildren(nil) : view.toggleChecked(nil) }
     }
 
@@ -151,8 +152,8 @@ struct SmartChecklistTests {
         e.check(line: 0)
         e.view.toggleFold(atParagraph: e.lineStart(1))
         let before = e.checklist
-        // Typing, deleting and Tab inside it do nothing.
-        e.select(LineParser.parse(e.text as NSString, paragraphContaining: e.lineStart(3)).contentEnd)
+        // Typing, deleting and Tab over a selection inside it do nothing.
+        e.select(e.lineStart(3) + 4, 1)
         e.type("z")
         e.backspace()
         e.tab()
@@ -323,6 +324,70 @@ struct SmartChecklistTests {
         e.check(line: 0)
         expect(e.checklist == ["[x] a", "[ ] b"])
     }
+
+    func theCaretStaysOffDoneItems() {
+        let e = Editor.smart(["[ ] a", "[ ] b", "[ ] c", "after"])
+        e.check(line: 1)
+        e.check(line: 1)
+        expect(e.checklist == ["[ ] a", "Done", "[x] b", "[x] c", "after"])
+        e.view.toggleFold(atParagraph: e.lineStart(1))
+        let headerEnd = e.lineStart(2) - 1
+        // Going down onto one goes past the section; going up stops at the end of the header.
+        e.select(headerEnd)
+        e.select(e.lineStart(3) + 5)
+        expect(e.caret == e.lineStart(4))
+        e.select(e.lineStart(2) + 4)
+        expect(e.caret == headerEnd)
+        // Selecting text there, in one piece or several, still works.
+        e.select(e.lineStart(2) + 4, 5)
+        expect(e.view.selectedRange() == NSRange(location: e.lineStart(2) + 4, length: 5))
+        let pieces = [NSRange(location: e.lineStart(2) + 4, length: 1), NSRange(location: e.lineStart(3) + 4, length: 1)]
+        e.view.setSelectedRanges(pieces.map { NSValue(range: $0) }, affinity: .downstream, stillSelecting: false)
+        expect(e.view.selectedRanges.map(\.rangeValue) == pieces)
+    }
+
+    func deleteAtTheEndOfTheHeaderDeletesTheSection() {
+        let e = Editor.smart(["[ ] a", "[ ] b", "after"])
+        e.check(line: 1)
+        expect(e.checklist == ["[ ] a", "Done", "[x] b", "after"])
+        e.select(e.lineStart(2) - 1)
+        e.backspace()
+        expect(e.checklist == ["[ ] a", "after"])
+        expect(e.caret == e.lineStart(1) - 1)
+        e.undo.undo()
+        expect(e.checklist == ["[ ] a", "Done", "[x] b", "after"])
+    }
+
+    func deleteOnTheEmptyLineAfterADoneSectionGoesToItsHeader() {
+        let e = Editor.smart(["[ ] a", "[ ] b", "", "after"])
+        e.check(line: 1)
+        expect(e.checklist == ["[ ] a", "Done", "[x] b", "", "after"])
+        e.select(e.lineStart(3))
+        e.backspace()
+        expect(e.checklist == ["[ ] a", "Done", "[x] b", "after"])
+        expect(e.caret == e.lineStart(2) - 1)
+        // At the very end of the note the line stays, and the caret still goes up.
+        let f = Editor.smart(["[ ] a", "[ ] b"])
+        f.check(line: 1)
+        expect(f.checklist == ["[ ] a", "Done", "[x] b", ""])
+        f.select(f.text.utf16.count)
+        f.backspace()
+        expect(f.checklist == ["[ ] a", "Done", "[x] b", ""])
+        expect(f.caret == f.lineStart(2) - 1)
+    }
+
+    func theDeleteButtonDeletesAnItemAndWhatsUnderIt() {
+        let e = Editor.smart(["[ ] a", "\t[ ] a1", "[ ] b", "[ ] c"])
+        e.check(line: 0)
+        e.check(line: 0)
+        expect(e.checklist == ["[ ] c", "Done", "[x] a", "\t[x] a1", "[x] b", ""])
+        e.event { e.view.deleteDoneItem(at: e.lineStart(2)) }
+        expect(e.checklist == ["[ ] c", "Done", "[x] b", ""])
+        e.event { e.view.deleteDoneItem(at: e.lineStart(2)) }
+        expect(e.checklist == ["[ ] c", ""])
+        e.undo.undo()
+        expect(e.checklist == ["[ ] c", "Done", "[x] b", ""])
+    }
 }
 
 @MainActor let smartChecklistChecks: [(String, () throws -> Void)] = [
@@ -345,5 +410,9 @@ struct SmartChecklistTests {
     ("SmartChecklistTests.turningItOnPutsCheckedItemsAway", { SmartChecklistTests().turningItOnPutsCheckedItemsAway() }),
     ("SmartChecklistTests.pastedCopiesGetTheirOwnIDs", { try SmartChecklistTests().pastedCopiesGetTheirOwnIDs() }),
     ("SmartChecklistTests.typingACheckedItemPutsItAway", { SmartChecklistTests().typingACheckedItemPutsItAway() }),
+    ("SmartChecklistTests.theCaretStaysOffDoneItems", { SmartChecklistTests().theCaretStaysOffDoneItems() }),
+    ("SmartChecklistTests.deleteAtTheEndOfTheHeaderDeletesTheSection", { SmartChecklistTests().deleteAtTheEndOfTheHeaderDeletesTheSection() }),
+    ("SmartChecklistTests.deleteOnTheEmptyLineAfterADoneSectionGoesToItsHeader", { SmartChecklistTests().deleteOnTheEmptyLineAfterADoneSectionGoesToItsHeader() }),
+    ("SmartChecklistTests.theDeleteButtonDeletesAnItemAndWhatsUnderIt", { SmartChecklistTests().theDeleteButtonDeletesAnItemAndWhatsUnderIt() }),
     ("SmartChecklistTests.checkedItemsStayPutWithTheSettingOff", { SmartChecklistTests().checkedItemsStayPutWithTheSettingOff() }),
 ]

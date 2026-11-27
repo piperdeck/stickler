@@ -67,8 +67,8 @@ final class DoneAttachment: NSTextAttachment {
     }
 }
 
-/// Draws a Done section's header across its line: "Done" and how many items it holds, a
-/// faint rule after them, and, while the pointer is over it, a ⋯ menu button at the right.
+/// Draws a Done section's header across its line: "Done" and how many items it holds, and,
+/// while the pointer is over the section, a ⋯ menu button straight after them.
 /// (Its collapse chevron is drawn in the margin, with the other chevrons.)
 final class DoneCell: NSTextAttachmentCell {
     let block: DoneBlock
@@ -103,10 +103,21 @@ final class DoneCell: NSTextAttachmentCell {
         return NSRect(x: 0, y: font.descender.rounded(), width: max(60, lineWidth - 1), height: height)
     }
 
-    /// The ⋯ button, in a cell drawn at `cellFrame`.
-    static func menuRect(inCell cellFrame: NSRect, font: NSFont) -> NSRect {
+    /// The ⋯ button, just after the label, in a cell drawn at `cellFrame`.
+    func menuRect(inCell cellFrame: NSRect, font: NSFont) -> NSRect {
         let side = (font.pointSize * 1.3).rounded()
-        return NSRect(x: cellFrame.maxX - side, y: cellFrame.midY - side / 2, width: side, height: side)
+        let x = cellFrame.minX + ceil(label(font).size().width) + (font.pointSize * 0.35).rounded()
+        return NSRect(x: x, y: (Self.labelCenterY(inCell: cellFrame, font: font) - side / 2).rounded(), width: side, height: side)
+    }
+
+    /// The label's baseline, in a cell drawn at `cellFrame`: the line's own.
+    static func baseline(inCell cellFrame: NSRect, font: NSFont) -> CGFloat {
+        cellFrame.minY + (cellFrame.height - ceil(font.ascender - font.descender)) / 2 + font.ascender
+    }
+
+    /// Halfway up the label's capitals, for lining things up with it.
+    static func labelCenterY(inCell cellFrame: NSRect, font: NSFont) -> CGFloat {
+        baseline(inCell: cellFrame, font: font) - labelFont(for: font).capHeight / 2
     }
 
     override func cellFrame(for textContainer: NSTextContainer, proposedLineFragment lineFrag: NSRect,
@@ -140,25 +151,11 @@ final class DoneCell: NSTextAttachmentCell {
 
     private func draw(_ rect: NSRect, font: NSFont) {
         let text = label(font)
-        let size = text.size()
-        let lineHeight = ceil(font.ascender - font.descender)
         // The label sits on the line's baseline, like the text around it.
-        let labelFont = Self.labelFont(for: font)
-        let baseline = rect.minY + (rect.height - lineHeight) / 2 + font.ascender
-        text.draw(at: NSPoint(x: rect.minX, y: baseline - labelFont.ascender))
-        let menu = Self.menuRect(inCell: rect, font: font)
-        let ruleStart = rect.minX + ceil(size.width) + (font.pointSize * 0.6).rounded()
-        let ruleEnd = (block.isHovered ? menu.minX - font.pointSize * 0.3 : rect.maxX).rounded()
-        if ruleEnd > ruleStart {
-            let y = (baseline - font.xHeight / 2).rounded() + 0.5
-            let rule = NSBezierPath()
-            rule.move(to: NSPoint(x: ruleStart, y: y))
-            rule.line(to: NSPoint(x: ruleEnd, y: y))
-            rule.lineWidth = 1
-            NSColor.labelColor.withAlphaComponent(0.12).setStroke()
-            rule.stroke()
-        }
+        let baseline = Self.baseline(inCell: rect, font: font)
+        text.draw(at: NSPoint(x: rect.minX, y: baseline - Self.labelFont(for: font).ascender))
         guard block.isHovered else { return }
+        let menu = menuRect(inCell: rect, font: font)
         let dot = max(2, (font.pointSize * 0.16).rounded())
         let gap = dot * 1.6
         NSColor.secondaryLabelColor.setFill()
@@ -807,6 +804,7 @@ enum SmartChecklists {
         new.removeAttribute(.stSelectionMark, range: NSRange(location: 0, length: new.length))
         let oldDone = doneSections(in: old).map(\.range)
         let newDone = doneSections(in: new)
+        var movedAway = false
         func place(_ position: Int, mark: Int) -> Int {
             var mapped: Int
             if position <= prefix { mapped = position }
@@ -818,12 +816,16 @@ enum SmartChecklists {
                !oldDone.contains(where: { NSLocationInRange(position, $0) }) {
                 mapped = min(mapped, max(0, section.header - 1))
                 placed = mapped
+                movedAway = true
             }
             return min(placed, b.length)
         }
         let placed = selection.enumerated().map { i, r -> NSRange in
+            movedAway = false
             let start = place(r.location, mark: 2 * i)
-            let end = r.length == 0 ? start : max(start, place(NSMaxRange(r), mark: 2 * i + 1))
+            var end = r.length == 0 ? start : max(start, place(NSMaxRange(r), mark: 2 * i + 1))
+            // A selection whose text went into a Done section becomes a caret where it was.
+            if movedAway { end = start }
             return NSRange(location: start, length: end - start)
         }
         return Change(range: range, replacement: new.attributedSubstring(from: newRange), selection: placed)

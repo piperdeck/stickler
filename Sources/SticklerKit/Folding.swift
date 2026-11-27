@@ -311,7 +311,12 @@ extension NoteTextView {
             ?? style.regular
         // The chevron is the same size at every text size, so it always fits in the margin.
         let size = Self.chevronSize
-        let centerY = line.minY + at.y - font.capHeight / 2
+        var centerY = line.minY + at.y - font.capHeight / 2
+        if doneBlock(at: para.location) != nil, let container = textContainer {
+            // A Done header's label is smaller than the text: the chevron lines up with it.
+            let cell = lm.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container)
+            centerY = DoneCell.labelCenterY(inCell: cell, font: WidgetCell.font(at: prefix.contentStart, in: lm))
+        }
         let x = line.minX + at.x - size - Self.chevronGap
         return NSRect(x: x, y: (centerY - size / 2).rounded(), width: size, height: size)
             .offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
@@ -406,5 +411,6 @@ final class FoldChevronView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         textView?.drawChevrons(in: dirtyRect)
+        textView?.drawDoneItemDelete(in: dirtyRect)
     }
 }
