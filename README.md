@@ -23,6 +23,7 @@ scripts/build.sh install    # also copies it to /Applications
 | Bigger or smaller text (whole note) | ⌘+ / ⌘− (⌘0 resets) |
 | Start a bullet list | Type `*` or `-`, then a space, at the start of a line |
 | Start a checklist | Type `-[` (or `- [`) at the start of a line |
+| Move checked items out of the way | Turn on Smart checklists in Settings. Checking an item checks everything under it and moves it all to a collapsed Done section at the end of its checklist (with a faded copy of any unchecked item it was under). Click Done to open it; unchecking an item there moves it back. Its ⋯ menu unchecks or deletes everything in it |
 | Quote something | Type `>` and a space at the start of a line, or ⌘' (Format ▸ Quote, or the text style button) for the selected lines. Return carries the quote on to the next line; Return on an empty quote line ends it. Tab nests a quote inside the one above it |
 | Start a numbered list | Type a first label and a space at the start of a line (`1. `, `a) `, `(i) `, `A. `…), or `:numlist` and a space (or pick it from the `:` list), or ⇧⌘8 for the selected lines. Return adds the next number, Tab nests a new list that starts from 1, and ⇧Tab (or Return on an empty item) moves it back out to carry on the list there |
 | Start over or continue a numbered list, or change its style | Click one of its numbers |
