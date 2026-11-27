@@ -317,10 +317,38 @@ extension NoteTextView {
             let cell = lm.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container)
             centerY = DoneCell.labelCenterY(inCell: cell, font: WidgetCell.font(at: prefix.contentStart, in: lm))
         }
-        let x = line.minX + at.x - size - Self.chevronGap
+        var x = line.minX + at.x - size - Self.chevronGap
+        let depth = lm.threadDepth(ofParagraph: para)
+        if depth > 0, let container = textContainer {
+            // On a line with thread lines, the chevron sits on its own thread, the tip of the
+            // downward one on the line.
+            x = NoteLayoutManager.threadLineCenter(level: depth, lineStart: line.minX, container: container, style: style) - size / 2
+        }
         return NSRect(x: x, y: (centerY - size / 2).rounded(), width: size, height: size)
             .offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
     }
+
+    /// Room kept clear of thread lines around a chevron.
+    static let chevronPadding: CGFloat = 3
+
+    /// The stretch of thread lines left out around the chevron of `para`, in view coordinates:
+    /// the chevron and some room around it, and up to the top of its line at least, so a
+    /// thread starting at that line never shows above it.
+    func threadGap(forParagraph para: NSRange) -> NSRect? {
+        guard let rect = chevronRect(forParagraph: para) else { return nil }
+        let pad = Self.chevronPadding
+        var gap = rect.insetBy(dx: -pad, dy: -pad)
+        let glyph = noteLayoutManager.glyphIndexForCharacter(at: para.location)
+        if glyph < noteLayoutManager.numberOfGlyphs {
+            let top = noteLayoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil, withoutAdditionalLayout: true).minY
+                + textContainerOrigin.y
+            if top < gap.minY { gap = NSRect(x: gap.minX, y: top, width: gap.width, height: gap.maxY - top) }
+        }
+        return gap
+    }
+
+    /// The thread-line gaps of every chevron showing.
+    var threadGaps: [NSRect] { shownChevronParagraphs().compactMap { threadGap(forParagraph: $0) } }
 
     /// The visible paragraph at `point`'s height, if it can be collapsed.
     func foldableParagraph(at point: NSPoint) -> NSRange? {
@@ -348,7 +376,16 @@ extension NoteTextView {
     /// Chevrons beside collapsed paragraphs (pointing right) and beside the one under the
     /// pointer (pointing down when it's open).
     func drawChevrons(in dirtyRect: NSRect) {
-        guard ownedStorage.length > 0 else { return }
+        for para in shownChevronParagraphs() {
+            guard let rect = chevronRect(forParagraph: para), rect.intersects(dirtyRect) else { continue }
+            drawChevron(para, in: rect)
+        }
+    }
+
+    /// The paragraphs whose chevrons show: collapsed ones, the one under the pointer, and the
+    /// header of the Done section under the pointer.
+    func shownChevronParagraphs() -> [NSRange] {
+        guard ownedStorage.length > 0 else { return [] }
         let folded = foldedRanges
         var paragraphs = FoldParser.sections(in: ownedStorage).map(\.paragraph)
             .filter { para in !folded.contains { NSLocationInRange(para.location, $0) } }
@@ -363,8 +400,11 @@ extension NoteTextView {
            let header = SmartChecklists.doneSections(in: ownedStorage).first(where: { doneBlock(at: $0.header) === hovered }) {
             paragraphs.append(ns.paragraphRange(for: NSRange(location: header.header, length: 0)))
         }
-        for para in paragraphs {
-            guard let rect = chevronRect(forParagraph: para), rect.intersects(dirtyRect) else { continue }
+        return paragraphs
+    }
+
+    private func drawChevron(_ para: NSRange, in rect: NSRect) {
+        do {
             let collapsed = isCollapsed(para)
             let path = NSBezierPath()
             let r = rect.insetBy(dx: rect.width * 0.14, dy: rect.height * 0.14)
@@ -388,7 +428,7 @@ extension NoteTextView {
     func setHoveredFold(_ para: NSRange?) {
         guard para != hoveredFold else { return }
         for old in [hoveredFold, para].compactMap({ $0 }) where NSMaxRange(old) <= ns.length {
-            if let rect = chevronRect(forParagraph: old) { setNeedsDisplay(rect.insetBy(dx: -2, dy: -2)) }
+            if let rect = threadGap(forParagraph: old) { setNeedsDisplay(rect.insetBy(dx: -2, dy: -2)) }
         }
         hoveredFold = para
     }

@@ -256,7 +256,7 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
     private func drawThreadLines(in charRange: NSRange, container: NSTextContainer, at origin: NSPoint) {
         guard let storage = textStorage else { return }
         let ns = storage.string as NSString
-        let width: CGFloat = 1.5
+        let width = Self.threadLineWidth
         var location = ns.paragraphRange(for: NSRange(location: charRange.location, length: 0)).location
         let end = NSMaxRange(charRange)
         var any = false
@@ -282,14 +282,36 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
                 ? threadDepth(ofParagraph: ns.paragraphRange(for: NSRange(location: nextStart, length: 0))) : 0
             // The bottom of the last line's text.
             let textBottom = last.minY + self.location(forGlyphAt: NSMaxRange(glyphs) - 1).y - self.style.regular.descender
-            if !any { Theme.threadLine.setFill(); any = true }
+            if !any {
+                Theme.threadLine.setFill()
+                any = true
+                // Thread lines leave room around the chevrons showing.
+                NSGraphicsContext.saveGraphicsState()
+                let gaps = (firstTextView as? NoteTextView)?.threadGaps ?? []
+                if !gaps.isEmpty {
+                    let clip = NSBezierPath(rect: NSRect(x: -1e5, y: -1e5, width: 2e5, height: 2e5))
+                    for gap in gaps { clip.appendRect(gap) }
+                    clip.windingRule = .evenOdd
+                    clip.addClip()
+                }
+            }
             for level in 1...depth {
-                let x = first.minX + container.lineFragmentPadding + (CGFloat(level) - 0.5) * self.style.indentWidth
+                let x = Self.threadLineCenter(level: level, lineStart: first.minX, container: container, style: self.style)
                 let bottom = level <= nextDepth ? last.maxY : textBottom
-                NSRect(x: (x - width / 2).rounded(), y: first.minY, width: width, height: bottom - first.minY)
+                NSRect(x: x - width / 2, y: first.minY, width: width, height: bottom - first.minY)
                     .offsetBy(dx: origin.x, dy: origin.y).fill()
             }
         }
+        if any { NSGraphicsContext.restoreGraphicsState() }
+    }
+
+    static let threadLineWidth: CGFloat = 1.5
+
+    /// The middle of the thread line at indent `level`, from the left of the line fragment,
+    /// with the line's edges on whole points.
+    static func threadLineCenter(level: Int, lineStart: CGFloat, container: NSTextContainer, style: NoteStyle) -> CGFloat {
+        let x = lineStart + container.lineFragmentPadding + (CGFloat(level) - 0.5) * style.indentWidth
+        return (x - threadLineWidth / 2).rounded() + threadLineWidth / 2
     }
 
     /// Where a quote bar at indent `level` sits, from the left of the line fragment.
