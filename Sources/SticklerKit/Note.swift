@@ -126,6 +126,8 @@ public struct Note: Codable, Identifiable, Equatable {
     public var collapsed: [Int]
     /// The paragraphs (headings) that links point to, each with its id.
     public var anchors: [NoteAnchor]
+    /// Smart checklists' Done section headers, and the items with copies in them.
+    public var checklist: [ChecklistMark]
     public var fontSize: Double
     /// The note's window frame in screen coordinates.
     public var frame: CGRect?
@@ -144,7 +146,7 @@ public struct Note: Codable, Identifiable, Equatable {
     public var archivedAt: Date?
 
     public init(id: UUID = UUID(), text: String = "", bold: [Span] = [], italic: [Span] = [], highlights: [Highlight] = [], links: [NoteLink] = [],
-                images: [NoteImage] = [], widgets: [NoteWidget] = [], tables: [NoteTable] = [], stamps: [NoteStamp] = [], collapsed: [Int] = [], anchors: [NoteAnchor] = [], fontSize: Double = Note.defaultFontSize, frame: CGRect? = nil, pinned: Bool = false, collapsedToBar: Bool = false,
+                images: [NoteImage] = [], widgets: [NoteWidget] = [], tables: [NoteTable] = [], stamps: [NoteStamp] = [], collapsed: [Int] = [], anchors: [NoteAnchor] = [], checklist: [ChecklistMark] = [], fontSize: Double = Note.defaultFontSize, frame: CGRect? = nil, pinned: Bool = false, collapsedToBar: Bool = false,
                 color: NoteColor = .yellow, font: NoteFont = .sans, customTitle: String = "",
                 createdAt: Date = Date(), modifiedAt: Date = Date(), archivedAt: Date? = nil) {
         self.id = id
@@ -159,6 +161,7 @@ public struct Note: Codable, Identifiable, Equatable {
         self.stamps = stamps
         self.collapsed = collapsed
         self.anchors = anchors
+        self.checklist = checklist
         self.fontSize = fontSize
         self.frame = frame
         self.pinned = pinned
@@ -185,6 +188,7 @@ public struct Note: Codable, Identifiable, Equatable {
         stamps = (try? c.decodeIfPresent([NoteStamp].self, forKey: .stamps)) ?? []
         collapsed = (try? c.decodeIfPresent([Int].self, forKey: .collapsed)) ?? []
         anchors = (try? c.decodeIfPresent([NoteAnchor].self, forKey: .anchors)) ?? []
+        checklist = (try? c.decodeIfPresent([ChecklistMark].self, forKey: .checklist)) ?? []
         fontSize = try c.decodeIfPresent(Double.self, forKey: .fontSize) ?? Note.defaultFontSize
         frame = try c.decodeIfPresent(CGRect.self, forKey: .frame)
         // Pinning used to be called floating.
@@ -200,7 +204,7 @@ public struct Note: Codable, Identifiable, Equatable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, text, bold, italic, highlights, links, images, widgets, tables, stamps, collapsed, anchors, fontSize, frame, pinned, floating, collapsedToBar, color, font, customTitle
+        case id, text, bold, italic, highlights, links, images, widgets, tables, stamps, collapsed, anchors, checklist, fontSize, frame, pinned, floating, collapsedToBar, color, font, customTitle
         case createdAt, modifiedAt, archivedAt
     }
 
@@ -218,6 +222,7 @@ public struct Note: Codable, Identifiable, Equatable {
         if !stamps.isEmpty { try c.encode(stamps, forKey: .stamps) }
         if !collapsed.isEmpty { try c.encode(collapsed, forKey: .collapsed) }
         if !anchors.isEmpty { try c.encode(anchors, forKey: .anchors) }
+        if !checklist.isEmpty { try c.encode(checklist, forKey: .checklist) }
         try c.encode(fontSize, forKey: .fontSize)
         try c.encodeIfPresent(frame, forKey: .frame)
         try c.encode(pinned, forKey: .pinned)
@@ -235,11 +240,14 @@ public struct Note: Codable, Identifiable, Equatable {
     /// The text with each link chip replaced by its title and each date stamp by its date,
     /// and images, widgets and tables left out, for titles, previews and search.
     public var displayText: String {
-        guard !links.isEmpty || !images.isEmpty || !widgets.isEmpty || !tables.isEmpty || !stamps.isEmpty else { return text }
+        let checklistObjects = checklist.filter { $0.kind != .item }
+        guard !links.isEmpty || !images.isEmpty || !widgets.isEmpty || !tables.isEmpty || !stamps.isEmpty
+            || !checklistObjects.isEmpty else { return text }
         let ns = text as NSString
         let replacements = (links.map { ($0.location, $0.displayTitle) } + images.map { ($0.location, "") }
                             + widgets.map { ($0.location, "") } + tables.map { ($0.location, "") }
-                            + stamps.map { ($0.location, $0.displayText) })
+                            + stamps.map { ($0.location, $0.displayText) }
+                            + checklistObjects.map { ($0.location, $0.kind == .done ? "Done" : $0.text ?? "") })
             .sorted { $0.0 < $1.0 }
         var out = ""
         var loc = 0

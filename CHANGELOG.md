@@ -8,6 +8,10 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …).
 
 ## Unreleased
 
+### Tweaks
+
+- A collapse chevron on an indented line sits on its thread line, the tip of an open one on the line, and the thread line leaves the same room above and below it.
+
 ### Features
 
 - Highlighting, in yellow, green, blue, pink or purple, each readable on every note color in light and dark mode:
@@ -40,6 +44,11 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …).
   - Click a number to choose its sequence, continuing the numbered list above or starting over, and its style: numbers, roman numerals or letters, with a dot, `)`, both parentheses, a dash, nothing, or in a circle or a square, on a background in grey or a color. Each choice is drawn just as it will look, and the style applies to the whole list.
   - Settings ▸ Widgets sets how new lists look at each of the first three levels of indentation.
   - A list whose labels are wider than usual moves its text along to keep it lined up. Copied to other apps and exported, numbered lists become `1. ` lines, and pasting lines like those makes numbered lists again.
+- Smart checklists, turned on in Settings:
+  - Checking an item checks everything under it and moves it all to a Done section at the end of its checklist, collapsed to begin with. An item checked under an unchecked one leaves a faded copy of that parent in the Done section, which follows it as it changes; checking the copy checks the parent.
+  - Unchecking an item in the Done section moves it back, to the end of the checklist or under its parent. The ✕ beside a checked item deletes it, and the Done section's ⋯ menu (or Delete at the end of its line) unchecks or deletes everything in it.
+  - The Done section can be read, selected and copied but not edited, and stays with its checklist: a checklist split in two keeps it with the second half, two checklists that meet share one, and once everything is checked it can be moved on its own.
+  - Turning the setting off puts checked items back under their parents.
 
 ## 0.3.1 - 2026-11-20
 

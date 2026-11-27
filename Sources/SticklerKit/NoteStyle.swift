@@ -343,7 +343,7 @@ public final class NoteStyle {
 enum NoteStyler {
     /// Attributes that survive a restyle. Underline is kept only so input-method marked text renders.
     static let preservedKeys: [NSAttributedString.Key] = [
-        .stBold, .stItalic, .stHighlight, .stAutoCloser, .stCollapsed, .stFolded, .stAnchor, .attachment, .underlineStyle, .underlineColor, .markedClauseSegment, .textAlternatives,
+        .stBold, .stItalic, .stHighlight, .stAutoCloser, .stCollapsed, .stFolded, .stAnchor, .stChecklistID, .attachment, .underlineStyle, .underlineColor, .markedClauseSegment, .textAlternatives,
     ]
 
     static func restyleAll(_ storage: NSTextStorage, style: NoteStyle) {
@@ -395,8 +395,11 @@ enum NoteStyler {
                                                   inCodeBlock: inCodeBlock, heading: heading,
                                                   endsCodeBlock: endsCodeBlock)
         let isFence = inCodeBlock && CodeParser.isFence(ns, prefix)
+        // A copy of an unchecked item in a Done section is as faded as the checked items there.
+        let isCopy = !inCodeBlock && prefix.marker?.isCheckbox == true && prefix.contentRange.length > 0
+            && storage.attribute(.attachment, at: prefix.contentStart, effectiveRange: nil) is CopyAttachment
         let color = isFence ? Theme.codeDelimiter
-            : prefix.marker == .checked ? Theme.checkedText : prefix.isQuote ? Theme.quoteText : Theme.text
+            : prefix.marker == .checked || isCopy ? Theme.checkedText : prefix.isQuote ? Theme.quoteText : Theme.text
 
         var runs: [(NSRange, [NSAttributedString.Key: Any])] = []
         storage.enumerateAttributes(in: para, options: []) { attrs, run, _ in
@@ -450,7 +453,8 @@ enum NoteStyler {
                                  range: NSRange(location: prefix.markerLocation + 1, length: 1))
         } else if let marker = prefix.marker {
             let glyphs = NSRange(location: prefix.markerLocation, length: marker.length - 1)
-            storage.addAttributes([.foregroundColor: NSColor.clear, .stMarker: marker.rawValue | (prefix.indent << 4)],
+            storage.addAttributes([.foregroundColor: NSColor.clear,
+                                   .stMarker: marker.rawValue | (prefix.indent << 4) | (isCopy ? NoteLayoutManager.fadedMarker : 0)],
                                   range: glyphs)
             storage.addAttribute(.kern, value: style.kern(for: marker),
                                  range: NSRange(location: NSMaxRange(glyphs), length: 1))

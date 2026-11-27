@@ -12,6 +12,25 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     private var isReplacingContent = false
     /// Whether typing an opening bracket, quote or backtick also inserts its closer.
     public var autoPairsEnabled = true
+    /// Whether checked items move to a Done section at the end of their checklist. Turning it
+    /// on puts the note's checked items away; turning it off takes its Done sections apart.
+    public var smartChecklistsEnabled = false {
+        didSet {
+            guard smartChecklistsEnabled != oldValue || !checklistsConformed else { return }
+            checklistsConformed = true
+            conformChecklists()
+        }
+    }
+    /// Whether the text has been brought in line with `smartChecklistsEnabled` since it was loaded.
+    var checklistsConformed = false
+    /// Set while checklists are being put in order, or edited on purpose by smart checklists,
+    /// so Done sections may change.
+    var isTidyingChecklists = false
+    var checklistTidyScheduled = false
+    /// The Done section under the pointer, whose chevron and menu button show.
+    weak var hoveredDone: DoneBlock?
+    /// Where the checked item under the pointer starts; its ✕ shows.
+    var hoveredDoneItem: Int?
     /// Whether the text carries highlights or answers from widgets, which must be cleared
     /// when the last widget goes.
     var hasWidgetDecorations = false
@@ -235,9 +254,13 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         ownedStorage.endEditing()
         isRestyling = false
         hoveredFold = nil
+        hoveredDone = nil
+        hoveredDoneItem = nil
+        checklistsConformed = false
         clearExtraCursors()
         headingCache = nil
         refreshFolds()
+        refreshChecklistDisplay()
         refreshNumlists()
         refreshWidgets()
         positionTables()
@@ -352,12 +375,15 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         positionTables()
         // Anchors stay one to a paragraph, and chips showing a heading's text follow it.
         refreshAnchors()
+        // Copies in Done sections show their items as they are now.
+        refreshChecklistDisplay()
     }
 
     public override func didChangeText() {
         flushRestyle()
         super.didChangeText()
         isFollowingEdit = false
+        scheduleChecklistTidy()
         updateWidgetCompletion()
         updateImageAnimation()
     }
@@ -400,7 +426,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     static func withoutDerivedKeys(_ attrs: [NSAttributedString.Key: Any]) -> [NSAttributedString.Key: Any] {
         var attrs = attrs
         for key in [NSAttributedString.Key.stMarker, .stCodeBlock, .stInlineCode, .stAutoCloser, .attachment,
-                    .stNumberHighlight, .stMathAnswer, .stMathAnswerRoom, .stMathTerm, .stCollapsed, .stFolded, .kern] { attrs[key] = nil }
+                    .stNumberHighlight, .stMathAnswer, .stMathAnswerRoom, .stMathTerm, .stCollapsed, .stFolded, .kern, .stChecklistID, .stSelectionMark] { attrs[key] = nil }
         return attrs
     }
 
@@ -929,6 +955,10 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
                 neighbor = NSUnionRange(owner, section)
             }
         }
+        // Done sections stay with their groups.
+        guard let kept = checklistMove(block, past: neighbor, up: up) else { NSSound.beep(); return }
+        (block, neighbor) = kept
+        if kept.neighbor.length == 0 { NSSound.beep(); return }
         let (first, second) = up ? (neighbor, block) : (block, neighbor)
         let whole = NSUnionRange(first, second)
         // The lower of the two is the one that may lack a trailing newline (at the end of the
@@ -960,6 +990,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         // An answer isn't text, so there's nothing to delete; Delete just lets go of it.
         if selectedAnswer != nil { selectedAnswer = nil; return }
         if !hasMarkedText(), filterOperations(typing: "") { return }
+        if deleteBackwardAroundDone() { return }
         let sel = selectedRange()
         dashBulletCaret = nil
         if sel.length == 0, selectedRanges.count == 1, !hasMarkedText() {
@@ -1020,6 +1051,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             revealFolds(containing: adjusted.map(\.rangeValue))
         }
         adjusted = adjustingForFolds(adjusted, from: selectedRange())
+        if !stillSelecting { adjusted = keepingCaretOffDoneItems(adjusted, from: selectedRange().location) }
         if adjusted.count == 1, let r = adjusted.first?.rangeValue, r.length == 0, r.location <= ns.length {
             let prefix = linePrefix(containing: r.location)
             if prefix.length > 0, r.location >= prefix.start, r.location < prefix.contentStart {
@@ -1116,6 +1148,18 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         tagMakingPaused = false
         let point = convert(event.locationInWindow, from: nil)
         if !event.modifierFlags.contains(.control), handleImageMouseDown(event, at: point) { return }
+        if event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty, let item = doneItemDelete(at: point) {
+            deleteDoneItem(at: item)
+            return
+        }
+        if event.modifierFlags.intersection([.shift, .command, .control]).isEmpty, let header = doneHeader(at: point) {
+            if isEditable, header.menu.contains(point) {
+                showDoneMenu(header: header.paragraph.location, at: header.menu)
+            } else {
+                toggleFold(atParagraph: header.paragraph.location)
+            }
+            return
+        }
         if event.modifierFlags.intersection([.shift, .command, .control]).isEmpty, let para = chevronParagraph(at: point) {
             toggleFold(atParagraph: para.location, recursive: event.modifierFlags.contains(.option))
             return
@@ -1258,6 +1302,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         guard uncoveredRect.contains(point) else {
             setHoveredChip(nil)
             setHoveredFold(nil)
+            setHoveredDone(nil)
+            setHoveredDoneItem(nil)
             if showingHandCursor { NSCursor.arrow.set() }
             showingHandCursor = false
             return
@@ -1267,9 +1313,12 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         let hoveredStamp = isEditable ? stamp(at: point) : nil
         setHoveredStamp(hoveredStamp?.attachment)
         setHoveredFold(foldableParagraph(at: point))
+        setHoveredDone(hoveredDoneSection(at: point))
+        setHoveredDoneItem(isEditable ? doneItem(at: point)?.start : nil)
         let overCheckbox = (isEditable && (checkboxParagraph(at: point) != nil || widgetArrow(at: point) != nil || optionsChip(at: point) != nil
                                            || hoveredStamp != nil || numlistLabel(at: point) != nil))
-            || hoveredChip != nil || chevronParagraph(at: point) != nil
+            || hoveredChip != nil || chevronParagraph(at: point) != nil || doneHeader(at: point) != nil
+            || doneItemDelete(at: point) != nil
         var cursor: NSCursor? = overCheckbox ? .pointingHand : nil
         if let hit = image(at: point) {
             cursor = isEditable ? hit.edge?.cursor ?? .arrow : .arrow
@@ -1287,6 +1336,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         setHoveredChip(nil)
         setHoveredStamp(nil)
         setHoveredFold(nil)
+        setHoveredDone(nil)
+        setHoveredDoneItem(nil)
         if showingHandCursor { NSCursor.arrow.set() }
         showingHandCursor = false
     }
@@ -1296,6 +1347,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     private func toggleCheckboxes(at prefixes: [LinePrefix], withChildren: Bool = false) {
         var boxes = prefixes.filter { $0.marker?.isCheckbox == true }
         guard !boxes.isEmpty else { return }
+        if smartChecklistsEnabled { return toggleSmartCheckboxes(boxes, withChildren: withChildren) }
         let checkAll = boxes.contains { $0.marker == .unchecked }
         if withChildren {
             var seen = Set(boxes.map(\.start))
@@ -1326,7 +1378,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
     /// The lines nested under `parent`: those after it indented deeper, up to the first line
     /// that isn't.
-    private func descendants(of parent: LinePrefix) -> [LinePrefix] {
+    func descendants(of parent: LinePrefix) -> [LinePrefix] {
         var result: [LinePrefix] = []
         var loc = NSMaxRange(parent.paragraphRange)
         while loc < ns.length {

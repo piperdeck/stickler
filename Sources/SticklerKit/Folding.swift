@@ -21,6 +21,7 @@ enum FoldParser {
         guard para.length > 0, end < ns.length,
               LineParser.isNewline(ns.character(at: end - 1)), !isCode(storage, para.location) else { return nil }
         let prefix = LineParser.parse(ns, paragraphRange: para)
+        if isDoneHeader(prefix, in: storage) { return doneItems(after: para, base: prefix.indent, in: storage) }
         let level = HeadingParser.level(ns, prefix)
         var loc = end
         var last = end
@@ -39,6 +40,30 @@ enum FoldParser {
             loc = NSMaxRange(next)
         }
         return last > end ? NSRange(location: end, length: last - end) : nil
+    }
+
+    static func isDoneHeader(_ prefix: LinePrefix, in storage: NSAttributedString) -> Bool {
+        prefix.marker == nil && prefix.contentRange.length == 1
+            && storage.attribute(.attachment, at: prefix.contentStart, effectiveRange: nil) is DoneAttachment
+    }
+
+    /// A Done section's items: the lines after its header that belong to its checklist group.
+    private static func doneItems(after header: NSRange, base: Int, in storage: NSAttributedString) -> NSRange? {
+        let ns = storage.string as NSString
+        let end = NSMaxRange(header)
+        var loc = end
+        while loc < ns.length {
+            let next = ns.paragraphRange(for: NSRange(location: loc, length: 0))
+            guard next.length > 0, !isCode(storage, next.location) else { break }
+            let line = LineParser.parse(ns, paragraphRange: next)
+            if line.marker?.isCheckbox == true || isDoneHeader(line, in: storage) {
+                guard line.indent >= base else { break }
+            } else if line.indent <= base || isBlank(ns, line) {
+                break
+            }
+            loc = NSMaxRange(next)
+        }
+        return loc > end ? NSRange(location: end, length: loc - end) : nil
     }
 
     static func isBlank(_ ns: NSString, _ line: LinePrefix) -> Bool {
@@ -286,11 +311,52 @@ extension NoteTextView {
             ?? style.regular
         // The chevron is the same size at every text size, so it always fits in the margin.
         let size = Self.chevronSize
-        let centerY = line.minY + at.y - font.capHeight / 2
-        let x = line.minX + at.x - size - Self.chevronGap
+        var centerY = line.minY + at.y - font.capHeight / 2
+        if doneBlock(at: para.location) != nil, let container = textContainer {
+            // A Done header's label is smaller than the text: the chevron lines up with it.
+            let cell = lm.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container)
+            centerY = DoneCell.labelCenterY(inCell: cell, font: WidgetCell.font(at: prefix.contentStart, in: lm))
+        }
+        var x = line.minX + at.x - size - Self.chevronGap
+        let depth = lm.threadDepth(ofParagraph: para)
+        if depth > 0, let container = textContainer {
+            // On a line with thread lines, the chevron sits on its own thread, the tip of the
+            // downward one on the line.
+            x = NoteLayoutManager.threadLineCenter(level: depth, lineStart: line.minX, container: container, style: style) - size / 2
+        }
         return NSRect(x: x, y: (centerY - size / 2).rounded(), width: size, height: size)
             .offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
     }
+
+    /// Room kept clear of thread lines around a chevron.
+    static let chevronPadding: CGFloat = 3
+
+    /// The stretch of thread lines left out around the chevron of `para`, in view coordinates:
+    /// the chevron and the same room above and below it. When its thread starts at that line,
+    /// the gap reaches up to the top of the line, so none of the thread shows above it.
+    func threadGap(forParagraph para: NSRange) -> NSRect? {
+        guard let rect = chevronRect(forParagraph: para) else { return nil }
+        let pad = Self.chevronPadding
+        var gap = rect.insetBy(dx: -pad, dy: -pad)
+        let lm = noteLayoutManager
+        let depth = lm.threadDepth(ofParagraph: para)
+        if depth > 0, para.location > 0 {
+            // The line shown above (past anything collapsed) carries the thread on down to it.
+            var above = para.location - 1
+            if let hidden = foldedRanges.first(where: { NSLocationInRange(above, $0) }) { above = max(0, hidden.location - 1) }
+            if lm.threadDepth(ofParagraph: ns.paragraphRange(for: NSRange(location: above, length: 0))) >= depth { return gap }
+        }
+        let glyph = noteLayoutManager.glyphIndexForCharacter(at: para.location)
+        if glyph < noteLayoutManager.numberOfGlyphs {
+            let top = noteLayoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil, withoutAdditionalLayout: true).minY
+                + textContainerOrigin.y
+            if top < gap.minY { gap = NSRect(x: gap.minX, y: top, width: gap.width, height: gap.maxY - top) }
+        }
+        return gap
+    }
+
+    /// The thread-line gaps of every chevron showing.
+    var threadGaps: [NSRect] { shownChevronParagraphs().compactMap { threadGap(forParagraph: $0) } }
 
     /// The visible paragraph at `point`'s height, if it can be collapsed.
     func foldableParagraph(at point: NSPoint) -> NSRange? {
@@ -318,7 +384,16 @@ extension NoteTextView {
     /// Chevrons beside collapsed paragraphs (pointing right) and beside the one under the
     /// pointer (pointing down when it's open).
     func drawChevrons(in dirtyRect: NSRect) {
-        guard ownedStorage.length > 0 else { return }
+        for para in shownChevronParagraphs() {
+            guard let rect = chevronRect(forParagraph: para), rect.intersects(dirtyRect) else { continue }
+            drawChevron(para, in: rect)
+        }
+    }
+
+    /// The paragraphs whose chevrons show: collapsed ones, the one under the pointer, and the
+    /// header of the Done section under the pointer.
+    func shownChevronParagraphs() -> [NSRange] {
+        guard ownedStorage.length > 0 else { return [] }
         let folded = foldedRanges
         var paragraphs = FoldParser.sections(in: ownedStorage).map(\.paragraph)
             .filter { para in !folded.contains { NSLocationInRange(para.location, $0) } }
@@ -327,8 +402,17 @@ extension NoteTextView {
            !paragraphs.contains(where: { $0.location == hovered.location }) {
             paragraphs.append(hovered)
         }
-        for para in paragraphs {
-            guard let rect = chevronRect(forParagraph: para), rect.intersects(dirtyRect) else { continue }
+        // A Done section's chevron shows only while the pointer is over the section.
+        paragraphs.removeAll { doneBlock(at: $0.location) != nil }
+        if let hovered = hoveredDone,
+           let header = SmartChecklists.doneSections(in: ownedStorage).first(where: { doneBlock(at: $0.header) === hovered }) {
+            paragraphs.append(ns.paragraphRange(for: NSRange(location: header.header, length: 0)))
+        }
+        return paragraphs
+    }
+
+    private func drawChevron(_ para: NSRange, in rect: NSRect) {
+        do {
             let collapsed = isCollapsed(para)
             let path = NSBezierPath()
             let r = rect.insetBy(dx: rect.width * 0.14, dy: rect.height * 0.14)
@@ -352,7 +436,7 @@ extension NoteTextView {
     func setHoveredFold(_ para: NSRange?) {
         guard para != hoveredFold else { return }
         for old in [hoveredFold, para].compactMap({ $0 }) where NSMaxRange(old) <= ns.length {
-            if let rect = chevronRect(forParagraph: old) { setNeedsDisplay(rect.insetBy(dx: -2, dy: -2)) }
+            if let rect = threadGap(forParagraph: old) { setNeedsDisplay(rect.insetBy(dx: -2, dy: -2)) }
         }
         hoveredFold = para
     }
@@ -375,5 +459,6 @@ final class FoldChevronView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         textView?.drawChevrons(in: dirtyRect)
+        textView?.drawDoneItemDelete(in: dirtyRect)
     }
 }
