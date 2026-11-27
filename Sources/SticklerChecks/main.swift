@@ -26,6 +26,9 @@ MainActor.assumeIsolated {
     // Images made by checks and snapshots go to a scratch folder, never the real one.
     let imageDir = FileManager.default.temporaryDirectory.appendingPathComponent("stickler-checks-images-\(UUID().uuidString)")
     ImageStore.shared = ImageStore(directory: imageDir)
+    // As is the stylesheet for PDF and HTML export.
+    ExportStyles.stylesheetOverride = FileManager.default.temporaryDirectory
+        .appendingPathComponent("stickler-checks-css-\(UUID().uuidString)/stickler-pdf.css")
     if CommandLine.arguments.dropFirst().first == "snapshot" {
         do {
             try Snapshots.run(directory: CommandLine.arguments.count > 2 ? CommandLine.arguments[2] : "snapshots")

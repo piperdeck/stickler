@@ -1,9 +1,39 @@
 import AppKit
 
-/// Exporting notes as plain-text Markdown files (⌘E, the ⋯ menu, and the archive).
+/// Exporting notes (⌘E, the ⋯ menu, and the archive) as Markdown text files, as HTML pages,
+/// or as PDFs. HTML and PDF are styled by Stickler's stylesheet and the user's (`ExportStyles`).
 enum NoteExport {
-    /// The file contents for a note.
+    /// The Markdown text for a note.
     static func contents(of note: Note) -> String { NoteDocument.markdown(for: note) }
+
+    /// Whether a file with this extension is a PDF.
+    static func isPDF(_ ext: String) -> Bool { ext.lowercased() == "pdf" }
+
+    /// Whether a file with this extension is an HTML page.
+    static func isHTML(_ ext: String) -> Bool { ["html", "htm"].contains(ext.lowercased()) }
+
+    /// Whether files with this extension are styled by the stylesheets.
+    static func isStyled(_ ext: String) -> Bool { isPDF(ext) || isHTML(ext) }
+
+    /// The HTML page for a note, with the stylesheets in it.
+    @MainActor
+    static func html(for note: Note, stylesheets: [String] = ExportStyles.stylesheets()) -> String {
+        NoteHTML.document(for: note, stylesheets: stylesheets)
+    }
+
+    /// The file for a note with this extension: a PDF, an HTML page, or otherwise its Markdown
+    /// text. Only a PDF takes a moment; the others are handed over straight away.
+    @MainActor
+    static func fileData(for note: Note, ext: String, stylesheets: [String]? = nil,
+                         completion: @escaping (Result<Data, Error>) -> Void) {
+        if isPDF(ext) {
+            NotePDF.data(for: note, stylesheets: stylesheets ?? ExportStyles.stylesheets(), completion: completion)
+        } else if isHTML(ext) {
+            completion(.success(Data(html(for: note, stylesheets: stylesheets ?? ExportStyles.stylesheets()).utf8)))
+        } else {
+            completion(.success(Data(contents(of: note).utf8)))
+        }
+    }
 
     /// A file name (without extension) for a note: its title, made safe for the Finder, or
     /// its id when it has no title.
@@ -34,18 +64,31 @@ enum NoteExport {
         }
     }
 
-    /// Writes `notes` into `directory`, named by `fileNames`. Returns the files written.
-    @discardableResult
-    static func write(_ notes: [Note], to directory: URL, ext: String) throws -> [URL] {
+    /// Writes `notes` into `directory`, named by `fileNames`, one after another, then hands
+    /// over the files written (or the first error, with the files written up to then left in place).
+    @MainActor
+    static func write(_ notes: [Note], to directory: URL, ext: String,
+                      completion: @escaping (Result<[URL], Error>) -> Void) {
         let existing = Set((try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? [])
         let names = fileNames(for: notes, ext: ext, existing: existing)
+        // Both stylesheets are read once, for every note.
+        let stylesheets = isStyled(ext) ? ExportStyles.stylesheets() : nil
         var written: [URL] = []
-        for (note, name) in zip(notes, names) {
+        var pending = Array(zip(notes, names))[...]
+        func next() {
+            guard let (note, name) = pending.popFirst() else { return completion(.success(written)) }
             let url = directory.appendingPathComponent(name)
-            try contents(of: note).write(to: url, atomically: true, encoding: .utf8)
-            written.append(url)
+            fileData(for: note, ext: ext, stylesheets: stylesheets) { result in
+                do {
+                    try result.get().write(to: url, options: .atomic)
+                    written.append(url)
+                    next()
+                } catch {
+                    completion(.failure(error))
+                }
+            }
         }
-        return written
+        next()
     }
 
     // MARK: Panels
@@ -79,10 +122,12 @@ enum NoteExport {
             guard response == .OK, var url = panel.url else { return }
             let ext = format.fileExtension
             if !ext.isEmpty, url.pathExtension.lowercased() != ext.lowercased() { url.appendPathExtension(ext) }
-            do {
-                try contents(of: note).write(to: url, atomically: true, encoding: .utf8)
-            } catch {
-                show(error, in: window)
+            fileData(for: note, ext: ext) { result in
+                do {
+                    try result.get().write(to: url, options: .atomic)
+                } catch {
+                    show(error, in: window)
+                }
             }
         }
         if let window { panel.beginSheetModal(for: window, completionHandler: finish) } else { finish(panel.runModal()) }
@@ -108,10 +153,8 @@ enum NoteExport {
         panel.isAccessoryViewDisclosed = true
         let finish: (NSApplication.ModalResponse) -> Void = { response in
             guard response == .OK, let directory = panel.url else { return }
-            do {
-                try write(notes, to: directory, ext: format.fileExtension)
-            } catch {
-                show(error, in: window)
+            write(notes, to: directory, ext: format.fileExtension) { result in
+                if case .failure(let error) = result { show(error, in: window) }
             }
         }
         if let window { panel.beginSheetModal(for: window, completionHandler: finish) } else { finish(panel.runModal()) }
@@ -124,18 +167,21 @@ enum NoteExport {
     }
 }
 
-/// The export panels' format picker: Markdown (.md, the default), plain text (.txt), or an
-/// extension of your own. The file is the same Markdown text whichever is chosen.
+/// The export panels' format picker: Markdown (.md, the default), plain text (.txt), PDF, HTML,
+/// or an extension of your own, which gets the Markdown text as .md and .txt do. For PDF and
+/// HTML, a button shows the stylesheet that styles them in the Finder.
 final class ExportFormatView: NSView, NSTextFieldDelegate {
     private let popup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let customField = NSTextField()
+    let stylesheetButton = NSButton(title: "Show Stylesheet", target: nil, action: nil)
     var onChange: (() -> Void)?
 
-    private static let presets = [("Markdown (.md)", "md"), ("Plain Text (.txt)", "txt")]
+    private static let presets = [("Markdown (.md)", "md"), ("Plain Text (.txt)", "txt"), ("PDF (.pdf)", "pdf"),
+                                  ("HTML (.html)", "html")]
     private static let otherTitle = "Other…"
 
     init() {
-        super.init(frame: NSRect(x: 0, y: 0, width: 360, height: 44))
+        super.init(frame: NSRect(x: 0, y: 0, width: 480, height: 44))
         let label = NSTextField(labelWithString: "Format:")
         for (title, _) in Self.presets { popup.addItem(withTitle: title) }
         popup.menu?.addItem(.separator())
@@ -145,7 +191,12 @@ final class ExportFormatView: NSView, NSTextFieldDelegate {
         customField.placeholderString = "extension"
         customField.delegate = self
         customField.isHidden = true
-        let stack = NSStackView(views: [label, popup, customField])
+        stylesheetButton.bezelStyle = .push
+        stylesheetButton.target = self
+        stylesheetButton.action = #selector(showStylesheet(_:))
+        stylesheetButton.toolTip = "Show the stylesheet for PDF and HTML in the Finder. Edit it to change how they look."
+        stylesheetButton.isHidden = true
+        let stack = NSStackView(views: [label, popup, customField, stylesheetButton])
         stack.orientation = .horizontal
         stack.spacing = 8
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -169,7 +220,7 @@ final class ExportFormatView: NSView, NSTextFieldDelegate {
         return cleaned.isEmpty ? "md" : cleaned
     }
 
-    /// Picks a format, as the popup would. (`ext` other than md or txt picks Other.)
+    /// Picks a format, as the popup would. (`ext` other than md, txt, pdf or html picks Other.)
     func select(_ ext: String) {
         if let preset = Self.presets.first(where: { $0.1 == ext }) {
             popup.selectItem(withTitle: preset.0)
@@ -182,9 +233,17 @@ final class ExportFormatView: NSView, NSTextFieldDelegate {
 
     @objc private func formatChanged(_ sender: Any?) {
         customField.isHidden = !isOther
+        stylesheetButton.isHidden = !NoteExport.isStyled(fileExtension)
         if isOther, sender != nil { window?.makeFirstResponder(customField) }
         onChange?()
     }
 
-    func controlTextDidChange(_ obj: Notification) { onChange?() }
+    func controlTextDidChange(_ obj: Notification) {
+        stylesheetButton.isHidden = !NoteExport.isStyled(fileExtension)
+        onChange?()
+    }
+
+    @objc private func showStylesheet(_ sender: Any?) {
+        MainActor.assumeIsolated { ExportStyles.revealStylesheet() }
+    }
 }

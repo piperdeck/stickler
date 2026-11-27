@@ -73,7 +73,7 @@ scripts/build.sh install    # also copies it to /Applications
 | End a list or quote | Press Return on an empty item or quote line |
 | Archive a note | Close it (⌘W) |
 | Delete a note for good, without archiving it | ⋯ in the title bar ▸ Delete Note…, then Delete |
-| Export a note as a Markdown text file | ⌘E, or Export… in the ⋯ menu. Pick .md, .txt or an extension of your own |
+| Export a note as Markdown, PDF or HTML | ⌘E, or Export… in the ⋯ menu. Pick .md, .txt, .pdf, .html or an extension of your own |
 | Show a note's file in the Finder | Show in Finder in the ⋯ menu |
 | Search the archive | ⇧⌘A |
 | Show only archived notes with a tag | Pick it from the # menu in the archive's toolbar, or type `#` and the tag in the search field |
@@ -119,7 +119,7 @@ In a table, ⌘-click puts another cursor in a cell (the one you're typing in, o
 
 ## Settings
 
-Stickler ▸ Settings… (⌘,) has two sections. **General** holds:
+Stickler ▸ Settings… (⌘,) has three sections. **General** holds:
 
 - **Fonts**: the families used for sans-serif, serif and monospaced notes, and for code. Each defaults to the system face.
 - **New Notes**: the font, text size, size and color a new note starts with. ⌘0 resets a note's text to this size. The size is the note's width and height in points: type them, nudge them with the arrows (10 points a click), or click **Size by Dragging…** for a stand-in note in the new-note color that sets them as you drag its edges, showing its size as it goes. Done (or Return or Escape) puts it away. A new note never starts bigger than the screen it's on.
@@ -132,6 +132,8 @@ Stickler ▸ Settings… (⌘,) has two sections. **General** holds:
 
 It also holds **Numbered Lists**: how a new numbered list looks at the first three levels of indentation (numbers, then letters, then roman numerals, each with a dot and a background, to begin with). Deeper levels take turns with these. A list whose look has been changed by clicking one of its numbers keeps its own.
 
+**Export** holds where the stylesheet for PDF and HTML export is (`~/.stickler/stickler-pdf.css` to begin with): type a path, or click **Choose…** for a CSS file, or a folder to make one in. **Show in Finder** shows it, making it first if it isn't there.
+
 Changes apply to open notes straight away.
 
 There is no need to save. Notes are written to disk a moment after you stop typing, when a note loses focus, and when you quit; ⌘S writes straight away and says so. Open notes come back where you left them. Closing an empty note discards it.
@@ -140,7 +142,19 @@ In the archive, double-click a note (or press Return) to put it back on the desk
 
 ## Exporting
 
-An exported note is plain text in Markdown, whichever extension it's given: headings keep their `#` marks, lists become `- `, `- [ ] ` and `- [x] `, numbered items `1. `, `2. `… (always as numbers, whatever they look like in the note), quotes stay `> ` (a quote nested in another becomes `> > `), bold, italic and strikethrough are written as `**`, `*` and `~~`, highlights as `==`, links as `[title](address)` (a link to a heading in the same note as `[title](#heading-name)`, which Markdown viewers follow; one to another note keeps its `stickler://` address), tags as `#tag`, widgets as their names, rules as `---`, date stamps between square brackets (`[2026-11-19 14:30]`) and tables as Markdown tables (a line break in a cell as `<br>`). Images are left out. Use Selection for Find is ⌥⌘E, since ⌘E exports.
+The export panel's Format menu offers Markdown (.md), Plain Text (.txt), PDF (.pdf), HTML (.html), or Other…, an extension of your own.
+
+### Markdown
+
+Exported as .md, .txt or an extension of your own, a note is plain text in Markdown: headings keep their `#` marks, lists become `- `, `- [ ] ` and `- [x] `, numbered items `1. `, `2. `… (always as numbers, whatever they look like in the note), quotes stay `> ` (a quote nested in another becomes `> > `), bold, italic and strikethrough are written as `**`, `*` and `~~`, highlights as `==`, links as `[title](address)` (a link to a heading in the same note as `[title](#heading-name)`, which Markdown viewers follow; one to another note keeps its `stickler://` address), tags as `#tag`, widgets as their names, rules as `---`, date stamps between square brackets (`[2026-11-19 14:30]`) and tables as Markdown tables (a line break in a cell as `<br>`). Images are left out. Use Selection for Find is ⌥⌘E, since ⌘E exports.
+
+### PDF and HTML
+
+As a PDF or an HTML page, a note is set out as a document rather than as it looks on screen: its headings, paragraphs, lists (bullets, checkboxes and numbered items, with their nesting), quotes, code blocks, tables, images, rules, sums and word counts, with bold, italic, strikethrough, highlights, inline code, links, tags, date stamps and math answers in its lines. Collapsed sections are printed open. Links stay clickable in the PDF, and a link to a heading in the same note goes to it. The PDF is in pages of Letter or A4 paper, whichever your region uses, and a heading is never left at the foot of a page without what follows it. An HTML page holds everything it needs, its images and styles included, in the one file.
+
+How they look is up to two stylesheets: Stickler's own, which sets out the parts of a note (list markers, checkboxes, indentation, image alignment, where pages may break) and the fonts chosen in Settings, and then yours, which can change anything. Yours is at `~/.stickler/stickler-pdf.css` unless you choose another file in Settings ▸ Export. Stickler makes it the first time it's needed, filled with a style for every part of a note and notes on how an exported note is put together, written in nested CSS so the rules follow the shape of the note. Choosing PDF or HTML in the export panel shows a **Show Stylesheet** button, which shows it in the Finder. Changes are used the next time you export; delete the file to get the defaults back.
+
+Margins are set with `@page { margin: … }`. WebKit ignores `@page { size }`, so the paper is set in the stylesheet as `--paper-size` on `:root`: `auto` (Letter or A4, by region), `letter`, `legal`, `tabloid`, `a3` to `a6`, `b5`, or a width and height like `6in 9in`, any of them followed by `landscape`.
 
 ## Note widgets
 

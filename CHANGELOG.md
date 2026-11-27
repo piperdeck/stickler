@@ -56,6 +56,11 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …).
   - It's saved with the note, copied and pasted with its text, and exported and copied to other apps as `~~Markdown~~` (and as strikethrough in rich text). Code is never struck through.
 - Clear Formatting (⌘\\), in the Format menu and just below Format on right-clicking, takes bold, italic, strikethrough and highlighting off the selection, off what's typed next, or off all the text of selected table cells. Code, headings, lists, quotes and links stay.
 - Delete Note…, in red at the bottom of a note's ⋯ menu, deletes the note for good instead of archiving it, after asking first.
+- Notes export as PDF and HTML, from Export… (⌘E):
+  - The note is laid out for the page, styled by Stickler's stylesheet and then yours, `~/.stickler/stickler-pdf.css`. It's made the first time you export, in nested CSS, with every part of a note documented and given a placeholder style to change.
+  - Show Stylesheet in the export panel reveals it in the Finder, and Settings ▸ Export sets where it lives.
+  - Links stay clickable in the PDF, and links to headings jump to them. `@page` sets the margins and `--paper-size` the paper (Letter or A4 for your region unless you pick another).
+  - An HTML file holds its styles and images, so it can be opened anywhere on its own.
 
 ## 0.3.1 - 2026-11-20
 

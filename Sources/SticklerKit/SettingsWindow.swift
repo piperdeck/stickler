@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The Settings window (⌘,).
 final class SettingsWindowController: NSWindowController {
@@ -12,7 +13,8 @@ final class SettingsWindowController: NSWindowController {
         // The window's size is animated by hand (see `SettingsTabViewController`).
         tabs.transitionOptions = []
         for (title, symbol, view) in [("General", "gearshape", AnyView(SettingsView(settings: .shared))),
-                                      ("Widgets", "square.grid.2x2", AnyView(WidgetSettingsView(settings: .shared)))] {
+                                      ("Widgets", "square.grid.2x2", AnyView(WidgetSettingsView(settings: .shared))),
+                                      ("Export", "square.and.arrow.up", AnyView(ExportSettingsView(settings: .shared)))] {
             let hosting = NSHostingController(rootView: view)
             // Left to size itself, the hosting view would snap the window to each tab's size.
             hosting.sizingOptions = []
@@ -51,7 +53,7 @@ final class SettingsWindowController: NSWindowController {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    /// Shows the tab with this label ("General" or "Widgets").
+    /// Shows the tab with this label ("General", "Widgets" or "Export").
     func show(tab label: String) {
         if let index = tabs.tabViewItems.firstIndex(where: { $0.label == label }) { tabs.selectedTabViewItemIndex = index }
         show()
@@ -362,5 +364,60 @@ final class SettingsTabViewController: NSTabViewController {
         }
         controller.view.layoutSubtreeIfNeeded()
         return controller.view.fittingSize
+    }
+}
+
+/// The Export tab: the stylesheet for PDF and HTML export.
+struct ExportSettingsView: View {
+    @ObservedObject var settings: Settings
+
+    var body: some View {
+        Form {
+            Section {
+                LabeledContent("Stylesheet") {
+                    HStack(spacing: 6) {
+                        TextField("Stylesheet", text: $settings.pdfStylesheetPath, prompt: Text(ExportStyles.defaultPath))
+                            .labelsHidden()
+                            .truncationMode(.head)
+                        Button("Choose…") { chooseStylesheet() }
+                        Button("Show in Finder") { ExportStyles.revealStylesheet() }
+                    }
+                }
+            } header: {
+                Text("PDF and HTML Export")
+            } footer: {
+                Text("Exported PDFs and HTML pages are styled by this CSS file. If it isn't there, Stickler makes it, "
+                    + "with a style for every part of a note to start from.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 460)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// Picks the stylesheet for PDF and HTML export: a CSS file, or a folder to make one in.
+    private func chooseStylesheet() {
+        let panel = NSOpenPanel()
+        panel.title = "Choose a Stylesheet"
+        panel.message = "Choose a CSS file, or a folder for Stickler to make stickler-pdf.css in."
+        panel.prompt = "Choose"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowedContentTypes = [UTType(filenameExtension: "css") ?? .plainText, .folder]
+        panel.directoryURL = ExportStyles.stylesheetURL.deletingLastPathComponent()
+        guard panel.runModal() == .OK, var url = panel.url else { return }
+        if (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
+            url.appendPathComponent("stickler-pdf.css")
+        }
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        var path = url.path
+        if path.hasPrefix(home + "/") { path = "~" + path.dropFirst(home.count) }
+        settings.pdfStylesheetPath = path
     }
 }
