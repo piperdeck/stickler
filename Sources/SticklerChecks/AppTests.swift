@@ -302,12 +302,16 @@ struct AppTests {
         expect(window.frame == general)
         wait(0.5)
         let widgets = window.frame
-        expect(widgets.height > 150 && widgets.height < general.height)
         expect(widgets.maxY == general.maxY)
         expect(visible.contains(widgets))
+        // On a short screen both tabs are cut to its height, so there's no change of size to ease.
+        let bothFillScreen = widgets.height == visible.height && general.height == visible.height
+        expect(widgets.height > 150 && (bothFillScreen || widgets.height != general.height))
         controller.show(tab: "General")
         wait(0.08)
-        expect(window.frame.height > widgets.height && window.frame.height < general.height)
+        if !bothFillScreen {
+            expect(window.frame.height > min(widgets.height, general.height) && window.frame.height < max(widgets.height, general.height))
+        }
         wait(0.5)
         expect(window.frame == general)
     }

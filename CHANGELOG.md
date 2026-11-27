@@ -35,6 +35,11 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …).
   - Such a chip has a note icon and shows "Note # Heading" (with a faded #), following the note's title and the heading's text as they change. Clicking it brings the note forward, scrolls to the heading and expands any collapsed section hiding it.
   - Right-click a heading for Copy Link to This Heading, or use Copy Link to This Note in a note's ⋯ menu; pasted into a note, the link becomes a chip.
   - A link to a heading or note that's gone is greyed out with an ✕; right-click it to point it somewhere else.
+- Numbered lists:
+  - Type a list's first label and a space at the start of a line (`1. `, `a) `, `(i) `, `A. `…), or `:numlist`, or press ⇧⌘8 for the selected lines. Return adds the next number, Tab nests a new list that starts from the beginning, and ⇧Tab moves an item back out to carry on the list there.
+  - Click a number to choose its sequence, continuing the numbered list above or starting over, and its style: numbers, roman numerals or letters, with a dot, `)`, both parentheses, a dash, nothing, or in a circle or a square, on a background in grey or a color. Each choice is drawn just as it will look, and the style applies to the whole list.
+  - Settings ▸ Widgets sets how new lists look at each of the first three levels of indentation.
+  - A list whose labels are wider than usual moves its text along to keep it lined up. Copied to other apps and exported, numbered lists become `1. ` lines, and pasting lines like those makes numbered lists again.
 
 ## 0.3.1 - 2026-11-20
 

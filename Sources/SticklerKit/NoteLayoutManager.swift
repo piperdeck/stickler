@@ -512,6 +512,8 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
             check.stroke()
         case .quote:
             break  // Quote bars are drawn with the background, joined up line to line.
+        case .numbered:
+            break  // The item's attachment draws its label.
         }
     }
 }

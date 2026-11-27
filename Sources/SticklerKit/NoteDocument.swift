@@ -33,7 +33,9 @@ enum NoteDocument {
             s.addAttribute(.attachment, value: ImageAttachment(ImageBlock(image)), range: NSRange(location: image.location, length: 1))
         }
         for widget in widgets where widget.location >= 0 && widget.location < ns.length && ns.character(at: widget.location) == 0xFFFC {
-            s.addAttribute(.attachment, value: WidgetAttachment(WidgetBlock(widget)), range: NSRange(location: widget.location, length: 1))
+            let attachment: NSTextAttachment = widget.kind == .numlist
+                ? NumlistAttachment(NumlistBlock(options: widget.numlist ?? NumlistOptions())) : WidgetAttachment(WidgetBlock(widget))
+            s.addAttribute(.attachment, value: attachment, range: NSRange(location: widget.location, length: 1))
         }
         for table in tables where table.location >= 0 && table.location < ns.length && ns.character(at: table.location) == 0xFFFC {
             s.addAttribute(.attachment, value: TableAttachment(TableBlock(table)), range: NSRange(location: table.location, length: 1))
@@ -109,19 +111,23 @@ enum NoteDocument {
         }
     }
 
-    /// The widgets in `s`, with their locations.
+    /// The widgets in `s`, with their locations. Numbered list items are widgets too.
     static func widgets(in s: NSAttributedString) -> [NoteWidget] {
         var widgets: [NoteWidget] = []
         s.enumerateAttribute(.attachment, in: NSRange(location: 0, length: s.length), options: []) { value, range, _ in
-            guard let block = (value as? WidgetAttachment)?.block else { return }
-            for i in 0..<range.length { widgets.append(block.noteWidget(at: range.location + i)) }
+            if let block = (value as? WidgetAttachment)?.block {
+                for i in 0..<range.length { widgets.append(block.noteWidget(at: range.location + i)) }
+            } else if let block = (value as? NumlistAttachment)?.block {
+                for i in 0..<range.length { widgets.append(block.noteWidget(at: range.location + i)) }
+            }
         }
         return widgets
     }
 
-    /// Each widget spelled out as text (`:sum`), for other apps.
+    /// Each widget spelled out as text (`:sum`), for other apps. Numbered list items are left
+    /// for `markdownExport`, which writes them as `1. `.
     static func flatteningWidgets(_ s: NSAttributedString) -> NSAttributedString {
-        let widgets = widgets(in: s)
+        let widgets = widgets(in: s).filter { $0.kind != .numlist }
         guard !widgets.isEmpty else { return s }
         let out = NSMutableAttributedString(attributedString: s)
         for widget in widgets.reversed() {
@@ -144,7 +150,8 @@ enum NoteDocument {
             let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
             let prefix = LineParser.parse(ns, paragraphRange: para)
             if prefix.marker == nil, !code.contains(where: { NSLocationInRange(para.location, $0) }),
-               let (kind, direction) = NoteWidget.parse(ns.substring(with: prefix.contentRange)) {
+               let (kind, direction) = NoteWidget.parse(ns.substring(with: prefix.contentRange)),
+               kind != .numlist {
                 found.append((NSRange(location: para.location, length: prefix.contentEnd - para.location), kind, direction))
             }
             loc = NSMaxRange(para)
@@ -249,6 +256,8 @@ enum NoteDocument {
                 out.addAttribute(.attachment, value: ImageAttachment(attachment.block.duplicate()), range: range)
             } else if let attachment = value as? WidgetAttachment {
                 out.addAttribute(.attachment, value: WidgetAttachment(attachment.block.duplicate()), range: range)
+            } else if let attachment = value as? NumlistAttachment {
+                out.addAttribute(.attachment, value: NumlistAttachment(attachment.block.duplicate()), range: range)
             } else if let attachment = value as? TableAttachment {
                 out.addAttribute(.attachment, value: TableAttachment(attachment.block.duplicate()), range: range)
             } else if let attachment = value as? StampAttachment {
@@ -363,7 +372,8 @@ enum NoteDocument {
 
     /// Plain-text-plus-bold/italic RTF for other apps, at the note's size, with no colors.
     /// Rewrites list markers as Markdown for other apps: "• " → "- ", "[ ] " → "- [ ] ",
-    /// "[x] " → "- [x] ". Quote lines are already Markdown ("> "); one nested in another
+    /// "[x] " → "- [x] ", and a numbered item as its number, "3. " (as numbers, whatever the
+    /// list looks like). Quote lines are already Markdown ("> "); one nested in another
     /// (indented deeper) gets a "> " for each level in place of its tabs, as in "> > ".
     /// Pasting back into a note turns them into markers again.
     static func markdownExport(_ s: NSAttributedString) -> NSAttributedString {
@@ -387,6 +397,9 @@ enum NoteDocument {
                 case .unchecked: edits.append((range, "- [ ] "))
                 case .checked: edits.append((range, "- [x] "))
                 case .quote: break
+                case .numbered:
+                    let number = (s.attribute(.attachment, at: range.location, effectiveRange: nil) as? NumlistAttachment)?.block.number
+                    edits.append((range, "\(max(1, number ?? 1)). "))
                 }
             }
             loc = NSMaxRange(para)
@@ -408,6 +421,7 @@ enum NoteDocument {
         let s = attributedString(text: note.text, bold: note.bold, italic: note.italic, highlights: note.highlights,
                                  links: note.links, images: note.images, widgets: note.widgets, tables: note.tables,
                                  stamps: note.stamps)
+        NumberedLists.stampNumbers(in: s)
         // Links to headings in this note go to them by their Markdown names.
         let local = HeadingLinks.localizingLinks(s, noteID: note.id, headings: HeadingLinks.headings(of: note))
         var text = markdownExport(flatteningChips(forOtherApps(emphasizing(local)))).string
@@ -644,15 +658,18 @@ enum NoteDocument {
         pattern: #"^([ \t]*)(?:[-*+•◦▪‣⁃]\s+)?\[([ xX])\][ \t]+"#)
     private static let bulletPattern = try! NSRegularExpression(
         pattern: #"^([ \t]*)[-*+•◦▪‣⁃][ \t]+"#)
+    private static let orderedPattern = try! NSRegularExpression(
+        pattern: #"^([ \t]*)\d{1,9}[.)][ \t]+"#)
 
     /// ">", "> > " and the like: a Markdown quote, as deep as it has ">"s.
     private static let quotePattern = try! NSRegularExpression(
         pattern: #"^([ \t]*)((?:>[ \t]?)+)"#)
 
-    /// Turns Markdown-ish list lines ("- item", "* item", "- [ ] task") into note markers,
-    /// converting leading spaces to indentation levels, and Markdown quotes (">quote",
+    /// Turns Markdown-ish list lines ("- item", "* item", "- [ ] task", "1. step") into note
+    /// markers, converting leading spaces to indentation levels, and Markdown quotes (">quote",
     /// "> > nested") into quote lines, each ">" after the first nesting one level deeper.
-    /// Lines in fenced code are left alone.
+    /// Lines in fenced code are left alone. A numbered marker gets its item once it's in the
+    /// note (see `NumberedLists.attachMissing`).
     static func normalizeLists(_ s: NSMutableAttributedString, firstLine: FirstLineMode) {
         let ns = s.string as NSString
         struct Match { var range: NSRange; var whitespace: String; var marker: Marker; var line: Int; var nesting = 0 }
@@ -681,6 +698,10 @@ enum NoteDocument {
                 matches.append(Match(range: NSRange(location: para.location, length: m.range.length),
                                      whitespace: (line as NSString).substring(with: m.range(at: 1)),
                                      marker: .bullet, line: lineNumber))
+            } else if let m = orderedPattern.firstMatch(in: line, range: lineRange) {
+                matches.append(Match(range: NSRange(location: para.location, length: m.range.length),
+                                     whitespace: (line as NSString).substring(with: m.range(at: 1)),
+                                     marker: .numbered, line: lineNumber))
             }
             lineNumber += 1
             guard NSMaxRange(para) > loc else { break }

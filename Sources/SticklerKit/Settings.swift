@@ -40,6 +40,7 @@ public final class Settings: ObservableObject {
         static let stampFormat = "stampFormat"
         static let stampCustomDateTime = "stampCustomDateTime"
         static let stampCustomDate = "stampCustomDate"
+        static let numlistLevels = "numlistLevels"
     }
 
     private func changed() {
@@ -228,6 +229,24 @@ public final class Settings: ObservableObject {
     public var stampCustomDate: String {
         get { string(Key.stampCustomDate) ?? StampFormat.defaultCustomDate }
         set { set(newValue, Key.stampCustomDate) }
+    }
+
+    // MARK: Numbered lists
+
+    /// How a new numbered list looks at each of the first three levels of indentation.
+    /// Deeper levels take turns with these.
+    public var numlistLevels: [NumlistFormat] {
+        get {
+            let stored = defaults.data(forKey: Key.numlistLevels).flatMap { try? JSONDecoder().decode([NumlistFormat].self, from: $0) } ?? []
+            return NumlistFormat.levelDefaults.indices.map { $0 < stored.count ? stored[$0] : NumlistFormat.levelDefaults[$0] }
+        }
+        set { set(try? JSONEncoder().encode(Array(newValue.prefix(NumlistFormat.levelDefaults.count))), Key.numlistLevels) }
+    }
+
+    /// How a numbered list at `indent` levels of indentation looks, unless it's been changed.
+    public func numlistFormat(forIndent indent: Int) -> NumlistFormat {
+        let levels = numlistLevels
+        return levels[max(0, indent) % levels.count]
     }
 
     // MARK: Font lists

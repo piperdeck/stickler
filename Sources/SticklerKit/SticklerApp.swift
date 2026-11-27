@@ -193,6 +193,7 @@ enum MainMenu {
         menu.addItem(submenu(fontMenu()))
         menu.addItem(.separator())
         menu.addItem(item("Bulleted List", #selector(NoteTextView.toggleBulletList(_:)), "7", [.command, .shift]))
+        menu.addItem(item("Numbered List", #selector(NoteTextView.toggleNumberedList(_:)), "8", [.command, .shift]))
         menu.addItem(item("Checklist", #selector(NoteTextView.toggleChecklist(_:)), "l", [.command, .shift]))
         menu.addItem(item("Quote", #selector(NoteTextView.toggleQuote(_:)), "'"))
         menu.addItem(item("Mark as Checked", #selector(NoteTextView.toggleChecked(_:)), "u", [.command, .shift]))

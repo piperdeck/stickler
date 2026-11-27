@@ -2,7 +2,8 @@ import AppKit
 import UniformTypeIdentifiers
 
 /// The note editor. Plain text plus bold/italic, with Markdown-ish list shortcuts:
-/// "* " or "- " starts a bullet, "-[" starts a checklist item, Tab/Shift-Tab indent and outdent.
+/// "* " or "- " starts a bullet, "-[" starts a checklist item, "1. " or "a) " a numbered list,
+/// Tab/Shift-Tab indent and outdent.
 /// Brackets, quotes and backticks close themselves, and wrap the selection when there is one.
 public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     /// The text system is built by hand (TextKit 1), so the storage must be owned here.
@@ -44,6 +45,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     var tagMakingPaused = false
     /// What the widgets worked out after the last edit.
     var widgetResults = WidgetEngine.Results()
+    /// Every numbered list item's number and look, by its location, after the last edit.
+    var numlistItems: [Int: NumberedLists.Item] = [:]
     /// The math answer selected by clicking it: the location of the character it's drawn after.
     var selectedAnswer: Int? {
         didSet {
@@ -235,6 +238,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         clearExtraCursors()
         headingCache = nil
         refreshFolds()
+        refreshNumlists()
         refreshWidgets()
         positionTables()
         refreshNoteLinkChips()
@@ -271,6 +275,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         ownedStorage.endEditing()
         isRestyling = false
         refreshFolds()
+        refreshNumlists()
         refreshWidgets()
         positionTables()
     }
@@ -339,6 +344,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
                 self.revealFoldsAroundSelection()
             }
         }
+        // An item's number depends on the lines above it.
+        refreshNumlists()
         // What widgets show depends on text anywhere in the note.
         refreshWidgets()
         // Tables move with the text around them.
@@ -538,6 +545,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         let prefix = LineParser.parse(ns, paragraphContaining: caret.location)
         guard caret.location >= prefix.contentStart, !isInCodeBlock(prefix) else { return }
         let lead = ns.substring(with: NSRange(location: prefix.contentStart, length: caret.location - prefix.contentStart))
+        if typed == " ", applyNumlistShortcut(lead: lead, prefix: prefix, caret: caret.location) { return }
 
         var marker: Marker?
         switch lead {
@@ -774,8 +782,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
         if sel.length == 0 && prefix.isContentEmpty {
             // Return on an empty item ends the list: outdent first, then drop the marker.
-            if prefix.indent > 0 {
-                applyEdits([(NSRange(location: prefix.start, length: 1), "")])
+            if prefix.indent > 0, let edit = indentEdit(prefix, by: -1) {
+                applyEdits([edit])
             } else if let range = prefix.markerRange {
                 applyEdits([(range, "")])
             }
@@ -818,11 +826,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         if delta > 0, lines.contains(where: { $0.indent >= LineParser.maxIndent }) { NSSound.beep(); return }
         var edits: [(NSRange, String)] = []
         for prefix in lines {
-            if delta > 0 {
-                edits.append((NSRange(location: prefix.start, length: 0), "\t"))
-            } else if prefix.indent > 0 {
-                edits.append((NSRange(location: prefix.start, length: 1), ""))
-            }
+            if let edit = indentEdit(prefix, by: delta) { edits.append(edit) }
         }
         if edits.isEmpty { NSSound.beep(); return }
         applyEdits(edits, actionName: delta > 0 ? "Indent" : "Outdent")
@@ -1121,6 +1125,11 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             toggleWidgetDirection(at: index)
             return
         }
+        if isEditable, event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty,
+           let label = numlistLabel(at: point) {
+            showNumlistOptions(at: label.index, rect: label.rect)
+            return
+        }
         if event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty,
            let chip = optionsChip(at: point) {
             showWidgetOptions(at: chip.index, rect: chip.rect)
@@ -1259,7 +1268,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         setHoveredStamp(hoveredStamp?.attachment)
         setHoveredFold(foldableParagraph(at: point))
         let overCheckbox = (isEditable && (checkboxParagraph(at: point) != nil || widgetArrow(at: point) != nil || optionsChip(at: point) != nil
-                                           || hoveredStamp != nil))
+                                           || hoveredStamp != nil || numlistLabel(at: point) != nil))
             || hoveredChip != nil || chevronParagraph(at: point) != nil
         var cursor: NSCursor? = overCheckbox ? .pointingHand : nil
         if let hit = image(at: point) {
@@ -1348,7 +1357,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     /// Makes the selected lines quote lines, or plain lines again if they all are already.
     @objc public func toggleQuote(_ sender: Any?) { toggleList(.quote) }
 
-    private func toggleList(_ kind: Marker) {
+    func toggleList(_ kind: Marker) {
         guard isEditable else { return }
         var prefixes = selectedPrefixes
         // Lines of code stay as they are.
@@ -1365,7 +1374,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
                 edits.append((range, kind.text))
             }
         }
-        applyEdits(edits, actionName: kind == .bullet ? "Bulleted List" : kind == .quote ? "Quote" : "Checklist")
+        applyEdits(edits, actionName: kind == .bullet ? "Bulleted List" : kind == .quote ? "Quote"
+                    : kind == .numbered ? "Numbered List" : "Checklist")
     }
 
     @objc public func toggleBold(_ sender: Any?) { toggle(.stBold, actionName: "Bold") }
@@ -1747,7 +1757,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             (item as? NSMenuItem)?.state = isEditable && !selectedPrefixes.isEmpty
                 && selectedPrefixes.allSatisfy { $0.isQuote && !isInCodeBlock($0) } ? .on : .off
             return isEditable
-        case #selector(toggleBulletList(_:)), #selector(toggleChecklist(_:)),
+        case #selector(toggleBulletList(_:)), #selector(toggleChecklist(_:)), #selector(toggleNumberedList(_:)),
              #selector(indentLines(_:)), #selector(outdentLines(_:)),
              #selector(moveLinesUp(_:)), #selector(moveLinesDown(_:)):
             return isEditable

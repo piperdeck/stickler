@@ -158,7 +158,7 @@ struct SettingsView: View {
     }
 }
 
-/// Settings ▸ Widgets: other names to type for each widget.
+/// Settings ▸ Widgets: other names to type for each widget, and how numbered lists look.
 struct WidgetSettingsView: View {
     @ObservedObject var settings: Settings
 
@@ -182,10 +182,77 @@ struct WidgetSettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
+            Section {
+                ForEach(NumlistFormat.levelDefaults.indices, id: \.self) { level in
+                    let format = settings.numlistLevels[level]
+                    LabeledContent {
+                        HStack(spacing: 10) {
+                            Picker("Style", selection: numlistBinding(level, \.style)) {
+                                ForEach(NumlistFormat.Style.allCases, id: \.self) { style in
+                                    let f = with(format) { $0.style = style }
+                                    Image(nsImage: NumlistCell.image((1...3).map(f.label), format: f))
+                                        .accessibilityLabel(style.example).tag(style)
+                                }
+                            }
+                            .labelsHidden()
+                            .fixedSize()
+                            Picker("Punctuation", selection: numlistBinding(level, \.punctuation)) {
+                                ForEach(NumlistFormat.Punctuation.allCases, id: \.self) { mark in
+                                    let f = with(format) { $0.punctuation = mark }
+                                    Image(nsImage: NumlistCell.image([f.label(1)], format: f))
+                                        .accessibilityLabel(mark.example(NumlistFormat.counter(1, format.style))).tag(mark)
+                                }
+                            }
+                            .labelsHidden()
+                            .fixedSize()
+                            Toggle("Background", isOn: numlistBinding(level, \.background))
+                            Picker("Background Color", selection: numlistBinding(level, \.backgroundColor)) {
+                                ForEach(NumlistFormat.colorNames.indices, id: \.self) { i in
+                                    let color: Int? = i == 0 ? nil : i - 1
+                                    // Swatches alone, so a level's settings fit on one row.
+                                    Image(nsImage: NumlistCell.swatch(with(format) { $0.backgroundColor = color }))
+                                        .accessibilityLabel(NumlistFormat.colorNames[i])
+                                        .tag(color)
+                                }
+                            }
+                            .labelsHidden()
+                            .fixedSize()
+                            .disabled(!format.background)
+                        }
+                    } label: {
+                        Text("Level \(level + 1)")
+                    }
+                }
+            } header: {
+                Text("Numbered Lists")
+            } footer: {
+                Text("How a :numlist looks at each level of indentation. Deeper levels take turns with these. "
+                    + "A list whose look you've changed by clicking one of its numbers keeps it.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .formStyle(.grouped)
         .frame(width: 460)
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func with(_ format: NumlistFormat, _ change: (inout NumlistFormat) -> Void) -> NumlistFormat {
+        var f = format
+        change(&f)
+        return f
+    }
+
+    private func numlistBinding<T>(_ level: Int, _ keyPath: WritableKeyPath<NumlistFormat, T>) -> Binding<T> {
+        Binding(get: { settings.numlistLevels[level][keyPath: keyPath] },
+                set: {
+                    var levels = settings.numlistLevels
+                    levels[level][keyPath: keyPath] = $0
+                    settings.numlistLevels = levels
+                })
     }
 
     private func binding(for name: String) -> Binding<String> {
