@@ -67,8 +67,9 @@ extension NoteTextView {
     // MARK: Making items
 
     /// Replaces `range` (the text of an otherwise empty line) with a numbered item, keeping
-    /// the line's indentation, and leaves the caret after it.
-    func insertNumlist(replacing range: NSRange) {
+    /// the line's indentation, and leaves the caret after it. With `startsOver`, it starts a
+    /// list of its own rather than carrying on from one directly above.
+    func insertNumlist(replacing range: NSRange, format: NumlistFormat? = nil, startsOver: Bool = false) {
         dismissedWidgetCompletion = nil
         hideCompletionMenu()
         let prefix = LineParser.parse(ns, paragraphContaining: range.location)
@@ -76,15 +77,35 @@ extension NoteTextView {
         var attrs = attributesForInsertion(at: target)
         attrs[.stBold] = nil
         attrs[.stItalic] = nil
-        let marker = NumlistAttachment.marker(for: NumlistBlock(), attributes: attrs)
+        let block = NumlistBlock(options: NumlistOptions(format: format))
+        let marker = NumlistAttachment.marker(for: block, attributes: attrs)
         asSeparateUndoStep {
             guard shouldChangeText(in: target, replacementString: marker.string) else { return }
             ownedStorage.replaceCharacters(in: target, with: marker)
             didChangeText()
+            // The item is new, so undoing takes it away whatever it's been told since.
+            if startsOver, numlistItems[target.location]?.continues == true {
+                block.options.start = .restart
+                refreshNumlists()
+            }
             undoManager?.setActionName("Numbered List")
         }
         setSelectedRange(NSRange(location: target.location + marker.length, length: 0))
         scrollRangeToVisible(selectedRange())
+    }
+
+    /// After a space typed at the start of a line, turns a list's first label typed before it
+    /// (`1. `, `a) `, `(i) `…) into a numbered item that looks like that. Returns whether it did.
+    func applyNumlistShortcut(lead: String, prefix: LinePrefix, caret: Int) -> Bool {
+        guard prefix.marker == nil, lead.hasSuffix(" "),
+              let typed = NumlistFormat.typedStart(String(lead.dropLast())) else { return false }
+        let level = Settings.shared.numlistFormat(forIndent: prefix.indent)
+        var format = level
+        format.style = typed.style
+        format.punctuation = typed.punctuation
+        insertNumlist(replacing: NSRange(location: prefix.contentStart, length: caret - prefix.contentStart),
+                      format: format == level ? nil : format, startsOver: true)
+        return true
     }
 
     @objc public func toggleNumberedList(_ sender: Any?) { toggleList(.numbered) }
@@ -143,21 +164,23 @@ extension NoteTextView {
     func showNumlistOptions(at index: Int, rect: NSRect) {
         guard let item = numlistItems[index] else { return }
         Self.presentNumlistOptions(self, item, rect) { [weak self] change in
-            guard let self else { return }
+            guard let self else { return nil }
             switch change {
             case .continues(let continues): self.setNumlistContinues(continues, at: index)
             case .format(let format): self.setNumlistFormat(format, at: index)
             }
+            return self.numlistItems[index]
         }
     }
 
     /// Shows the numbered item options popover. Checks swap it out so no popover appears.
+    /// Each change hands back the item as it is after the change.
     nonisolated(unsafe) static var presentNumlistOptions: (NoteTextView, NumberedLists.Item, NSRect,
-                                                           @escaping (NumlistOptionsEditor.Change) -> Void) -> Void = { view, item, rect, change in
+                                                           @escaping NumlistOptionsEditor.OnChange) -> Void = { view, item, rect, change in
         NumlistOptionsEditor.show(item, relativeTo: rect, of: view, onChange: change)
     }
 
-    /// Makes the item at `index` carry on from the list above it, or start again at 1.
+    /// Makes the item at `index` carry on from the list above it, or start over.
     func setNumlistContinues(_ continues: Bool, at index: Int) {
         guard let item = numlistItems[index], continues != item.continues, !continues || item.canResume else { return }
         // Left to itself, does it carry on? Then that's all it needs.
@@ -168,14 +191,14 @@ extension NoteTextView {
         let (_, _, ends) = NumberedLists.scan(ownedStorage)
         let automatic = NumberedLists.evaluate(ns, items: options, ends: ends)[index]?.continues ?? false
         let start: NumlistOptions.Start = automatic == continues ? .auto : continues ? .resume : .restart
-        replaceNumlists([index], actionName: continues ? "Continue Numbering" : "Restart Numbering") { $0.start = start }
+        replaceNumlists([index], actionName: continues ? "Continue Sequence" : "Start Over") { $0.start = start }
     }
 
     /// Changes how the list the item at `index` belongs to looks: every item in its succession.
     func setNumlistFormat(_ format: NumlistFormat, at index: Int) {
         guard let item = numlistItems[index] else { return }
         let members = numlistItems.values.filter { $0.head == item.head }.map(\.location)
-        replaceNumlists(members, actionName: "Change Numbering") { $0.format = format }
+        replaceNumlists(members, actionName: "Change List Style") { $0.format = format }
     }
 
     /// Replaces the numbered items at `locations` with changed copies, as one undoable step.
@@ -207,22 +230,26 @@ extension NoteTextView {
 
 // MARK: - The options popover
 
-/// The popover for a numbered item: whether it carries on from the list above or starts at
-/// 1, and how its whole list looks. Changes apply as they're made.
+/// The popover for a numbered item: whether it carries on from the list above or starts
+/// over, and how its whole list looks. Changes apply as they're made.
 final class NumlistOptionsEditor: NSViewController, NSPopoverDelegate {
     enum Change: Equatable {
         case continues(Bool)
         case format(NumlistFormat)
     }
 
+    /// Makes a change, and hands back the item as it is afterwards.
+    typealias OnChange = (Change) -> NumberedLists.Item?
+
     private var item: NumberedLists.Item
-    private let onChange: (Change) -> Void
-    private let numbering = NSSegmentedControl(labels: ["Continue", "Start at 1"], trackingMode: .selectOne, target: nil, action: nil)
+    private let onChange: OnChange
+    private let sequence = NSSegmentedControl(labels: ["Continue", "Start over"], trackingMode: .selectOne, target: nil, action: nil)
     private let styles = NSPopUpButton()
     private let punctuation = NSPopUpButton()
     private let background = NSButton(checkboxWithTitle: "Background", target: nil, action: nil)
+    private let backgroundColor = NSPopUpButton()
 
-    init(item: NumberedLists.Item, onChange: @escaping (Change) -> Void) {
+    init(item: NumberedLists.Item, onChange: @escaping OnChange) {
         self.item = item
         self.onChange = onChange
         super.init(nibName: nil, bundle: nil)
@@ -230,7 +257,7 @@ final class NumlistOptionsEditor: NSViewController, NSPopoverDelegate {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    static func show(_ item: NumberedLists.Item, relativeTo rect: NSRect, of view: NSView, onChange: @escaping (Change) -> Void) {
+    static func show(_ item: NumberedLists.Item, relativeTo rect: NSRect, of view: NSView, onChange: @escaping OnChange) {
         let editor = NumlistOptionsEditor(item: item, onChange: onChange)
         let popover = NSPopover()
         popover.behavior = .transient
@@ -247,32 +274,34 @@ final class NumlistOptionsEditor: NSViewController, NSPopoverDelegate {
     }
 
     override func loadView() {
-        numbering.target = self
-        numbering.action = #selector(numberingChanged(_:))
-        numbering.isEnabled = item.canResume
-        if !item.canResume { numbering.toolTip = "There's no numbered list above this one to carry on from" }
-        for control in [styles, punctuation, background] as [NSControl] {
+        sequence.target = self
+        sequence.action = #selector(sequenceChanged(_:))
+        sequence.isEnabled = item.canResume
+        if !item.canResume { sequence.toolTip = "There's no numbered list above this one to carry on from" }
+        for control in [styles, punctuation, background, backgroundColor] as [NSControl] {
             control.target = self
             control.action = #selector(formatChanged(_:))
         }
-        let numberingDetail = NSTextField(wrappingLabelWithString: item.canResume
+        let sequenceDetail = NSTextField(wrappingLabelWithString: item.canResume
             ? "Carry on from the numbered list above, at the same indentation."
             : "There's no numbered list above this one to carry on from.")
-        numberingDetail.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-        numberingDetail.textColor = .secondaryLabelColor
-        numberingDetail.preferredMaxLayoutWidth = 230
+        sequenceDetail.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        sequenceDetail.textColor = .secondaryLabelColor
+        sequenceDetail.preferredMaxLayoutWidth = 230
 
         let formatDetail = NSTextField(wrappingLabelWithString: "Applies to the whole list.")
         formatDetail.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         formatDetail.textColor = .secondaryLabelColor
 
-        let stack = NSStackView(views: [Self.label("Numbering"), numbering, numberingDetail,
-                                        Self.label("Look"), styles, punctuation, background, formatDetail])
+        let backgroundRow = NSStackView(views: [background, backgroundColor])
+        backgroundRow.spacing = 8
+        let stack = NSStackView(views: [Self.label("Sequence"), sequence, sequenceDetail,
+                                        Self.label("Style"), styles, punctuation, backgroundRow, formatDetail])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 6
-        stack.setCustomSpacing(14, after: numberingDetail)
-        stack.setCustomSpacing(8, after: background)
+        stack.setCustomSpacing(14, after: sequenceDetail)
+        stack.setCustomSpacing(8, after: backgroundRow)
         stack.translatesAutoresizingMaskIntoConstraints = false
         let container = NSView()
         container.addSubview(stack)
@@ -281,8 +310,8 @@ final class NumlistOptionsEditor: NSViewController, NSPopoverDelegate {
             stack.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -16),
             stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 18),
             stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -18),
-            numberingDetail.widthAnchor.constraint(equalToConstant: 230),
-            numbering.widthAnchor.constraint(equalToConstant: 230),
+            sequenceDetail.widthAnchor.constraint(equalToConstant: 230),
+            sequence.widthAnchor.constraint(equalToConstant: 230),
             styles.widthAnchor.constraint(equalToConstant: 230),
             punctuation.widthAnchor.constraint(equalToConstant: 230),
         ])
@@ -293,28 +322,55 @@ final class NumlistOptionsEditor: NSViewController, NSPopoverDelegate {
         container.setFrameSize(container.fittingSize)
     }
 
-    private func refresh() {
-        numbering.selectedSegment = item.continues ? 0 : 1
-        styles.removeAllItems()
-        for style in NumlistFormat.Style.allCases {
-            styles.addItem(withTitle: style.example)
-            styles.lastItem?.representedObject = style.rawValue
-        }
-        styles.selectItem(at: NumlistFormat.Style.allCases.firstIndex(of: item.format.style) ?? 0)
-        punctuation.removeAllItems()
-        let counter = NumlistFormat.counter(1, item.format.style)
-        for mark in NumlistFormat.Punctuation.allCases {
-            punctuation.addItem(withTitle: mark.example(counter))
-        }
-        punctuation.selectItem(at: NumlistFormat.Punctuation.allCases.firstIndex(of: item.format.punctuation) ?? 0)
-        background.state = item.format.background ? .on : .off
+    private static func menuItem(_ image: NSImage, _ title: String) -> NSMenuItem {
+        let menuItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+        menuItem.image = image
+        menuItem.setAccessibilityLabel(title)
+        return menuItem
     }
 
-    @objc private func numberingChanged(_ sender: Any?) {
-        let continues = numbering.selectedSegment == 0
+    private func refresh() {
+        let format = item.format
+        sequence.selectedSegment = item.continues ? 0 : 1
+
+        styles.removeAllItems()
+        for style in NumlistFormat.Style.allCases {
+            var f = format
+            f.style = style
+            styles.menu?.addItem(Self.menuItem(NumlistCell.image((1...3).map(f.label), format: f), style.example))
+        }
+        styles.selectItem(at: NumlistFormat.Style.allCases.firstIndex(of: format.style) ?? 0)
+
+        // Each punctuation around this item's own number.
+        punctuation.removeAllItems()
+        let counter = NumlistFormat.counter(item.number, format.style)
+        for mark in NumlistFormat.Punctuation.allCases {
+            var f = format
+            f.punctuation = mark
+            punctuation.menu?.addItem(Self.menuItem(NumlistCell.image([f.label(item.number)], format: f), mark.example(counter)))
+        }
+        punctuation.selectItem(at: NumlistFormat.Punctuation.allCases.firstIndex(of: format.punctuation) ?? 0)
+
+        background.state = format.background ? .on : .off
+        backgroundColor.removeAllItems()
+        for (i, name) in NumlistFormat.colorNames.enumerated() {
+            var f = format
+            f.backgroundColor = i == 0 ? nil : i - 1
+            let menuItem = NSMenuItem(title: name, action: nil, keyEquivalent: "")
+            menuItem.image = NumlistCell.swatch(f)
+            backgroundColor.menu?.addItem(menuItem)
+        }
+        backgroundColor.selectItem(at: format.backgroundColor.map { $0 + 1 } ?? 0)
+        backgroundColor.isEnabled = format.background
+    }
+
+    @objc private func sequenceChanged(_ sender: Any?) {
+        let continues = sequence.selectedSegment == 0
         guard continues != item.continues else { return }
         item.continues = continues
-        onChange(.continues(continues))
+        if let updated = onChange(.continues(continues)) { item = updated }
+        // Carrying on or starting over can change the look: it's the list's, wherever it starts.
+        refresh()
     }
 
     @objc private func formatChanged(_ sender: Any?) {
@@ -322,9 +378,11 @@ final class NumlistOptionsEditor: NSViewController, NSPopoverDelegate {
         format.style = NumlistFormat.Style.allCases[max(0, styles.indexOfSelectedItem)]
         format.punctuation = NumlistFormat.Punctuation.allCases[max(0, punctuation.indexOfSelectedItem)]
         format.background = background.state == .on
+        let color = backgroundColor.indexOfSelectedItem
+        format.backgroundColor = color <= 0 ? nil : color - 1
         guard format != item.format else { return }
         item.format = format
+        if let updated = onChange(.format(format)) { item = updated }
         refresh()
-        onChange(.format(format))
     }
 }

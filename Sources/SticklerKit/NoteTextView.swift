@@ -2,7 +2,8 @@ import AppKit
 import UniformTypeIdentifiers
 
 /// The note editor. Plain text plus bold/italic, with Markdown-ish list shortcuts:
-/// "* " or "- " starts a bullet, "-[" starts a checklist item, Tab/Shift-Tab indent and outdent.
+/// "* " or "- " starts a bullet, "-[" starts a checklist item, "1. " or "a) " a numbered list,
+/// Tab/Shift-Tab indent and outdent.
 /// Brackets, quotes and backticks close themselves, and wrap the selection when there is one.
 public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     /// The text system is built by hand (TextKit 1), so the storage must be owned here.
@@ -483,6 +484,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         let prefix = LineParser.parse(ns, paragraphContaining: caret.location)
         guard caret.location >= prefix.contentStart, !isInCodeBlock(prefix) else { return }
         let lead = ns.substring(with: NSRange(location: prefix.contentStart, length: caret.location - prefix.contentStart))
+        if typed == " ", applyNumlistShortcut(lead: lead, prefix: prefix, caret: caret.location) { return }
 
         var marker: Marker?
         switch lead {

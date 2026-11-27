@@ -435,10 +435,30 @@ enum Snapshots {
 
             let item = NumberedLists.Item(location: 0, indent: 0, number: 2, head: 0, format: NumlistFormat(), label: "2.",
                                           canResume: true, continues: true)
-            let numlistOptions = NumlistOptionsEditor(item: item) { _ in }
+            let numlistOptions = NumlistOptionsEditor(item: item) { _ in nil }
             let numlistWindow = NSWindow(contentViewController: numlistOptions)
             numlistWindow.appearance = NSAppearance(named: appearance)
             try capture(numlistWindow, to: out.appendingPathComponent("numlist-options-\(name).png"))
+
+            // What the popover's menus offer: each punctuation, with and without a background, then each color.
+            let menuRows: [NSView] = [true, false].map { background in
+                NSStackView(views: NumlistFormat.Punctuation.allCases.map { mark in
+                    let f = NumlistFormat(style: .numbers, punctuation: mark, background: background)
+                    return NSImageView(image: NumlistCell.image([f.label(2)], format: f))
+                })
+            } + [NSStackView(views: NumlistFormat.colorNames.indices.map { i in
+                let f = NumlistFormat(style: .lowerLetters, punctuation: i % 2 == 0 ? .period : .square, backgroundColor: i == 0 ? nil : i - 1)
+                return NSImageView(image: NumlistCell.image((1...3).map(f.label), format: f))
+            })]
+            let menus = NSStackView(views: menuRows)
+            menus.orientation = .vertical
+            menus.alignment = .leading
+            menus.edgeInsets = NSEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
+            let menusController = NSViewController()
+            menusController.view = menus
+            let menusWindow = NSWindow(contentViewController: menusController)
+            menusWindow.appearance = NSAppearance(named: appearance)
+            try capture(menusWindow, to: out.appendingPathComponent("numlist-menus-\(name).png"))
 
             let widgetSettings = NSHostingController(rootView: WidgetSettingsView(settings: .shared))
             let widgetSettingsWindow = NSWindow(contentViewController: widgetSettings)

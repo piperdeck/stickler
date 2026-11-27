@@ -13,12 +13,17 @@ public struct NumlistFormat: Codable, Equatable {
     }
 
     public enum Punctuation: String, Codable, CaseIterable {
-        case period, parenthesis, parentheses, dash, none, circle
+        case period, parenthesis, parentheses, dash, none, circle, square
 
-        /// How `1` (or `a`, `i`…) looks with it, as shown in menus.
+        /// Drawn with an outline around the label rather than punctuation.
+        public var isOutlined: Bool { self == .circle || self == .square }
+
+        /// How `1` (or `a`, `i`…) looks with it, in words, for accessibility.
         public func example(_ counter: String) -> String {
             switch self {
-            case .circle: return "Circled"
+            case .circle: return counter + " in a circle"
+            case .square: return counter + " in a square"
+            case .none: return counter + " alone"
             default: return NumlistFormat.punctuate(counter, self)
             }
         }
@@ -28,11 +33,17 @@ public struct NumlistFormat: Codable, Equatable {
     public var punctuation: Punctuation
     /// A faint rounded background behind the label.
     public var background: Bool
+    /// The background's color: one of `WidgetColors`, or nil for grey.
+    public var backgroundColor: Int?
 
-    public init(style: Style = .numbers, punctuation: Punctuation = .period, background: Bool = true) {
+    /// The names of the background colors: grey, then each of `WidgetColors`.
+    public static let colorNames = ["Grey", "Orange", "Blue", "Green", "Purple", "Pink", "Teal"]
+
+    public init(style: Style = .numbers, punctuation: Punctuation = .period, background: Bool = true, backgroundColor: Int? = nil) {
         self.style = style
         self.punctuation = punctuation
         self.background = background
+        self.backgroundColor = backgroundColor
     }
 
     public init(from decoder: Decoder) throws {
@@ -40,6 +51,36 @@ public struct NumlistFormat: Codable, Equatable {
         style = (try? c.decodeIfPresent(Style.self, forKey: .style)) ?? .numbers
         punctuation = (try? c.decodeIfPresent(Punctuation.self, forKey: .punctuation)) ?? .period
         background = (try? c.decodeIfPresent(Bool.self, forKey: .background)) ?? true
+        backgroundColor = (try? c.decodeIfPresent(Int.self, forKey: .backgroundColor)) ?? nil
+    }
+
+    /// What typing a list's first label (`1.`, `a)`, `(i)`…) at the start of a line asks
+    /// for, or nil when `lead` isn't one.
+    public static func typedStart(_ lead: String) -> (style: Style, punctuation: Punctuation)? {
+        var text = lead
+        let punctuation: Punctuation
+        if text.hasPrefix("("), text.hasSuffix(")"), text.count == 3 {
+            punctuation = .parentheses
+            text = String(text.dropFirst().dropLast())
+        } else if let last = text.last, text.count == 2 {
+            switch last {
+            case ".": punctuation = .period
+            case ")": punctuation = .parenthesis
+            case "–", "-": punctuation = .dash
+            default: return nil
+            }
+            text = String(text.dropLast())
+        } else {
+            return nil
+        }
+        switch text {
+        case "1": return (.numbers, punctuation)
+        case "a": return (.lowerLetters, punctuation)
+        case "A": return (.upperLetters, punctuation)
+        case "i": return (.lowerRoman, punctuation)
+        case "I": return (.upperRoman, punctuation)
+        default: return nil
+        }
     }
 
     /// The default for each of the first three levels of indentation. Deeper levels take
@@ -59,7 +100,7 @@ public struct NumlistFormat: Codable, Equatable {
         case .parenthesis: return counter + ")"
         case .parentheses: return "(" + counter + ")"
         case .dash: return counter + "–"
-        case .none, .circle: return counter
+        case .none, .circle, .square: return counter
         }
     }
 
@@ -334,7 +375,7 @@ final class NumlistCell: NSTextAttachmentCell {
     struct Metrics {
         var font: NSFont
         var labelFont: NSFont
-        /// The height of the background or circle, the same as a checkbox's.
+        /// The height of the background or outline, the same as a checkbox's.
         var boxHeight: CGFloat
         var padX: CGFloat
         /// Between the label and the item's text.
@@ -344,7 +385,7 @@ final class NumlistCell: NSTextAttachmentCell {
 
     static func metrics(font: NSFont, style: NoteStyle?, format: NumlistFormat) -> Metrics {
         let size = font.pointSize
-        let boxed = format.background || format.punctuation == .circle
+        let boxed = format.background || format.punctuation.isOutlined
         let labelFont = boxed ? NSFont(descriptor: font.fontDescriptor, size: (size * 0.82).rounded()) ?? font : font
         let boxHeight = style?.checkboxDiameter ?? (font.capHeight * 1.45).rounded()
         return Metrics(font: font, labelFont: Self.tabularDigits(labelFont), boxHeight: boxHeight,
@@ -364,7 +405,7 @@ final class NumlistCell: NSTextAttachmentCell {
         [.font: m.labelFont, .foregroundColor: Theme.text]
     }
 
-    /// The label's box: the text, plus padding when it has a background or circle (never
+    /// The label's box: the text, plus padding when it has a background or outline (never
     /// narrower than tall, so short labels stay round).
     static func boxWidth(_ label: String, _ m: Metrics, format: NumlistFormat) -> CGFloat {
         let text = ceil((label as NSString).size(withAttributes: attributes(m)).width)
@@ -425,35 +466,72 @@ final class NumlistCell: NSTextAttachmentCell {
     }
 
     private func draw(_ cellFrame: NSRect, font: NSFont, style: NoteStyle?) {
-        let format = block.format
-        let m = Self.metrics(font: font, style: style, format: format)
         let label = block.label.isEmpty ? "1." : block.label
         let box = boxRect(inCell: cellFrame, font: font, style: style)
+        Self.draw(label, format: block.format, in: box, baseline: cellFrame.maxY + font.descender,
+                  metrics: Self.metrics(font: font, style: style, format: block.format))
+    }
+
+    /// The fill behind a label with a background.
+    static func backgroundFill(_ format: NumlistFormat) -> NSColor {
+        guard let color = format.backgroundColor else { return NSColor.labelColor.withAlphaComponent(0.09) }
+        let base = WidgetColors.base(color)
+        return NSColor(name: nil) { Theme.isDark($0) ? base.withAlphaComponent(0.38) : base.withAlphaComponent(0.24) }
+    }
+
+    /// Draws `label` in its box (flipped coordinates), on its background or in its outline.
+    static func draw(_ label: String, format: NumlistFormat, in box: NSRect, baseline: CGFloat, metrics m: Metrics) {
         if m.padX > 0 {
-            let radius = format.punctuation == .circle ? box.height / 2 : min(box.height / 2, (font.pointSize * 0.28).rounded())
+            let radius = format.punctuation == .circle ? box.height / 2 : min(box.height / 2, (m.font.pointSize * 0.28).rounded())
             let shape = NSBezierPath(roundedRect: box, xRadius: radius, yRadius: radius)
             if format.background {
-                NSColor.labelColor.withAlphaComponent(0.09).setFill()
+                backgroundFill(format).setFill()
                 shape.fill()
             }
-            if format.punctuation == .circle {
+            if format.punctuation.isOutlined {
                 let ring = NSBezierPath(roundedRect: box.insetBy(dx: 0.6, dy: 0.6), xRadius: radius - 0.6, yRadius: radius - 0.6)
                 ring.lineWidth = 1.2
                 NSColor.secondaryLabelColor.setStroke()
                 ring.stroke()
             }
         }
-        let text = NSAttributedString(string: label, attributes: Self.attributes(m))
+        let text = NSAttributedString(string: label, attributes: attributes(m))
         let size = text.size()
-        let baseline = cellFrame.maxY + font.descender
-        let y: CGFloat
-        if m.padX > 0 {
-            // Centered in the box on the label's own cap height.
-            let capCenter = box.midY
-            y = capCenter - (m.labelFont.ascender - m.labelFont.capHeight / 2)
-        } else {
-            y = baseline - m.labelFont.ascender
-        }
+        // Centered in a box on the label's own cap height; otherwise on the line's baseline.
+        let y = m.padX > 0 ? box.midY - (m.labelFont.ascender - m.labelFont.capHeight / 2) : baseline - m.labelFont.ascender
         text.draw(at: NSPoint(x: box.midX - size.width / 2, y: y))
+    }
+
+    /// `labels` side by side, each drawn just as it is in a list, for menus.
+    static func image(_ labels: [String], format: NumlistFormat, font: NSFont = .systemFont(ofSize: NSFont.systemFontSize)) -> NSImage {
+        let m = metrics(font: font, style: nil, format: format)
+        let widths = labels.map { boxWidth($0, m, format: format) }
+        let spacing: CGFloat = m.padX > 0 ? 4 : 8
+        let height = ceil(max(m.boxHeight, font.ascender - font.descender))
+        let width = widths.reduce(0, +) + spacing * CGFloat(max(0, labels.count - 1))
+        let image = NSImage(size: NSSize(width: ceil(width), height: height), flipped: true) { _ in
+            var x: CGFloat = 0
+            let center = (height / 2).rounded()
+            let baseline = center + font.capHeight / 2
+            for (label, w) in zip(labels, widths) {
+                let boxHeight = m.padX > 0 ? m.boxHeight : ceil(m.labelFont.ascender - m.labelFont.descender)
+                let box = NSRect(x: x, y: (center - boxHeight / 2).rounded(), width: w, height: boxHeight)
+                draw(label, format: format, in: box, baseline: baseline, metrics: m)
+                x += w + spacing
+            }
+            return true
+        }
+        image.accessibilityDescription = labels.joined(separator: ", ")
+        return image
+    }
+
+    /// A round swatch of a background color, for menus.
+    static func swatch(_ format: NumlistFormat, diameter: CGFloat = 12) -> NSImage {
+        NSImage(size: NSSize(width: diameter, height: diameter), flipped: true) { rect in
+            let fill = format.backgroundColor.map(WidgetColors.base) ?? NSColor.systemGray
+            fill.setFill()
+            NSBezierPath(ovalIn: rect.insetBy(dx: 0.5, dy: 0.5)).fill()
+            return true
+        }
     }
 }

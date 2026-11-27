@@ -49,6 +49,7 @@ struct NumlistTests {
         expect(NumlistFormat(style: .upperLetters, punctuation: .parenthesis).label(28) == "AB)")
         expect(NumlistFormat(style: .numbers, punctuation: .dash).label(3) == "3–")
         expect(NumlistFormat(style: .numbers, punctuation: .circle).label(3) == "3")
+        expect(NumlistFormat(style: .numbers, punctuation: .square).label(3) == "3")
     }
 
     func typingNumlistStartsAListAndReturnCountsOn() {
@@ -114,13 +115,13 @@ struct NumlistTests {
         e.type(":numlist one\ntwo\n\n\nbreak\n:numlist again\nmore")
         let again = try require(e.numlistItem(onLine: 2))
         var shown: NumberedLists.Item?
-        var change: ((NumlistOptionsEditor.Change) -> Void)?
+        var change: NumlistOptionsEditor.OnChange?
         let saved = NoteTextView.presentNumlistOptions
         NoteTextView.presentNumlistOptions = { _, item, _, onChange in shown = item; change = onChange }
         defer { NoteTextView.presentNumlistOptions = saved }
         e.view.showNumlistOptions(at: again.location, rect: .zero)
         expect(shown?.label == "1.")
-        e.event { change?(.continues(true)) }
+        e.event { _ = change?(.continues(true)) }
         expect(e.numberedLines == ["[1.] one", "[2.] two", "", "break", "[3.] again", "[4.] more"])
         // Restarting the second item of a list splits it.
         let two = try require(e.numlistItem(onLine: 1))
@@ -130,6 +131,67 @@ struct NumlistTests {
         expect(e.numberedLines == ["[1.] one", "[2.] two", "", "break", "[3.] again", "[4.] more"])
         e.undo.undo()
         expect(e.numberedLines == ["[1.] one", "[2.] two", "", "break", "[1.] again", "[2.] more"])
+    }
+
+    func typingAFirstLabelStartsAList() {
+        let e = Editor()
+        e.type("1. eggs\nmilk")
+        expect(e.numberedLines == ["[1.] eggs", "[2.] milk"])
+        expect(e.view.widgets.map { $0.numlist?.format } == [nil, nil])
+        let f = Editor()
+        f.type("a) one\ntwo")
+        expect(f.numberedLines == ["[a)] one", "[b)] two"])
+        let g = Editor()
+        g.type("(i) one\ntwo")
+        expect(g.numberedLines == ["[(i)] one", "[(ii)] two"])
+        let h = Editor()
+        // Return twice ends the list; a label typed right under it starts a list of its own.
+        h.type("I. one\n\nA. ")
+        expect(h.numberedLines == ["[I.] one", "[A.] "])
+        expect(h.numlistItem(onLine: 1)?.continues == false)
+        // Undo gives back what was typed.
+        h.undo.undo()
+        expect(h.numberedLines == ["[I.] one", "A. "])
+        // Only at the start of a line, and only a first label.
+        let i = Editor()
+        i.type("see 1. and 2. here\n")
+        i.type("b. no")
+        expect(i.numberedLines == ["see 1. and 2. here", "b. no"])
+        expect(i.view.widgets.isEmpty)
+    }
+
+    func popoverFollowsTheListWhenContinuingOrStartingOver() throws {
+        let e = Editor()
+        e.type(":numlist one\ntwo\n\n\nbreak\n:numlist again")
+        let one = try require(e.numlistItem(onLine: 0))
+        let roman = NumlistFormat(style: .upperRoman, punctuation: .parenthesis, background: false)
+        e.event { e.view.setNumlistFormat(roman, at: one.location) }
+        let again = try require(e.numlistItem(onLine: 2))
+        var change: NumlistOptionsEditor.OnChange?
+        let saved = NoteTextView.presentNumlistOptions
+        NoteTextView.presentNumlistOptions = { _, _, _, onChange in change = onChange }
+        defer { NoteTextView.presentNumlistOptions = saved }
+        e.view.showNumlistOptions(at: again.location, rect: .zero)
+        var updated: NumberedLists.Item?
+        e.event { updated = change?(.continues(true)) }
+        expect(updated?.format == roman)
+        expect(updated?.label == "III)")
+        e.event { updated = change?(.continues(false)) }
+        expect(updated?.format == fmt[0])
+        expect(updated?.label == "1.")
+    }
+
+    func backgroundColorIsSaved() throws {
+        let e = Editor()
+        e.type(":numlist one")
+        let blue = NumlistFormat(style: .numbers, backgroundColor: 1)
+        e.event { e.view.setNumlistFormat(blue, at: e.numlistItem(onLine: 0)!.location) }
+        let data = try JSONEncoder().encode(Note(text: e.text, widgets: e.view.widgets))
+        let loaded = try JSONDecoder().decode(Note.self, from: data)
+        expect(loaded.widgets.first?.numlist?.format?.backgroundColor == 1)
+        // Older notes, without one, are grey.
+        let old = try JSONDecoder().decode(NumlistFormat.self, from: Data(#"{"style":"numbers","punctuation":"period","background":true}"#.utf8))
+        expect(old.backgroundColor == nil)
     }
 
     func nothingIsSeenPastAnEnd() throws {
@@ -244,6 +306,9 @@ let numlistChecks: [(String, () throws -> Void)] = [
     ("NumlistTests.nestedLinesDontBreakTheCount", { NumlistTests().nestedLinesDontBreakTheCount() }),
     ("NumlistTests.anythingElseBetweenStartsOver", { NumlistTests().anythingElseBetweenStartsOver() }),
     ("NumlistTests.choosingToContinueOrRestart", { try NumlistTests().choosingToContinueOrRestart() }),
+    ("NumlistTests.typingAFirstLabelStartsAList", { NumlistTests().typingAFirstLabelStartsAList() }),
+    ("NumlistTests.popoverFollowsTheListWhenContinuingOrStartingOver", { try NumlistTests().popoverFollowsTheListWhenContinuingOrStartingOver() }),
+    ("NumlistTests.backgroundColorIsSaved", { try NumlistTests().backgroundColorIsSaved() }),
     ("NumlistTests.nothingIsSeenPastAnEnd", { try NumlistTests().nothingIsSeenPastAnEnd() }),
     ("NumlistTests.lookChangesTheWholeListOnly", { try NumlistTests().lookChangesTheWholeListOnly() }),
     ("NumlistTests.savedAndLoaded", { NumlistTests().savedAndLoaded() }),
