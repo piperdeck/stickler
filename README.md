@@ -72,6 +72,7 @@ scripts/build.sh install    # also copies it to /Applications
 | Move lines up or down | ⌥↑ / ⌥↓ (moves the line with the caret, or every line the selection touches). The lines nested under them come along, and they hop over a line at their own level together with whatever is nested under it, never landing in between |
 | End a list or quote | Press Return on an empty item or quote line |
 | Archive a note | Close it (⌘W) |
+| Delete a note for good, without archiving it | ⋯ in the title bar ▸ Delete Note…, then Delete |
 | Export a note as a Markdown text file | ⌘E, or Export… in the ⋯ menu. Pick .md, .txt or an extension of your own |
 | Show a note's file in the Finder | Show in Finder in the ⋯ menu |
 | Search the archive | ⇧⌘A |
