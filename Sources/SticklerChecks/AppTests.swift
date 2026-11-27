@@ -289,6 +289,20 @@ struct AppTests {
         used.window!.endSheet(sheet)
     }
 
+    func themeSettingSetsTheAppsAppearance() {
+        let defaults = UserDefaults(suiteName: "stickler-test-\(UUID().uuidString)")!
+        let settings = Settings(defaults: defaults)
+        defer { NSApp.appearance = nil }
+        expect(settings.theme == .system)
+        settings.theme = .dark
+        expect(NSApp.appearance?.name == .darkAqua)
+        settings.theme = .light
+        expect(NSApp.appearance?.name == .aqua)
+        settings.theme = .system
+        expect(NSApp.appearance == nil)
+        expect(Settings(defaults: defaults).theme == .system)
+    }
+
     func settingsWindowOpensFullyOnScreen() {
         let controller = SettingsWindowController.shared
         controller.show()
@@ -297,25 +311,33 @@ struct AppTests {
         guard let window = controller.window, let visible = window.screen?.visibleFrame else { return expect(false) }
         expect(window.frame.height > 200)
         expect(visible.contains(window.frame))
-        // Both tabs fit on screen too. Switching eases the window to the new size, keeping its
-        // top edge, rather than snapping to it.
+        // Other tabs fit on screen too. Switching eases the window to the new size, keeping its
+        // top edge (where there's room), rather than snapping to it.
         let general = window.frame
-        controller.show(tab: "Widgets")
+        controller.show(tab: "Export")
         expect(window.frame == general)
         wait(0.5)
-        let widgets = window.frame
-        expect(widgets.maxY == general.maxY)
-        expect(visible.contains(widgets))
+        let export = window.frame
+        expect(export.maxY == general.maxY)
+        expect(visible.contains(export))
         // On a short screen both tabs are cut to its height, so there's no change of size to ease.
-        let bothFillScreen = widgets.height == visible.height && general.height == visible.height
-        expect(widgets.height > 150 && (bothFillScreen || widgets.height != general.height))
+        let bothFillScreen = export.height == visible.height && general.height == visible.height
+        expect(export.height > 150 && (bothFillScreen || export.height != general.height))
         controller.show(tab: "General")
         wait(0.08)
         if !bothFillScreen {
-            expect(window.frame.height > min(widgets.height, general.height) && window.frame.height < max(widgets.height, general.height))
+            expect(window.frame.height > min(export.height, general.height) && window.frame.height < max(export.height, general.height))
         }
         wait(0.5)
         expect(window.frame == general)
+        // A tab taller than the screen is cut to it, and scrolls.
+        for tab in ["Appearance", "Widgets"] {
+            controller.show(tab: tab)
+            wait(0.5)
+            expect(visible.contains(window.frame))
+        }
+        controller.show(tab: "General")
+        wait(0.5)
     }
 
     func clickingCircleTogglesCheckbox() {
@@ -509,6 +531,7 @@ let appChecks: [(String, () throws -> Void)] = [
     ("AppTests.windowCycleVisitsEveryWindowInTurn", { AppTests().windowCycleVisitsEveryWindowInTurn() }),
     ("AppTests.closingANoteFocusesTheOneUsedBefore", { AppTests().closingANoteFocusesTheOneUsedBefore() }),
     ("AppTests.windowWithASheetStaysInUse", { AppTests().windowWithASheetStaysInUse() }),
+    ("AppTests.themeSettingSetsTheAppsAppearance", { AppTests().themeSettingSetsTheAppsAppearance() }),
     ("AppTests.settingsWindowOpensFullyOnScreen", { AppTests().settingsWindowOpensFullyOnScreen() }),
     ("AppTests.clickingCircleTogglesCheckbox", { AppTests().clickingCircleTogglesCheckbox() }),
     ("AppTests.undoStepsThroughRealEventGroups", { AppTests().undoStepsThroughRealEventGroups() }),
@@ -517,3 +540,4 @@ let appChecks: [(String, () throws -> Void)] = [
     ("AppTests.titleBarShowsOnlyWhenPointerIsAtTheTop", { AppTests().titleBarShowsOnlyWhenPointerIsAtTheTop() }),
     ("AppTests.archiveSearchFiltersNotes", { AppTests().archiveSearchFiltersNotes() }),
 ]
+
