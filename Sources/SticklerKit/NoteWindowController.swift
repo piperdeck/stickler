@@ -743,6 +743,10 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         menu.addItem(.separator())
         let delete = NSMenuItem(title: "Delete Note…", action: #selector(deleteNote(_:)), keyEquivalent: "")
         delete.target = self
+        // Red, like other destructive actions, in the menu's own font.
+        delete.attributedTitle = NSAttributedString(string: delete.title, attributes: [
+            .foregroundColor: NSColor.systemRed, .font: NSFont.menuFont(ofSize: 0),
+        ])
         menu.addItem(delete)
         return menu
     }

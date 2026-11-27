@@ -91,6 +91,8 @@ struct ExportTests {
         expect(FileManager.default.fileExists(atPath: notes.store.fileURL(for: id).path))
         let titles = controller.moreMenu(hidden: []).items.map(\.title)
         expect(titles.last == "Delete Note…")
+        let deleteItem = controller.moreMenu(hidden: []).items.last
+        expect(deleteItem?.attributedTitle?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor == .systemRed)
         // An edit still waiting to be saved mustn't bring it back.
         controller.textView.insertText("!", replacementRange: NSRange(location: NSNotFound, length: 0))
         controller.deleteNotePermanently()
