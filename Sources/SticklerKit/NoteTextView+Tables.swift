@@ -141,6 +141,7 @@ extension NoteTextView {
         attrs[.stBold] = nil
         attrs[.stItalic] = nil
         attrs[.stHighlight] = nil
+        attrs[.stStrikethrough] = nil
         let block = TableBlock()
         let out = TableAttachment.string(for: block, attributes: attrs)
         let end = NSMaxRange(range)

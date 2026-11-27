@@ -22,6 +22,7 @@ enum Snapshots {
         var note = Note(text: sampleText)
         note.bold = [Span(ns.range(of: "Weekend plans"))]
         note.italic = [Span(ns.range(of: "before noon")), Span(ns.range(of: "Remember:"))]
+        note.strikethrough = [Span(ns.range(of: "Coffee"))]
         note.frame = NSRect(x: 200, y: 300, width: 300, height: 290)
         return note
     }

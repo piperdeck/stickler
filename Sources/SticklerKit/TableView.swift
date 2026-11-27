@@ -1838,19 +1838,20 @@ final class TableCellEditor: NSTextView {
     /// Draws the caret while bold, italic or highlighting is on, shaped as it is in a note.
     let caretOverlay = CaretOverlayView()
 
-    /// While bold is on the caret is thicker, while italic is on it leans, and while
-    /// highlighting is on a dot of the highlight's color hangs from its foot, as in a note.
+    /// While bold is on the caret is thicker, while italic is on it leans, while strikethrough is
+    /// on a ~ crosses it, and while highlighting is on a dot of the highlight's color hangs from
+    /// its foot, as in a note.
     override func drawInsertionPoint(in rect: NSRect, color: NSColor, turnedOn flag: Bool) {
         lastCaretWidth = rect.width
         table?.extraCaretsView.textViewDrewCaret(in: rect, on: flag && showsCaret)
         let shape = caretShape
-        guard flag, showsCaret, shape.bold || shape.italic || shape.highlight != nil else {
+        guard flag, showsCaret, shape.isShaped else {
             caretOverlay.caret = nil
             return super.drawInsertionPoint(in: rect, color: color, turnedOn: flag)
         }
         super.drawInsertionPoint(in: rect, color: color, turnedOn: false)
         caretOverlay.caret = CaretOverlayView.Caret(rect: rect, color: color, bold: shape.bold, italic: shape.italic,
-                                                    highlight: shape.highlight)
+                                                    highlight: shape.highlight, strikethrough: shape.strikethrough)
     }
 
     /// The width of the caret last drawn, which the extra carets match.
@@ -1862,12 +1863,13 @@ final class TableCellEditor: NSTextView {
         if selectedRanges.count == 1, selectedRange().length == 0 { table?.extraCaretsView.textViewDrew(dirtyRect) }
     }
 
-    /// What's typed next: bold, italic, highlighted, or any mix. Nothing while text is selected.
+    /// What's typed next: bold, italic, highlighted, struck through, or any mix. Nothing while text is selected.
     var caretShape: NoteTextView.CaretShape {
         guard selectedRange().length == 0, selectedRanges.count == 1 else { return NoteTextView.CaretShape() }
         let attrs = typingAttributes
         return NoteTextView.CaretShape(bold: attrs[.stBold] != nil, italic: attrs[.stItalic] != nil,
-                                       highlight: (attrs[.stHighlight] as? String).flatMap(HighlightColor.init(rawValue:)))
+                                       highlight: (attrs[.stHighlight] as? String).flatMap(HighlightColor.init(rawValue:)),
+                                       strikethrough: attrs[.stStrikethrough] != nil)
     }
 
     /// The caret's usual color.
@@ -1953,6 +1955,7 @@ final class TableCellEditor: NSTextView {
                 for key in CellFormatting.keys { flags[key] = newValue[key] }
             }
             var attrs = CellText.attributes(fonts.font(bold: flags[.stBold] != nil, italic: flags[.stItalic] != nil))
+            if flags[.stStrikethrough] != nil { attrs.merge(CellText.struckAttributes) { $1 } }
             attrs.merge(flags) { $1 }
             let oldShape = caretShape
             super.typingAttributes = attrs
@@ -2028,14 +2031,11 @@ final class TableCellEditor: NSTextView {
         let tableMenu = table?.menu(for: event)
         if table?.activeImage != nil { return tableMenu }
         let menu = super.menu(for: event)
-        // Over selected text, or with the caret in a highlight, the highlight colors come first,
-        // as they do in a note.
-        if let menu, isEditable, !highlightTargets.isEmpty {
-            let colors = NSMenuItem(title: hasHighlight(in: highlightTargets) ? "Highlight Color" : "Highlight",
-                                    action: nil, keyEquivalent: "")
-            colors.submenu = NoteTextView.highlightColorMenu()
-            menu.insertItem(colors, at: 0)
-            menu.insertItem(.separator(), at: 1)
+        // Format comes first, as it does in a note. Its items go to the first responder (this
+        // editor), so they format the cell as their shortcuts do.
+        if let menu {
+            NoteTextView.putFormatMenu(isEditable ? MainMenu.contextFormatMenu(target: nil) : nil, atTopOf: menu,
+                                       followedBy: isEditable ? [MainMenu.clearFormattingItem()] : [])
         }
         guard let menu, let tableMenu, !tableMenu.items.isEmpty else { return menu ?? tableMenu }
         menu.addItem(.separator())

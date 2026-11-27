@@ -24,6 +24,10 @@ enum Theme {
     static let quoteText = NSColor(name: "SticklerQuoteText") { appearance in
         isDark(appearance) ? NSColor(white: 1, alpha: 0.66) : NSColor(white: 0, alpha: 0.64)
     }
+    /// Struck-through text: a little quieter than quote text, though not as faded as checked items.
+    static let struckText = NSColor(name: "SticklerStruckText") { appearance in
+        isDark(appearance) ? NSColor(white: 1, alpha: 0.58) : NSColor(white: 0, alpha: 0.56)
+    }
     /// The bar beside quote lines.
     static let quoteBar = NSColor(name: "SticklerQuoteBar") { appearance in
         isDark(appearance) ? NSColor(white: 1, alpha: 0.30) : NSColor(white: 0, alpha: 0.24)
@@ -337,13 +341,13 @@ public final class NoteStyle {
     }
 }
 
-/// Derives every display attribute from the text, the persisted bold/italic/highlight flags, and a `NoteStyle`.
+/// Derives every display attribute from the text, the persisted bold/italic/strikethrough/highlight flags, and a `NoteStyle`.
 /// Anything else (pasted colors, fonts, links…) is stripped, which is what keeps notes plain.
 /// Link chips' attachments are kept: they are part of the text.
 enum NoteStyler {
     /// Attributes that survive a restyle. Underline is kept only so input-method marked text renders.
     static let preservedKeys: [NSAttributedString.Key] = [
-        .stBold, .stItalic, .stHighlight, .stAutoCloser, .stCollapsed, .stFolded, .stAnchor, .stChecklistID, .attachment, .underlineStyle, .underlineColor, .markedClauseSegment, .textAlternatives,
+        .stBold, .stItalic, .stHighlight, .stStrikethrough, .stAutoCloser, .stCollapsed, .stFolded, .stAnchor, .stChecklistID, .attachment, .underlineStyle, .underlineColor, .markedClauseSegment, .textAlternatives,
     ]
 
     static func restyleAll(_ storage: NSTextStorage, style: NoteStyle) {
@@ -414,8 +418,11 @@ enum NoteStyler {
             } else {
                 next[.font] = style.font(bold: isBold, italic: isItalic)
             }
-            next[.foregroundColor] = color
+            // Struck-through text is quieter, except on a checked line, which is quieter still.
+            let struck = attrs[.stStrikethrough] != nil && !inCodeBlock && prefix.marker != .checked
+            next[.foregroundColor] = struck ? Theme.struckText : color
             next[.paragraphStyle] = paragraphStyle
+            if attrs[.stStrikethrough] != nil && !inCodeBlock { next[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
             if inCodeBlock { next[.stCodeBlock] = true }
             runs.append((run, next))
         }
@@ -427,6 +434,7 @@ enum NoteStyler {
             let codeSpans = CodeParser.inlineSpans(ns, in: prefix.contentRange)
             for span in codeSpans {
                 storage.addAttribute(.stInlineCode, value: true, range: span)
+                storage.removeAttribute(.strikethroughStyle, range: span)
                 storage.addAttribute(.font, value: style.monoFont(bold: false, italic: false), range: span)
                 var ticks = span.location
                 while ticks < NSMaxRange(span), ns.character(at: ticks) == 0x60 { ticks += 1 }
@@ -441,11 +449,13 @@ enum NoteStyler {
         if heading > 0 {
             storage.addAttribute(.foregroundColor, value: Theme.headingMark,
                                  range: NSRange(location: prefix.contentStart, length: heading))
+            storage.removeAttribute(.strikethroughStyle, range: NSRange(location: prefix.contentStart, length: heading + 1))
         }
 
         guard prefix.length > 0 else { return }
         storage.addAttributes([.font: style.regular, .foregroundColor: Theme.text],
                               range: NSRange(location: prefix.start, length: prefix.length))
+        storage.removeAttribute(.strikethroughStyle, range: NSRange(location: prefix.start, length: prefix.length))
         if prefix.marker == .numbered {
             // The item's attachment draws its own label and sets how far in its text starts;
             // the en space after it takes up no room.

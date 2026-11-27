@@ -55,6 +55,7 @@ public struct CellFormatting: Codable, Equatable {
     static let kinds: [Kind] = [
         Kind(name: "bold", key: .stBold),
         Kind(name: "italic", key: .stItalic),
+        Kind(name: "strikethrough", key: .stStrikethrough),
     ] + HighlightColor.allCases.map { Kind(name: "highlight-\($0.rawValue)", key: .stHighlight, value: $0.rawValue) }
 
     /// The attributes that carry formatting, each once.
@@ -716,6 +717,11 @@ enum CellText {
         return container
     }()
 
+    /// How struck-through text is drawn: lined through, and a little quieter, as in a note.
+    static let struckAttributes: [NSAttributedString.Key: Any] = [
+        .strikethroughStyle: NSUnderlineStyle.single.rawValue, .foregroundColor: Theme.struckText,
+    ]
+
     static func attributes(_ font: NSFont, color: NSColor = Theme.text) -> [NSAttributedString.Key: Any] {
         [.font: font, .foregroundColor: color, .paragraphStyle: paragraphStyle(font)]
     }
@@ -739,23 +745,29 @@ enum CellText {
         return style
     }
 
-    /// Derives the fonts and colors of a cell's text from its bold and italic flags and the
-    /// inline code in it, as a note's text does: code is monospaced, never bold or italic, with
-    /// its backticks dimmed. The flags themselves are left alone.
+    /// Derives the fonts and colors of a cell's text from its bold, italic and strikethrough flags
+    /// and the inline code in it, as a note's text does: struck-through text is lined through and
+    /// quieter, and code is monospaced, never bold, italic or struck through, with its backticks
+    /// dimmed. The flags themselves are left alone.
     static func restyle(_ s: NSMutableAttributedString, fonts: CellFonts) {
         let all = NSRange(location: 0, length: s.length)
         guard all.length > 0 else { return }
-        var runs: [(NSRange, NSFont)] = []
+        var runs: [(NSRange, NSFont, Bool)] = []
         s.enumerateAttributes(in: all, options: []) { attrs, range, _ in
-            runs.append((range, fonts.font(bold: attrs[.stBold] != nil, italic: attrs[.stItalic] != nil)))
+            runs.append((range, fonts.font(bold: attrs[.stBold] != nil, italic: attrs[.stItalic] != nil), attrs[.stStrikethrough] != nil))
         }
         s.beginEditing()
         s.removeAttribute(.stInlineCode, range: all)
+        s.removeAttribute(.strikethroughStyle, range: all)
         s.addAttributes([.foregroundColor: Theme.text, .paragraphStyle: paragraphStyle(fonts.regular)], range: all)
-        for (range, font) in runs { s.addAttribute(.font, value: font, range: range) }
+        for (range, font, struck) in runs {
+            s.addAttribute(.font, value: font, range: range)
+            if struck { s.addAttributes(struckAttributes, range: range) }
+        }
         let ns = s.string as NSString
         for span in CodeParser.inlineSpans(ns, in: all) {
-            s.addAttributes([.stInlineCode: true, .font: fonts.mono], range: span)
+            s.removeAttribute(.strikethroughStyle, range: span)
+            s.addAttributes([.stInlineCode: true, .font: fonts.mono, .foregroundColor: Theme.text], range: span)
             var ticks = 0
             while ticks < span.length, ns.character(at: span.location + ticks) == 0x60 { ticks += 1 }
             s.addAttribute(.foregroundColor, value: Theme.codeDelimiter, range: NSRange(location: span.location, length: ticks))

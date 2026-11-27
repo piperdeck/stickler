@@ -11,6 +11,7 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …).
 ### Tweaks
 
 - A collapse chevron on an indented line sits on its thread line, the tip of an open one on the line, and the thread line leaves the same room above and below it.
+- The right-click menu starts with Format, which now holds Highlight, with its colors (and Remove Highlight) under Highlight Color just below it. Right-clicking a highlight without selecting it still recolors or removes all of it, from Format ▸ Highlight Color.
 
 ### Features
 
@@ -49,6 +50,11 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …).
   - Unchecking an item in the Done section moves it back, to the end of the checklist or under its parent. The ✕ beside a checked item deletes it, and the Done section's ⋯ menu (or Delete at the end of its line) unchecks or deletes everything in it.
   - The Done section can be read, selected and copied but not edited, and stays with its checklist: a checklist split in two keeps it with the second half, two checklists that meet share one, and once everything is checked it can be moved on its own.
   - Turning the setting off puts checked items back under their parents.
+- Strikethrough, in notes and table cells:
+  - ⇧⌘X, Format ▸ Strikethrough, the right-click menu's Format submenu, or the Strikethrough button in the title bar, just after Italic.
+  - Struck-through text is a little fainter than quoted text, and while what you type will be struck through, a small ~ crosses the middle of the caret (thicker when bold, level when italic). Like bold, it stays on its line.
+  - It's saved with the note, copied and pasted with its text, and exported and copied to other apps as `~~Markdown~~` (and as strikethrough in rich text). Code is never struck through.
+- Clear Formatting (⌘\\), in the Format menu and just below Format on right-clicking, takes bold, italic, strikethrough and highlighting off the selection, off what's typed next, or off all the text of selected table cells. Code, headings, lists, quotes and links stay.
 
 ## 0.3.1 - 2026-11-20
 

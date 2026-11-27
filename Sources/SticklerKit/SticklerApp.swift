@@ -176,26 +176,18 @@ enum MainMenu {
 
     private static func formatMenu() -> NSMenu {
         let menu = NSMenu(title: "Format")
-        menu.addItem(item("Bold", #selector(NoteTextView.toggleBold(_:)), "b"))
-        menu.addItem(item("Italic", #selector(NoteTextView.toggleItalic(_:)), "i"))
-        menu.addItem(item("Code", #selector(NoteTextView.toggleCode(_:)), "c", [.command, .option]))
-        menu.addItem(item("Highlight", #selector(NoteTextView.toggleHighlight(_:)), "h", [.command, .shift]))
+        inlineFormatItems().forEach(menu.addItem)
         menu.addItem(submenu(NoteTextView.highlightColorMenu()))
+        menu.addItem(clearFormattingItem())
         menu.addItem(item("Insert Link…", #selector(NoteTextView.insertLink(_:)), "k"))
         menu.addItem(item("Insert Math Operation…", #selector(NoteTextView.showMathOperations(_:)), "."))
         menu.addItem(.separator())
         let styles = NSMenu(title: "Text Style")
-        for (title, level) in headingLevels {
-            styles.addItem(item(title, #selector(NoteTextView.setHeading(_:)),
-                                "\(level)", [.command, .option], tag: level))
-        }
+        textStyleItems().forEach(styles.addItem)
         menu.addItem(submenu(styles))
         menu.addItem(submenu(fontMenu()))
         menu.addItem(.separator())
-        menu.addItem(item("Bulleted List", #selector(NoteTextView.toggleBulletList(_:)), "7", [.command, .shift]))
-        menu.addItem(item("Numbered List", #selector(NoteTextView.toggleNumberedList(_:)), "8", [.command, .shift]))
-        menu.addItem(item("Checklist", #selector(NoteTextView.toggleChecklist(_:)), "l", [.command, .shift]))
-        menu.addItem(item("Quote", #selector(NoteTextView.toggleQuote(_:)), "'"))
+        listItems().forEach(menu.addItem)
         menu.addItem(item("Mark as Checked", #selector(NoteTextView.toggleChecked(_:)), "u", [.command, .shift]))
         let withChildren = item("Mark as Checked with Children", #selector(NoteTextView.toggleCheckedWithChildren(_:)),
                                 "u", [.command, .shift, .option])
@@ -222,6 +214,56 @@ enum MainMenu {
 
     /// Heading levels as shown in menus, with 0 for body text.
     static let headingLevels: [(String, Int)] = [("H1", 1), ("H2", 2), ("H3", 3), ("Body", 0)]
+
+    /// Bold, italic, strikethrough, code and highlight, with their shortcuts. Shared by the Format menu and
+    /// the right-click menu's Format submenu, so the two always match.
+    static func inlineFormatItems() -> [NSMenuItem] {
+        [
+            item("Bold", #selector(NoteTextView.toggleBold(_:)), "b"),
+            item("Italic", #selector(NoteTextView.toggleItalic(_:)), "i"),
+            item("Strikethrough", #selector(NoteTextView.toggleStrikethrough(_:)), "x", [.command, .shift]),
+            item("Code", #selector(NoteTextView.toggleCode(_:)), "c", [.command, .option]),
+            item("Highlight", #selector(NoteTextView.toggleHighlight(_:)), "h", [.command, .shift]),
+        ]
+    }
+
+    /// Clear Formatting, ⌘\: takes bold, italic, strikethrough and highlighting off.
+    static func clearFormattingItem() -> NSMenuItem {
+        item("Clear Formatting", #selector(NoteTextView.clearFormatting(_:)), "\\")
+    }
+
+    /// H1, H2, H3 and Body, with ⌥⌘1, ⌥⌘2, ⌥⌘3 and ⌥⌘0.
+    static func textStyleItems() -> [NSMenuItem] {
+        headingLevels.map { title, level in
+            item(title, #selector(NoteTextView.setHeading(_:)), "\(level)", [.command, .option], tag: level)
+        }
+    }
+
+    /// Bulleted List, Numbered List, Checklist and Quote, with their shortcuts.
+    static func listItems() -> [NSMenuItem] {
+        [
+            item("Bulleted List", #selector(NoteTextView.toggleBulletList(_:)), "7", [.command, .shift]),
+            item("Numbered List", #selector(NoteTextView.toggleNumberedList(_:)), "8", [.command, .shift]),
+            item("Checklist", #selector(NoteTextView.toggleChecklist(_:)), "l", [.command, .shift]),
+            item("Quote", #selector(NoteTextView.toggleQuote(_:)), "'"),
+        ]
+    }
+
+    /// The right-click menu's Format submenu: everything that formats the selection, with
+    /// checkmarks for what applies (set as the menu is validated) and the shortcuts shown.
+    /// `highlightColors` is its Highlight Color submenu, the Format menu's own one if not given.
+    /// With no `target`, the items go to the first responder.
+    static func contextFormatMenu(target: AnyObject?, highlightColors: NSMenu? = nil) -> NSMenu {
+        let menu = NSMenu(title: "Format")
+        inlineFormatItems().forEach(menu.addItem)
+        menu.addItem(submenu(highlightColors ?? NoteTextView.highlightColorMenu()))
+        menu.addItem(.separator())
+        textStyleItems().forEach(menu.addItem)
+        menu.addItem(.separator())
+        listItems().forEach(menu.addItem)
+        menu.items.filter { $0.submenu == nil }.forEach { $0.target = target }
+        return menu
+    }
 
     static func fontMenu() -> NSMenu {
         let menu = NSMenu(title: "Font")

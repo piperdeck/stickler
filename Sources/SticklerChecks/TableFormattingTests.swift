@@ -247,6 +247,99 @@ struct TableFormattingTests {
         expect(decoded.content.attributedText(row: 0, column: 0).attribute(.stHighlight, at: 0, effectiveRange: nil) as? String == "green")
     }
 
+    func strikethroughInCells() throws {
+        let (e, window) = editor([["gone `code` here", "x"], ["y", "z"]])
+        defer { window.close() }
+        let table = try require(e.table)
+        table.activate(e.cell(0, 0))
+        // ⇧⌘X strikes the selection through, but never its code.
+        let item = NSMenuItem(title: "Strikethrough", action: #selector(NoteTextView.toggleStrikethrough(_:)), keyEquivalent: "")
+        expect(e.view.validateUserInterfaceItem(item) && item.state == .off)
+        e.event { e.view.toggleStrikethrough(nil) }
+        expect(table.content.formatting[0][0] == CellFormatting(["strikethrough": [Span(0, 5), Span(11, 5)]]))
+        expect(e.view.isActive(.stStrikethrough))
+        expect(e.view.validateUserInterfaceItem(item) && item.state == .on)
+        // It's drawn lined through and quieter, as in a note (code isn't), and written as `~~`.
+        let styled = table.layout.styledCells[0][0]
+        expect(styled.attribute(.strikethroughStyle, at: 1, effectiveRange: nil) != nil)
+        expect(styled.attribute(.foregroundColor, at: 1, effectiveRange: nil) as? NSColor == Theme.struckText)
+        expect(styled.attribute(.strikethroughStyle, at: 7, effectiveRange: nil) == nil)
+        expect(table.content.markdownCell(row: 0, column: 0) == "~~gone~~ `code` ~~here~~")
+        // Undo takes it off again.
+        e.undo.undo()
+        expect(table.content.formatting[0][0].isEmpty)
+        // With nothing selected, it's for what's typed next, and the caret shows it.
+        table.activate(e.cell(0, 1), caret: .end)
+        e.event { e.view.toggleStrikethrough(nil) }
+        expect(table.editor.caretShape.strikethrough)
+        expect(table.editor.typingAttributes[.strikethroughStyle] != nil)
+        e.typeInCell("!")
+        expect(table.content.formatting[0][1] == CellFormatting(["strikethrough": [Span(1, 1)]]))
+        // Selected cells are struck through together, and back.
+        table.selectCells(TableView.CellRange(anchor: e.cell(1, 0), head: e.cell(1, 1)))
+        expect(e.view.validateUserInterfaceItem(item))
+        e.event { e.view.toggleStrikethrough(nil) }
+        expect(table.content.formatting[1][0] == CellFormatting(["strikethrough": [Span(0, 1)]]))
+        expect(table.content.formatting[1][1] == CellFormatting(["strikethrough": [Span(0, 1)]]))
+        e.event { e.view.toggleStrikethrough(nil) }
+        expect(table.content.formatting[1][0].isEmpty && table.content.formatting[1][1].isEmpty)
+        // It's saved, and copied cells keep it in a note.
+        let data = try JSONEncoder().encode(NoteTable(location: 0, content: table.content))
+        let saved = try JSONDecoder().decode(NoteTable.self, from: data)
+        expect(saved.content.formatting[0][1]["strikethrough"] == [Span(1, 1)])
+        table.selectCells(TableView.CellRange(anchor: e.cell(0, 1), head: e.cell(0, 1)))
+        let pb = pasteboard()
+        TableClip.write(try require(table.selectedCells), to: pb, fontSize: 14)
+        let fragment = try require(NoteDocument.read(from: pb, type: NoteDocument.noteFragmentType))
+        expect(fragment.attribute(.stStrikethrough, at: 1, effectiveRange: nil) != nil)
+    }
+
+    func clearFormattingInCells() throws {
+        NoteTextView.highlightDefaults = UserDefaults(suiteName: "stickler-checks-\(UUID().uuidString)")!
+        let (e, window) = editor([["all of it", "b"], ["c", "d"]])
+        defer { window.close() }
+        let table = try require(e.table)
+        let item = MainMenu.clearFormattingItem()
+        // In the cell being edited: the selection loses its bold, italic, strikethrough and highlight.
+        table.activate(e.cell(0, 0))
+        expect(!e.view.validateUserInterfaceItem(item))
+        for toggle in [e.view.toggleBold, e.view.toggleItalic, e.view.toggleStrikethrough, e.view.toggleHighlight] {
+            e.event { toggle(nil) }
+        }
+        expect(table.content.formatting[0][0]["strikethrough"] == [Span(0, 9)])
+        expect(e.view.validateUserInterfaceItem(item))
+        table.editor.setSelectedRange(NSRange(location: 0, length: 3))
+        e.event { e.view.clearFormatting(nil) }
+        let left = table.content.formatting[0][0]
+        expect(left["bold"] == [Span(3, 6)] && left["italic"] == [Span(3, 6)] && left["strikethrough"] == [Span(3, 6)])
+        expect(left["highlight-yellow"] == [Span(3, 6)])
+        expect(table.content.cells[0][0] == "all of it")
+        e.undo.undo()
+        expect(table.content.formatting[0][0]["bold"] == [Span(0, 9)])
+        // With nothing selected, it's for what's typed next.
+        table.activate(e.cell(0, 1), caret: .end)
+        e.event { e.view.toggleBold(nil) }
+        expect(e.view.validateUserInterfaceItem(item))
+        e.event { e.view.clearFormatting(nil) }
+        e.typeInCell("!")
+        expect(table.content.formatting[0][1].isEmpty)
+        // Selected cells lose all of it.
+        table.selectCells(TableView.CellRange(anchor: e.cell(0, 0), head: e.cell(1, 1)))
+        expect(e.view.validateUserInterfaceItem(item))
+        e.event { e.view.clearFormatting(nil) }
+        expect(table.content.formatting.allSatisfy { $0.allSatisfy(\.isEmpty) })
+        expect(!e.view.validateUserInterfaceItem(item))
+        e.undo.undo()
+        expect(table.content.formatting[0][0]["italic"] == [Span(0, 9)])
+        // It's on the cell's right-click menu, just after Format.
+        table.activate(e.cell(0, 0))
+        let event = try require(NSEvent.mouseEvent(with: .rightMouseDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                                   windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                                                   clickCount: 1, pressure: 1))
+        let menu = try require(table.editor.menu(for: event))
+        expect(menu.items.prefix(2).map(\.title) == ["Format", "Clear Formatting"])
+    }
+
     func caretShowsFormattingInCells() throws {
         NoteTextView.highlightDefaults = UserDefaults(suiteName: "stickler-checks-\(UUID().uuidString)")!
         let (e, window) = editor([["words"]])
@@ -283,5 +376,7 @@ let tableFormattingChecks: [(String, () throws -> Void)] = [
     ("TableFormattingTests.copyAndPasteKeepFormatting", { try TableFormattingTests().copyAndPasteKeepFormatting() }),
     ("TableFormattingTests.highlightsInCells", { try TableFormattingTests().highlightsInCells() }),
     ("TableFormattingTests.highlightsSaveWithTheirCells", { try TableFormattingTests().highlightsSaveWithTheirCells() }),
+    ("TableFormattingTests.strikethroughInCells", { try TableFormattingTests().strikethroughInCells() }),
+    ("TableFormattingTests.clearFormattingInCells", { try TableFormattingTests().clearFormattingInCells() }),
     ("TableFormattingTests.caretShowsFormattingInCells", { try TableFormattingTests().caretShowsFormattingInCells() }),
 ]

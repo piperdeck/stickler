@@ -183,6 +183,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         note.text = textView.plainText
         note.bold = textView.boldSpans
         note.italic = textView.italicSpans
+        note.strikethrough = textView.strikethroughSpans
         note.highlights = textView.highlightSpans
         note.links = textView.links
         note.images = textView.images
@@ -718,7 +719,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
                                        keyEquivalent: "")
                 entry.target = self
                 menu.addItem(entry)
-            case .bold, .italic, .code, .highlight:
+            case .bold, .italic, .strikethrough, .code, .highlight:
                 let entry = NSMenuItem(title: item.title, action: item.action, keyEquivalent: "")
                 entry.target = textView
                 menu.addItem(entry)
@@ -1132,18 +1133,19 @@ final class ToastView: NSView {
 /// formatting and note buttons, a ⋯ menu for whatever doesn't fit, and the pin at the far right.
 final class NoteTitleBar: NSView {
     enum Item: CaseIterable {
-        case undo, bold, italic, code, highlight, textStyle, font, color
+        case undo, bold, italic, strikethrough, code, highlight, textStyle, font, color
 
         /// Left to right, as shown.
-        static let visualOrder: [Item] = [.undo, .bold, .italic, .code, .highlight, .textStyle, .font, .color]
+        static let visualOrder: [Item] = [.undo, .bold, .italic, .strikethrough, .code, .highlight, .textStyle, .font, .color]
         /// Most important first: the last ones move into the ⋯ menu first as the note narrows.
-        static let priority: [Item] = [.color, .undo, .bold, .italic, .code, .highlight, .textStyle, .font]
+        static let priority: [Item] = [.color, .undo, .bold, .italic, .strikethrough, .code, .highlight, .textStyle, .font]
 
         var title: String {
             switch self {
             case .undo: return "Undo"
             case .bold: return "Bold"
             case .italic: return "Italic"
+            case .strikethrough: return "Strikethrough"
             case .code: return "Code"
             case .highlight: return "Highlight"
             case .textStyle: return "Text Style"
@@ -1157,6 +1159,7 @@ final class NoteTitleBar: NSView {
             case .undo: return "arrow.uturn.backward"
             case .bold: return "bold"
             case .italic: return "italic"
+            case .strikethrough: return "strikethrough"
             case .code: return "chevron.left.forwardslash.chevron.right"
             case .highlight: return "highlighter"
             case .textStyle: return "textformat.size"
@@ -1169,6 +1172,7 @@ final class NoteTitleBar: NSView {
             switch self {
             case .bold: return #selector(NoteTextView.toggleBold(_:))
             case .italic: return #selector(NoteTextView.toggleItalic(_:))
+            case .strikethrough: return #selector(NoteTextView.toggleStrikethrough(_:))
             case .code: return #selector(NoteTextView.toggleCode(_:))
             case .highlight: return #selector(NoteTextView.toggleHighlight(_:))
             default: return nil
@@ -1291,11 +1295,13 @@ final class NoteTitleBar: NSView {
         undo.toolTip = controller.canUndo ? controller.undoTitle : "Undo"
         button(.bold).isActive = textView.isActive(.stBold)
         button(.italic).isActive = textView.isActive(.stItalic)
+        button(.strikethrough).isActive = textView.isActive(.stStrikethrough)
         button(.highlight).isActive = textView.isActive(.stHighlight)
         button(.code).isActive = textView.isSelectionCode
         button(.textStyle).isActive = textView.currentHeadingLevel > 0
         button(.bold).isEnabled = textView.canStyleSelection
         button(.italic).isEnabled = textView.canStyleSelection
+        button(.strikethrough).isEnabled = textView.canStyleSelection
         button(.highlight).isEnabled = textView.canStyleSelection
     }
 
@@ -1304,7 +1310,7 @@ final class NoteTitleBar: NSView {
         switch item {
         case .undo:
             controller.undoInNote(sender)
-        case .bold, .italic, .code, .highlight:
+        case .bold, .italic, .strikethrough, .code, .highlight:
             if let action = item.action { NSApp.sendAction(action, to: controller.textView, from: sender) }
             refreshFormatting()
         case .textStyle: controller.popUp(controller.textStyleMenu(), from: sender)

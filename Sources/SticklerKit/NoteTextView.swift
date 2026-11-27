@@ -280,6 +280,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     var plainText: String { storedForm.string }
     var boldSpans: [Span] { NoteDocument.spans(of: .stBold, in: storedForm) }
     var italicSpans: [Span] { NoteDocument.spans(of: .stItalic, in: storedForm) }
+    var strikethroughSpans: [Span] { NoteDocument.spans(of: .stStrikethrough, in: storedForm) }
     var links: [NoteLink] { NoteDocument.links(in: storedForm) }
     var images: [NoteImage] { NoteDocument.images(in: storedForm) }
     var widgets: [NoteWidget] { NoteDocument.widgets(in: storedForm) }
@@ -408,6 +409,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
                 attrs[.stBold] = nil
                 attrs[.stItalic] = nil
                 attrs[.stHighlight] = nil
+                attrs[.stStrikethrough] = nil
             }
             let isBold = attrs[.stBold] != nil, isItalic = attrs[.stItalic] != nil
             if newValue[.stCodeBlock] != nil {
@@ -416,6 +418,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
                 attrs[.font] = style.font(bold: isBold, italic: isItalic)
                 if newValue[.stInlineCode] != nil { attrs[.foregroundColor] = Theme.text }
             }
+            attrs[.strikethroughStyle] = attrs[.stStrikethrough] != nil ? NSUnderlineStyle.single.rawValue : nil
             let oldShape = caretShape
             super.typingAttributes = attrs
             // Turning bold, italic or highlighting on or off reshapes the caret straight away.
@@ -430,12 +433,14 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         return attrs
     }
 
-    /// Turns bold, italic and highlighting off for whatever is typed next.
+    /// Turns bold, italic, strikethrough and highlighting off for whatever is typed next.
     func clearInlineTypingFormatting() {
         var attrs = typingAttributes
-        guard attrs[.stBold] != nil || attrs[.stItalic] != nil || attrs[.stHighlight] != nil else { return }
+        guard attrs[.stBold] != nil || attrs[.stItalic] != nil || attrs[.stStrikethrough] != nil
+            || attrs[.stHighlight] != nil else { return }
         attrs[.stBold] = nil
         attrs[.stItalic] = nil
+        attrs[.stStrikethrough] = nil
         attrs[.stHighlight] = nil
         typingAttributes = attrs
     }
@@ -444,17 +449,20 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         let sel = selectedRange()
         var bold = false
         var italic = false
+        var struck = false
         var highlight: Any?
         if ownedStorage.length > 0 {
             let probe = sel.location > 0 ? sel.location - 1 : 0
             let attrs = ownedStorage.attributes(at: min(probe, ownedStorage.length - 1), effectiveRange: nil)
             bold = attrs[.stBold] != nil
             italic = attrs[.stItalic] != nil
+            struck = attrs[.stStrikethrough] != nil
             highlight = attrs[.stHighlight]
         }
         var attrs = style.defaultAttributes
         if bold { attrs[.stBold] = true }
         if italic { attrs[.stItalic] = true }
+        if struck { attrs[.stStrikethrough] = true }
         attrs[.stHighlight] = highlight
         attrs[.font] = style.font(bold: bold, italic: italic)
         typingAttributes = attrs
@@ -765,7 +773,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         if !hasMarkedText(), selectedRanges.count == 1 { makeTypedTags(around: selectedRange(), finishing: true) }
         let sel = selectedRange()
         guard !hasMarkedText(), selectedRanges.count == 1 else { return super.insertNewline(sender) }
-        // Bold, italic and highlighting stay on the line they were used on: the new line starts plain.
+        // Bold, italic, strikethrough and highlighting stay on the line they were used on: the new line starts plain.
         clearInlineTypingFormatting()
         defer { clearInlineTypingFormatting() }
         // Return on a selected table goes into it.
@@ -801,6 +809,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
                        selection: NSRange(location: NSMaxRange(inserted), length: 0))
             ownedStorage.removeAttribute(.stBold, range: inserted)
             ownedStorage.removeAttribute(.stItalic, range: inserted)
+            ownedStorage.removeAttribute(.stStrikethrough, range: inserted)
             ownedStorage.removeAttribute(.stHighlight, range: inserted)
             return
         }
@@ -1432,13 +1441,56 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
     @objc public func toggleBold(_ sender: Any?) { toggle(.stBold, actionName: "Bold") }
     @objc public func toggleItalic(_ sender: Any?) { toggle(.stItalic, actionName: "Italic") }
+    @objc public func toggleStrikethrough(_ sender: Any?) { toggle(.stStrikethrough, actionName: "Strikethrough") }
+
+    /// The formatting Clear Formatting takes off: everything set on the text itself rather than
+    /// written into it, as code, headings, lists and quotes are.
+    static let clearableKeys: [NSAttributedString.Key] = [.stBold, .stItalic, .stStrikethrough, .stHighlight]
+
+    /// ⌘\: takes bold, italic, strikethrough and highlighting off the selection, or, with nothing
+    /// selected, off whatever is typed next. Code, headings, lists, quotes and links stay.
+    @objc public func clearFormatting(_ sender: Any?) {
+        guard isEditable else { return }
+        if let table = editingTable { return table.clearFormatting() }
+        let ranges = selectedRanges.map(\.rangeValue).filter { $0.length > 0 }
+        if ranges.isEmpty { return clearInlineTypingFormatting() }
+        guard hasClearableFormatting(in: ranges),
+              shouldChangeText(inRanges: ranges.map { NSValue(range: $0) }, replacementStrings: nil) else { return }
+        ownedStorage.beginEditing()
+        for range in ranges { Self.clearableKeys.forEach { ownedStorage.removeAttribute($0, range: range) } }
+        ownedStorage.endEditing()
+        didChangeText()
+        undoManager?.setActionName("Clear Formatting")
+        noteLayoutManager.invalidateDisplay(forCharacterRange: ranges.reduce(ranges[0]) { NSUnionRange($0, $1) })
+        clearInlineTypingFormatting()
+    }
+
+    /// Whether Clear Formatting has anything to do: in the selection, or for what's typed next.
+    var canClearFormatting: Bool {
+        if let table = editingTable { return table.hasClearableFormatting }
+        let ranges = selectedRanges.map(\.rangeValue).filter { $0.length > 0 }
+        if ranges.isEmpty { return Self.clearableKeys.contains { typingAttributes[$0] != nil } }
+        return hasClearableFormatting(in: ranges)
+    }
+
+    private func hasClearableFormatting(in ranges: [NSRange]) -> Bool {
+        ranges.contains { range in
+            Self.clearableKeys.contains { key in
+                var found = false
+                ownedStorage.enumerateAttribute(key, in: range, options: []) { value, _, stop in
+                    if value != nil { found = true; stop.pointee = true }
+                }
+                return found
+            }
+        }
+    }
 
     private func toggle(_ key: NSAttributedString.Key, actionName: String) {
         guard isEditable else { return }
         // In a table, it's the cell being edited, or the selected cells, that change.
         if let table = editingTable { return table.toggleFormat(key, actionName: actionName) }
         let selected = selectedRanges.map(\.rangeValue).filter { $0.length > 0 }
-        // Code can't be bold or italic, so those parts of the selection are left alone.
+        // Code can't be bold, italic or struck through, so those parts of the selection are left alone.
         let ranges = selected.flatMap(textOutsideCode)
         if !selected.isEmpty && ranges.isEmpty { NSSound.beep(); return }
         if ranges.isEmpty {
@@ -1498,7 +1550,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         return !ranges.isEmpty && isApplied(key, in: ranges)
     }
 
-    /// Whether bold and italic can apply to the selection: some of it is outside code.
+    /// Whether bold, italic and strikethrough can apply to the selection: some of it is outside code.
     var canStyleSelection: Bool {
         if let table = editingTable { return table.canFormatSelection }
         let selected = selectedRanges.map(\.rangeValue).filter { $0.length > 0 }
@@ -1555,7 +1607,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         return sel.location >= code.location && NSMaxRange(sel) <= NSMaxRange(code)
     }
 
-    /// Turns the selection into inline code, or back into text. Bold and italic are removed
+    /// Turns the selection into inline code, or back into text. Bold, italic and strikethrough are removed
     /// from text that becomes code. A selection across lines becomes a fenced block, and
     /// inside a fenced block this removes the fences.
     @objc public func toggleCode(_ sender: Any?) {
@@ -1603,7 +1655,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             inner.deleteCharacters(in: NSRange(location: local, length: ticks))
         }
         let all = NSRange(location: 0, length: inner.length)
-        for key in [NSAttributedString.Key.stBold, .stItalic, .stHighlight, .stInlineCode, .stAutoCloser] {
+        for key in [NSAttributedString.Key.stBold, .stItalic, .stStrikethrough, .stHighlight, .stInlineCode, .stAutoCloser] {
             inner.removeAttribute(key, range: all)
         }
         let fence = inner.string.contains("`") ? "``" : "`"
@@ -1612,6 +1664,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         tickAttrs[.stBold] = nil
         tickAttrs[.stItalic] = nil
         tickAttrs[.stHighlight] = nil
+        tickAttrs[.stStrikethrough] = nil
         let replacement = NSMutableAttributedString(string: fence, attributes: tickAttrs)
         replacement.append(inner)
         replacement.append(NSAttributedString(string: fence, attributes: tickAttrs))
@@ -1709,34 +1762,39 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     }
 
     /// The caret stays out of sight while an answer is selected. While bold is on it's thicker,
-    /// while italic is on it leans like italic text does, and while highlighting is on a dot of
-    /// the highlight's color hangs from its foot.
+    /// while italic is on it leans like italic text does, while strikethrough is on a small ~
+    /// crosses its middle, and while highlighting is on a dot of the highlight's color hangs from its foot.
     public override func drawInsertionPoint(in rect: NSRect, color: NSColor, turnedOn flag: Bool) {
         let on = flag && selectedAnswer == nil
         lastCaretWidth = rect.width
         extraCaretsView.textViewDrewCaret(in: rect, on: on)
         let shape = caretShape
-        guard on, shape.bold || shape.italic || shape.highlight != nil else {
+        guard on, shape.isShaped else {
             caretOverlay.caret = nil
             return super.drawInsertionPoint(in: rect, color: color, turnedOn: on)
         }
         super.drawInsertionPoint(in: rect, color: color, turnedOn: false)
         caretOverlay.caret = CaretOverlayView.Caret(rect: rect, color: color, bold: shape.bold, italic: shape.italic,
-                                                    highlight: shape.highlight)
+                                                    highlight: shape.highlight, strikethrough: shape.strikethrough)
     }
 
-    /// Whatever is typed next: bold, italic, highlighted, or any mix.
+    /// Whatever is typed next: bold, italic, highlighted, struck through, or any mix.
     struct CaretShape: Equatable {
         var bold = false
         var italic = false
         var highlight: HighlightColor?
+        var strikethrough = false
+
+        /// Whether the caret looks any different from a regular one.
+        var isShaped: Bool { bold || italic || highlight != nil || strikethrough }
     }
 
     var caretShape: CaretShape {
         guard selectedRange().length == 0, selectedRanges.count == 1 else { return CaretShape() }
         let attrs = typingAttributes
         return CaretShape(bold: attrs[.stBold] != nil, italic: attrs[.stItalic] != nil,
-                          highlight: (attrs[.stHighlight] as? String).flatMap(HighlightColor.init(rawValue:)))
+                          highlight: (attrs[.stHighlight] as? String).flatMap(HighlightColor.init(rawValue:)),
+                          strikethrough: attrs[.stStrikethrough] != nil)
     }
 
     /// How far an italic caret leans: about the slant of the system font's italic.
@@ -1759,6 +1817,26 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         path.line(to: NSPoint(x: x - lean + width, y: rect.maxY))
         path.line(to: NSPoint(x: x - lean, y: rect.maxY))
         path.close()
+        return path
+    }
+
+    /// The ~ across a struck-through caret in `rect`: one wave, centred on the caret's middle
+    /// (which an italic caret's lean pivots on), and level however the caret leans. It's stroked
+    /// at the caret's width, so it's thicker when the caret is bold.
+    static func caretSquigglePath(in rect: NSRect, bold: Bool, boldening: CGFloat = caretBoldening) -> NSBezierPath {
+        let width = rect.height * 0.5
+        let rise = rect.height * 0.09
+        let path = NSBezierPath()
+        let steps = 24
+        for step in 0...steps {
+            let t = CGFloat(step) / CGFloat(steps)
+            // Up then down, like a ~ (y grows downwards in this flipped view).
+            let point = NSPoint(x: rect.midX - width / 2 + width * t, y: rect.midY - rise * sin(2 * .pi * t))
+            step == 0 ? path.move(to: point) : path.line(to: point)
+        }
+        path.lineWidth = max(rect.width, 1) + (bold ? boldening : 0)
+        path.lineCapStyle = .round
+        path.lineJoinStyle = .round
         return path
     }
 
@@ -1790,6 +1868,11 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             return isEditable && canStyleSelection
         case #selector(toggleItalic(_:)):
             (item as? NSMenuItem)?.state = isActive(.stItalic) ? .on : .off
+            return isEditable && canStyleSelection
+        case #selector(clearFormatting(_:)):
+            return isEditable && canClearFormatting
+        case #selector(toggleStrikethrough(_:)):
+            (item as? NSMenuItem)?.state = isActive(.stStrikethrough) ? .on : .off
             return isEditable && canStyleSelection
         case #selector(toggleCode(_:)):
             (item as? NSMenuItem)?.state = isSelectionCode ? .on : .off
@@ -2609,6 +2692,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         attrs[.stBold] = nil
         attrs[.stItalic] = nil
         attrs[.stHighlight] = nil
+        attrs[.stStrikethrough] = nil
         let prefix = LineParser.parse(ns, paragraphContaining: range.location)
         let out = NSMutableAttributedString()
         if range.location > prefix.contentStart { out.append(NSAttributedString(string: "\n", attributes: attrs)) }
@@ -3024,9 +3108,9 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             return true
         }
         if type == .string {
-            // Plain text picks up the current bold/italic/highlight, like typing would.
+            // Plain text picks up the current bold/italic/strikethrough/highlight, like typing would.
             let range = NSRange(location: 0, length: incoming.length)
-            for key in [NSAttributedString.Key.stBold, .stItalic] where typingAttributes[key] != nil {
+            for key in [NSAttributedString.Key.stBold, .stItalic, .stStrikethrough] where typingAttributes[key] != nil {
                 incoming.addAttribute(key, value: true, range: range)
             }
             if let highlight = typingAttributes[.stHighlight], !isSelectionInCode {
@@ -3089,8 +3173,18 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             return nil
         }
         guard let menu = super.menu(for: event) else { return nil }
-        addHighlightItems(to: menu, for: event)
         addHeadingLinkItem(to: menu, for: event)
+        let format = isEditable ? MainMenu.contextFormatMenu(target: self, highlightColors: contextHighlightColorMenu(for: event)) : nil
+        let clear = MainMenu.clearFormattingItem()
+        clear.target = self
+        Self.putFormatMenu(format, atTopOf: menu, followedBy: [clear])
+        return menu
+    }
+
+    /// Puts `format` at the top of a text view's right-click menu, in place of AppKit's Font
+    /// submenu (which goes even when there's no `format`, as when the text can't be edited).
+    /// `extras` go just after it, before the separator.
+    static func putFormatMenu(_ format: NSMenu?, atTopOf menu: NSMenu, followedBy extras: [NSMenuItem] = []) {
         let unwanted: Set<Selector> = [
             #selector(NSFontManager.orderFrontFontPanel(_:)),
             #selector(NSTextView.changeLayoutOrientation(_:)),
@@ -3100,11 +3194,22 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
                 menu.removeItem(item)
             }
         }
-        return menu
+        // No doubled separators where the Font submenu was.
+        var previous: NSMenuItem?
+        for item in menu.items {
+            if item.isSeparatorItem, previous == nil || previous!.isSeparatorItem { menu.removeItem(item) } else { previous = item }
+        }
+        if let last = menu.items.last, last.isSeparatorItem { menu.removeItem(last) }
+        guard let format else { return }
+        let item = NSMenuItem(title: "Format", action: nil, keyEquivalent: "")
+        item.submenu = format
+        menu.insertItem(item, at: 0)
+        for (i, extra) in extras.enumerated() { menu.insertItem(extra, at: i + 1) }
+        if menu.items.count > extras.count + 1 { menu.insertItem(.separator(), at: extras.count + 1) }
     }
 }
 
-/// Draws the caret while bold, italic or highlighting is on, over the text and its margins. The text view
+/// Draws the caret while bold, italic, strikethrough or highlighting is on, over the text and its margins. The text view
 /// says where and when (as the caret blinks); this view just shows it.
 final class CaretOverlayView: NSView {
     struct Caret: Equatable {
@@ -3113,6 +3218,7 @@ final class CaretOverlayView: NSView {
         var bold: Bool
         var italic: Bool
         var highlight: HighlightColor?
+        var strikethrough = false
         /// How much thicker it is when bold.
         var boldening: CGFloat = NoteTextView.caretBoldening
     }
@@ -3131,6 +3237,10 @@ final class CaretOverlayView: NSView {
     private func area(of caret: Caret) -> NSRect {
         var area = NoteTextView.caretPath(in: caret.rect, bold: caret.bold, italic: caret.italic, boldening: caret.boldening).bounds
         if caret.highlight != nil { area = area.union(NoteTextView.caretDotRect(in: caret.rect, italic: caret.italic)) }
+        if caret.strikethrough {
+            let squiggle = NoteTextView.caretSquigglePath(in: caret.rect, bold: caret.bold, boldening: caret.boldening)
+            area = area.union(squiggle.bounds.insetBy(dx: -squiggle.lineWidth, dy: -squiggle.lineWidth))
+        }
         return area.insetBy(dx: -2, dy: -2)
     }
 
@@ -3145,6 +3255,10 @@ final class CaretOverlayView: NSView {
     static func draw(_ caret: Caret, paper: NSColor, dark: Bool) {
         caret.color.setFill()
         NoteTextView.caretPath(in: caret.rect, bold: caret.bold, italic: caret.italic, boldening: caret.boldening).fill()
+        if caret.strikethrough {
+            caret.color.setStroke()
+            NoteTextView.caretSquigglePath(in: caret.rect, bold: caret.bold, boldening: caret.boldening).stroke()
+        }
         guard let highlight = caret.highlight, let context = NSGraphicsContext.current else { return }
         // Bordered at a regular caret's width, even when the caret itself is bold.
         let border = max(caret.rect.width, 1)
