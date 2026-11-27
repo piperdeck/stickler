@@ -24,6 +24,10 @@ enum Theme {
     static let quoteText = NSColor(name: "SticklerQuoteText") { appearance in
         isDark(appearance) ? NSColor(white: 1, alpha: 0.66) : NSColor(white: 0, alpha: 0.64)
     }
+    /// Struck-through text: a little quieter than quote text, though not as faded as checked items.
+    static let struckText = NSColor(name: "SticklerStruckText") { appearance in
+        isDark(appearance) ? NSColor(white: 1, alpha: 0.58) : NSColor(white: 0, alpha: 0.56)
+    }
     /// The bar beside quote lines.
     static let quoteBar = NSColor(name: "SticklerQuoteBar") { appearance in
         isDark(appearance) ? NSColor(white: 1, alpha: 0.30) : NSColor(white: 0, alpha: 0.24)
@@ -406,7 +410,9 @@ enum NoteStyler {
             } else {
                 next[.font] = style.font(bold: isBold, italic: isItalic)
             }
-            next[.foregroundColor] = color
+            // Struck-through text is quieter, except on a checked line, which is quieter still.
+            let struck = attrs[.stStrikethrough] != nil && !inCodeBlock && prefix.marker != .checked
+            next[.foregroundColor] = struck ? Theme.struckText : color
             next[.paragraphStyle] = paragraphStyle
             if attrs[.stStrikethrough] != nil && !inCodeBlock { next[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
             if inCodeBlock { next[.stCodeBlock] = true }

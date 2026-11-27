@@ -92,6 +92,68 @@ struct FormatTests {
         expect(titles.prefix(2) == ["Italic", "Strikethrough"])
     }
 
+    func struckTextIsQuieter() {
+        let e = Editor()
+        e.load("gone and done")
+        e.select(0, 4)
+        e.event { e.view.toggleStrikethrough(nil) }
+        expect(e.attribute(.foregroundColor, at: 0) as? NSColor == Theme.struckText)
+        // Quieter than a quote, though not as faded as a checked item, which stays as it is.
+        func alpha(_ color: NSColor) -> CGFloat { color.usingColorSpace(.genericGray)?.alphaComponent ?? 0 }
+        expect(alpha(Theme.checkedText) < alpha(Theme.struckText) && alpha(Theme.struckText) < alpha(Theme.quoteText))
+        // Back to the usual color once it's no longer struck through.
+        e.event { e.view.toggleStrikethrough(nil) }
+        expect(e.attribute(.foregroundColor, at: 0) as? NSColor == Theme.text)
+        let checked = Editor()
+        checked.type("-[x] done gone")
+        checked.select(checked.text.utf16.count - 4, 4)
+        checked.event { checked.view.toggleStrikethrough(nil) }
+        expect(!checked.view.strikethroughSpans.isEmpty)
+        expect(checked.attribute(.foregroundColor, at: checked.text.utf16.count - 2) as? NSColor == Theme.checkedText)
+    }
+
+    func clearFormattingTakesInlineFormattingOff() throws {
+        let e = Editor()
+        e.load("# all of it\n- plain `code` words")
+        let all = NSRange(location: 0, length: e.text.utf16.count)
+        e.select(all.location, all.length)
+        for toggle in [e.view.toggleBold, e.view.toggleItalic, e.view.toggleStrikethrough, e.view.toggleHighlight] {
+            e.event { toggle(nil) }
+        }
+        expect(!e.view.boldSpans.isEmpty && !e.view.highlightSpans.isEmpty)
+        let item = MainMenu.clearFormattingItem()
+        expect(e.view.validateMenuItem(item))
+        e.event { e.view.clearFormatting(item) }
+        expect(e.view.boldSpans.isEmpty && e.view.italicSpans.isEmpty && e.view.strikethroughSpans.isEmpty)
+        expect(e.view.highlightSpans.isEmpty)
+        // What's written into the text stays.
+        expect(e.text == "# all of it\n- plain `code` words")
+        expect(!e.view.validateMenuItem(item))
+        // One step to undo.
+        e.view.undoManager?.undo()
+        expect(!e.view.boldSpans.isEmpty && !e.view.highlightSpans.isEmpty)
+        // With nothing selected, it's for what's typed next.
+        e.select(e.text.utf16.count)
+        e.event { e.view.toggleBold(nil) }
+        expect(e.view.validateMenuItem(item))
+        e.event { e.view.clearFormatting(item) }
+        expect(e.view.typingAttributes[.stBold] == nil)
+        // It's in the Format menu, with ⌘\, and on right-clicking, just after the Format submenu.
+        let main = MainMenu.build()
+        let format = try require(main.items.first { $0.submenu?.title == "Format" }?.submenu)
+        let entry = try require(format.item(withTitle: "Clear Formatting"))
+        expect(entry.keyEquivalent == "\\" && entry.keyEquivalentModifierMask == [.command])
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 400), styleMask: [.titled], backing: .buffered, defer: true)
+        window.contentView = e.view
+        defer { window.close() }
+        let event = try require(NSEvent.mouseEvent(with: .rightMouseDown, location: NSPoint(x: 20, y: 380), modifierFlags: [],
+                                                   timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                                                   clickCount: 1, pressure: 1))
+        let menu = try require(e.view.menu(for: event))
+        expect(menu.items.prefix(2).map(\.title) == ["Format", "Clear Formatting"])
+        expect(menu.items[2].isSeparatorItem && menu.items[1].target === e.view)
+    }
+
     func strikethroughIsSavedCopiedAndExported() throws {
         let note = Note(text: "done and dusted", strikethrough: [Span(0, 4)])
         let decoded = try JSONDecoder().decode(Note.self, from: try JSONEncoder().encode(note))
@@ -130,7 +192,7 @@ struct FormatTests {
         expect(menu.item(withTitle: "Spelling and Grammar") != nil)
         expect(menu.item(withTitle: "Font") == nil)
         expect(menu.items.first?.title == "Format")
-        expect(menu.items.count > 1 && menu.items[1].isSeparatorItem)
+        expect(menu.items.count > 2 && menu.items[1].title == "Clear Formatting" && menu.items[2].isSeparatorItem)
         expect(!zip(menu.items, menu.items.dropFirst()).contains { $0.isSeparatorItem && $1.isSeparatorItem })
         let format = try require(menu.item(withTitle: "Format")?.submenu)
         let titles = format.items.filter { !$0.isSeparatorItem }.map(\.title)
@@ -198,6 +260,8 @@ let formatChecks: [(String, () throws -> Void)] = [
     ("FormatTests.strikethroughTypesAndStopsAtNewline", { FormatTests().strikethroughTypesAndStopsAtNewline() }),
     ("FormatTests.caretShowsTheComingStrikethrough", { FormatTests().caretShowsTheComingStrikethrough() }),
     ("FormatTests.titleBarHasAStrikethroughButton", { FormatTests().titleBarHasAStrikethroughButton() }),
+    ("FormatTests.struckTextIsQuieter", { FormatTests().struckTextIsQuieter() }),
+    ("FormatTests.clearFormattingTakesInlineFormattingOff", { try FormatTests().clearFormattingTakesInlineFormattingOff() }),
     ("FormatTests.strikethroughIsSavedCopiedAndExported", { try FormatTests().strikethroughIsSavedCopiedAndExported() }),
     ("FormatTests.contextMenuHasAFormatSubmenu", { try FormatTests().contextMenuHasAFormatSubmenu() }),
     ("FormatTests.formatMenusShareTheirShortcuts", { try FormatTests().formatMenusShareTheirShortcuts() }),

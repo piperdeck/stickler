@@ -16,11 +16,12 @@ scripts/build.sh install    # also copies it to /Applications
 | To do this | Do this |
 | --- | --- |
 | New note | ⌘N |
-| Bold, italic, strikethrough, code | ⌘B, ⌘I, ⇧⌘X, ⌥⌘C |
+| Bold, italic, strikethrough, code | ⌘B, ⌘I, ⇧⌘X, ⌥⌘C (bold, italic and strikethrough are in the title bar too) |
+| Clear formatting | ⌘\\ takes bold, italic, strikethrough and highlighting off the selection (or what you type next). Also in Format, and just below Format when you right-click |
 | Highlight, like a highlighter pen | ⇧⌘H, or the highlighter in the title bar. It uses the color picked last (yellow to begin with); pick another from Format ▸ Highlight Color, or right-click the highlighter |
-| Change a highlight's color, or remove it | Right-click anywhere on it (no need to select it): Highlight Color, or Remove Highlight. Right-click a selection to highlight it in any color |
+| Change a highlight's color, or remove it | Right-click anywhere on it (no need to select it) ▸ Format ▸ Highlight Color: pick a color, or Remove Highlight. Right-click a selection to highlight it in any color the same way |
 | H1, H2, H3, body text | ⌥⌘1, ⌥⌘2, ⌥⌘3, ⌥⌘0 (or type `#`, `##` or `###` and a space) |
-| Format from the mouse | Right-click the text ▸ Format: bold, italic, strikethrough, code, highlight, headings, lists and quotes, each ticked when it applies and shown with its shortcut |
+| Format from the mouse | Right-click the text ▸ Format, at the top of the menu: bold, italic, strikethrough, code, highlight (with its colors in Highlight Color), headings, lists and quotes, each ticked when it applies and shown with its shortcut |
 | Bigger or smaller text (whole note) | ⌘+ / ⌘− (⌘0 resets) |
 | Start a bullet list | Type `*` or `-`, then a space, at the start of a line |
 | Start a checklist | Type `-[` (or `- [`) at the start of a line |
@@ -77,13 +78,13 @@ scripts/build.sh install    # also copies it to /Applications
 | Give a note a title | Double-click the title bar, or ⌥⌘T |
 | Change fonts, new-note defaults, behavior and widget aliases | Stickler ▸ Settings… (⌘,) |
 
-The title bar, which appears when the pointer reaches the top edge of a note, holds the close button and the collapse chevron on the left, then bold, italic, code, highlight, text style, font and color buttons, a ⋯ menu (Set Title…, Export…, Show in Finder), and the pin. As a note gets narrower the buttons move into the ⋯ menu, so there is always free bar to drag the note by. A pinned note floats above other windows, and keeps a faint pin in its corner while the bar is hidden. A collapsed note likewise keeps a faint chevron by its close button (while it's open for a peek, only if it has a title, since otherwise the chevron would sit on its text). While you work in Stickler, the window you are using comes in front of pinned notes.
+The title bar, which appears when the pointer reaches the top edge of a note, holds the close button and the collapse chevron on the left, then bold, italic, strikethrough, code, highlight, text style, font and color buttons, a ⋯ menu (Set Title…, Export…, Show in Finder), and the pin. As a note gets narrower the buttons move into the ⋯ menu, so there is always free bar to drag the note by. A pinned note floats above other windows, and keeps a faint pin in its corner while the bar is hidden. A collapsed note likewise keeps a faint chevron by its close button (while it's open for a peek, only if it has a title, since otherwise the chevron would sit on its text). While you work in Stickler, the window you are using comes in front of pinned notes.
 
 A collapsed note shrinks to a strip the height of its title bar, showing just its title (its own, or its first line), and keeps its top edge where it was. Rest the pointer on it and it opens to its full size, and shuts again a moment after the pointer leaves; once you click or type in it, it stays open until you move to another window. Reaching it with ⌘\` opens it too. Pinned notes can be collapsed like any other. A note remembers whether it's collapsed, and how tall it is open.
 
 A quote line is drawn with a bar in the margin and slightly quieter text, and quote lines one after another make one quote. A quote line indented further than the start of its quote is a quote within it, with a bar of its own beside the outer one. Quotes hold text rather than lists: `- ` typed in one stays as it is, while `> ` typed at the start of a list item makes it a quote line. In code, `> ` is just text. Copied to another app, quotes are Markdown (`> `, and `> > ` for a quote within a quote), and pasting Markdown quotes makes quote lines again.
 
-Code is never bold, italic, struck through or highlighted: they skip any code in the selection, and turning text into code removes them. Strikethrough leaves list markers and heading marks alone, and like bold and italic it stays on its line: Return starts the next one plain.
+Code is never bold, italic, struck through or highlighted: they skip any code in the selection, and turning text into code removes them. Strikethrough leaves list markers and heading marks alone, and like bold and italic it stays on its line: Return starts the next one plain. Struck-through text is a little fainter than quoted text (on a checked item it stays as faint as the rest of the item), and while what you type will be struck through, a small ~ crosses the middle of the caret.
 
 Highlights come in yellow, green, blue, pink and purple, each bright enough to show on every note color, in light and dark mode. Like bold, highlighting carries on as you type after highlighted text, and a new line starts without it. While what you type will be highlighted, a dot of the highlight's color hangs from the foot of the caret. Copied into another app, a highlight is written `==like this==` in plain text (as Markdown editors such as Obsidian write it) and as a background color in rich text; pasting `==text==` into a note highlights it. Headings keep their `#` marks in the text, shown dimmed, like the backticks around code.
 

@@ -178,6 +178,7 @@ enum MainMenu {
         let menu = NSMenu(title: "Format")
         inlineFormatItems().forEach(menu.addItem)
         menu.addItem(submenu(NoteTextView.highlightColorMenu()))
+        menu.addItem(clearFormattingItem())
         menu.addItem(item("Insert Link…", #selector(NoteTextView.insertLink(_:)), "k"))
         menu.addItem(item("Insert Math Operation…", #selector(NoteTextView.showMathOperations(_:)), "."))
         menu.addItem(.separator())
@@ -224,6 +225,11 @@ enum MainMenu {
             item("Code", #selector(NoteTextView.toggleCode(_:)), "c", [.command, .option]),
             item("Highlight", #selector(NoteTextView.toggleHighlight(_:)), "h", [.command, .shift]),
         ]
+    }
+
+    /// Clear Formatting, ⌘\: takes bold, italic, strikethrough and highlighting off.
+    static func clearFormattingItem() -> NSMenuItem {
+        item("Clear Formatting", #selector(NoteTextView.clearFormatting(_:)), "\\")
     }
 
     /// H1, H2, H3 and Body, with ⌥⌘1, ⌥⌘2, ⌥⌘3 and ⌥⌘0.

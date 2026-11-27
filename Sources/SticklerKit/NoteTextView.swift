@@ -1269,6 +1269,46 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     @objc public func toggleItalic(_ sender: Any?) { toggle(.stItalic, actionName: "Italic") }
     @objc public func toggleStrikethrough(_ sender: Any?) { toggle(.stStrikethrough, actionName: "Strikethrough") }
 
+    /// The formatting Clear Formatting takes off: everything set on the text itself rather than
+    /// written into it, as code, headings, lists and quotes are.
+    static let clearableKeys: [NSAttributedString.Key] = [.stBold, .stItalic, .stStrikethrough, .stHighlight]
+
+    /// ⌘\: takes bold, italic, strikethrough and highlighting off the selection, or, with nothing
+    /// selected, off whatever is typed next. Code, headings, lists, quotes and links stay.
+    @objc public func clearFormatting(_ sender: Any?) {
+        guard isEditable, editingTable == nil else { return }
+        let ranges = selectedRanges.map(\.rangeValue).filter { $0.length > 0 }
+        if ranges.isEmpty { return clearInlineTypingFormatting() }
+        guard hasClearableFormatting(in: ranges),
+              shouldChangeText(inRanges: ranges.map { NSValue(range: $0) }, replacementStrings: nil) else { return }
+        ownedStorage.beginEditing()
+        for range in ranges { Self.clearableKeys.forEach { ownedStorage.removeAttribute($0, range: range) } }
+        ownedStorage.endEditing()
+        didChangeText()
+        undoManager?.setActionName("Clear Formatting")
+        noteLayoutManager.invalidateDisplay(forCharacterRange: ranges.reduce(ranges[0]) { NSUnionRange($0, $1) })
+        clearInlineTypingFormatting()
+    }
+
+    /// Whether Clear Formatting has anything to do: in the selection, or for what's typed next.
+    var canClearFormatting: Bool {
+        let ranges = selectedRanges.map(\.rangeValue).filter { $0.length > 0 }
+        if ranges.isEmpty { return Self.clearableKeys.contains { typingAttributes[$0] != nil } }
+        return hasClearableFormatting(in: ranges)
+    }
+
+    private func hasClearableFormatting(in ranges: [NSRange]) -> Bool {
+        ranges.contains { range in
+            Self.clearableKeys.contains { key in
+                var found = false
+                ownedStorage.enumerateAttribute(key, in: range, options: []) { value, _, stop in
+                    if value != nil { found = true; stop.pointee = true }
+                }
+                return found
+            }
+        }
+    }
+
     private func toggle(_ key: NSAttributedString.Key, actionName: String) {
         guard isEditable else { return }
         // In a table, it's the cell being edited, or the selected cells, that change.
@@ -1641,6 +1681,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         case #selector(toggleItalic(_:)):
             (item as? NSMenuItem)?.state = isActive(.stItalic) ? .on : .off
             return isEditable && canStyleSelection
+        case #selector(clearFormatting(_:)):
+            return isEditable && canClearFormatting
         case #selector(toggleStrikethrough(_:)):
             (item as? NSMenuItem)?.state = isActive(.stStrikethrough) ? .on : .off
             return isEditable && canStyleSelection
@@ -2933,13 +2975,16 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         }
         guard let menu = super.menu(for: event) else { return nil }
         let format = isEditable ? MainMenu.contextFormatMenu(target: self, highlightColors: contextHighlightColorMenu(for: event)) : nil
-        Self.putFormatMenu(format, atTopOf: menu)
+        let clear = MainMenu.clearFormattingItem()
+        clear.target = self
+        Self.putFormatMenu(format, atTopOf: menu, followedBy: [clear])
         return menu
     }
 
     /// Puts `format` at the top of a text view's right-click menu, in place of AppKit's Font
     /// submenu (which goes even when there's no `format`, as when the text can't be edited).
-    static func putFormatMenu(_ format: NSMenu?, atTopOf menu: NSMenu) {
+    /// `extras` go just after it, before the separator.
+    static func putFormatMenu(_ format: NSMenu?, atTopOf menu: NSMenu, followedBy extras: [NSMenuItem] = []) {
         let unwanted: Set<Selector> = [
             #selector(NSFontManager.orderFrontFontPanel(_:)),
             #selector(NSTextView.changeLayoutOrientation(_:)),
@@ -2959,7 +3004,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         let item = NSMenuItem(title: "Format", action: nil, keyEquivalent: "")
         item.submenu = format
         menu.insertItem(item, at: 0)
-        if menu.items.count > 1 { menu.insertItem(.separator(), at: 1) }
+        for (i, extra) in extras.enumerated() { menu.insertItem(extra, at: i + 1) }
+        if menu.items.count > extras.count + 1 { menu.insertItem(.separator(), at: extras.count + 1) }
     }
 }
 
