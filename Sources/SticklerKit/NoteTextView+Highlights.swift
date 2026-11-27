@@ -212,27 +212,30 @@ extension NoteTextView {
         return menu
     }
 
-    /// Right-click items for highlighting, aimed at `ranges`: a color for each choice (the one
-    /// they're all in checked), and Remove Highlight when any of it is highlighted.
-    private func highlightItems(for ranges: [NSRange], removable: Bool) -> [NSMenuItem] {
-        let colors = NSMenu(title: "Highlight")
-        for color in HighlightColor.allCases {
-            let item = NSMenuItem(title: color.displayName, action: #selector(setHighlightColor(_:)), keyEquivalent: "")
-            item.representedObject = HighlightChoice(ranges: ranges, color: color)
-            item.image = HighlightColor.swatch(color)
+    /// The right-click menu's Highlight Color submenu: each color, then Remove Highlight. Over a
+    /// selection the click is in, they apply to the selection; over highlighted text, to that whole
+    /// highlight, without it being selected; anywhere else, as in the Format menu, to the selection
+    /// or what's typed next. The color they're all in is checked.
+    func contextHighlightColorMenu(for event: NSEvent) -> NSMenu {
+        let menu = Self.highlightColorMenu()
+        let ranges = contextHighlightRanges(for: event)
+        let removable = ranges.contains { range in
+            var found = false
+            ownedStorage.enumerateAttribute(.stHighlight, in: range, options: []) { value, _, stop in
+                if value != nil { found = true; stop.pointee = true }
+            }
+            return found
+        }
+        for item in menu.items where !item.isSeparatorItem {
             item.target = self
-            colors.addItem(item)
+            guard !ranges.isEmpty else { continue }
+            if item.action == #selector(setHighlightColor(_:)), let raw = item.representedObject as? String {
+                item.representedObject = HighlightChoice(ranges: ranges, color: HighlightColor(rawValue: raw))
+            } else if item.action == #selector(removeHighlight(_:)), removable {
+                item.representedObject = HighlightChoice(ranges: ranges, color: nil)
+            }
         }
-        let submenu = NSMenuItem(title: removable ? "Highlight Color" : "Highlight", action: nil, keyEquivalent: "")
-        submenu.submenu = colors
-        var items = [submenu]
-        if removable {
-            let remove = NSMenuItem(title: "Remove Highlight", action: #selector(removeHighlight(_:)), keyEquivalent: "")
-            remove.representedObject = HighlightChoice(ranges: ranges, color: nil)
-            remove.target = self
-            items.append(remove)
-        }
-        return items
+        return menu
     }
 
     /// The character drawn under `point` (view coordinates), if there is one.
@@ -248,30 +251,18 @@ extension NoteTextView {
         return index < ownedStorage.length ? index : nil
     }
 
-    /// Adds highlighting to a right-click menu, at the top. Over a selection that the click is
-    /// in, it offers to highlight the selection (in each color) or recolor it; over highlighted
-    /// text, it offers to recolor or remove that whole highlight, without it being selected.
-    func addHighlightItems(to menu: NSMenu, for event: NSEvent) {
-        guard isEditable, editingTable == nil else { return }
+    /// What a right-click's highlight colors apply to: the selection, if the click is in it; the
+    /// highlight under the click, if there's no selection there; or nothing in particular (empty).
+    func contextHighlightRanges(for event: NSEvent) -> [NSRange] {
+        guard isEditable, editingTable == nil else { return [] }
         let point = convert(event.locationInWindow, from: nil)
         let index = character(at: point)
         let selected = selectedRanges.map(\.rangeValue).filter { $0.length > 0 }
-        var ranges: [NSRange] = []
         if !selected.isEmpty, index == nil || selected.contains(where: { NSLocationInRange(index!, $0) }) {
-            ranges = selected.flatMap(textOutsideCode)
+            return selected.flatMap(textOutsideCode)
         } else if let index, let run = highlightRun(at: index) {
-            ranges = [run]
+            return [run]
         }
-        guard !ranges.isEmpty else { return }
-        let removable = ranges.contains { range in
-            var found = false
-            ownedStorage.enumerateAttribute(.stHighlight, in: range, options: []) { value, _, stop in
-                if value != nil { found = true; stop.pointee = true }
-            }
-            return found
-        }
-        let items = highlightItems(for: ranges, removable: removable)
-        for (i, item) in items.enumerated() { menu.insertItem(item, at: i) }
-        menu.insertItem(.separator(), at: items.count)
+        return []
     }
 }

@@ -1792,7 +1792,7 @@ final class TableCellEditor: NSTextView {
     /// highlighting is on a dot of the highlight's color hangs from its foot, as in a note.
     override func drawInsertionPoint(in rect: NSRect, color: NSColor, turnedOn flag: Bool) {
         let shape = caretShape
-        guard flag, showsCaret, shape.bold || shape.italic || shape.highlight != nil else {
+        guard flag, showsCaret, shape.isShaped else {
             caretOverlay.caret = nil
             return super.drawInsertionPoint(in: rect, color: color, turnedOn: flag)
         }
@@ -1954,14 +1954,10 @@ final class TableCellEditor: NSTextView {
         let tableMenu = table?.menu(for: event)
         if table?.activeImage != nil { return tableMenu }
         let menu = super.menu(for: event)
-        // Over selected text, or with the caret in a highlight, the highlight colors come first,
-        // as they do in a note.
-        if let menu, isEditable, !highlightTargets.isEmpty {
-            let colors = NSMenuItem(title: hasHighlight(in: highlightTargets) ? "Highlight Color" : "Highlight",
-                                    action: nil, keyEquivalent: "")
-            colors.submenu = NoteTextView.highlightColorMenu()
-            menu.insertItem(colors, at: 0)
-            menu.insertItem(.separator(), at: 1)
+        // Format comes first, as it does in a note. Its items go to the first responder (this
+        // editor), so they format the cell as their shortcuts do.
+        if let menu {
+            NoteTextView.putFormatMenu(isEditable ? MainMenu.contextFormatMenu(target: nil) : nil, atTopOf: menu)
         }
         guard let menu, let tableMenu, !tableMenu.items.isEmpty else { return menu ?? tableMenu }
         menu.addItem(.separator())

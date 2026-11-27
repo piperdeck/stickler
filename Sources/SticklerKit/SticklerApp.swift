@@ -244,14 +244,17 @@ enum MainMenu {
 
     /// The right-click menu's Format submenu: everything that formats the selection, with
     /// checkmarks for what applies (set as the menu is validated) and the shortcuts shown.
-    static func contextFormatMenu(target: AnyObject) -> NSMenu {
+    /// `highlightColors` is its Highlight Color submenu, the Format menu's own one if not given.
+    /// With no `target`, the items go to the first responder.
+    static func contextFormatMenu(target: AnyObject?, highlightColors: NSMenu? = nil) -> NSMenu {
         let menu = NSMenu(title: "Format")
         inlineFormatItems().forEach(menu.addItem)
+        menu.addItem(submenu(highlightColors ?? NoteTextView.highlightColorMenu()))
         menu.addItem(.separator())
         textStyleItems().forEach(menu.addItem)
         menu.addItem(.separator())
         listItems().forEach(menu.addItem)
-        menu.items.forEach { $0.target = target }
+        menu.items.filter { $0.submenu == nil }.forEach { $0.target = target }
         return menu
     }
 

@@ -144,30 +144,34 @@ struct HighlightTests {
             let point = e.view.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
             let event = NSEvent.mouseEvent(with: .rightMouseDown, location: point, modifierFlags: [], timestamp: 0,
                                            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
-            let menu = NSMenu()
-            e.view.addHighlightItems(to: menu, for: event)
-            return menu
+            return e.view.contextHighlightColorMenu(for: event)
         }
-        // Over plain text with nothing selected: nothing to offer.
-        expect(menu(at: 1).items.isEmpty)
+        func choice(_ item: NSMenuItem?) -> HighlightChoice? { item?.representedObject as? HighlightChoice }
+        // Over plain text with nothing selected: the colors apply to what's typed next, as in the Format menu.
+        let plain = menu(at: 1)
+        expect(plain.items.allSatisfy { choice($0) == nil })
+        let remove = try require(plain.item(withTitle: "Remove Highlight"))
+        expect(!e.view.validateMenuItem(remove))
         // Over the middle of the highlight, without selecting it: recolor or remove all of it.
         let over = menu(at: lit.location + 5)
-        expect(over.items.map(\.title).prefix(2) == ["Highlight Color", "Remove Highlight"])
-        let green = try require(over.items[0].submenu?.items.first { $0.title == "Green" })
+        expect(over.items.map(\.title) == ["Yellow", "Green", "Blue", "Pink", "Purple", "", "Remove Highlight"])
+        expect(choice(over.item(withTitle: "Remove Highlight"))?.ranges == [lit])
+        let green = try require(over.item(withTitle: "Green"))
         _ = e.view.validateMenuItem(green)
         expect(green.state == .off)
-        let yellow = try require(over.items[0].submenu?.items.first { $0.title == "Yellow" })
+        let yellow = try require(over.item(withTitle: "Yellow"))
         _ = e.view.validateMenuItem(yellow)
         expect(yellow.state == .on)
         e.event { e.view.setHighlightColor(green) }
         expect(e.view.highlightSpans == [Highlight(lit.location, lit.length, .green)])
-        e.event { e.view.removeHighlight(menu(at: lit.location + 1).items[1]) }
+        e.event { e.view.removeHighlight(menu(at: lit.location + 1).item(withTitle: "Remove Highlight")) }
         expect(e.view.highlightSpans.isEmpty)
         // Over a selection: highlight it in a color.
         e.select(0, 5)
         let onSelection = menu(at: 2)
-        expect(onSelection.items.first?.title == "Highlight")
-        e.event { e.view.setHighlightColor(onSelection.items[0].submenu!.items.first { $0.title == "Purple" }) }
+        expect(choice(onSelection.item(withTitle: "Purple"))?.ranges == [NSRange(location: 0, length: 5)])
+        expect(choice(onSelection.item(withTitle: "Remove Highlight")) == nil)
+        e.event { e.view.setHighlightColor(onSelection.item(withTitle: "Purple")) }
         expect(e.view.highlightSpans == [Highlight(0, 5, .purple)])
     }
 

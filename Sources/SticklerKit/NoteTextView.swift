@@ -1536,32 +1536,37 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     }
 
     /// The caret stays out of sight while an answer is selected. While bold is on it's thicker,
-    /// while italic is on it leans like italic text does, and while highlighting is on a dot of
-    /// the highlight's color hangs from its foot.
+    /// while italic is on it leans like italic text does, while strikethrough is on a small ~
+    /// crosses its middle, and while highlighting is on a dot of the highlight's color hangs from its foot.
     public override func drawInsertionPoint(in rect: NSRect, color: NSColor, turnedOn flag: Bool) {
         let on = flag && selectedAnswer == nil
         let shape = caretShape
-        guard on, shape.bold || shape.italic || shape.highlight != nil else {
+        guard on, shape.isShaped else {
             caretOverlay.caret = nil
             return super.drawInsertionPoint(in: rect, color: color, turnedOn: on)
         }
         super.drawInsertionPoint(in: rect, color: color, turnedOn: false)
         caretOverlay.caret = CaretOverlayView.Caret(rect: rect, color: color, bold: shape.bold, italic: shape.italic,
-                                                    highlight: shape.highlight)
+                                                    highlight: shape.highlight, strikethrough: shape.strikethrough)
     }
 
-    /// Whatever is typed next: bold, italic, highlighted, or any mix.
+    /// Whatever is typed next: bold, italic, highlighted, struck through, or any mix.
     struct CaretShape: Equatable {
         var bold = false
         var italic = false
         var highlight: HighlightColor?
+        var strikethrough = false
+
+        /// Whether the caret looks any different from a regular one.
+        var isShaped: Bool { bold || italic || highlight != nil || strikethrough }
     }
 
     var caretShape: CaretShape {
         guard selectedRange().length == 0, selectedRanges.count == 1 else { return CaretShape() }
         let attrs = typingAttributes
         return CaretShape(bold: attrs[.stBold] != nil, italic: attrs[.stItalic] != nil,
-                          highlight: (attrs[.stHighlight] as? String).flatMap(HighlightColor.init(rawValue:)))
+                          highlight: (attrs[.stHighlight] as? String).flatMap(HighlightColor.init(rawValue:)),
+                          strikethrough: attrs[.stStrikethrough] != nil)
     }
 
     /// How far an italic caret leans: about the slant of the system font's italic.
@@ -1584,6 +1589,26 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         path.line(to: NSPoint(x: x - lean + width, y: rect.maxY))
         path.line(to: NSPoint(x: x - lean, y: rect.maxY))
         path.close()
+        return path
+    }
+
+    /// The ~ across a struck-through caret in `rect`: one wave, centred on the caret's middle
+    /// (which an italic caret's lean pivots on), and level however the caret leans. It's stroked
+    /// at the caret's width, so it's thicker when the caret is bold.
+    static func caretSquigglePath(in rect: NSRect, bold: Bool, boldening: CGFloat = caretBoldening) -> NSBezierPath {
+        let width = rect.height * 0.5
+        let rise = rect.height * 0.09
+        let path = NSBezierPath()
+        let steps = 24
+        for step in 0...steps {
+            let t = CGFloat(step) / CGFloat(steps)
+            // Up then down, like a ~ (y grows downwards in this flipped view).
+            let point = NSPoint(x: rect.midX - width / 2 + width * t, y: rect.midY - rise * sin(2 * .pi * t))
+            step == 0 ? path.move(to: point) : path.line(to: point)
+        }
+        path.lineWidth = max(rect.width, 1) + (bold ? boldening : 0)
+        path.lineCapStyle = .round
+        path.lineJoinStyle = .round
         return path
     }
 
@@ -2907,30 +2932,38 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             return nil
         }
         guard let menu = super.menu(for: event) else { return nil }
-        addHighlightItems(to: menu, for: event)
+        let format = isEditable ? MainMenu.contextFormatMenu(target: self, highlightColors: contextHighlightColorMenu(for: event)) : nil
+        Self.putFormatMenu(format, atTopOf: menu)
+        return menu
+    }
+
+    /// Puts `format` at the top of a text view's right-click menu, in place of AppKit's Font
+    /// submenu (which goes even when there's no `format`, as when the text can't be edited).
+    static func putFormatMenu(_ format: NSMenu?, atTopOf menu: NSMenu) {
         let unwanted: Set<Selector> = [
             #selector(NSFontManager.orderFrontFontPanel(_:)),
             #selector(NSTextView.changeLayoutOrientation(_:)),
         ]
-        // The Format submenu takes the place of AppKit's Font one (or goes after the edit items).
-        var formatIndex: Int?
-        for (index, item) in menu.items.enumerated().reversed() {
+        for item in menu.items.reversed() {
             if let submenu = item.submenu, submenu.items.contains(where: { $0.action.map(unwanted.contains) ?? false }) {
                 menu.removeItem(item)
-                formatIndex = index
             }
         }
-        if isEditable {
-            let format = NSMenuItem(title: "Format", action: nil, keyEquivalent: "")
-            format.submenu = MainMenu.contextFormatMenu(target: self)
-            let afterPaste = menu.items.firstIndex { $0.action == #selector(paste(_:)) }.map { $0 + 1 }
-            menu.insertItem(format, at: min(formatIndex ?? afterPaste ?? menu.items.count, menu.items.count))
+        // No doubled separators where the Font submenu was.
+        var previous: NSMenuItem?
+        for item in menu.items {
+            if item.isSeparatorItem, previous == nil || previous!.isSeparatorItem { menu.removeItem(item) } else { previous = item }
         }
-        return menu
+        if let last = menu.items.last, last.isSeparatorItem { menu.removeItem(last) }
+        guard let format else { return }
+        let item = NSMenuItem(title: "Format", action: nil, keyEquivalent: "")
+        item.submenu = format
+        menu.insertItem(item, at: 0)
+        if menu.items.count > 1 { menu.insertItem(.separator(), at: 1) }
     }
 }
 
-/// Draws the caret while bold, italic or highlighting is on, over the text and its margins. The text view
+/// Draws the caret while bold, italic, strikethrough or highlighting is on, over the text and its margins. The text view
 /// says where and when (as the caret blinks); this view just shows it.
 final class CaretOverlayView: NSView {
     struct Caret: Equatable {
@@ -2939,6 +2972,7 @@ final class CaretOverlayView: NSView {
         var bold: Bool
         var italic: Bool
         var highlight: HighlightColor?
+        var strikethrough = false
         /// How much thicker it is when bold.
         var boldening: CGFloat = NoteTextView.caretBoldening
     }
@@ -2957,6 +2991,10 @@ final class CaretOverlayView: NSView {
     private func area(of caret: Caret) -> NSRect {
         var area = NoteTextView.caretPath(in: caret.rect, bold: caret.bold, italic: caret.italic, boldening: caret.boldening).bounds
         if caret.highlight != nil { area = area.union(NoteTextView.caretDotRect(in: caret.rect, italic: caret.italic)) }
+        if caret.strikethrough {
+            let squiggle = NoteTextView.caretSquigglePath(in: caret.rect, bold: caret.bold, boldening: caret.boldening)
+            area = area.union(squiggle.bounds.insetBy(dx: -squiggle.lineWidth, dy: -squiggle.lineWidth))
+        }
         return area.insetBy(dx: -2, dy: -2)
     }
 
@@ -2971,6 +3009,10 @@ final class CaretOverlayView: NSView {
     static func draw(_ caret: Caret, paper: NSColor, dark: Bool) {
         caret.color.setFill()
         NoteTextView.caretPath(in: caret.rect, bold: caret.bold, italic: caret.italic, boldening: caret.boldening).fill()
+        if caret.strikethrough {
+            caret.color.setStroke()
+            NoteTextView.caretSquigglePath(in: caret.rect, bold: caret.bold, boldening: caret.boldening).stroke()
+        }
         guard let highlight = caret.highlight, let context = NSGraphicsContext.current else { return }
         // Bordered at a regular caret's width, even when the caret itself is bold.
         let border = max(caret.rect.width, 1)

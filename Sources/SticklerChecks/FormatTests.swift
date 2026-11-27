@@ -48,6 +48,50 @@ struct FormatTests {
         expect(e.view.strikethroughSpans.isEmpty)
     }
 
+    func caretShowsTheComingStrikethrough() {
+        let e = Editor()
+        e.type("a")
+        expect(!e.view.caretShape.strikethrough)
+        e.event { e.view.toggleStrikethrough(nil) }
+        expect(e.view.caretShape.strikethrough && e.view.caretShape.isShaped)
+        e.returnKey()
+        expect(!e.view.caretShape.strikethrough)
+        // A ~ across the caret's middle, thicker when bold, and level when italic, since it
+        // doesn't depend on the lean at all.
+        let rect = NSRect(x: 20, y: 10, width: 1, height: 20)
+        let plain = NoteTextView.caretSquigglePath(in: rect, bold: false)
+        let bold = NoteTextView.caretSquigglePath(in: rect, bold: true)
+        expect(abs(plain.bounds.midX - rect.midX) < 0.01 && abs(plain.bounds.midY - rect.midY) < 0.01)
+        expect(plain.bounds.width > rect.width * 4 && plain.bounds.height < rect.height / 4)
+        expect(bold.lineWidth > plain.lineWidth)
+        // A ~: up first, then down (y grows downwards).
+        var points = [NSPoint](repeating: .zero, count: 1)
+        plain.element(at: plain.elementCount / 4, associatedPoints: &points)
+        expect(points[0].y < rect.midY)
+        plain.element(at: plain.elementCount * 3 / 4, associatedPoints: &points)
+        expect(points[0].y > rect.midY)
+    }
+
+    func titleBarHasAStrikethroughButton() {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("stickler-strike-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let notes = NotesController(store: NoteStore(directory: directory))
+        notes.store.load()
+        let controller = notes.newNote()
+        defer { controller.window?.close() }
+        let order = NoteTitleBar.Item.visualOrder
+        expect(order.firstIndex(of: .strikethrough) == order.firstIndex(of: .italic).map { $0 + 1 })
+        controller.textView.insertText("Hello", replacementRange: NSRange(location: NSNotFound, length: 0))
+        controller.textView.setSelectedRange(NSRange(location: 0, length: 5))
+        let button = controller.chrome.bar.button(.strikethrough)
+        button.performClick(nil)
+        expect(controller.textView.strikethroughSpans == [Span(0, 5)])
+        expect(controller.textView.isActive(.stStrikethrough))
+        // Hidden in a narrow note, it's in the ⋯ menu, after Italic.
+        let titles = controller.moreMenu(hidden: [.italic, .strikethrough]).items.map(\.title)
+        expect(titles.prefix(2) == ["Italic", "Strikethrough"])
+    }
+
     func strikethroughIsSavedCopiedAndExported() throws {
         let note = Note(text: "done and dusted", strikethrough: [Span(0, 4)])
         let decoded = try JSONDecoder().decode(Note.self, from: try JSONEncoder().encode(note))
@@ -81,16 +125,23 @@ struct FormatTests {
                                                    timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0,
                                                    clickCount: 1, pressure: 1))
         let menu = try require(e.view.menu(for: event))
-        // AppKit's own items stay; its Font submenu gives way to Format.
+        // AppKit's own items stay; its Font submenu gives way to Format, which comes first.
         expect(menu.item(withTitle: "Copy") != nil)
         expect(menu.item(withTitle: "Spelling and Grammar") != nil)
         expect(menu.item(withTitle: "Font") == nil)
+        expect(menu.items.first?.title == "Format")
+        expect(menu.items.count > 1 && menu.items[1].isSeparatorItem)
+        expect(!zip(menu.items, menu.items.dropFirst()).contains { $0.isSeparatorItem && $1.isSeparatorItem })
         let format = try require(menu.item(withTitle: "Format")?.submenu)
         let titles = format.items.filter { !$0.isSeparatorItem }.map(\.title)
-        expect(titles == ["Bold", "Italic", "Strikethrough", "Code", "Highlight", "H1", "H2", "H3", "Body",
+        expect(titles == ["Bold", "Italic", "Strikethrough", "Code", "Highlight", "Highlight Color", "H1", "H2", "H3", "Body",
                           "Bulleted List", "Checklist", "Quote"])
+        // Highlight's colors are in Highlight Color, under it, rather than in the menu itself.
+        let colors = try require(format.item(withTitle: "Highlight Color")?.submenu)
+        expect(colors.items.map(\.title) == ["Yellow", "Green", "Blue", "Pink", "Purple", "", "Remove Highlight"])
+        expect(menu.item(withTitle: "Highlight") == nil && menu.item(withTitle: "Highlight Color") == nil)
         // Every item shows its shortcut.
-        expect(format.items.allSatisfy { $0.isSeparatorItem || !$0.keyEquivalent.isEmpty })
+        expect(format.items.allSatisfy { $0.isSeparatorItem || $0.submenu != nil || !$0.keyEquivalent.isEmpty })
         // Validating an item sets its checkmark, as AppKit does when the menu opens.
         func state(_ title: String) -> NSControl.StateValue {
             guard let item = format.item(withTitle: title) else { return .mixed }
@@ -145,6 +196,8 @@ let formatChecks: [(String, () throws -> Void)] = [
     ("FormatTests.strikethroughTogglesAndSkipsCode", { FormatTests().strikethroughTogglesAndSkipsCode() }),
     ("FormatTests.strikethroughLeavesMarkersAndHeadingMarksAlone", { FormatTests().strikethroughLeavesMarkersAndHeadingMarksAlone() }),
     ("FormatTests.strikethroughTypesAndStopsAtNewline", { FormatTests().strikethroughTypesAndStopsAtNewline() }),
+    ("FormatTests.caretShowsTheComingStrikethrough", { FormatTests().caretShowsTheComingStrikethrough() }),
+    ("FormatTests.titleBarHasAStrikethroughButton", { FormatTests().titleBarHasAStrikethroughButton() }),
     ("FormatTests.strikethroughIsSavedCopiedAndExported", { try FormatTests().strikethroughIsSavedCopiedAndExported() }),
     ("FormatTests.contextMenuHasAFormatSubmenu", { try FormatTests().contextMenuHasAFormatSubmenu() }),
     ("FormatTests.formatMenusShareTheirShortcuts", { try FormatTests().formatMenusShareTheirShortcuts() }),
