@@ -1283,6 +1283,13 @@ final class TableView: NSView {
                 activate(cell)
                 trackCellSelection(anchor: cell, from: event)
             }
+        // A double-click on the border puts the size back to the automatic one.
+        case .columnEdge(let column) where event.clickCount == 2:
+            guard content.columnWidths[column] != nil else { return }
+            update("Column Width") { $0.columnWidths[column] = nil }
+        case .rowEdge(let row) where event.clickCount == 2:
+            guard content.rowHeights[row] != nil else { return }
+            update("Row Height") { $0.rowHeights[row] = nil }
         case .columnEdge(let column):
             trackResize(column: column, row: nil, from: event)
         case .rowEdge(let row):

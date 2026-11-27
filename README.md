@@ -60,7 +60,7 @@ scripts/build.sh install    # also copies it to /Applications
 | Select several cells, rows or columns | Drag across cells, Shift-click a cell, or press Shift and an arrow in a cell whose text is all selected. Click a row or column's grab handle to select it (Shift-click for more). Delete empties the selected cells; ⌘C and ⌘X copy them as tab-separated text |
 | Bold, italic, strikethrough, highlight or code in a table | ⌘B, ⌘I, ⇧⌘X and ⇧⌘H (or the title bar and Format menu, or right-click ▸ Format) format the selected text in a cell, or what you type next; with several cells selected, they format all of their text. ⌘\\ (Clear Formatting) takes it all off again. Type `` ` `` around text, or select it and type `` ` ``, for code (or ⌥⌘C) |
 | Move a row or column | ⌃⌥⌘ and an arrow, or drag its grab handle |
-| Resize a column or row | Drag the right edge of a column's handle or the lower edge of a row's, or ⌃⌘ and an arrow |
+| Resize a column or row | Drag the right edge of a column's handle or the lower edge of a row's, or ⌃⌘ and an arrow. Double-click the edge to put it back to its automatic size |
 | Freeze rows or columns, insert or delete them, set a maximum size | Right-click a grab handle |
 | Horizontal rule | Type `---` on its own line and press Return (or type `:hr`) |
 | Code block | Type ```` ``` ```` on its own line and press Return, or select whole lines and type `` ` `` |

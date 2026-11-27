@@ -732,6 +732,33 @@ struct TableSelectionTests {
         expect(table.content.rowHeights == [nil, nil])
     }
 
+    func doubleClickingABorderResetsTheSize() throws {
+        let e = Editor()
+        e.loadWithTable("@table", cells: [["a", "b"], ["c", "d"]]) {
+            $0.columnWidths = [90, 70]
+            $0.rowHeights = [nil, 60]
+        }
+        let table = try require(e.table)
+        func doubleClick(_ point: NSPoint) {
+            let p = table.convert(point, to: nil)
+            let event = NSEvent.mouseEvent(with: .leftMouseDown, location: p, modifierFlags: [], timestamp: 0, windowNumber: 0,
+                                           context: nil, eventNumber: 0, clickCount: 2, pressure: 1)!
+            e.event { table.mouseDown(with: event) }
+        }
+        let column = table.element(row: -1, column: 0).rect
+        let edge = NSPoint(x: column.maxX, y: column.midY)
+        expect(table.hit(at: edge) == .columnEdge(0))
+        doubleClick(edge)
+        expect(table.content.columnWidths == [nil, 70])
+        e.undo.undo()
+        expect(table.content.columnWidths == [90, 70])
+        let row = table.element(row: 1, column: -1).rect
+        let rowEdge = NSPoint(x: row.midX, y: row.maxY)
+        expect(table.hit(at: rowEdge) == .rowEdge(1))
+        doubleClick(rowEdge)
+        expect(table.content.rowHeights == [nil, nil])
+    }
+
     func typingReplacesTheFirstCell() throws {
         let e = Editor()
         e.loadWithTable("@table", cells: [["a", "b"], ["c", "d"]])
@@ -745,6 +772,7 @@ struct TableSelectionTests {
 
 @MainActor
 let tableChecks: [(String, () throws -> Void)] = [
+    ("TableSelectionTests.doubleClickingABorderResetsTheSize", { try TableSelectionTests().doubleClickingABorderResetsTheSize() }),
     ("TableSelectionTests.sizesApplyToEverySelectedLine", { try TableSelectionTests().sizesApplyToEverySelectedLine() }),
     ("TableEditorTests.returnGoesBackToTheStartingColumn", { try TableEditorTests().returnGoesBackToTheStartingColumn() }),
     ("TableEditorTests.pastedTabsAndLinesFillCells", { try TableEditorTests().pastedTabsAndLinesFillCells() }),
