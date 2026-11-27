@@ -452,16 +452,18 @@ enum NoteDocument {
         return out
     }
 
-    /// A table cell's text with its highlights, bold and italic written as `==`, `**` and `*`.
-    /// Code is never highlighted, so its marks stay off it.
+    /// A table cell's text with its highlights, bold, italic and strikethrough written as `==`,
+    /// `**`, `*` and `~~`. Code is never highlighted or struck through, so those marks stay off it.
     static func emphasizedCell(_ s: NSAttributedString) -> String {
         let out = NSMutableString(string: s.string)
         let marked = NSMutableAttributedString(attributedString: s)
         let ns = s.string as NSString
         for span in CodeParser.inlineSpans(ns, in: NSRange(location: 0, length: ns.length)) {
             marked.removeAttribute(.stHighlight, range: span)
+            marked.removeAttribute(.stStrikethrough, range: span)
         }
-        for (index, text) in emphasisMarks(marked, marks: [(.stHighlight, "=="), (.stBold, "**"), (.stItalic, "*")],
+        for (index, text) in emphasisMarks(marked, marks: [(.stHighlight, "=="), (.stBold, "**"), (.stItalic, "*"),
+                                                           (.stStrikethrough, "~~")],
                                            from: 0, to: s.length).reversed() { out.insert(text, at: index) }
         return out as String
     }

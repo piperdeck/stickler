@@ -1276,7 +1276,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     /// ⌘\: takes bold, italic, strikethrough and highlighting off the selection, or, with nothing
     /// selected, off whatever is typed next. Code, headings, lists, quotes and links stay.
     @objc public func clearFormatting(_ sender: Any?) {
-        guard isEditable, editingTable == nil else { return }
+        guard isEditable else { return }
+        if let table = editingTable { return table.clearFormatting() }
         let ranges = selectedRanges.map(\.rangeValue).filter { $0.length > 0 }
         if ranges.isEmpty { return clearInlineTypingFormatting() }
         guard hasClearableFormatting(in: ranges),
@@ -1292,6 +1293,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
     /// Whether Clear Formatting has anything to do: in the selection, or for what's typed next.
     var canClearFormatting: Bool {
+        if let table = editingTable { return table.hasClearableFormatting }
         let ranges = selectedRanges.map(\.rangeValue).filter { $0.length > 0 }
         if ranges.isEmpty { return Self.clearableKeys.contains { typingAttributes[$0] != nil } }
         return hasClearableFormatting(in: ranges)

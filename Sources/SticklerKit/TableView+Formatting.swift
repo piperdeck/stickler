@@ -1,6 +1,6 @@
 import AppKit
 
-// Bold, italic and code in table cells, and copying and pasting cells with their formatting.
+// Bold, italic, strikethrough and code in table cells, and copying and pasting cells with their formatting.
 //
 // A cell's formatting is kept as flags on its text (`.stBold`, `.stItalic`, any kind listed in
 // `CellFormatting.kinds`), exactly as in a note's text; fonts and colors are derived from them.
@@ -101,6 +101,42 @@ extension TableCellEditor {
             didChangeText()
         }
         refreshFormattingControls()
+    }
+
+    /// Clear Formatting: takes bold, italic, strikethrough and highlighting off the selected text,
+    /// or with nothing selected, off what's typed next.
+    func clearFormatting() {
+        guard isEditable, let textStorage else { return }
+        let sel = selectedRange()
+        guard sel.length > 0 else {
+            var attrs = typingAttributes
+            NoteTextView.clearableKeys.forEach { attrs[$0] = nil }
+            typingAttributes = attrs
+            return refreshFormattingControls()
+        }
+        guard hasClearableFormatting else { return NSSound.beep() }
+        separateEdit("Clear Formatting") {
+            guard shouldChangeText(in: sel, replacementString: nil) else { return }
+            textStorage.beginEditing()
+            NoteTextView.clearableKeys.forEach { textStorage.removeAttribute($0, range: sel) }
+            textStorage.endEditing()
+            didChangeText()
+        }
+        refreshFormattingControls()
+    }
+
+    /// Whether Clear Formatting has anything to take off: in the selection, or for what's typed next.
+    var hasClearableFormatting: Bool {
+        let sel = selectedRange()
+        guard sel.length > 0 else { return NoteTextView.clearableKeys.contains { typingAttributes[$0] != nil } }
+        guard let textStorage else { return false }
+        return NoteTextView.clearableKeys.contains { key in
+            var found = false
+            textStorage.enumerateAttribute(key, in: sel, options: []) { value, _, stop in
+                if value != nil { found = true; stop.pointee = true }
+            }
+            return found
+        }
     }
 
     // MARK: Highlights
@@ -359,6 +395,32 @@ extension TableView {
         }
     }
 
+    /// Clear Formatting: for the selection in the cell being edited (or what's typed next), or
+    /// for all the text of the selected cells.
+    func clearFormatting() {
+        if active != nil { return editor.clearFormatting() }
+        guard let selection = cellSelection, hasClearableFormatting else { return }
+        update("Clear Formatting") { content in
+            for (row, column) in Self.cells(of: selection, in: content) {
+                let text = NSMutableAttributedString(attributedString: content.attributedText(row: row, column: column))
+                let all = NSRange(location: 0, length: text.length)
+                NoteTextView.clearableKeys.forEach { text.removeAttribute($0, range: all) }
+                content.setText(text, row: row, column: column)
+            }
+        }
+        needsDisplay = true
+    }
+
+    /// Whether Clear Formatting has anything to take off.
+    var hasClearableFormatting: Bool {
+        if active != nil { return editor.hasClearableFormatting }
+        guard let selection = cellSelection else { return false }
+        let keys = Set(NoteTextView.clearableKeys)
+        return Self.cells(of: selection, in: content).contains { row, column in
+            CellFormatting.kinds.contains { keys.contains($0.key) && !content.formatting[row][column][$0.name].isEmpty }
+        }
+    }
+
     /// Code on or off: in the cell being edited, as in a note; for selected cells, each cell's
     /// whole text becomes code, or (when all of them already are) stops being code.
     func toggleCode() {
@@ -418,7 +480,8 @@ extension TableView {
         return !texts.isEmpty && texts.allSatisfy { Self.wholeCodeSpan($0) != nil }
     }
 
-    /// Validates Bold, Italic, Code and the highlight items for the table; nil for other items.
+    /// Validates Bold, Italic, Strikethrough, Code, Clear Formatting and the highlight items for
+    /// the table; nil for other items.
     func validateFormatItem(_ item: NSValidatedUserInterfaceItem) -> Bool? {
         let editable = textView?.isEditable == true
         switch item.action {
@@ -428,6 +491,11 @@ extension TableView {
         case #selector(NoteTextView.toggleItalic(_:)):
             (item as? NSMenuItem)?.state = isFormatActive(.stItalic) ? .on : .off
             return editable && canFormatSelection
+        case #selector(NoteTextView.toggleStrikethrough(_:)):
+            (item as? NSMenuItem)?.state = isFormatActive(.stStrikethrough) ? .on : .off
+            return editable && canFormatSelection
+        case #selector(NoteTextView.clearFormatting(_:)):
+            return editable && hasClearableFormatting
         case #selector(NoteTextView.toggleCode(_:)):
             (item as? NSMenuItem)?.state = isSelectionCode ? .on : .off
             return editable

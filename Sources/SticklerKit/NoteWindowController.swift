@@ -1268,7 +1268,7 @@ final class NoteTitleBar: NSView {
         button(.textStyle).isActive = textView.currentHeadingLevel > 0
         button(.bold).isEnabled = textView.canStyleSelection
         button(.italic).isEnabled = textView.canStyleSelection
-        button(.strikethrough).isEnabled = textView.canStyleSelection && textView.editingTable == nil
+        button(.strikethrough).isEnabled = textView.canStyleSelection
         button(.highlight).isEnabled = textView.canStyleSelection
     }
 
