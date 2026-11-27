@@ -1,6 +1,6 @@
 # Stickler
 
-A small native macOS replacement for Stickies. Notes are plain text with bold, italic, highlights, code and headings, they save themselves, and closing one moves it to a searchable archive.
+A small native macOS replacement for Stickies. Notes are plain text with bold, italic, strikethrough, highlights, code and headings, they save themselves, and closing one moves it to a searchable archive.
 
 ## Build and install
 
@@ -16,10 +16,11 @@ scripts/build.sh install    # also copies it to /Applications
 | To do this | Do this |
 | --- | --- |
 | New note | ⌘N |
-| Bold, italic, code | ⌘B, ⌘I, ⌥⌘C |
+| Bold, italic, strikethrough, code | ⌘B, ⌘I, ⇧⌘X, ⌥⌘C |
 | Highlight, like a highlighter pen | ⇧⌘H, or the highlighter in the title bar. It uses the color picked last (yellow to begin with); pick another from Format ▸ Highlight Color, or right-click the highlighter |
 | Change a highlight's color, or remove it | Right-click anywhere on it (no need to select it): Highlight Color, or Remove Highlight. Right-click a selection to highlight it in any color |
 | H1, H2, H3, body text | ⌥⌘1, ⌥⌘2, ⌥⌘3, ⌥⌘0 (or type `#`, `##` or `###` and a space) |
+| Format from the mouse | Right-click the text ▸ Format: bold, italic, strikethrough, code, highlight, headings, lists and quotes, each ticked when it applies and shown with its shortcut |
 | Bigger or smaller text (whole note) | ⌘+ / ⌘− (⌘0 resets) |
 | Start a bullet list | Type `*` or `-`, then a space, at the start of a line |
 | Start a checklist | Type `-[` (or `- [`) at the start of a line |
@@ -30,7 +31,7 @@ scripts/build.sh install    # also copies it to /Applications
 | Open a link | Click its chip |
 | Edit a link's title, address or icon | Right-click its chip (or select it and press ⌘K). Return keeps the changes, Escape discards them |
 | Add an image | Paste it (a screenshot, an image copied from a browser, or image files copied in the Finder), or drag it in from the Finder, a browser or Photos. PNG, JPEG, GIF, HEIC, WebP, TIFF, PDF and SVG all work, and animated GIFs (and animated PNG and WebP) play |
-| Move text or images | Drag a selection (text, images or both), or an image on its own, to another place in the note or into another note. Hold ⌥ to copy instead. Bold, italic, links and image settings come along. Images go between paragraphs, shown by a line; text goes where the caret shows. Dropped into another app, it's always a copy |
+| Move text or images | Drag a selection (text, images or both), or an image on its own, to another place in the note or into another note. Hold ⌥ to copy instead. Bold, italic, strikethrough, links and image settings come along. Images go between paragraphs, shown by a line; text goes where the caret shows. Dropped into another app, it's always a copy |
 | Resize an image | Drag its edge or corner to set its maximum width. Double-click it to make it fill the note's width |
 | Crop an image | Right-click it and choose Crop, drag the crop's edges or corners (or drag inside it to move the image under it), then click Done (or press Return; Escape cancels). Or hold ⌘ and drag the image's edge or corner to crop it in one go. Remove Crop, or ⌘-double-clicking the image, shows the whole image again |
 | Change an image | Right-click it: maximum width, fill width, crop, alignment, a background color behind transparent images, Copy Image, Save Image… |
@@ -82,7 +83,7 @@ A collapsed note shrinks to a strip the height of its title bar, showing just it
 
 A quote line is drawn with a bar in the margin and slightly quieter text, and quote lines one after another make one quote. A quote line indented further than the start of its quote is a quote within it, with a bar of its own beside the outer one. Quotes hold text rather than lists: `- ` typed in one stays as it is, while `> ` typed at the start of a list item makes it a quote line. In code, `> ` is just text. Copied to another app, quotes are Markdown (`> `, and `> > ` for a quote within a quote), and pasting Markdown quotes makes quote lines again.
 
-Code is never bold, italic or highlighted: they skip any code in the selection, and turning text into code removes them.
+Code is never bold, italic, struck through or highlighted: they skip any code in the selection, and turning text into code removes them. Strikethrough leaves list markers and heading marks alone, and like bold and italic it stays on its line: Return starts the next one plain.
 
 Highlights come in yellow, green, blue, pink and purple, each bright enough to show on every note color, in light and dark mode. Like bold, highlighting carries on as you type after highlighted text, and a new line starts without it. While what you type will be highlighted, a dot of the highlight's color hangs from the foot of the caret. Copied into another app, a highlight is written `==like this==` in plain text (as Markdown editors such as Obsidian write it) and as a background color in rich text; pasting `==text==` into a note highlights it. Headings keep their `#` marks in the text, shown dimmed, like the backticks around code.
 
@@ -117,7 +118,7 @@ In the archive, double-click a note (or press Return) to put it back on the desk
 
 ## Exporting
 
-An exported note is plain text in Markdown, whichever extension it's given: headings keep their `#` marks, lists become `- `, `- [ ] ` and `- [x] `, quotes stay `> ` (a quote nested in another becomes `> > `), bold and italic are written as `**` and `*`, highlights as `==`, links as `[title](address)`, tags as `#tag`, widgets as their names, rules as `---`, date stamps between square brackets (`[2026-11-19 14:30]`) and tables as Markdown tables (a line break in a cell as `<br>`). Images are left out. Use Selection for Find is ⌥⌘E, since ⌘E exports.
+An exported note is plain text in Markdown, whichever extension it's given: headings keep their `#` marks, lists become `- `, `- [ ] ` and `- [x] `, quotes stay `> ` (a quote nested in another becomes `> > `), bold, italic and strikethrough are written as `**`, `*` and `~~`, highlights as `==`, links as `[title](address)`, tags as `#tag`, widgets as their names, rules as `---`, date stamps between square brackets (`[2026-11-19 14:30]`) and tables as Markdown tables (a line break in a cell as `<br>`). Images are left out. Use Selection for Find is ⌥⌘E, since ⌘E exports.
 
 ## Note widgets
 
@@ -160,7 +161,7 @@ Cells can hold link chips, among their text, just as the note's lines can. Paste
 
 ## Where notes live
 
-Each note is one JSON file in `~/Library/Application Support/Stickler/Notes/`. Bold and italic are stored as `[location, length]` ranges, and highlights as `[location, length, "color"]`. The text is stored as-is: leading tabs are indentation, a line starting with `• `, `[ ] `, `[x] ` or `> ` is a bullet, checklist item or quote line, and one starting with `# `, `## ` or `### ` is a heading. A tag is saved as its text, `#garden`. Link chips, images, note widgets, tables and date stamps are each one U+FFFC character in the text, described in the note's `links`, `images`, `widgets`, `tables` and `stamps` lists by position. A table's link chips are in its own `links` list, each with the `row` and `column` of its cell and its `location` within the cell's text. A cropped image has a `crop` with the part shown as fractions of the whole image (`x`, `y`, `width`, `height`, from its top-left corner). A table's images are in its `images` list, each with the `row` and `column` of its cell, its `file`, and any `background` and `crop`. Pasted images are kept, unchanged, in `Images/` inside that folder, named by a hash of their contents; an image no note uses any more is deleted the next time Stickler starts.
+Each note is one JSON file in `~/Library/Application Support/Stickler/Notes/`. Bold, italic and strikethrough are stored as `[location, length]` ranges (in `bold`, `italic` and `strikethrough`), and highlights as `[location, length, "color"]`. The text is stored as-is: leading tabs are indentation, a line starting with `• `, `[ ] `, `[x] ` or `> ` is a bullet, checklist item or quote line, and one starting with `# `, `## ` or `### ` is a heading. A tag is saved as its text, `#garden`. Link chips, images, note widgets, tables and date stamps are each one U+FFFC character in the text, described in the note's `links`, `images`, `widgets`, `tables` and `stamps` lists by position. A table's link chips are in its own `links` list, each with the `row` and `column` of its cell and its `location` within the cell's text. A cropped image has a `crop` with the part shown as fractions of the whole image (`x`, `y`, `width`, `height`, from its top-left corner). A table's images are in its `images` list, each with the `row` and `column` of its cell, its `file`, and any `background` and `crop`. Pasted images are kept, unchanged, in `Images/` inside that folder, named by a hash of their contents; an image no note uses any more is deleted the next time Stickler starts.
 
 ## Development
 
