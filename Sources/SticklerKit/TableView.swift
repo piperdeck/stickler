@@ -2177,6 +2177,11 @@ final class TableCellEditor: NSTextView {
         case .text(let text, let plain):
             if let grid = TableView.grid(from: text), let table, let cell = table.active {
                 table.pasteCells(grid, at: cell)
+            } else if case let chipped = Self.chipping(Self.singleLine(text.string)), chipped.containsAttachments {
+                // An address on its own, and links (which come as Markdown), become chips, as
+                // they do in a note. Like `TableContent.setPasted`, that leaves bold and italic behind.
+                insertChipped(chipped)
+                table?.lookUpMissing(in: NoteDocument.links(in: chipped))
             } else if plain {
                 insertText(Self.singleLine(text.string), replacementRange: selectedRange())
             } else {
