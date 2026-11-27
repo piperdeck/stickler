@@ -383,6 +383,25 @@ struct SmartChecklistTests {
         expect(e.caret == end + 2)
     }
 
+    /// ⌥→ before what's left of the last item's line (a full stop, say) goes to the end of the
+    /// line, not on into the Done section below.
+    func wordRightStopsBeforeTheDoneSection() {
+        let e = Editor.smart(["[ ] a", "[ ] milk.", "[ ] c", "after"])
+        e.check(line: 2)
+        expect(e.checklist == ["[ ] a", "[ ] milk.", "Done", "[x] c", "after"])
+        let lineEnd = e.lineStart(2) - 1
+        e.select(lineEnd - 1)
+        e.event { e.view.moveWordRight(nil) }
+        expect(e.caret == lineEnd)
+        // From the end of the line, it goes on as before.
+        e.event { e.view.moveWordRight(nil) }
+        expect(e.caret > lineEnd)
+        // Elsewhere, words are words.
+        e.select(e.lineStart(1) + 4)
+        e.event { e.view.moveWordRight(nil) }
+        expect(e.caret == lineEnd - 1)
+    }
+
     func deleteAtTheEndOfTheHeaderDeletesTheSection() {
         let e = Editor.smart(["[ ] a", "[ ] b", "after"])
         e.check(line: 1)
@@ -448,10 +467,12 @@ struct SmartChecklistTests {
     ("SmartChecklistTests.pastedCopiesGetTheirOwnIDs", { try SmartChecklistTests().pastedCopiesGetTheirOwnIDs() }),
     ("SmartChecklistTests.typingACheckedItemPutsItAway", { SmartChecklistTests().typingACheckedItemPutsItAway() }),
     ("SmartChecklistTests.typingAfterADoneSectionAtTheEndOfTheNote", { SmartChecklistTests().typingAfterADoneSectionAtTheEndOfTheNote() }),
+    ("SmartChecklistTests.wordRightStopsBeforeTheDoneSection", { SmartChecklistTests().wordRightStopsBeforeTheDoneSection() }),
     ("SmartChecklistTests.theCaretStaysOffDoneItems", { SmartChecklistTests().theCaretStaysOffDoneItems() }),
     ("SmartChecklistTests.deleteAtTheEndOfTheHeaderDeletesTheSection", { SmartChecklistTests().deleteAtTheEndOfTheHeaderDeletesTheSection() }),
     ("SmartChecklistTests.deleteOnTheEmptyLineAfterADoneSectionGoesToItsHeader", { SmartChecklistTests().deleteOnTheEmptyLineAfterADoneSectionGoesToItsHeader() }),
     ("SmartChecklistTests.theDeleteButtonDeletesAnItemAndWhatsUnderIt", { SmartChecklistTests().theDeleteButtonDeletesAnItemAndWhatsUnderIt() }),
     ("SmartChecklistTests.checkedItemsStayPutWithTheSettingOff", { SmartChecklistTests().checkedItemsStayPutWithTheSettingOff() }),
 ]
+
 

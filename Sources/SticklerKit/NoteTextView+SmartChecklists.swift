@@ -443,6 +443,30 @@ extension NoteTextView {
         return [NSValue(range: NSRange(location: target, length: 0))]
     }
 
+    public override func moveWordRight(_ sender: Any?) {
+        stoppingBeforeDone { super.moveWordRight(sender) }
+    }
+
+    public override func moveWordForward(_ sender: Any?) {
+        stoppingBeforeDone { super.moveWordForward(sender) }
+    }
+
+    /// A move by words from a line with text still after the caret, that would go on into a
+    /// Done section below (whose header and items aren't words to stop at), stops at the end
+    /// of the line instead: past what's left of it, punctuation included.
+    private func stoppingBeforeDone(_ move: () -> Void) {
+        let old = selectedRange()
+        move()
+        guard smartChecklistsEnabled, selectedRanges.count == 1, old.length == 0 else { return }
+        let new = selectedRange().location
+        let line = LineParser.parse(ns, paragraphContaining: old.location)
+        guard line.contentEnd > old.location, new > line.contentEnd,
+              SmartChecklists.doneSections(in: ownedStorage).contains(where: {
+                  $0.header >= NSMaxRange(line.paragraphRange) && $0.header <= new
+              }) else { return }
+        setSelectedRange(NSRange(location: line.contentEnd, length: 0))
+    }
+
     /// Delete at the end of a Done header deletes the whole section; on an empty line just
     /// after one, it deletes that line and goes to the end of the header. True when handled.
     func deleteBackwardAroundDone() -> Bool {
