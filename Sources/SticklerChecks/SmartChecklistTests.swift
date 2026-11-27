@@ -224,10 +224,29 @@ struct SmartChecklistTests {
         e.check(line: 3)
         let grouped = ["top", "[ ] a", "[ ] b", "Done", "[x] c", "after"]
         expect(e.checklist == grouped)
-        // The last item can't move down past the Done section.
+        // The last item moving down leaves the checklist, hopping over the Done section and the
+        // line after it (an item just under the Done section would still be in the group), and
+        // can come back up the same way.
         e.select(e.lineStart(2))
         e.press(#selector(NoteTextView.moveLinesDown(_:)))
+        expect(e.checklist == ["top", "[ ] a", "Done", "[x] c", "after", "[ ] b"])
+        e.press(#selector(NoteTextView.moveLinesUp(_:)))
         expect(e.checklist == grouped)
+        expect(e.caret >= e.lineStart(2) && e.caret < e.lineStart(3))
+        // A nested item can't move into the Done section.
+        let f = Editor.smart(["[ ] a", "\t[ ] a1", "[ ] b", "after"])
+        f.check(line: 2)
+        expect(f.checklist == ["[ ] a", "\t[ ] a1", "Done", "[x] b", "after"])
+        f.select(f.lineStart(1))
+        f.press(#selector(NoteTextView.moveLinesDown(_:)))
+        expect(f.checklist == ["[ ] a", "\t[ ] a1", "Done", "[x] b", "after"])
+        // With nothing after the checklist, there's nowhere out to go.
+        let g = Editor.smart(["[ ] a", "[ ] b", "[ ] c"])
+        g.check(line: 2)
+        let end = g.checklist
+        g.select(g.lineStart(1))
+        g.press(#selector(NoteTextView.moveLinesDown(_:)))
+        expect(g.checklist == end)
         // A line below hops over the whole group.
         e.select(e.lineStart(5))
         e.press(#selector(NoteTextView.moveLinesUp(_:)))
