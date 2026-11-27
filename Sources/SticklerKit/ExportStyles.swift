@@ -154,6 +154,18 @@ enum ExportStyles {
 
       & h1, & h2, & h3, & .note-title, & .done-header { break-after: avoid; break-inside: avoid; }
 
+      /* WebKit doesn't always keep a heading with what follows it, so each heading takes room
+         for a few lines after it that it gives back straight away: one that would sit at the
+         foot of a page goes over to the next with them. --keep-with-next sets how much. */
+      & h1, & h2, & h3, & .done-header {
+        &::after {
+          content: "";
+          display: block;
+          height: var(--keep-with-next, 4.5em);
+          margin-bottom: calc(-1 * var(--keep-with-next, 4.5em));
+        }
+      }
+
       & .list { padding-left: var(--indent-step); }
       & li { break-inside: avoid-page; }
       & li > .list, & li > .indented, & li > p, & li > blockquote, & li > pre, & li > table, & li > figure { break-inside: auto; }
@@ -347,8 +359,9 @@ enum ExportStyles {
       /* The rhythm of the page. */
       --text-size: 10.5pt;
       --line-height: 1.5;
-      --space: 0.55em;          /* between lines of text */
+      --space: 0.3em;           /* between lines of text (a note's lines are often short) */
       --block-space: 1em;       /* around tables, code, quotes and images */
+      --keep-with-next: 4.5em;  /* how much of what follows a heading must fit on its page */
 
       /* Highlight colors. */
       --highlight-yellow: #FFEF8A;
