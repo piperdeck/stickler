@@ -118,6 +118,10 @@ struct SettingsView: View {
                     Text("Brackets, quotes and backticks close themselves as you type.")
                 }
                 Toggle("Allow spell checking", isOn: $settings.allowSpellcheck)
+                Toggle(isOn: $settings.smartChecklists) {
+                    Text("Smart checklists")
+                    Text("Checking an item checks everything under it, and moves it all to a Done section at the end of its checklist.")
+                }
             }
 
             StampFormatSection(settings: settings)

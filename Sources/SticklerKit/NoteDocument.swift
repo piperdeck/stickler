@@ -9,6 +9,7 @@ enum NoteDocument {
                                  links: note.links, images: note.images, widgets: note.widgets, tables: note.tables,
                                  stamps: note.stamps)
         HeadingLinks.apply(note.anchors, to: s)
+        SmartChecklists.apply(note.checklist, to: s)
         let ns = s.string as NSString
         for start in note.collapsed where start >= 0 && start < ns.length {
             let para = ns.paragraphRange(for: NSRange(location: start, length: 0))
@@ -233,7 +234,7 @@ enum NoteDocument {
     /// `s` as other apps should get it: without images, and with widgets, tables and date
     /// stamps spelled out.
     static func forOtherApps(_ s: NSAttributedString) -> NSAttributedString {
-        flatteningStamps(flatteningTables(flatteningWidgets(removingImages(s))))
+        flatteningStamps(flatteningTables(flatteningWidgets(removingImages(SmartChecklists.flattening(s)))))
     }
 
     /// The link chips in `s`, with their locations.
@@ -262,6 +263,10 @@ enum NoteDocument {
                 out.addAttribute(.attachment, value: TableAttachment(attachment.block.duplicate()), range: range)
             } else if let attachment = value as? StampAttachment {
                 out.addAttribute(.attachment, value: StampAttachment(attachment.block.duplicate()), range: range)
+            } else if let attachment = value as? DoneAttachment {
+                out.addAttribute(.attachment, value: DoneAttachment(attachment.block.duplicate()), range: range)
+            } else if let attachment = value as? CopyAttachment {
+                out.addAttribute(.attachment, value: CopyAttachment(attachment.block.duplicate()), range: range)
             }
         }
         return out
@@ -323,7 +328,7 @@ enum NoteDocument {
         let note = Note(text: s.string, bold: spans(of: .stBold, in: s), italic: spans(of: .stItalic, in: s),
                         highlights: highlights(in: s),
                         links: links(in: s), images: images(in: s), widgets: widgets(in: s), tables: tables(in: s), stamps: stamps(in: s),
-                        anchors: HeadingLinks.anchors(in: s))
+                        anchors: HeadingLinks.anchors(in: s), checklist: SmartChecklists.marks(in: s))
         return try? JSONEncoder().encode(note)
     }
 
@@ -421,6 +426,7 @@ enum NoteDocument {
         let s = attributedString(text: note.text, bold: note.bold, italic: note.italic, highlights: note.highlights,
                                  links: note.links, images: note.images, widgets: note.widgets, tables: note.tables,
                                  stamps: note.stamps)
+        SmartChecklists.apply(note.checklist, to: s)
         NumberedLists.stampNumbers(in: s)
         // Links to headings in this note go to them by their Markdown names.
         let local = HeadingLinks.localizingLinks(s, noteID: note.id, headings: HeadingLinks.headings(of: note))
@@ -546,7 +552,10 @@ enum NoteDocument {
     static func read(from pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> NSMutableAttributedString? {
         if type == noteFragmentType, let data = pboard.data(forType: noteFragmentType),
            let note = try? JSONDecoder().decode(Note.self, from: data) {
-            return attributedString(note)
+            let s = attributedString(note)
+            // A pasted item and its copy belong to each other, not to the ones they were copied from.
+            SmartChecklists.renewingIDs(s)
+            return s
         }
         var source: NSAttributedString?
         if type == .rtf, let data = pboard.data(forType: .rtf) {

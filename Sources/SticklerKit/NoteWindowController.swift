@@ -191,6 +191,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         note.stamps = textView.stamps
         note.collapsed = textView.collapsedParagraphs
         note.anchors = textView.anchors
+        note.checklist = textView.checklistMarks
         note.fontSize = Double(textView.style.fontSize)
         note.font = textView.style.family
         note.frame = expandedFrame ?? note.frame
@@ -542,6 +543,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
             if !firstTime { textView.style = NoteStyle(fontSize: textView.style.fontSize, family: textView.style.family) }
         }
         textView.autoPairsEnabled = settings.autoPairs
+        textView.smartChecklistsEnabled = settings.smartChecklists
         // Numbered lists left as they come take their look from Settings.
         textView.refreshNumlists()
         textView.isContinuousSpellCheckingEnabled = settings.allowSpellcheck

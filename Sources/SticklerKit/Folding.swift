@@ -21,6 +21,7 @@ enum FoldParser {
         guard para.length > 0, end < ns.length,
               LineParser.isNewline(ns.character(at: end - 1)), !isCode(storage, para.location) else { return nil }
         let prefix = LineParser.parse(ns, paragraphRange: para)
+        if isDoneHeader(prefix, in: storage) { return doneItems(after: para, base: prefix.indent, in: storage) }
         let level = HeadingParser.level(ns, prefix)
         var loc = end
         var last = end
@@ -39,6 +40,30 @@ enum FoldParser {
             loc = NSMaxRange(next)
         }
         return last > end ? NSRange(location: end, length: last - end) : nil
+    }
+
+    static func isDoneHeader(_ prefix: LinePrefix, in storage: NSAttributedString) -> Bool {
+        prefix.marker == nil && prefix.contentRange.length == 1
+            && storage.attribute(.attachment, at: prefix.contentStart, effectiveRange: nil) is DoneAttachment
+    }
+
+    /// A Done section's items: the lines after its header that belong to its checklist group.
+    private static func doneItems(after header: NSRange, base: Int, in storage: NSAttributedString) -> NSRange? {
+        let ns = storage.string as NSString
+        let end = NSMaxRange(header)
+        var loc = end
+        while loc < ns.length {
+            let next = ns.paragraphRange(for: NSRange(location: loc, length: 0))
+            guard next.length > 0, !isCode(storage, next.location) else { break }
+            let line = LineParser.parse(ns, paragraphRange: next)
+            if line.marker?.isCheckbox == true || isDoneHeader(line, in: storage) {
+                guard line.indent >= base else { break }
+            } else if line.indent <= base || isBlank(ns, line) {
+                break
+            }
+            loc = NSMaxRange(next)
+        }
+        return loc > end ? NSRange(location: end, length: loc - end) : nil
     }
 
     static func isBlank(_ ns: NSString, _ line: LinePrefix) -> Bool {
@@ -326,6 +351,12 @@ extension NoteTextView {
            FoldParser.hiddenRange(ofParagraph: hovered, in: ownedStorage) != nil,
            !paragraphs.contains(where: { $0.location == hovered.location }) {
             paragraphs.append(hovered)
+        }
+        // A Done section's chevron shows only while the pointer is over the section.
+        paragraphs.removeAll { doneBlock(at: $0.location) != nil }
+        if let hovered = hoveredDone,
+           let header = SmartChecklists.doneSections(in: ownedStorage).first(where: { doneBlock(at: $0.header) === hovered }) {
+            paragraphs.append(ns.paragraphRange(for: NSRange(location: header.header, length: 0)))
         }
         for para in paragraphs {
             guard let rect = chevronRect(forParagraph: para), rect.intersects(dirtyRect) else { continue }

@@ -20,6 +20,7 @@ public final class Settings: ObservableObject {
             Key.autoHideTitleBars: true,
             Key.autoPairs: true,
             Key.disableSpellcheck: false,
+            Key.smartChecklists: false,
         ])
     }
 
@@ -36,6 +37,7 @@ public final class Settings: ObservableObject {
         static let autoHideTitleBars = "autoHideTitleBars"
         static let autoPairs = "autoPairs"
         static let disableSpellcheck = "disableSpellcheck"
+        static let smartChecklists = "smartChecklists"
         static let widgetAliases = "widgetAliases"
         static let stampFormat = "stampFormat"
         static let stampCustomDateTime = "stampCustomDateTime"
@@ -174,6 +176,13 @@ public final class Settings: ObservableObject {
     public var allowSpellcheck: Bool {
         get { !defaults.bool(forKey: Key.disableSpellcheck) }
         set { set(!newValue, Key.disableSpellcheck) }
+    }
+
+    /// Checked items move, with everything under them, to a Done section at the end of their
+    /// checklist.
+    public var smartChecklists: Bool {
+        get { defaults.bool(forKey: Key.smartChecklists) }
+        set { set(newValue, Key.smartChecklists) }
     }
 
     // MARK: Widgets

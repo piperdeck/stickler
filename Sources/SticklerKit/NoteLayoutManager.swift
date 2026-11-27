@@ -90,7 +90,7 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
                                   in: NSRange(location: 0, length: storage.length))
             guard drawn.insert(full.location).inserted,
                   let rect = markerRect(forCharacterAt: full.location) else { return }
-            draw(marker, indent: raw >> 4, in: rect.offsetBy(dx: origin.x, dy: origin.y))
+            draw(marker, indent: (raw >> 4) & 0xF, faded: raw & Self.fadedMarker != 0, in: rect.offsetBy(dx: origin.x, dy: origin.y))
         }
     }
 
@@ -475,7 +475,10 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         return NSRect(x: line.minX + glyph.x, y: (centerY - d / 2).rounded(), width: d, height: d)
     }
 
-    private func draw(_ marker: Marker, indent: Int, in box: NSRect) {
+    /// In a marker's `stMarker` value: drawn faded, for a copy in a Done section.
+    static let fadedMarker = 1 << 8
+
+    private func draw(_ marker: Marker, indent: Int, faded: Bool = false, in box: NSRect) {
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
         let d = box.width
@@ -496,7 +499,7 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
             let lineWidth = max(1.1, d / 13)
             let circle = NSBezierPath(ovalIn: box.insetBy(dx: lineWidth / 2, dy: lineWidth / 2))
             circle.lineWidth = lineWidth
-            Theme.checkboxStroke.setStroke()
+            (faded ? Theme.checkedText : Theme.checkboxStroke).setStroke()
             circle.stroke()
         case .checked:
             Theme.checkboxFill.setFill()
