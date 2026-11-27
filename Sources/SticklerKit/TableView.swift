@@ -469,7 +469,7 @@ final class TableView: NSView {
             background.color.setFill()
             rect.fill()
         }
-        if let picture = block.image {
+        if let picture = block.currentImage {
             picture.draw(in: rect, from: block.sourceRect, operation: .sourceOver, fraction: 1, respectFlipped: true,
                          hints: [.interpolation: NSImageInterpolation.high.rawValue])
         } else {
@@ -483,6 +483,28 @@ final class TableView: NSView {
     }
 
     private var imageBlocks: [TableImage: ImageBlock] = [:]
+
+    /// The cells holding animated images (GIFs, say), with the images.
+    var animatedImages: [(Cell, ImageBlock)] {
+        var found: [(Cell, ImageBlock)] = []
+        for (r, row) in content.images.enumerated() {
+            for (c, image) in row.enumerated() {
+                guard let image else { continue }
+                let block = imageBlock(for: image)
+                if block.animation != nil { found.append((Cell(row: r, column: c), block)) }
+            }
+        }
+        return found
+    }
+
+    /// Redraws each animated image in the table that's due a new frame.
+    func advanceImageAnimation(at now: CFTimeInterval) {
+        for (cell, block) in animatedImages where !block.isBeingCropped {
+            guard let animation = block.animation, animation.frameIndex(at: now) != block.frameShown,
+                  let rect = imageRect(of: cell) else { continue }
+            setNeedsDisplay(rect)
+        }
+    }
 
     /// The image as one in the note's text, kept for drawing (which caches the cropped image).
     func imageBlock(for image: TableImage) -> ImageBlock {
