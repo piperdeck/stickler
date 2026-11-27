@@ -150,28 +150,28 @@ struct HighlightTests {
         // Over plain text with nothing selected: the colors apply to what's typed next, as in the Format menu.
         let plain = menu(at: 1)
         expect(plain.items.allSatisfy { choice($0) == nil })
-        let remove = try require(plain.item(withTitle: "Remove Highlight"))
+        let remove = try require(plain.item(withPlainTitle: "Remove Highlight"))
         expect(!e.view.validateMenuItem(remove))
         // Over the middle of the highlight, without selecting it: recolor or remove all of it.
         let over = menu(at: lit.location + 5)
-        expect(over.items.map(\.title) == ["Yellow", "Green", "Blue", "Pink", "Purple", "", "Remove Highlight"])
-        expect(choice(over.item(withTitle: "Remove Highlight"))?.ranges == [lit])
-        let green = try require(over.item(withTitle: "Green"))
+        expect(over.items.map(\.plainTitle) == ["Yellow", "Green", "Blue", "Pink", "Purple", "", "Remove Highlight"])
+        expect(choice(over.item(withPlainTitle: "Remove Highlight"))?.ranges == [lit])
+        let green = try require(over.item(withPlainTitle: "Green"))
         _ = e.view.validateMenuItem(green)
         expect(green.state == .off)
-        let yellow = try require(over.item(withTitle: "Yellow"))
+        let yellow = try require(over.item(withPlainTitle: "Yellow"))
         _ = e.view.validateMenuItem(yellow)
         expect(yellow.state == .on)
         e.event { e.view.setHighlightColor(green) }
         expect(e.view.highlightSpans == [Highlight(lit.location, lit.length, .green)])
-        e.event { e.view.removeHighlight(menu(at: lit.location + 1).item(withTitle: "Remove Highlight")) }
+        e.event { e.view.removeHighlight(menu(at: lit.location + 1).item(withPlainTitle: "Remove Highlight")) }
         expect(e.view.highlightSpans.isEmpty)
         // Over a selection: highlight it in a color.
         e.select(0, 5)
         let onSelection = menu(at: 2)
-        expect(choice(onSelection.item(withTitle: "Purple"))?.ranges == [NSRange(location: 0, length: 5)])
-        expect(choice(onSelection.item(withTitle: "Remove Highlight")) == nil)
-        e.event { e.view.setHighlightColor(onSelection.item(withTitle: "Purple")) }
+        expect(choice(onSelection.item(withPlainTitle: "Purple"))?.ranges == [NSRange(location: 0, length: 5)])
+        expect(choice(onSelection.item(withPlainTitle: "Remove Highlight")) == nil)
+        e.event { e.view.setHighlightColor(onSelection.item(withPlainTitle: "Purple")) }
         expect(e.view.highlightSpans == [Highlight(0, 5, .purple)])
     }
 
@@ -245,7 +245,7 @@ struct HighlightTests {
         expect(claims.count == 1)
         let format = try require(menu.items.first { $0.submenu?.title == "Format" }?.submenu)
         let colors = try require(format.items.first { $0.title == "Highlight Color" }?.submenu)
-        expect(colors.items.map(\.title) == ["Yellow", "Green", "Blue", "Pink", "Purple", "", "Remove Highlight"])
+        expect(colors.items.map(\.plainTitle) == ["Yellow", "Green", "Blue", "Pink", "Purple", "", "Remove Highlight"])
     }
 
     func titleBarHasAHighlighter() throws {

@@ -280,7 +280,7 @@ enum MainMenu {
         for color in NoteColor.allCases {
             let entry = item(color.displayName, #selector(NoteWindowController.setNoteColor(_:)), "", [])
             entry.representedObject = color.rawValue
-            entry.image = NotePalette.swatch(color)
+            entry.showInTitle(NotePalette.swatch(color))
             menu.addItem(entry)
         }
         return menu

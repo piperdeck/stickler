@@ -229,10 +229,10 @@ struct TableImageTests {
         expect(!titles.contains("Maximum Width…") && !titles.contains("Fill Width") && !titles.contains("Align Left"))
         expect(titles.contains("Copy Image") && titles.contains("Save Image…") && titles.contains("Delete Image"))
         expect(!titles.contains("Remove Crop"))
-        let dark = try require(menu.item(withTitle: "Background")?.submenu?.item(withTitle: "Dark Gray"))
+        let dark = try require(menu.item(withPlainTitle: "Background")?.submenu?.item(withPlainTitle: "Dark Gray"))
         e.event { table.setCellImageBackground(dark) }
         expect(table.content.image(row: 0, column: 1)?.background == .dark)
-        e.event { table.deleteCellImage(try? require(menu.item(withTitle: "Delete Image"))) }
+        e.event { table.deleteCellImage(try? require(menu.item(withPlainTitle: "Delete Image"))) }
         expect(table.content.allImages.isEmpty)
         e.undo.undo()
         expect(table.content.image(row: 0, column: 1)?.background == .dark)
@@ -251,7 +251,7 @@ struct TableImageTests {
         e.event { table.activate(cell) }
         let menu = NSMenu()
         table.addImageItems(to: menu, for: cell)
-        expect(menu.item(withTitle: "Crop") != nil && menu.item(withTitle: "Remove Crop") == nil)
+        expect(menu.item(withPlainTitle: "Crop") != nil && menu.item(withPlainTitle: "Remove Crop") == nil)
         let shown = e.view.convert(try require(table.imageRect(of: cell)), from: table)
         let aspect = image.aspect
         // Crop mode shows the whole image where it is, and the cell leaves it to the overlay.
@@ -276,7 +276,7 @@ struct TableImageTests {
         expect(table.active == cell)
         let cropMenu = NSMenu()
         table.addImageItems(to: cropMenu, for: cell)
-        expect(cropMenu.item(withTitle: "Remove Crop") != nil)
+        expect(cropMenu.item(withPlainTitle: "Remove Crop") != nil)
         e.undo.undo()
         expect(table.content.image(row: 0, column: 1)?.crop == nil)
     }
@@ -345,14 +345,14 @@ struct TableImageTests {
         let rect = try require(table.imageRect(of: imageCell))
         e.event { table.activate(imageCell) }
         let menu = try require(table.editor.menu(for: rightClick(at: NSPoint(x: rect.midX, y: rect.midY))))
-        expect(menu.item(withTitle: "Crop") != nil && menu.item(withTitle: "Insert Row Above") != nil)
+        expect(menu.item(withPlainTitle: "Crop") != nil && menu.item(withPlainTitle: "Insert Row Above") != nil)
         // And a text cell's offers its text items, then the row's and column's.
         let textRect = table.rect(of: e.cell(0, 0))
         e.event { table.activate(e.cell(0, 0)) }
         let textMenu = try require(table.editor.menu(for: rightClick(at: NSPoint(x: textRect.midX, y: textRect.midY))))
-        expect(textMenu.item(withTitle: "Insert Column Right") != nil && textMenu.item(withTitle: "Delete Table") != nil)
+        expect(textMenu.item(withPlainTitle: "Insert Column Right") != nil && textMenu.item(withPlainTitle: "Delete Table") != nil)
         // The only row can't be deleted, though this menu turns its items on itself.
-        expect(textMenu.item(withTitle: "Delete Row")?.action == nil)
+        expect(textMenu.item(withPlainTitle: "Delete Row")?.action == nil)
         // ⌘ over the image's edge shows the cursor for cropping it; not without ⌘, nor inside it.
         let edge = NSPoint(x: rect.maxX, y: rect.midY)
         expect(table.specialCursor(at: edge, modifiers: .command) != nil)

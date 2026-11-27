@@ -202,12 +202,12 @@ extension NoteTextView {
         for color in HighlightColor.allCases {
             let item = NSMenuItem(title: color.displayName, action: #selector(setHighlightColor(_:)), keyEquivalent: "")
             item.representedObject = color.rawValue
-            item.image = HighlightColor.swatch(color)
+            item.showInTitle(HighlightColor.swatch(color))
             menu.addItem(item)
         }
         menu.addItem(.separator())
         let remove = NSMenuItem(title: "Remove Highlight", action: #selector(removeHighlight(_:)), keyEquivalent: "")
-        remove.image = HighlightColor.swatch(nil)
+        remove.showInTitle(HighlightColor.swatch(nil))
         menu.addItem(remove)
         return menu
     }

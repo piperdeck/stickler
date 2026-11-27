@@ -710,7 +710,7 @@ struct TableSelectionTests {
                                            context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
             return try require(table.menu(for: event))
         }
-        func item(_ menu: NSMenu, _ title: String) throws -> NSMenuItem { try require(menu.item(withTitle: title)) }
+        func item(_ menu: NSMenu, _ title: String) throws -> NSMenuItem { try require(menu.item(withPlainTitle: title)) }
         // Column 0 alone has no maximum width to reset.
         let alone = try item(menu(atHandle: -1, 0), "Reset Maximum Width")
         expect(!alone.isEnabled)

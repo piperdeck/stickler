@@ -2923,7 +2923,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         for (i, background) in NoteImage.Background.allCases.enumerated() {
             let item = add(background.displayName, #selector(setImageBackground(_:)), tag: i, on: block.background == background,
                            to: backgrounds)
-            item.image = Self.swatch(background.color)
+            item.showInTitle(Self.swatch(background.color))
         }
         menu.addItem(withTitle: "Background", action: nil, keyEquivalent: "").submenu = backgrounds
         menu.addItem(.separator())
