@@ -1,5 +1,6 @@
 import AppKit
 import PDFKit
+import UniformTypeIdentifiers
 @testable import SticklerKit
 
 /// Exporting notes as Markdown files, and ⌘S.
@@ -195,6 +196,21 @@ struct ExportTests {
         expect(doc.string?.contains("Line 120 of a long note") == true)
     }
 
+    func imagesAreEmbedded() throws {
+        let rep = try require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 40, pixelsHigh: 20, bitsPerSample: 8, samplesPerPixel: 4,
+                                               hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        let png = try require(rep.representation(using: .png, properties: [:]))
+        let file = try require(ImageStore.shared.add(png, type: .png))
+        let note = Note(text: "Photo\n\u{FFFC}\nafter", images: [NoteImage(location: 6, file: file, maxWidth: 120, alignment: .center)])
+        let html = NoteHTML.body(for: note)
+        expect(html.contains("<figure class=\"image center\" style=\"--max-width: 120px;\"><img alt=\"\" width=\"40\" height=\"20\" src=\"data:image/png;base64,\(png.base64EncodedString())\"></figure>"))
+        // Cropped, it's the part shown.
+        let cropped = Note(text: "\u{FFFC}", images: [NoteImage(location: 0, file: file, crop: NoteImage.Crop(x: 0, y: 0, width: 0.5, height: 1))])
+        expect(NoteHTML.body(for: cropped).contains("width=\"20\" height=\"20\" src=\"data:image/png;base64,"))
+        let doc = try require(pdf(note))
+        expect(doc.string?.contains("after") == true)
+    }
+
     func exportedFilesAreHTMLAndPDF() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("stickler-export-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -244,5 +260,6 @@ let exportChecks: [(String, () throws -> Void)] = [
     ("ExportTests.paperSizesFromTheStylesheet", { ExportTests().paperSizesFromTheStylesheet() }),
     ("ExportTests.formatPickerOffersPDFAndHTMLWithTheirStylesheet", { ExportTests().formatPickerOffersPDFAndHTMLWithTheirStylesheet() }),
     ("ExportTests.pdfHasPagesLinksAndThePaperAsked", { try ExportTests().pdfHasPagesLinksAndThePaperAsked() }),
+    ("ExportTests.imagesAreEmbedded", { try ExportTests().imagesAreEmbedded() }),
     ("ExportTests.exportedFilesAreHTMLAndPDF", { try ExportTests().exportedFilesAreHTMLAndPDF() }),
 ]
