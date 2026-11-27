@@ -397,6 +397,18 @@ enum SmartChecklists {
         return attrs
     }
 
+    /// The id of the item on the line `prefix`, from the first of its characters (marker or
+    /// text, not its line break) that has one: pasting and typing rewrite markers.
+    static func itemID(in s: NSAttributedString, _ prefix: LinePrefix) -> String? {
+        let range = NSRange(location: prefix.markerLocation, length: max(0, prefix.contentEnd - prefix.markerLocation))
+        guard range.length > 0, NSMaxRange(range) <= s.length else { return nil }
+        var found: String?
+        s.enumerateAttribute(.stChecklistID, in: range, options: []) { value, _, stop in
+            if let id = value as? String { found = id; stop.pointee = true }
+        }
+        return found
+    }
+
     static func newID() -> String { String(UUID().uuidString.prefix(8)).lowercased() }
 
     // MARK: Trees of lines
@@ -428,11 +440,7 @@ enum SmartChecklists {
         }
 
         var itemID: String? {
-            get {
-                let p = prefix
-                guard p.markerLocation < line.length else { return nil }
-                return line.attribute(.stChecklistID, at: p.markerLocation, effectiveRange: nil) as? String
-            }
+            get { SmartChecklists.itemID(in: line, prefix) }
             set {
                 let all = NSRange(location: 0, length: line.length)
                 if let newValue { line.addAttribute(.stChecklistID, value: newValue, range: all) }
@@ -567,11 +575,11 @@ enum SmartChecklists {
                 node.line = SmartChecklists.itemLine(fromCopy: node, checked: false)
             }
             for id in checkingCopies { checkCopy(id) }
+            bringOutUnchecked(&done, path: [])
             // A copy whose item has gone becomes a checked item of its own.
             for node in done.flatMap(\.all) where node.isCopy && activeItem(node.copyID!) == nil {
                 node.line = SmartChecklists.itemLine(fromCopy: node, checked: true)
             }
-            bringOutUnchecked(&done, path: [])
             putAwayChecked(&active, path: [])
             Self.mergeCopies(&done)
             Self.dropEmptyCopies(&done)
@@ -622,6 +630,7 @@ enum SmartChecklists {
             var current: Node?
             for node in path {
                 if let id = node.copyID, let item = activeItem(id) { current = item; continue }
+                if node.isCopy { node.line = SmartChecklists.itemLine(fromCopy: node, checked: true) }
                 let item = Node(NSMutableAttributedString(attributedString: node.line))
                 item.setChecked(false)
                 let id = SmartChecklists.newID()
@@ -737,7 +746,7 @@ enum SmartChecklists {
         // An item's id is only ever on one line: copies made from a copy of the text get new ones.
         var seen = Set<String>()
         for line in found where line.isCheckbox && line.copyID == nil {
-            guard let id = work.attribute(.stChecklistID, at: line.prefix.markerLocation, effectiveRange: nil) as? String else { continue }
+            guard let id = itemID(in: work, line.prefix) else { continue }
             if !seen.insert(id).inserted { work.removeAttribute(.stChecklistID, range: line.range) }
         }
         for group in groups.reversed() {
@@ -875,16 +884,8 @@ enum SmartChecklists {
                 }
             }
         }
-        let ns = s.string as NSString
-        var lastStart = -1
-        s.enumerateAttribute(.stChecklistID, in: all, options: []) { value, range, _ in
-            guard let id = value as? String else { return }
-            let para = ns.paragraphRange(for: NSRange(location: range.location, length: 0))
-            guard para.location != lastStart else { return }
-            let prefix = LineParser.parse(ns, paragraphRange: para)
-            guard prefix.marker?.isCheckbox == true, NSLocationInRange(prefix.markerLocation, range) else { return }
-            lastStart = para.location
-            marks.append(ChecklistMark(location: para.location, kind: .item, id: id))
+        for line in lines(in: s) where line.isCheckbox && line.copyID == nil {
+            if let id = itemID(in: s, line.prefix) { marks.append(ChecklistMark(location: line.range.location, kind: .item, id: id)) }
         }
         return marks.sorted { $0.location < $1.location }
     }
@@ -921,7 +922,7 @@ enum SmartChecklists {
         guard !copies.isEmpty else { return [] }
         var items: [String: NSRange] = [:]
         for line in lines(in: s) where line.isCheckbox && line.copyID == nil {
-            if let id = s.attribute(.stChecklistID, at: line.prefix.markerLocation, effectiveRange: nil) as? String, items[id] == nil {
+            if let id = itemID(in: s, line.prefix), items[id] == nil {
                 items[id] = line.prefix.contentRange
             }
         }

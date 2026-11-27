@@ -396,6 +396,7 @@ struct SettingsTests {
         settings.autoHideTitleBars = true
         settings.autoPairs = true
         settings.allowSpellcheck = true
+        settings.smartChecklists = false
         settings.defaultNoteSize = NoteWindowController.defaultSize
     }
 
