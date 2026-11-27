@@ -687,6 +687,35 @@ struct PairTests {
         expect(e.text == "(a))")  // a closer that wasn't auto-inserted is typed normally
     }
 
+    /// With macOS's Smart Quotes on, quotes pair as curly ones, so macOS has nothing to replace
+    /// (which used to leave the caret outside the pair).
+    func smartQuotesPairCurly() {
+        let e = Editor()
+        e.view.isAutomaticQuoteSubstitutionEnabled = true
+        let locale = Locale.current
+        let open = locale.quotationBeginDelimiter ?? "“", close = locale.quotationEndDelimiter ?? "”"
+        e.type("say \"")
+        expect(e.text == "say \(open)\(close)" && e.caret == 5)
+        expect(e.view.isAutomaticQuoteSubstitutionEnabled)
+        e.type("hi\"")
+        expect(e.text == "say \(open)hi\(close)" && e.caret == 8)
+        // An empty pair goes with one Delete.
+        e.type(" \"")
+        e.backspace()
+        expect(e.text == "say \(open)hi\(close) ")
+        // Selected text is wrapped in them.
+        e.select(5, 2)
+        e.type("'")
+        let single = (locale.alternateQuotationBeginDelimiter ?? "‘") + "hi" + (locale.alternateQuotationEndDelimiter ?? "’")
+        expect(e.text.contains(single))
+        // Code keeps straight ones.
+        let f = Editor()
+        f.view.isAutomaticQuoteSubstitutionEnabled = true
+        f.type("`x ")
+        f.type("\"")
+        expect(f.text.contains("\"\""))
+    }
+
     func quotesDontPairAfterLetters() {
         let e = Editor()
         e.type("don't say \"hi\"")
@@ -845,6 +874,7 @@ let allChecks: [(String, () throws -> Void)] = [
     ("DashBulletTests.undoRestoresDash", { DashBulletTests().undoRestoresDash() }),
     ("PairTests.bracketsAndQuotesClose", { PairTests().bracketsAndQuotesClose() }),
     ("PairTests.typingCloserStepsOver", { PairTests().typingCloserStepsOver() }),
+    ("PairTests.smartQuotesPairCurly", { PairTests().smartQuotesPairCurly() }),
     ("PairTests.quotesDontPairAfterLetters", { PairTests().quotesDontPairAfterLetters() }),
     ("PairTests.noPairBeforeText", { PairTests().noPairBeforeText() }),
     ("PairTests.selectionIsWrapped", { PairTests().selectionIsWrapped() }),
@@ -906,3 +936,4 @@ let allChecks: [(String, () throws -> Void)] = [
     ("ModelTests.titlesSkipMarkersAndBlankLines", { ModelTests().titlesSkipMarkersAndBlankLines() }),
     ("ModelTests.storeRoundTrip", { try ModelTests().storeRoundTrip() }),
 ]
+

@@ -638,17 +638,21 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         let c = typedNS.character(at: 0)
         let sel = selectedRange()
 
-        if sel.length == 0, sel.location < ns.length, ns.character(at: sel.location) == c,
+        // With Substitutions ▸ Smart Quotes on, quotes pair as curly ones. Inserting the straight
+        // ones would have macOS replace them just after, leaving the caret past both.
+        let smart = isSelectionInCode ? nil : smartQuotes(for: c)
+        if sel.length == 0, sel.location < ns.length, ns.character(at: sel.location) == c || ns.character(at: sel.location) == smart?.close,
            ownedStorage.attribute(.stAutoCloser, at: sel.location, effectiveRange: nil) != nil {
             setAutoCloser(false, at: sel.location)
             setSelectedRange(NSRange(location: sel.location + 1, length: 0))
             return true
         }
 
-        guard let close = Self.pairs[c] else { return false }
+        guard let close = smart?.close ?? Self.pairs[c] else { return false }
+        let openString = smart.map { String(utf16CodeUnits: [$0.open], count: 1) } ?? typed
         let closeString = String(utf16CodeUnits: [close], count: 1)
         if sel.length > 0 {
-            wrapSelection(sel, open: typed, close: closeString)
+            wrapSelection(sel, open: openString, close: closeString)
             return true
         }
 
@@ -669,10 +673,32 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             // An apostrophe (don't), inch marks (5"), or the third backtick of a fence.
             if Self.isWordCharacter(previous) || previous == c { return false }
         }
-        super.insertText(typed + closeString, replacementRange: sel)
+        // Code keeps its straight quotes, without macOS curling them.
+        let substitutes = isAutomaticQuoteSubstitutionEnabled
+        isAutomaticQuoteSubstitutionEnabled = false
+        super.insertText(openString + closeString, replacementRange: sel)
+        isAutomaticQuoteSubstitutionEnabled = substitutes
         setAutoCloser(true, at: sel.location + 1)
         setSelectedRange(NSRange(location: sel.location + 1, length: 0))
         return true
+    }
+
+    /// The curly quotes a straight quote pairs as, while macOS's Smart Quotes is on (for the
+    /// language set in System Settings, as macOS's own substitution uses).
+    private func smartQuotes(for c: unichar) -> (open: unichar, close: unichar)? {
+        guard isAutomaticQuoteSubstitutionEnabled, c == 0x22 || c == 0x27 else { return nil }
+        let locale = Locale.current
+        let (open, close) = c == 0x22
+            ? (locale.quotationBeginDelimiter ?? "“", locale.quotationEndDelimiter ?? "”")
+            : (locale.alternateQuotationBeginDelimiter ?? "‘", locale.alternateQuotationEndDelimiter ?? "’")
+        guard let o = open.utf16.first, let e = close.utf16.first, open.utf16.count == 1, close.utf16.count == 1 else { return nil }
+        return (o, e)
+    }
+
+    /// Whether `open` and `close` make a pair, curly quotes for the language included.
+    private func isEmptyPair(_ open: unichar, _ close: unichar) -> Bool {
+        if Self.pairs[open] == close { return true }
+        return [0x22, 0x27].contains { quote in smartQuotes(for: quote).map { $0.open == open && $0.close == close } ?? false }
     }
 
     private func setAutoCloser(_ on: Bool, at location: Int) {
@@ -1005,8 +1031,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         if sel.length == 0, selectedRanges.count == 1, !hasMarkedText() {
             // Deleting the opener of an empty automatic pair deletes its closer too.
             if sel.location > 0, sel.location < ns.length,
-               let close = Self.pairs[ns.character(at: sel.location - 1)], ns.character(at: sel.location) == close,
-               ownedStorage.attribute(.stAutoCloser, at: sel.location, effectiveRange: nil) != nil {
+               ownedStorage.attribute(.stAutoCloser, at: sel.location, effectiveRange: nil) != nil,
+               isEmptyPair(ns.character(at: sel.location - 1), ns.character(at: sel.location)) {
                 setSelectedRange(NSRange(location: sel.location - 1, length: 2))
                 return super.deleteBackward(sender)
             }
