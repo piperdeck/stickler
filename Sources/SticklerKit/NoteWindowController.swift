@@ -740,7 +740,37 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
             entry.target = self
             menu.addItem(entry)
         }
+        menu.addItem(.separator())
+        let delete = NSMenuItem(title: "Delete Note…", action: #selector(deleteNote(_:)), keyEquivalent: "")
+        delete.target = self
+        // Red, like other destructive actions, in the menu's own font.
+        delete.attributedTitle = NSAttributedString(string: delete.title, attributes: [
+            .foregroundColor: NSColor.systemRed, .font: NSFont.menuFont(ofSize: 0),
+        ])
+        menu.addItem(delete)
         return menu
+    }
+
+    /// The ⋯ menu's Delete Note…: asks first, then deletes the note for good (it doesn't go to the archive).
+    @objc func deleteNote(_ sender: Any?) {
+        guard let window else { return }
+        if chrome.titleField.isEditing { commitTitleEdit() }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        let title = currentNote().title
+        alert.messageText = title.isEmpty ? "Delete this note?" : "Delete “\(String(title.prefix(40)))”?"
+        alert.informativeText = "It won’t go to the archive. This can’t be undone."
+        alert.addButton(withTitle: "Delete").hasDestructiveAction = true
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: window) { [weak self] response in
+            if response == .alertFirstButtonReturn { self?.deleteNotePermanently() }
+        }
+    }
+
+    /// Deletes the note without asking: closes its window and removes its file.
+    func deleteNotePermanently() {
+        _ = finalNote() // cancels a pending autosave, which would otherwise write the note back
+        notes?.deletePermanently([note.id])
     }
 
     /// Copies a link to this note, which pasted into a note becomes a chip.

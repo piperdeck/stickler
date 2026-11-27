@@ -78,6 +78,32 @@ struct ExportTests {
         expect(titles.contains("Export…") && titles.contains("Show in Finder"))
         controller.window?.close()
     }
+
+    func moreMenuDeletesTheNoteForGood() {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("stickler-delete-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let notes = NotesController(store: NoteStore(directory: directory))
+        notes.store.load()
+        let controller = notes.newNote()
+        controller.textView.insertText("Doomed", replacementRange: NSRange(location: NSNotFound, length: 0))
+        controller.saveNote(nil)
+        let id = controller.note.id
+        expect(FileManager.default.fileExists(atPath: notes.store.fileURL(for: id).path))
+        let titles = controller.moreMenu(hidden: []).items.map(\.title)
+        expect(titles.last == "Delete Note…")
+        let deleteItem = controller.moreMenu(hidden: []).items.last
+        expect(deleteItem?.attributedTitle?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor == .systemRed)
+        // An edit still waiting to be saved mustn't bring it back.
+        controller.textView.insertText("!", replacementRange: NSRange(location: NSNotFound, length: 0))
+        controller.deleteNotePermanently()
+        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        expect(notes.store.note(id) == nil)
+        expect(!FileManager.default.fileExists(atPath: notes.store.fileURL(for: id).path))
+        expect(controller.window?.isVisible != true)
+        let fresh = NoteStore(directory: directory)
+        fresh.load()
+        expect(fresh.note(id) == nil)
+    }
 }
 
 @MainActor
@@ -89,4 +115,5 @@ let exportChecks: [(String, () throws -> Void)] = [
     ("ExportTests.writesEveryNoteIntoAFolder", { try ExportTests().writesEveryNoteIntoAFolder() }),
     ("ExportTests.formatPickerOffersOtherExtensions", { ExportTests().formatPickerOffersOtherExtensions() }),
     ("ExportTests.saveShowsAToastAndTheMoreMenuExports", { ExportTests().saveShowsAToastAndTheMoreMenuExports() }),
+    ("ExportTests.moreMenuDeletesTheNoteForGood", { ExportTests().moreMenuDeletesTheNoteForGood() }),
 ]
