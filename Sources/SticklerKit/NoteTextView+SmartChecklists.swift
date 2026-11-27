@@ -451,19 +451,23 @@ extension NoteTextView {
         stoppingBeforeDone { super.moveWordForward(sender) }
     }
 
-    /// A move by words from a line with text still after the caret, that would go on into a
-    /// Done section below (whose header and items aren't words to stop at), stops at the end
-    /// of the line instead: past what's left of it, punctuation included.
+    /// A move by words from a line with text still after the caret, that would go on past the
+    /// line's end into a Done section below (whose header and items aren't words to stop at),
+    /// or from a checklist item with only punctuation left (into the next item, past its
+    /// checkbox), stops at the end of the line instead: past what's left of it.
     private func stoppingBeforeDone(_ move: () -> Void) {
         let old = selectedRange()
         move()
-        guard smartChecklistsEnabled, selectedRanges.count == 1, old.length == 0 else { return }
+        guard selectedRanges.count == 1, old.length == 0 else { return }
         let new = selectedRange().location
         let line = LineParser.parse(ns, paragraphContaining: old.location)
-        guard line.contentEnd > old.location, new > line.contentEnd,
-              SmartChecklists.doneSections(in: ownedStorage).contains(where: {
-                  $0.header >= NSMaxRange(line.paragraphRange) && $0.header <= new
-              }) else { return }
+        guard line.contentEnd > old.location, new > line.contentEnd else { return }
+        let rest = ns.substring(with: NSRange(location: old.location, length: line.contentEnd - old.location))
+        let onlyPunctuation = rest.unicodeScalars.allSatisfy { !CharacterSet.alphanumerics.contains($0) }
+        let intoDone = smartChecklistsEnabled && SmartChecklists.doneSections(in: ownedStorage).contains(where: {
+            $0.header >= NSMaxRange(line.paragraphRange) && $0.header <= new
+        })
+        guard intoDone || (onlyPunctuation && line.marker?.isCheckbox == true) else { return }
         setSelectedRange(NSRange(location: line.contentEnd, length: 0))
     }
 

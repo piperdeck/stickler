@@ -400,6 +400,14 @@ struct SmartChecklistTests {
         e.select(e.lineStart(1) + 4)
         e.event { e.view.moveWordRight(nil) }
         expect(e.caret == lineEnd - 1)
+        // Other items too: before a full stop, it goes past it, not into the next item.
+        let f = Editor.smart(["[ ] eggs.", "[ ] milk", "after"])
+        let end = f.lineStart(1) - 1
+        f.select(end - 1)
+        f.event { f.view.moveWordRight(nil) }
+        expect(f.caret == end)
+        f.event { f.view.moveWordRight(nil) }
+        expect(f.caret > end)
     }
 
     func deleteAtTheEndOfTheHeaderDeletesTheSection() {
