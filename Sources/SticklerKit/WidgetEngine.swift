@@ -289,7 +289,8 @@ enum MathArea {
 
     /// Walks the lines a math widget can see, top to bottom. `name = expression` sets a
     /// variable; a line ending in `=` gets its answer drawn after it (`name = expression =`
-    /// does both). A line with an empty slot still waiting for a number gets no answer yet.
+    /// does both). A line with an empty slot still waiting for a number gets no answer yet, nor
+    /// does a name not set yet followed by `=` (a variable whose value is still to be typed).
     static func evaluate(_ s: NSString, range: NSRange, options: NoteWidget.MathOptions = .init()) -> Result {
         var result = Result()
         var variables: [String: Double] = [:]
@@ -315,6 +316,9 @@ enum MathArea {
             switch parts.count {
             case 1:
                 value = MathExpression.evaluate(parts[0], variables: variables)
+                // A name not set yet, then `=`, is a variable being set, whose value is still to be
+                // typed: no answer (and no `err`) until it is.
+                if value == nil, MathExpression.variableName(parts[0]) != nil { continue }
             case 2:
                 let name = MathExpression.variableName(parts[0])
                 value = MathExpression.evaluate(parts[1], variables: variables)
