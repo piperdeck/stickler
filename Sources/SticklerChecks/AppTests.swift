@@ -600,6 +600,11 @@ struct AppTests {
         field.stringValue = "nothing matches this"
         all.searchChanged(field)
         expect(all.collectionView.numberOfItems(inSection: 0) == 0)
+        // Active Notes, Archive and Trash all fit, with nothing to scroll.
+        all.window?.layoutIfNeeded()
+        let sections = all.sectionTable.enclosingScrollView!
+        expect(sections.contentView.bounds.height >= all.sectionTable.rect(ofRow: 2).maxY + all.sectionTable.rect(ofRow: 0).minY - 0.5)
+        expect(sections.contentView.bounds.origin.y == 0)
         all.window?.close()
     }
 

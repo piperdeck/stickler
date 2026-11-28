@@ -272,11 +272,12 @@ final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSTo
         tagTable.setDraggingSourceOperationMask(.move, forLocal: true)
         tagTable.onEscape = { [weak self] in self?.selectTag(nil) }
 
-        let sectionScroll = NSScrollView()
+        let sectionScroll = FixedScrollView()
         sectionScroll.documentView = sectionTable
         sectionScroll.drawsBackground = false
         sectionScroll.hasVerticalScroller = false
         sectionScroll.verticalScrollElasticity = .none
+        sectionScroll.horizontalScrollElasticity = .none
         sectionScroll.automaticallyAdjustsContentInsets = false
 
         tagsHeader.font = .systemFont(ofSize: 11, weight: .semibold)
@@ -305,12 +306,13 @@ final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSTo
             v.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(v)
         }
-        let rows = CGFloat(AllNotesSection.allCases.count)
+        sectionHeight = sectionScroll.heightAnchor.constraint(equalToConstant: 100)
+        sectionHeight.priority = .required
         NSLayoutConstraint.activate([
             sectionScroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
             sectionScroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             sectionScroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            sectionScroll.heightAnchor.constraint(equalToConstant: rows * 30 + 4),
+            sectionHeight,
             tagsHeader.topAnchor.constraint(equalTo: sectionScroll.bottomAnchor, constant: 16),
             tagsHeader.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
             tagSortButton.centerYAnchor.constraint(equalTo: tagsHeader.centerYAnchor),
@@ -381,6 +383,18 @@ final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSTo
     }
 
     private var updatingSidebar = false
+
+    /// The height of Active Notes, Archive and Trash: always all of them, so they never scroll.
+    private var sectionHeight = NSLayoutConstraint()
+
+    private func fitSectionTable() {
+        let rows = sectionTable.numberOfRows
+        guard rows > 0 else { return }
+        let first = sectionTable.rect(ofRow: 0), last = sectionTable.rect(ofRow: rows - 1)
+        // The source-list style's padding is the same below the rows as above them.
+        let height = ceil(last.maxY + first.minY)
+        if sectionHeight.constant != height { sectionHeight.constant = height }
+    }
 
     // Dragging notes onto a section moves them there; dragging a tag puts it in a new place.
 
@@ -617,6 +631,7 @@ final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSTo
         updatingSidebar = true
         sectionTable.reloadData()
         sectionTable.selectRowIndexes([section.rawValue], byExtendingSelection: false)
+        fitSectionTable()
         tagTable.reloadData()
         if selectedTag != nil { tagTable.selectRowIndexes([0], byExtendingSelection: false) } else { tagTable.deselectAll(nil) }
         updatingSidebar = false
@@ -1210,6 +1225,12 @@ final class AllNotesCollectionView: NSCollectionView {
             if indexPathForItem(at: point) != nil { controller?.openSelectedNotes(nil) }
         }
     }
+}
+
+/// A scroll view that never scrolls (its content always fits), passing scrolling on to the
+/// views around it.
+final class FixedScrollView: NSScrollView {
+    override func scrollWheel(with event: NSEvent) { nextResponder?.scrollWheel(with: event) }
 }
 
 /// The sidebar's lists: Escape clears the tag filter.
