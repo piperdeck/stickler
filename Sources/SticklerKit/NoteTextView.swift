@@ -1363,7 +1363,19 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         super.flagsChanged(with: event)
         guard let window else { return }
         let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
-        tableView(atPoint: point)?.refreshCursor(modifiers: event.modifierFlags)
+        if let table = tableView(atPoint: point) { return table.refreshCursor(modifiers: event.modifierFlags) }
+        // ⌥ turns the I-beam into the crosshair for selecting a block of text, but over a
+        // checkbox, chevron or anything else that's clicked, the pointer stays a hand.
+        if cropSession == nil, uncoveredRect.contains(point), isOverClickable(point) { NSCursor.pointingHand.set() }
+    }
+
+    /// Whether `point` is over something a click acts on (a checkbox, chevron, chip and so on),
+    /// where the pointer is a hand.
+    func isOverClickable(_ point: NSPoint) -> Bool {
+        (isEditable && (checkboxParagraph(at: point) != nil || widgetArrow(at: point) != nil || optionsChip(at: point) != nil
+                        || stamp(at: point) != nil || numlistLabel(at: point) != nil))
+            || chip(at: point) != nil || chevronParagraph(at: point) != nil || doneHeader(at: point) != nil
+            || doneItemDelete(at: point) != nil
     }
 
     public override func mouseMoved(with event: NSEvent) {
@@ -1394,10 +1406,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         setHoveredFold(foldableParagraph(at: point))
         setHoveredDone(hoveredDoneSection(at: point))
         setHoveredDoneItem(isEditable ? doneItem(at: point)?.start : nil)
-        let overCheckbox = (isEditable && (checkboxParagraph(at: point) != nil || widgetArrow(at: point) != nil || optionsChip(at: point) != nil
-                                           || hoveredStamp != nil || numlistLabel(at: point) != nil))
-            || hoveredChip != nil || chevronParagraph(at: point) != nil || doneHeader(at: point) != nil
-            || doneItemDelete(at: point) != nil
+        let overCheckbox = isOverClickable(point)
         var cursor: NSCursor? = overCheckbox ? .pointingHand : nil
         if let hit = image(at: point) {
             cursor = isEditable ? hit.edge?.cursor ?? .arrow : .arrow
@@ -1405,7 +1414,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         if let cursor {
             cursor.set()
         } else if showingHandCursor {
-            NSCursor.iBeam.set()
+            // Back over text: with ⌥ held, the crosshair for selecting a block of it.
+            (event.modifierFlags.contains(.option) ? NSCursor.crosshair : NSCursor.iBeam).set()
         }
         showingHandCursor = cursor != nil
     }

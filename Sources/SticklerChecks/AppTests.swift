@@ -452,6 +452,8 @@ struct AppTests {
         expect(view.string == "[ ] task one\n[ ] second")
         // Text to the right of the circle is not a checkbox hit.
         expect(view.checkboxParagraph(at: NSPoint(x: center.x + 60, y: center.y)) == nil)
+        // So ⌥ leaves the pointer a hand over the circle, and the crosshair over the text.
+        expect(view.isOverClickable(center) && !view.isOverClickable(NSPoint(x: center.x + 60, y: center.y)))
         // The second row's circle is its own target.
         let second = view.noteLayoutManager.markerRect(forCharacterAt: 13)!
         expect(second.minY > box.maxY)
