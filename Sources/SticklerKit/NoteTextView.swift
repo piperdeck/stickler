@@ -1281,7 +1281,58 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
     public override func keyDown(with event: NSEvent) {
         tagMakingPaused = false
+        // ⌥⌘⌫ deletes the lines with the caret, and everything nested under them.
+        if event.keyCode == 51, event.modifierFlags.intersection(.deviceIndependentFlagsMask) == [.command, .option], isEditable {
+            deleteLinesWithChildren(nil)
+            return
+        }
         super.keyDown(with: event)
+    }
+
+    /// Deletes every line the selection touches, with the lines nested under each, leaving
+    /// the caret at the start of the line after them (or at the end of the line before, at
+    /// the end of the note).
+    @objc public func deleteLinesWithChildren(_ sender: Any?) {
+        guard ns.length > 0 else { return }
+        // Each selection's lines (with several cursors, each cursor's), merged where they meet.
+        var spans: [NSRange] = []
+        for selection in cursorsWithPrimary().cursors.map(\.range) {
+            let lines = LineParser.paragraphStarts(ns, covering: selection).map { LineParser.parse(ns, paragraphContaining: $0) }
+            guard let first = lines.first, let last = lines.last else { continue }
+            var end = NSMaxRange(last.paragraphRange)
+            for line in lines {
+                if let deepest = descendants(of: line).last { end = max(end, NSMaxRange(deepest.paragraphRange)) }
+            }
+            spans.append(NSRange(location: first.paragraphRange.location, length: end - first.paragraphRange.location))
+        }
+        spans.sort { $0.location < $1.location }
+        var merged: [NSRange] = []
+        for span in spans {
+            if let previous = merged.last, span.location <= NSMaxRange(previous) {
+                merged[merged.count - 1] = NSUnionRange(previous, span)
+            } else {
+                merged.append(span)
+            }
+        }
+        guard var last = merged.last else { return }
+        // The last lines of the note take the line break before them along, so no empty line
+        // is left behind.
+        if NSMaxRange(last) == ns.length, last.location > 0, !LineParser.isNewline(ns.character(at: ns.length - 1)) {
+            last = NSRange(location: last.location - 1, length: last.length + 1)
+            merged[merged.count - 1] = last
+        }
+        // A caret where each run of lines was.
+        var removed = 0
+        let carets = merged.map { span -> TextCursor in
+            defer { removed += span.length }
+            return .caret(span.location - removed)
+        }
+        let hadExtras = hasExtraCursors
+        clearExtraCursors()
+        asSeparateUndoStep {
+            applyEdits(merged.map { ($0, "") }, selection: NSRange(location: carets[0].head, length: 0), actionName: "Delete Lines")
+        }
+        if hadExtras, carets.count > 1 { setCursors(carets, primary: 0) }
     }
 
     public override func mouseDown(with event: NSEvent) {

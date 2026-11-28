@@ -105,6 +105,31 @@ struct Bugs7Tests {
         expect(MathExpression.splitValues("sqrt(4), 2", count: 2) == ["sqrt(4)", " 2"])
     }
 
+    func optionCommandDeleteTakesLineAndChildren() {
+        let e = Editor()
+        e.load("• a\n\t• b\n\t\t• c\n• d")
+        e.select(4)  // in b
+        e.event { e.view.deleteLinesWithChildren(nil) }
+        expect(e.text == "• a\n• d" && e.caret == 6)  // after the bullet
+        e.undo.undo()
+        expect(e.text == "• a\n\t• b\n\t\t• c\n• d")
+        e.select(1)  // in a: everything under it goes too
+        e.event { e.view.deleteLinesWithChildren(nil) }
+        expect(e.text == "• d" && e.caret == 2)
+        // The last line takes the line break before it.
+        let f = Editor()
+        f.load("one\ntwo")
+        f.select(5)
+        f.event { f.view.deleteLinesWithChildren(nil) }
+        expect(f.text == "one" && f.caret == 3)
+        // A selection takes every line it touches.
+        let g = Editor()
+        g.load("one\ntwo\nthree\nfour")
+        g.select(1, 5)
+        g.event { g.view.deleteLinesWithChildren(nil) }
+        expect(g.text == "three\nfour")
+    }
+
     func smartChecklistsForOneNote() {
         defer { settings.smartChecklists = false; app.cleanUp() }
         let notes = app.makeNotes()
@@ -146,5 +171,6 @@ let bugs7Checks: [(String, () throws -> Void)] = [
     ("Bugs7Tests.pairsTurnOffOneByOne", { Bugs7Tests().pairsTurnOffOneByOne() }),
     ("Bugs7Tests.angleBracketsPair", { Bugs7Tests().angleBracketsPair() }),
     ("Bugs7Tests.mathSetsSeveralVariablesAtOnce", { Bugs7Tests().mathSetsSeveralVariablesAtOnce() }),
+    ("Bugs7Tests.optionCommandDeleteTakesLineAndChildren", { Bugs7Tests().optionCommandDeleteTakesLineAndChildren() }),
     ("Bugs7Tests.smartChecklistsForOneNote", { Bugs7Tests().smartChecklistsForOneNote() }),
 ]
