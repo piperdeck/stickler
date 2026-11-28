@@ -619,7 +619,8 @@ enum Snapshots {
                         archivedAt: Date().addingTimeInterval(-9 * 86_400)))
         let notes = NotesController(store: store)
         for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
-            let archive = ArchiveWindowController(store: store, notes: notes)
+            let archive = AllNotesWindowController(store: store, notes: notes)
+            archive.setSection(.archive)
             archive.window?.appearance = NSAppearance(named: appearance)
             try capture(archive.window!, to: out.appendingPathComponent("archive-\(name).png"))
         }
@@ -644,7 +645,8 @@ enum Snapshots {
                         archivedAt: Date().addingTimeInterval(-9 * 86_400)))
         let notes = NotesController(store: store)
 
-        let archive = ArchiveWindowController(store: store, notes: notes)
+        let archive = AllNotesWindowController(store: store, notes: notes)
+        archive.setSection(.archive)
         archive.window?.orderFront(nil)
 
         let hovered = NoteWindowController(note: sampleNote(), store: store)
@@ -662,7 +664,8 @@ enum Snapshots {
             archive.window?.makeKeyAndOrderFront(nil)
         }
         RunLoop.main.run(until: Date().addingTimeInterval(1.5))
-        let searching = ArchiveWindowController(store: store, notes: notes)
+        let searching = AllNotesWindowController(store: store, notes: notes)
+        searching.setSection(.archive)
         searching.window?.orderFront(nil)
         let field = NSSearchField()
         field.stringValue = "list"

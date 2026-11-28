@@ -242,7 +242,7 @@ struct ExportTests {
         controller.window?.close()
     }
 
-    func moreMenuDeletesTheNoteForGood() {
+    func deletingTheNoteIsForGood() {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("stickler-delete-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
         let notes = NotesController(store: NoteStore(directory: directory))
@@ -253,9 +253,9 @@ struct ExportTests {
         let id = controller.note.id
         expect(FileManager.default.fileExists(atPath: notes.store.fileURL(for: id).path))
         let titles = controller.moreMenu(hidden: []).items.map(\.title)
-        expect(titles.last == "Delete Note…")
-        let deleteItem = controller.moreMenu(hidden: []).items.last
-        expect(deleteItem?.attributedTitle?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor == .systemRed)
+        expect(titles.suffix(2) == ["Archive", "Move to Trash"])
+        let trashItem = controller.moreMenu(hidden: []).items.last
+        expect(trashItem?.attributedTitle?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor == .systemRed)
         // An edit still waiting to be saved mustn't bring it back.
         controller.textView.insertText("!", replacementRange: NSRange(location: NSNotFound, length: 0))
         controller.deleteNotePermanently()
@@ -278,7 +278,7 @@ let exportChecks: [(String, () throws -> Void)] = [
     ("ExportTests.writesEveryNoteIntoAFolder", { try ExportTests().writesEveryNoteIntoAFolder() }),
     ("ExportTests.formatPickerOffersOtherExtensions", { ExportTests().formatPickerOffersOtherExtensions() }),
     ("ExportTests.saveShowsAToastAndTheMoreMenuExports", { ExportTests().saveShowsAToastAndTheMoreMenuExports() }),
-    ("ExportTests.moreMenuDeletesTheNoteForGood", { ExportTests().moreMenuDeletesTheNoteForGood() }),
+    ("ExportTests.deletingTheNoteIsForGood", { ExportTests().deletingTheNoteIsForGood() }),
     ("ExportTests.htmlSaysWhatEachPartIs", { ExportTests().htmlSaysWhatEachPartIs() }),
     ("ExportTests.htmlNumbersListsAndShowsWidgetsAndTables", { ExportTests().htmlNumbersListsAndShowsWidgetsAndTables() }),
     ("ExportTests.htmlDocumentEmbedsTheStylesheets", { ExportTests().htmlDocumentEmbedsTheStylesheets() }),

@@ -217,7 +217,9 @@ struct NoteChromeTests {
             expect(!bar.collapseButton.isHidden && bar.collapseButton.frame.maxX <= bar.dragRegion.minX)
             expect(bar.pinButton.frame.maxX <= bar.bounds.maxX && bar.pinButton.frame.maxX > bar.bounds.maxX - 10)
             let visible = bar.visibleItems.map { bar.button($0).frame }
-            expect(visible.allSatisfy { $0.minX >= bar.dragRegion.maxX && $0.maxX <= bar.moreButton.frame.minX })
+            let fixed = bar.archiveButton.isHidden ? bar.moreButton : bar.archiveButton
+            expect(visible.allSatisfy { $0.minX >= bar.dragRegion.maxX && $0.maxX <= fixed.frame.minX })
+            if !bar.archiveButton.isHidden { expect(bar.archiveButton.frame.maxX <= bar.moreButton.frame.minX) }
             hiddenCounts.append(bar.hiddenItems.count)
         }
         expect(hiddenCounts.first == NoteTitleBar.Item.allCases.count)
@@ -228,6 +230,11 @@ struct NoteChromeTests {
         window.setContentSize(NSSize(width: 180, height: 250))
         window.contentView?.layoutSubtreeIfNeeded()
         expect(bar.visibleItems == [.color])
+        expect(bar.archiveButton.isHidden)
+        // Then the archive button, before the rest.
+        window.setContentSize(NSSize(width: 204, height: 250))
+        window.contentView?.layoutSubtreeIfNeeded()
+        expect(bar.visibleItems == [.color] && !bar.archiveButton.isHidden)
         // Whatever is hidden shows up in the ⋯ menu.
         let more = controller.moreMenu(hidden: bar.hiddenItems)
         expect(more.items.contains { $0.title == "Bold" })
@@ -268,7 +275,7 @@ struct NoteChromeTests {
         window.performClose(nil)
         expect(!window.isVisible)
         expect(!notes.hasOpenNotes)
-        expect(notes.store.note(controller.note.id)?.isArchived == true)
+        expect(notes.store.note(controller.note.id)?.state == .active)
     }
 
     func pinningFloatsAndLeavesABadge() {
@@ -333,8 +340,8 @@ struct NoteChromeTests {
         let controller = notes.newNote()
         app.type("keep me", into: controller.textView)
         let id = controller.note.id
-        expect(controller.windowShouldClose(controller.window!))
-        controller.window?.close()
+        notes.archive([id])
+        expect(!notes.hasOpenNotes)
         expect(notes.store.note(id)?.isArchived == true)
         notes.open(id)
         expect(notes.store.note(id)?.isArchived == false)
@@ -356,25 +363,6 @@ struct NoteChromeTests {
         expect(controller.textView.coveredTopHeight == 0)
         controller.setTitle("")
         expect(chrome.hotZone.height == chrome.hotZoneHeight)
-    }
-
-    /// Long lines in the archive preview wrap at the pane's edge.
-    func archivePreviewWrapsToPane() {
-        defer { app.cleanUp() }
-        let notes = app.makeNotes()
-        notes.store.load()
-        notes.store.save(Note(text: String(repeating: "a long line that should wrap ", count: 40), archivedAt: Date()))
-        let archive = ArchiveWindowController(store: notes.store, notes: notes)
-        let window = archive.window!
-        window.layoutIfNeeded()
-        func find(_ v: NSView) -> NoteTextView? { (v as? NoteTextView) ?? v.subviews.lazy.compactMap(find).first }
-        let preview = find(window.contentView!)!
-        let clip = preview.enclosingScrollView!.contentView
-        expect(clip.bounds.width > 0)
-        expect(preview.frame.width == clip.bounds.width)
-        window.setContentSize(NSSize(width: window.frame.width + 120, height: window.frame.height))
-        window.layoutIfNeeded()
-        expect(preview.frame.width == clip.bounds.width)
     }
 }
 
@@ -619,7 +607,6 @@ let featureChecks: [(String, () throws -> Void)] = [
     ("NoteChromeTests.colorFontAndTitlePersist", { NoteChromeTests().colorFontAndTitlePersist() }),
     ("NoteChromeTests.openingByIDRestoresArchivedNote", { NoteChromeTests().openingByIDRestoresArchivedNote() }),
     ("NoteChromeTests.titledNoteHotZoneCoversTitle", { NoteChromeTests().titledNoteHotZoneCoversTitle() }),
-    ("NoteChromeTests.archivePreviewWrapsToPane", { NoteChromeTests().archivePreviewWrapsToPane() }),
     ("SettingsTests.newNotesUseDefaults", { SettingsTests().newNotesUseDefaults() }),
     ("SettingsTests.fontFamiliesFollowSettings", { SettingsTests().fontFamiliesFollowSettings() }),
     ("SettingsTests.openNotesRestyleWhenFontsChange", { SettingsTests().openNotesRestyleWhenFontsChange() }),

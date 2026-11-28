@@ -244,25 +244,6 @@ struct TagTests {
         expect(f.view.tagCompletion == nil)
     }
 
-    /// The archive's Tags menu is greyed out until an archived note has a tag.
-    func archiveTagsMenuNeedsTags() {
-        let app = AppTests()
-        defer { app.cleanUp() }
-        let notes = app.makeNotes()
-        notes.store.load()
-        notes.store.save(Note(text: "no tags here", archivedAt: Date()))
-        notes.store.save(Note(text: "open, with #work"))
-        let archive = ArchiveWindowController(store: notes.store, notes: notes)
-        archive.window?.orderFront(nil)
-        expect(!archive.isTagsMenuEnabled)
-        let tagged = Note(text: "Trip #travel", archivedAt: Date())
-        notes.store.save(tagged)
-        expect(archive.isTagsMenuEnabled)
-        notes.store.delete(tagged.id)
-        expect(!archive.isTagsMenuEnabled)
-        archive.window?.close()
-    }
-
     func storeListsTagsOfOtherNotes() {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("stickler-tags-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -298,5 +279,4 @@ let tagChecks: [(String, () throws -> Void)] = [
     ("TagTests.tagsCopyAndExportAsPlainText", { TagTests().tagsCopyAndExportAsPlainText() }),
     ("TagTests.storeListsTagsOfOtherNotes", { TagTests().storeListsTagsOfOtherNotes() }),
     ("TagTests.bareHashOffersEveryTag", { TagTests().bareHashOffersEveryTag() }),
-    ("TagTests.archiveTagsMenuNeedsTags", { TagTests().archiveTagsMenuNeedsTags() }),
 ]

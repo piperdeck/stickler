@@ -143,13 +143,22 @@ public struct Note: Codable, Identifiable, Equatable {
     public var customTitle: String
     public var createdAt: Date
     public var modifiedAt: Date
-    /// Set when the note is closed. Archived notes live in the searchable archive.
+    /// Set when the note is archived: kept out of sight, but preserved indefinitely.
     public var archivedAt: Date?
+    /// Set when the note is moved to the trash. Trashed notes are deleted for good once
+    /// they've been there for `Note.trashDays` days.
+    public var trashedAt: Date?
+    /// Whether an active note has its own window on screen. Closing the window keeps the
+    /// note active, listed in All Notes.
+    public var isOpen: Bool
+    /// Starred notes come first in All Notes. Only active notes can be starred.
+    public var starred: Bool
 
     public init(id: UUID = UUID(), text: String = "", bold: [Span] = [], italic: [Span] = [], strikethrough: [Span] = [], highlights: [Highlight] = [], links: [NoteLink] = [],
                 images: [NoteImage] = [], widgets: [NoteWidget] = [], tables: [NoteTable] = [], stamps: [NoteStamp] = [], collapsed: [Int] = [], anchors: [NoteAnchor] = [], checklist: [ChecklistMark] = [], fontSize: Double = Note.defaultFontSize, frame: CGRect? = nil, pinned: Bool = false, collapsedToBar: Bool = false,
                 color: NoteColor = .yellow, font: NoteFont = .sans, customTitle: String = "",
-                createdAt: Date = Date(), modifiedAt: Date = Date(), archivedAt: Date? = nil) {
+                createdAt: Date = Date(), modifiedAt: Date = Date(), archivedAt: Date? = nil, trashedAt: Date? = nil,
+                isOpen: Bool? = nil, starred: Bool = false) {
         self.id = id
         self.text = text
         self.bold = bold
@@ -174,6 +183,9 @@ public struct Note: Codable, Identifiable, Equatable {
         self.createdAt = createdAt
         self.modifiedAt = modifiedAt
         self.archivedAt = archivedAt
+        self.trashedAt = trashedAt
+        self.isOpen = isOpen ?? (archivedAt == nil && trashedAt == nil)
+        self.starred = starred
     }
 
     public init(from decoder: Decoder) throws {
@@ -204,11 +216,17 @@ public struct Note: Codable, Identifiable, Equatable {
         createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
         modifiedAt = try c.decodeIfPresent(Date.self, forKey: .modifiedAt) ?? createdAt
         archivedAt = try c.decodeIfPresent(Date.self, forKey: .archivedAt)
+        trashedAt = try c.decodeIfPresent(Date.self, forKey: .trashedAt)
+        // Notes saved before closing kept them active were all open while they were active.
+        let closed = try c.decodeIfPresent(Bool.self, forKey: .closed) ?? false
+        let starred = try c.decodeIfPresent(Bool.self, forKey: .starred) ?? false
+        isOpen = archivedAt == nil && trashedAt == nil && !closed
+        self.starred = archivedAt == nil && trashedAt == nil && starred
     }
 
     enum CodingKeys: String, CodingKey {
         case id, text, bold, italic, strikethrough, highlights, links, images, widgets, tables, stamps, collapsed, anchors, checklist, fontSize, frame, pinned, floating, collapsedToBar, color, font, customTitle
-        case createdAt, modifiedAt, archivedAt
+        case createdAt, modifiedAt, archivedAt, trashedAt, closed, starred
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -237,9 +255,47 @@ public struct Note: Codable, Identifiable, Equatable {
         try c.encode(createdAt, forKey: .createdAt)
         try c.encode(modifiedAt, forKey: .modifiedAt)
         try c.encodeIfPresent(archivedAt, forKey: .archivedAt)
+        try c.encodeIfPresent(trashedAt, forKey: .trashedAt)
+        if state == .active { try c.encode(true, forKey: .closed) }
+        if starred { try c.encode(true, forKey: .starred) }
     }
 
-    public var isArchived: Bool { archivedAt != nil }
+    /// How long a note stays in the trash before it's deleted for good.
+    public static let trashDays = 30
+
+    /// Where a note is: in a window of its own, active (listed in All Notes), archived or in the trash.
+    public enum State: Equatable {
+        case windowed, active, archived, trashed
+    }
+
+    public var state: State {
+        if trashedAt != nil { return .trashed }
+        if archivedAt != nil { return .archived }
+        return isOpen ? .windowed : .active
+    }
+
+    public var isArchived: Bool { trashedAt == nil && archivedAt != nil }
+    public var isTrashed: Bool { trashedAt != nil }
+    /// Active notes, with a window or without one.
+    public var isActive: Bool { trashedAt == nil && archivedAt == nil }
+
+    /// When a trashed note will be deleted for good.
+    public var purgeDate: Date? {
+        trashedAt.map { Calendar.current.date(byAdding: .day, value: Note.trashDays, to: $0) ?? $0 }
+    }
+
+    /// The note moved to `state`. Only active notes stay starred.
+    public func moved(to state: State, at date: Date = Date()) -> Note {
+        var note = self
+        note.isOpen = state == .windowed
+        note.archivedAt = state == .archived ? (isArchived ? archivedAt : date) : nil
+        note.trashedAt = state == .trashed ? (isTrashed ? trashedAt : date) : nil
+        if state == .archived || state == .trashed { note.starred = false }
+        return note
+    }
+
+    /// The latest date stamp in the note, if it has one.
+    public var latestStamp: Date? { stamps.map(\.date).max() }
 
     /// The text with each link chip replaced by its title and each date stamp by its date,
     /// and images, widgets and tables left out, for titles, previews and search.

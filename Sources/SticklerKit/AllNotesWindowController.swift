@@ -1,0 +1,1738 @@
+import AppKit
+
+/// The parts of All Notes: active notes (with a window or without), the archive, and the trash.
+enum AllNotesSection: Int, CaseIterable {
+    case active, archive, trash
+
+    var title: String {
+        switch self {
+        case .active: return "Active Notes"
+        case .archive: return "Archive"
+        case .trash: return "Trash"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .active: return "note.text"
+        case .archive: return "archivebox"
+        case .trash: return "trash"
+        }
+    }
+
+    var state: Note.State {
+        switch self {
+        case .active: return .active
+        case .archive: return .archived
+        case .trash: return .trashed
+        }
+    }
+
+    init(_ state: Note.State) {
+        switch state {
+        case .windowed, .active: self = .active
+        case .archived: self = .archive
+        case .trashed: self = .trash
+        }
+    }
+}
+
+/// How All Notes lists notes, and how it orders them and their tags. Remembered between launches.
+enum AllNotesLayout: String { case list, grid }
+
+enum AllNotesSort: String, CaseIterable {
+    case modified, created, stamped
+
+    var title: String {
+        switch self {
+        case .modified: return "Date Last Modified"
+        case .created: return "Date Created"
+        case .stamped: return "Date Stamped"
+        }
+    }
+
+    /// The date notes are ordered by, newest first. Notes with no date stamp go after those with one.
+    func date(of note: Note) -> Date? {
+        switch self {
+        case .modified: return note.modifiedAt
+        case .created: return note.createdAt
+        case .stamped: return note.latestStamp
+        }
+    }
+}
+
+enum TagSort: String, CaseIterable {
+    case alphabetical, count, recent, manual
+
+    var title: String {
+        switch self {
+        case .alphabetical: return "Alphabetical"
+        case .count: return "Most Notes"
+        case .recent: return "Last Used"
+        case .manual: return "Manual"
+        }
+    }
+}
+
+/// A tag in the sidebar: how many of the section's notes use it, and when one of them last changed.
+struct SidebarTag: Equatable {
+    var name: String
+    var count: Int
+    var lastUsed: Date
+    var key: String { TagParser.key(name) }
+
+    /// The tags of `notes`, each spelled as in the most recently changed note that uses it,
+    /// in `order` (`manual` gives the order for `.manual`; tags missing from it go last,
+    /// alphabetically).
+    static func tags(of notes: [Note], sortedBy order: TagSort, manual: [String] = []) -> [SidebarTag] {
+        var byKey: [String: SidebarTag] = [:]
+        for note in notes.sorted(by: { $0.modifiedAt > $1.modifiedAt }) {
+            for key in Set(note.tags.map(TagParser.key)) {
+                if byKey[key] != nil {
+                    byKey[key]!.count += 1
+                } else {
+                    let name = note.tags.first { TagParser.key($0) == key }!
+                    byKey[key] = SidebarTag(name: name, count: 1, lastUsed: note.modifiedAt)
+                }
+            }
+        }
+        let alphabetical = byKey.values.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        switch order {
+        case .alphabetical:
+            return alphabetical
+        case .count:
+            return alphabetical.sorted { $0.count > $1.count }
+        case .recent:
+            return alphabetical.sorted { $0.lastUsed > $1.lastUsed }
+        case .manual:
+            let rank = Dictionary(manual.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+            return alphabetical.enumerated().sorted { a, b in
+                let ra = rank[a.element.key] ?? Int.max, rb = rank[b.element.key] ?? Int.max
+                return ra != rb ? ra < rb : a.offset < b.offset
+            }.map(\.element)
+        }
+    }
+}
+
+extension NSPasteboard.PasteboardType {
+    /// Notes dragged within All Notes, as their ids, one per line.
+    static let sticklerNotes = NSPasteboard.PasteboardType("app.stickler.notes")
+    /// A tag dragged to a new place in All Notes' sidebar.
+    static let sticklerTag = NSPasteboard.PasteboardType("app.stickler.tag")
+}
+
+/// Stickler's home window: every note, as a list or a grid, with a sidebar for choosing
+/// active notes, the archive or the trash, and for filtering by tag.
+final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSSearchFieldDelegate,
+    NSMenuItemValidation, NSToolbarItemValidation, NSMenuDelegate,
+    NSCollectionViewDataSource, NSCollectionViewDelegate, NSCollectionViewDelegateFlowLayout,
+    NSTableViewDataSource, NSTableViewDelegate {
+
+    private let store: NoteStore
+    private weak var notes: NotesController?
+
+    // MARK: Remembered choices
+
+    private static let defaults = UserDefaults.standard
+
+    /// Whether All Notes was open when Stickler last quit (it is unless it was closed).
+    static var wasOpen: Bool {
+        get { defaults.object(forKey: "AllNotesOpen") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "AllNotesOpen") }
+    }
+
+    private(set) var layoutMode = AllNotesLayout(rawValue: defaults.string(forKey: "AllNotesLayout") ?? "") ?? .grid {
+        didSet { Self.defaults.set(layoutMode.rawValue, forKey: "AllNotesLayout") }
+    }
+    private(set) var sort = AllNotesSort(rawValue: defaults.string(forKey: "AllNotesSort") ?? "") ?? .modified {
+        didSet { Self.defaults.set(sort.rawValue, forKey: "AllNotesSort") }
+    }
+    private(set) var tagSort = TagSort(rawValue: defaults.string(forKey: "AllNotesTagSort") ?? "") ?? .count {
+        didSet { Self.defaults.set(tagSort.rawValue, forKey: "AllNotesTagSort") }
+    }
+    private var manualTagOrder = defaults.stringArray(forKey: "AllNotesTagOrder") ?? [] {
+        didSet { Self.defaults.set(manualTagOrder, forKey: "AllNotesTagOrder") }
+    }
+
+    // MARK: State
+
+    private(set) var section: AllNotesSection = .active
+    /// The tag notes are filtered by, as its key, if any.
+    private(set) var selectedTag: String?
+    private var terms: [String] = []
+    /// Only notes with a date stamp (`:now`, `:today`) in this span are listed.
+    private(set) var dateFilter: StampFilter = .any
+    /// The notes shown, in order.
+    private(set) var results: [Note] = []
+    /// The sidebar's tags, in order, the selected one first.
+    private(set) var tags: [SidebarTag] = []
+    private var reloadPending = false
+
+    // MARK: Views
+
+    let collectionView = AllNotesCollectionView()
+    private let collectionScroll = NSScrollView()
+    let sectionTable = SidebarTableView()
+    let tagTable = SidebarTableView()
+    private let tagSortButton = NSPopUpButton(frame: .zero, pullsDown: true)
+    private let tagsHeader = NSTextField(labelWithString: "Tags")
+    private let emptyTitle = NSTextField(labelWithString: "")
+    private let emptyDetail = NSTextField(labelWithString: "")
+    private let emptyStack = NSStackView()
+    private let searchItem = NSSearchToolbarItem(itemIdentifier: .allNotesSearch)
+    private lazy var dateItem = makeDateItem()
+    private lazy var sortItem = makeSortItem()
+    private lazy var layoutItem = makeLayoutItem()
+
+    init(store: NoteStore, notes: NotesController) {
+        self.store = store
+        self.notes = notes
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                              backing: .buffered, defer: true)
+        window.title = "All Notes"
+        window.isReleasedWhenClosed = false
+        window.tabbingMode = .disallowed
+        window.minSize = NSSize(width: 560, height: 360)
+        window.toolbarStyle = .unified
+        super.init(window: window)
+        window.delegate = self
+
+        let split = NSSplitViewController()
+        let sidebar = NSSplitViewItem(sidebarWithViewController: makeSidebarController())
+        sidebar.minimumThickness = 190
+        sidebar.maximumThickness = 320
+        sidebar.canCollapse = false
+        split.addSplitViewItem(sidebar)
+        let content = NSSplitViewItem(viewController: makeContentController())
+        content.minimumThickness = 340
+        split.addSplitViewItem(content)
+        window.contentViewController = split
+        window.setContentSize(NSSize(width: 900, height: 600))
+
+        let toolbar = NSToolbar(identifier: "SticklerAllNotesToolbar")
+        toolbar.delegate = self
+        toolbar.displayMode = .iconOnly
+        window.toolbar = toolbar
+
+        searchItem.searchField.placeholderString = "Search"
+        searchItem.searchField.delegate = self
+        searchItem.searchField.sendsSearchStringImmediately = true
+        searchItem.searchField.target = self
+        searchItem.searchField.action = #selector(searchChanged(_:))
+
+        window.center()
+        window.setFrameAutosaveName("SticklerAllNotesWindow")
+        NotificationCenter.default.addObserver(self, selector: #selector(storeChanged(_:)),
+                                               name: .noteStoreDidChange, object: store)
+        reload()
+        sectionTable.selectRowIndexes([section.rawValue], byExtendingSelection: false)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    func show(makeKey: Bool) {
+        Self.wasOpen = true
+        if makeKey {
+            showWindow(nil)
+            window?.makeKeyAndOrderFront(nil)
+            window?.makeFirstResponder(collectionView)
+        } else {
+            window?.orderFront(nil)
+        }
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        // Closed by hand, it stays closed at the next launch (quitting doesn't close it).
+        Self.wasOpen = false
+    }
+
+    // MARK: Sidebar
+
+    private func makeSidebarController() -> NSViewController {
+        for table in [sectionTable, tagTable] {
+            let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("main"))
+            column.resizingMask = .autoresizingMask
+            table.addTableColumn(column)
+            table.headerView = nil
+            table.style = .sourceList
+            table.rowHeight = 28
+            table.dataSource = self
+            table.delegate = self
+            table.backgroundColor = .clear
+            table.intercellSpacing = NSSize(width: 0, height: 2)
+        }
+        sectionTable.allowsEmptySelection = false
+        sectionTable.registerForDraggedTypes([.sticklerNotes])
+        sectionTable.setDraggingSourceOperationMask(.move, forLocal: true)
+        tagTable.allowsEmptySelection = true
+        tagTable.target = self
+        tagTable.action = #selector(tagClicked(_:))
+        tagTable.registerForDraggedTypes([.sticklerTag])
+        tagTable.setDraggingSourceOperationMask(.move, forLocal: true)
+        tagTable.onEscape = { [weak self] in self?.selectTag(nil) }
+
+        let sectionScroll = NSScrollView()
+        sectionScroll.documentView = sectionTable
+        sectionScroll.drawsBackground = false
+        sectionScroll.hasVerticalScroller = false
+        sectionScroll.verticalScrollElasticity = .none
+        sectionScroll.automaticallyAdjustsContentInsets = false
+
+        tagsHeader.font = .systemFont(ofSize: 11, weight: .semibold)
+        tagsHeader.textColor = .secondaryLabelColor
+
+        tagSortButton.isBordered = false
+        tagSortButton.bezelStyle = .accessoryBarAction
+        (tagSortButton.cell as? NSPopUpButtonCell)?.arrowPosition = .noArrow
+        tagSortButton.toolTip = "Sort Tags"
+        tagSortButton.menu = NSMenu()
+        tagSortButton.menu?.delegate = self
+        let icon = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+        icon.image = NSImage(systemSymbolName: "arrow.up.arrow.down", accessibilityDescription: "Sort Tags")?
+            .withSymbolConfiguration(.init(pointSize: 11, weight: .medium))
+        tagSortButton.menu?.addItem(icon)
+
+        let tagScroll = NSScrollView()
+        tagScroll.documentView = tagTable
+        tagScroll.drawsBackground = false
+        tagScroll.hasVerticalScroller = true
+        tagScroll.autohidesScrollers = true
+        tagScroll.automaticallyAdjustsContentInsets = false
+
+        let view = NSView()
+        for v in [sectionScroll, tagsHeader, tagSortButton, tagScroll] as [NSView] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(v)
+        }
+        let rows = CGFloat(AllNotesSection.allCases.count)
+        NSLayoutConstraint.activate([
+            sectionScroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
+            sectionScroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            sectionScroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            sectionScroll.heightAnchor.constraint(equalToConstant: rows * 30 + 4),
+            tagsHeader.topAnchor.constraint(equalTo: sectionScroll.bottomAnchor, constant: 16),
+            tagsHeader.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
+            tagSortButton.centerYAnchor.constraint(equalTo: tagsHeader.centerYAnchor),
+            tagSortButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -12),
+            tagScroll.topAnchor.constraint(equalTo: tagsHeader.bottomAnchor, constant: 4),
+            tagScroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            tagScroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            tagScroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+        let controller = NSViewController()
+        controller.view = view
+        return controller
+    }
+
+    func numberOfRows(in tableView: NSTableView) -> Int {
+        tableView === sectionTable ? AllNotesSection.allCases.count : tags.count
+    }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        let id = NSUserInterfaceItemIdentifier("SidebarCell")
+        let cell = tableView.makeView(withIdentifier: id, owner: nil) as? SidebarCellView ?? SidebarCellView(identifier: id)
+        if tableView === sectionTable {
+            let section = AllNotesSection.allCases[row]
+            cell.configure(title: section.title, symbol: section.symbol, count: store.notes(in: section.state).count)
+        } else {
+            let tag = tags[row]
+            cell.configure(title: tag.name, symbol: "number", count: tag.count)
+        }
+        return cell
+    }
+
+    func tableViewSelectionDidChange(_ notification: Notification) {
+        guard !updatingSidebar else { return }
+        if notification.object as? NSTableView === sectionTable {
+            let row = sectionTable.selectedRow
+            guard AllNotesSection.allCases.indices.contains(row) else { return }
+            setSection(AllNotesSection.allCases[row])
+        } else if notification.object as? NSTableView === tagTable, NSApp.currentEvent?.type == .keyDown {
+            // Moving through the tags with the arrow keys filters by each in turn.
+            let row = tagTable.selectedRow
+            selectTag(tags.indices.contains(row) ? tags[row].key : nil)
+        }
+    }
+
+    /// Clicking a tag filters by it; clicking it again shows every note again.
+    @objc private func tagClicked(_ sender: Any?) {
+        let row = tagTable.clickedRow
+        guard tags.indices.contains(row) else { return selectTag(nil) }
+        let key = tags[row].key
+        selectTag(key == selectedTag ? nil : key)
+    }
+
+    func selectTag(_ key: String?) {
+        selectedTag = key
+        reload()
+        tagTable.scrollRowToVisible(0)
+    }
+
+    func setSection(_ new: AllNotesSection) {
+        guard new != section else { return }
+        section = new
+        collectionView.deselectAll(nil)
+        updatingSidebar = true
+        sectionTable.selectRowIndexes([new.rawValue], byExtendingSelection: false)
+        updatingSidebar = false
+        updateToolbarActions()
+        reload()
+    }
+
+    private var updatingSidebar = false
+
+    // Dragging notes onto a section moves them there; dragging a tag puts it in a new place.
+
+    func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
+        guard tableView === tagTable, tags.indices.contains(row) else { return nil }
+        let item = NSPasteboardItem()
+        item.setString(tags[row].key, forType: .sticklerTag)
+        return item
+    }
+
+    func tableView(_ tableView: NSTableView, validateDrop info: NSDraggingInfo, proposedRow row: Int,
+                   proposedDropOperation operation: NSTableView.DropOperation) -> NSDragOperation {
+        if tableView === sectionTable {
+            guard info.draggingPasteboard.types?.contains(.sticklerNotes) == true,
+                  AllNotesSection.allCases.indices.contains(row) else { return [] }
+            if operation == .above { tableView.setDropRow(row, dropOperation: .on) }
+            return AllNotesSection.allCases[row] == section ? [] : .move
+        }
+        guard info.draggingPasteboard.types?.contains(.sticklerTag) == true else { return [] }
+        if operation == .on { tableView.setDropRow(row, dropOperation: .above) }
+        return .move
+    }
+
+    func tableView(_ tableView: NSTableView, acceptDrop info: NSDraggingInfo, row: Int,
+                   dropOperation: NSTableView.DropOperation) -> Bool {
+        if tableView === sectionTable {
+            let ids = Self.noteIDs(on: info.draggingPasteboard)
+            guard !ids.isEmpty, AllNotesSection.allCases.indices.contains(row) else { return false }
+            move(ids, to: AllNotesSection.allCases[row])
+            return true
+        }
+        guard let key = info.draggingPasteboard.string(forType: .sticklerTag) else { return false }
+        moveTag(key, toRow: row)
+        return true
+    }
+
+    /// Puts a tag at `row` in the sidebar, switching the tags to the manual order.
+    func moveTag(_ key: String, toRow row: Int) {
+        var order = tags.map(\.key)
+        // The rest of the manual order (tags not in this section) keeps its place after these.
+        let others = manualTagOrder.filter { !order.contains($0) }
+        guard let from = order.firstIndex(of: key) else { return }
+        order.remove(at: from)
+        order.insert(key, at: min(from < row ? row - 1 : row, order.count))
+        manualTagOrder = order + others
+        tagSort = .manual
+        reload()
+    }
+
+    @objc private func chooseTagSort(_ sender: NSMenuItem) {
+        guard let sort = TagSort(rawValue: sender.representedObject as? String ?? "") else { return }
+        setTagSort(sort)
+    }
+
+    func setTagSort(_ sort: TagSort) {
+        if sort == .manual, tagSort != .manual {
+            // Manual starts from the order the tags are in now.
+            let shown = tags.map(\.key)
+            manualTagOrder = shown + manualTagOrder.filter { !shown.contains($0) }
+        }
+        tagSort = sort
+        reload()
+    }
+
+    // MARK: Content
+
+    private func makeContentController() -> NSViewController {
+        collectionView.collectionViewLayout = makeFlowLayout()
+        collectionView.isSelectable = true
+        collectionView.allowsMultipleSelection = true
+        collectionView.allowsEmptySelection = true
+        collectionView.backgroundColors = [.clear]
+        collectionView.dataSource = self
+        collectionView.delegate = self
+        collectionView.register(NoteGridItem.self, forItemWithIdentifier: NoteGridItem.identifier)
+        collectionView.register(NoteListItem.self, forItemWithIdentifier: NoteListItem.identifier)
+        collectionView.setDraggingSourceOperationMask(.move, forLocal: true)
+        collectionView.setDraggingSourceOperationMask([], forLocal: false)
+        collectionView.controller = self
+
+        collectionScroll.documentView = collectionView
+        collectionScroll.hasVerticalScroller = true
+        collectionScroll.autohidesScrollers = true
+        collectionScroll.drawsBackground = true
+        collectionScroll.backgroundColor = .textBackgroundColor
+        collectionScroll.automaticallyAdjustsContentInsets = true
+
+        emptyTitle.font = .systemFont(ofSize: 17, weight: .semibold)
+        emptyTitle.textColor = .secondaryLabelColor
+        emptyTitle.alignment = .center
+        emptyDetail.font = .systemFont(ofSize: 13)
+        emptyDetail.textColor = .tertiaryLabelColor
+        emptyDetail.alignment = .center
+        emptyStack.setViews([emptyTitle, emptyDetail], in: .center)
+        emptyStack.orientation = .vertical
+        emptyStack.spacing = 6
+
+        let view = NSView()
+        for v in [collectionScroll, emptyStack] as [NSView] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(v)
+        }
+        NSLayoutConstraint.activate([
+            collectionScroll.topAnchor.constraint(equalTo: view.topAnchor),
+            collectionScroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            collectionScroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            collectionScroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            emptyStack.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            emptyStack.centerYAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerYAnchor),
+            emptyStack.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 24),
+        ])
+        let controller = NSViewController()
+        controller.view = view
+        return controller
+    }
+
+    private func makeFlowLayout() -> NSCollectionViewFlowLayout {
+        let layout = NSCollectionViewFlowLayout()
+        switch layoutMode {
+        case .grid:
+            layout.sectionInset = NSEdgeInsets(top: 20, left: 20, bottom: 20, right: 20)
+            layout.minimumInteritemSpacing = 16
+            layout.minimumLineSpacing = 20
+        case .list:
+            layout.sectionInset = NSEdgeInsets(top: 8, left: 12, bottom: 12, right: 12)
+            layout.minimumInteritemSpacing = 0
+            layout.minimumLineSpacing = 2
+        }
+        return layout
+    }
+
+    func setLayout(_ mode: AllNotesLayout) {
+        guard mode != layoutMode else { return }
+        let selected = selectedIDs
+        layoutMode = mode
+        collectionView.collectionViewLayout = makeFlowLayout()
+        collectionView.reloadData()
+        select(selected)
+        (layoutItem.view as? NSSegmentedControl)?.selectedSegment = mode == .list ? 0 : 1
+    }
+
+    func numberOfSections(in collectionView: NSCollectionView) -> Int { 1 }
+
+    func collectionView(_ collectionView: NSCollectionView, numberOfItemsInSection section: Int) -> Int { results.count }
+
+    func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt indexPath: IndexPath) -> NSCollectionViewItem {
+        let note = results[indexPath.item]
+        let isWindowed = note.state == .windowed
+        switch layoutMode {
+        case .grid:
+            let item = collectionView.makeItem(withIdentifier: NoteGridItem.identifier, for: indexPath) as! NoteGridItem
+            item.configure(note, section: section, isWindowed: isWindowed, controller: self)
+            return item
+        case .list:
+            let item = collectionView.makeItem(withIdentifier: NoteListItem.identifier, for: indexPath) as! NoteListItem
+            item.configure(note, section: section, isWindowed: isWindowed, controller: self)
+            return item
+        }
+    }
+
+    func collectionView(_ collectionView: NSCollectionView, layout collectionViewLayout: NSCollectionViewLayout,
+                        sizeForItemAt indexPath: IndexPath) -> NSSize {
+        switch layoutMode {
+        case .grid:
+            return NoteGridItem.size
+        case .list:
+            let width = max(200, collectionView.bounds.width - 24)
+            let note = results.indices.contains(indexPath.item) ? results[indexPath.item] : nil
+            return NSSize(width: width, height: NoteListItem.height(for: note))
+        }
+    }
+
+    func collectionView(_ collectionView: NSCollectionView, canDragItemsAt indexPaths: Set<IndexPath>, with event: NSEvent) -> Bool { true }
+
+    func collectionView(_ collectionView: NSCollectionView, pasteboardWriterForItemAt indexPath: IndexPath) -> NSPasteboardWriting? {
+        guard results.indices.contains(indexPath.item) else { return nil }
+        let item = NSPasteboardItem()
+        item.setString(results[indexPath.item].id.uuidString, forType: .sticklerNotes)
+        return item
+    }
+
+    static func noteIDs(on pboard: NSPasteboard) -> [UUID] {
+        (pboard.pasteboardItems ?? []).compactMap { $0.string(forType: .sticklerNotes).flatMap(UUID.init(uuidString:)) }
+    }
+
+    func collectionView(_ collectionView: NSCollectionView, didSelectItemsAt indexPaths: Set<IndexPath>) { refreshToolbar() }
+    func collectionView(_ collectionView: NSCollectionView, didDeselectItemsAt indexPaths: Set<IndexPath>) { refreshToolbar() }
+
+    private func refreshToolbar() { window?.toolbar?.validateVisibleItems() }
+
+    // MARK: Data
+
+    @objc private func storeChanged(_ notification: Notification) {
+        // Saves come in bursts (a note being typed in, several notes moved at once).
+        guard !reloadPending else { return }
+        reloadPending = true
+        DispatchQueue.main.async { [weak self] in
+            self?.reloadPending = false
+            self?.reload()
+        }
+    }
+
+    func reload() {
+        let selected = selectedIDs
+        let all = store.notes(in: section.state)
+        let filter = dateFilter
+        let now = Date()
+        var tagList = SidebarTag.tags(of: all, sortedBy: tagSort, manual: manualTagOrder)
+        if let key = selectedTag, let i = tagList.firstIndex(where: { $0.key == key }) {
+            // The tag being filtered by goes to the top.
+            tagList.insert(tagList.remove(at: i), at: 0)
+        } else {
+            selectedTag = nil
+        }
+        tags = tagList
+        let tag = selectedTag
+        let shown = all.filter { note in
+            (tag == nil || note.tags.contains { TagParser.key($0) == tag })
+                && (terms.isEmpty || note.matches(terms)) && filter.matches(note, now: now)
+        }
+        let sort = sort
+        results = shown.sorted { a, b in
+            if a.starred != b.starred { return a.starred }
+            switch (sort.date(of: a), sort.date(of: b)) {
+            case let (x?, y?) where x != y: return x > y
+            case (_?, nil): return true
+            case (nil, _?): return false
+            default: return a.modifiedAt > b.modifiedAt
+            }
+        }
+        collectionView.reloadData()
+        select(selected)
+
+        updatingSidebar = true
+        sectionTable.reloadData()
+        sectionTable.selectRowIndexes([section.rawValue], byExtendingSelection: false)
+        tagTable.reloadData()
+        if selectedTag != nil { tagTable.selectRowIndexes([0], byExtendingSelection: false) } else { tagTable.deselectAll(nil) }
+        updatingSidebar = false
+        tagsHeader.isHidden = tags.isEmpty
+        tagSortButton.isHidden = tags.isEmpty
+
+        let total = all.count == 1 ? "1 note" : "\(all.count) notes"
+        let filtered = !terms.isEmpty || filter != .any || selectedTag != nil
+        var subtitle = section.title + "  ·  " + (filtered ? "\(results.count) of \(total)" : total)
+        if filter != .any { subtitle += "  ·  " + filter.title }
+        window?.subtitle = subtitle
+        dateItem.image = NSImage(systemSymbolName: filter == .any ? "calendar" : "calendar.badge.checkmark",
+                                 accessibilityDescription: "Date")
+        dateItem.toolTip = filter == .any ? "Show notes with a date stamp in a span of days"
+            : "Showing notes with a date stamp: \(filter.title)"
+        updateEmptyState(total: all.count)
+        refreshToolbar()
+    }
+
+    private func updateEmptyState(total: Int) {
+        var title: String?, detail: String?
+        if results.isEmpty {
+            if total == 0 {
+                switch section {
+                case .active: (title, detail) = ("No Notes", "Press ⌘N to start one.")
+                case .archive: (title, detail) = ("No Archived Notes", "Archived notes are kept here, out of sight.")
+                case .trash: (title, detail) = ("Trash Is Empty", "Notes in the trash are deleted after \(Note.trashDays) days.")
+                }
+            } else if dateFilter != .any {
+                title = "No Results"
+                detail = dateFilter == .stamped ? "No notes here have a date stamp." : "No notes here have a date stamp in that span."
+            } else {
+                (title, detail) = ("No Results", "No notes here match.")
+            }
+        }
+        emptyTitle.stringValue = title ?? ""
+        emptyDetail.stringValue = detail ?? ""
+        emptyDetail.isHidden = detail == nil
+        emptyStack.isHidden = title == nil
+    }
+
+    var selectedIDs: [UUID] {
+        collectionView.selectionIndexPaths.map(\.item).sorted().compactMap { results.indices.contains($0) ? results[$0].id : nil }
+    }
+
+    func select(_ ids: [UUID]) {
+        let wanted = Set(ids)
+        let paths = Set(results.indices.filter { wanted.contains(results[$0].id) }.map { IndexPath(item: $0, section: 0) })
+        collectionView.selectionIndexPaths = paths
+    }
+
+    /// Notes the current action applies to: the clicked one if it's outside the selection.
+    var targetIDs: [UUID] {
+        if let clicked = collectionView.clickedIndex, results.indices.contains(clicked),
+           !collectionView.selectionIndexPaths.contains(IndexPath(item: clicked, section: 0)) {
+            return [results[clicked].id]
+        }
+        return selectedIDs
+    }
+
+    private var targetNotes: [Note] { targetIDs.compactMap(store.note) }
+
+    // MARK: Actions
+
+    @objc func searchChanged(_ sender: NSSearchField) {
+        terms = sender.stringValue.split(whereSeparator: \.isWhitespace).map(String.init)
+        reload()
+    }
+
+    /// Down-arrow or Return in the search field moves into the results.
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        if selector == #selector(NSResponder.moveDown(_:)) || selector == #selector(NSResponder.insertNewline(_:)) {
+            guard !results.isEmpty else { return true }
+            window?.makeFirstResponder(collectionView)
+            if collectionView.selectionIndexPaths.isEmpty { select([results[0].id]) }
+            return true
+        }
+        return false
+    }
+
+    @objc func newNote(_ sender: Any?) {
+        if section != .active { setSection(.active) }
+        notes?.newNote()
+    }
+
+    /// Double-click, Return or ⌘O: opens the notes in windows of their own, bringing them back
+    /// from the archive or the trash.
+    @objc func openSelectedNotes(_ sender: Any?) {
+        let ids = targetIDs
+        guard !ids.isEmpty else { return NSSound.beep() }
+        notes?.restore(ids)
+    }
+
+    func open(_ id: UUID) { notes?.restore([id]) }
+
+    /// ⌃⌘S, or the star on a note: stars the notes, or unstars them if they all are.
+    @objc func toggleStarred(_ sender: Any?) {
+        let targets = targetNotes.filter(\.isActive)
+        guard !targets.isEmpty else { return NSSound.beep() }
+        notes?.setStarred(targets.map(\.id), !targets.allSatisfy(\.starred))
+    }
+
+    func toggleStar(_ id: UUID) {
+        guard let note = store.note(id), note.isActive else { return }
+        notes?.setStarred([id], !note.starred)
+    }
+
+    /// ⌃⌘A, or the archive button: archives active notes, and brings archived ones back.
+    @objc func archiveNote(_ sender: Any?) {
+        let ids = targetIDs
+        guard !ids.isEmpty else { return NSSound.beep() }
+        move(ids, to: section == .archive ? .active : .archive)
+    }
+
+    func toggleArchived(_ id: UUID) {
+        guard let note = store.note(id) else { return }
+        move([id], to: note.isArchived ? .active : .archive)
+    }
+
+    @objc func moveToTrash(_ sender: Any?) {
+        let ids = targetIDs
+        guard !ids.isEmpty else { return NSSound.beep() }
+        if section == .trash { return deletePermanently(sender) }
+        move(ids, to: .trash)
+    }
+
+    @objc func moveToActive(_ sender: Any?) { moveTargets(to: .active) }
+    @objc func moveToArchive(_ sender: Any?) { moveTargets(to: .archive) }
+
+    private func moveTargets(to section: AllNotesSection) {
+        let ids = targetIDs
+        guard !ids.isEmpty else { return NSSound.beep() }
+        move(ids, to: section)
+    }
+
+    func move(_ ids: [UUID], to destination: AllNotesSection) {
+        // Notes already open in a window stay open when they're made active.
+        let staying = ids.filter { store.note($0).map { AllNotesSection($0.state) == destination } ?? true }
+        let moving = ids.filter { !staying.contains($0) }
+        guard !moving.isEmpty else { return }
+        notes?.move(moving, to: destination.state)
+    }
+
+    /// Deletes notes in the trash for good, after asking.
+    @objc func deletePermanently(_ sender: Any?) {
+        let targets = targetNotes
+        guard !targets.isEmpty else { return NSSound.beep() }
+        confirmDeletion(of: targets.map(\.id),
+                        message: targets.count == 1 ? Self.deleteMessage(for: targets[0]) : "Delete \(targets.count) notes permanently?")
+    }
+
+    @objc func emptyTrash(_ sender: Any?) {
+        let ids = store.trashedNotes.map(\.id)
+        guard !ids.isEmpty else { return NSSound.beep() }
+        confirmDeletion(of: ids, message: ids.count == 1 ? "Delete the note in the trash permanently?"
+            : "Delete the \(ids.count) notes in the trash permanently?")
+    }
+
+    private static func deleteMessage(for note: Note) -> String {
+        let title = note.title
+        return title.isEmpty ? "Delete this note permanently?" : "Delete “\(String(title.prefix(40)))” permanently?"
+    }
+
+    private func confirmDeletion(of ids: [UUID], message: String) {
+        guard let window else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = message
+        alert.informativeText = "This can’t be undone."
+        alert.addButton(withTitle: "Delete").hasDestructiveAction = true
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: window) { [weak self] response in
+            if response == .alertFirstButtonReturn { self?.notes?.deletePermanently(ids) }
+        }
+    }
+
+    /// ⌘E: one note to a file, several into a folder, named by their titles.
+    @objc func exportNote(_ sender: Any?) {
+        let targets = targetNotes
+        guard !targets.isEmpty else { return NSSound.beep() }
+        NoteExport.exportMany(targets, from: window)
+    }
+
+    /// Edit ▸ Delete.
+    @objc func delete(_ sender: Any?) { moveToTrash(sender) }
+
+    /// Edit ▸ Find… focuses the search field.
+    @objc override func performTextFinderAction(_ sender: Any?) {
+        searchItem.beginSearchInteraction()
+    }
+
+    @objc private func chooseSort(_ sender: NSMenuItem) {
+        guard let sort = AllNotesSort(rawValue: sender.representedObject as? String ?? "") else { return }
+        setSort(sort)
+    }
+
+    func setSort(_ new: AllNotesSort) {
+        sort = new
+        reload()
+    }
+
+    @objc private func layoutChanged(_ sender: NSSegmentedControl) {
+        setLayout(sender.selectedSegment == 0 ? .list : .grid)
+    }
+
+    /// The right-click menu for the notes the click is on.
+    func contextMenu() -> NSMenu {
+        let menu = NSMenu()
+        func add(_ title: String, _ action: Selector, _ key: String = "", _ modifiers: NSEvent.ModifierFlags = [.command],
+                 destructive: Bool = false) {
+            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: key)
+            item.keyEquivalentModifierMask = modifiers
+            item.target = self
+            if destructive {
+                item.attributedTitle = NSAttributedString(string: title, attributes: [
+                    .foregroundColor: NSColor.systemRed, .font: NSFont.menuFont(ofSize: 0),
+                ])
+            }
+        }
+        let targets = targetNotes
+        let plural = targets.count > 1
+        switch section {
+        case .active:
+            add(plural ? "Open in Windows" : "Open in Window", #selector(openSelectedNotes(_:)), "o")
+            add(targets.allSatisfy(\.starred) ? "Unstar" : "Star", #selector(toggleStarred(_:)), "s", [.command, .control])
+            menu.addItem(.separator())
+            add("Export…", #selector(exportNote(_:)), "e")
+            menu.addItem(.separator())
+            add("Archive", #selector(archiveNote(_:)), "a", [.command, .control])
+            add("Move to Trash", #selector(moveToTrash(_:)), "\u{8}", destructive: true)
+        case .archive:
+            add(plural ? "Open in Windows" : "Open in Window", #selector(openSelectedNotes(_:)), "o")
+            add("Move to Active Notes", #selector(moveToActive(_:)), "a", [.command, .control])
+            menu.addItem(.separator())
+            add("Export…", #selector(exportNote(_:)), "e")
+            menu.addItem(.separator())
+            add("Move to Trash", #selector(moveToTrash(_:)), "\u{8}", destructive: true)
+        case .trash:
+            add("Put Back in Active Notes", #selector(moveToActive(_:)))
+            add("Put Back in Archive", #selector(moveToArchive(_:)))
+            menu.addItem(.separator())
+            add("Export…", #selector(exportNote(_:)), "e")
+            menu.addItem(.separator())
+            add("Delete Permanently…", #selector(deletePermanently(_:)), "\u{8}", destructive: true)
+            add("Empty Trash…", #selector(emptyTrash(_:)))
+        }
+        return menu
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(toggleStarred(_:)):
+            let targets = targetNotes
+            if item.menu?.supermenu != nil || item.menu === NSApp.mainMenu {
+                item.title = !targets.isEmpty && targets.allSatisfy(\.starred) ? "Unstar" : "Star"
+            }
+            return section == .active && !targets.isEmpty
+        case #selector(archiveNote(_:)):
+            if item.menu?.supermenu != nil { item.title = section == .archive ? "Move to Active Notes" : "Archive" }
+            return section != .trash && !targetIDs.isEmpty
+        case #selector(openSelectedNotes(_:)), #selector(moveToTrash(_:)), #selector(delete(_:)), #selector(exportNote(_:)),
+             #selector(moveToActive(_:)), #selector(moveToArchive(_:)), #selector(deletePermanently(_:)):
+            return !targetIDs.isEmpty
+        case #selector(emptyTrash(_:)):
+            return !store.trashedNotes.isEmpty
+        case #selector(performTextFinderAction(_:)):
+            return item.tag == NSTextFinder.Action.showFindInterface.rawValue
+        default:
+            return true
+        }
+    }
+
+    func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
+        switch item.itemIdentifier {
+        case .allNotesNew, .allNotesDateFilter, .allNotesSort: return true
+        case .allNotesEmptyTrash: return !store.trashedNotes.isEmpty
+        case .allNotesStar:
+            let targets = targetNotes
+            let starred = !targets.isEmpty && targets.allSatisfy(\.starred)
+            item.image = NSImage(systemSymbolName: starred ? "star.fill" : "star", accessibilityDescription: "Star")
+            item.label = starred ? "Unstar" : "Star"
+            return !targets.isEmpty
+        default: return !selectedIDs.isEmpty
+        }
+    }
+
+    // MARK: Menus
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        if menu === dateItem.menu { return updateDateMenu(menu) }
+        if menu === sortItem.menu { return updateSortMenu(menu) }
+        if menu === tagSortButton.menu { return updateTagSortMenu(menu) }
+    }
+
+    private func updateSortMenu(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let header = NSMenuItem(title: "Sort By", action: nil, keyEquivalent: "")
+        header.isEnabled = false
+        menu.addItem(header)
+        for option in AllNotesSort.allCases {
+            let item = menu.addItem(withTitle: option.title, action: #selector(chooseSort(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = option.rawValue
+            item.state = option == sort ? .on : .off
+        }
+        if section == .active {
+            menu.addItem(.separator())
+            let note = NSMenuItem(title: "Starred notes always come first", action: nil, keyEquivalent: "")
+            note.isEnabled = false
+            menu.addItem(note)
+        }
+    }
+
+    private func updateTagSortMenu(_ menu: NSMenu) {
+        // A pull-down's first item is its title.
+        while menu.items.count > 1 { menu.removeItem(at: 1) }
+        let header = NSMenuItem(title: "Sort Tags By", action: nil, keyEquivalent: "")
+        header.isEnabled = false
+        menu.addItem(header)
+        for option in TagSort.allCases {
+            let item = menu.addItem(withTitle: option.title, action: #selector(chooseTagSort(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = option.rawValue
+            item.state = option == tagSort ? .on : .off
+            if option == .manual { item.toolTip = "Drag tags into the order you like" }
+        }
+    }
+
+    private func makeDateItem() -> NSMenuToolbarItem {
+        let item = NSMenuToolbarItem(itemIdentifier: .allNotesDateFilter)
+        item.label = "Date"
+        item.paletteLabel = "Date Filter"
+        item.image = NSImage(systemSymbolName: "calendar", accessibilityDescription: "Date")
+        item.showsIndicator = true
+        let menu = NSMenu()
+        menu.delegate = self
+        item.menu = menu
+        return item
+    }
+
+    private func makeSortItem() -> NSMenuToolbarItem {
+        let item = NSMenuToolbarItem(itemIdentifier: .allNotesSort)
+        item.label = "Sort"
+        item.paletteLabel = "Sort"
+        item.toolTip = "Sort notes"
+        item.image = NSImage(systemSymbolName: "arrow.up.arrow.down", accessibilityDescription: "Sort")
+        item.showsIndicator = true
+        let menu = NSMenu()
+        menu.delegate = self
+        item.menu = menu
+        return item
+    }
+
+    private func makeLayoutItem() -> NSToolbarItem {
+        let item = NSToolbarItem(itemIdentifier: .allNotesLayout)
+        item.label = "View"
+        item.paletteLabel = "View as List or Grid"
+        let control = NSSegmentedControl(images: [
+            NSImage(systemSymbolName: "list.bullet", accessibilityDescription: "List")!,
+            NSImage(systemSymbolName: "square.grid.2x2", accessibilityDescription: "Grid")!,
+        ], trackingMode: .selectOne, target: self, action: #selector(layoutChanged(_:)))
+        control.setToolTip("List", forSegment: 0)
+        control.setToolTip("Grid", forSegment: 1)
+        control.selectedSegment = layoutMode == .list ? 0 : 1
+        item.view = control
+        return item
+    }
+
+    private func updateDateMenu(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let header = NSMenuItem(title: "Notes with a Date Stamp In", action: nil, keyEquivalent: "")
+        header.isEnabled = false
+        for (n, filter) in StampFilter.menu.enumerated() {
+            guard let filter else { menu.addItem(.separator()); continue }
+            if n == 2 { menu.addItem(header) }
+            let item = menu.addItem(withTitle: filter.title, action: #selector(chooseDateFilter(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = n
+            item.state = filter == dateFilter ? .on : .off
+        }
+        menu.addItem(.separator())
+        var custom = "Custom Range…"
+        if case .range = dateFilter { custom = dateFilter.title + "…" }
+        let item = menu.addItem(withTitle: custom, action: #selector(chooseDateRange(_:)), keyEquivalent: "")
+        item.target = self
+        if case .range = dateFilter { item.state = .on }
+    }
+
+    @objc private func chooseDateFilter(_ sender: NSMenuItem) {
+        guard StampFilter.menu.indices.contains(sender.tag), let filter = StampFilter.menu[sender.tag] else { return }
+        setDateFilter(filter)
+    }
+
+    func setDateFilter(_ filter: StampFilter) {
+        dateFilter = filter
+        reload()
+    }
+
+    /// Asks for the first and last days of a span.
+    @objc private func chooseDateRange(_ sender: Any?) {
+        guard let window else { return }
+        let today = Calendar.current.startOfDay(for: Date())
+        var from = Calendar.current.date(byAdding: .day, value: -7, to: today)!
+        var to = today
+        if case .range(let a, let b) = dateFilter { (from, to) = (a, b) }
+        let pickers = [from, to].map { date -> NSDatePicker in
+            let picker = NSDatePicker()
+            picker.datePickerStyle = .textFieldAndStepper
+            picker.datePickerElements = .yearMonthDay
+            picker.dateValue = date
+            return picker
+        }
+        let grid = NSGridView(views: [[NSTextField(labelWithString: "From:"), pickers[0]],
+                                      [NSTextField(labelWithString: "To:"), pickers[1]]])
+        grid.rowSpacing = 8
+        grid.column(at: 0).xPlacement = .trailing
+        grid.frame.size = grid.fittingSize
+        let alert = NSAlert()
+        alert.messageText = "Show Notes Stamped Between"
+        alert.informativeText = "Notes with a :now or :today stamp on any of these days, both included."
+        alert.accessoryView = grid
+        alert.addButton(withTitle: "Show")
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard response == .alertFirstButtonReturn else { return }
+            let (a, b) = (pickers[0].dateValue, pickers[1].dateValue)
+            self?.setDateFilter(.range(min(a, b), max(a, b)))
+        }
+    }
+
+    // MARK: Toolbar
+
+    /// The buttons for the selected notes, which depend on the section.
+    private func actionIdentifiers(for section: AllNotesSection) -> [NSToolbarItem.Identifier] {
+        switch section {
+        case .active: return [.allNotesStar, .allNotesArchive, .allNotesTrash]
+        case .archive: return [.allNotesOpen, .allNotesUnarchive, .allNotesTrash]
+        case .trash: return [.allNotesRestore, .allNotesDelete, .allNotesEmptyTrash]
+        }
+    }
+
+    private static let allActionIdentifiers: Set<NSToolbarItem.Identifier> = [
+        .allNotesStar, .allNotesArchive, .allNotesTrash, .allNotesOpen, .allNotesUnarchive, .allNotesRestore,
+        .allNotesDelete, .allNotesEmptyTrash,
+    ]
+
+    private func updateToolbarActions() {
+        guard let toolbar = window?.toolbar else { return }
+        let wanted = actionIdentifiers(for: section)
+        guard toolbar.items.map(\.itemIdentifier).filter(Self.allActionIdentifiers.contains) != wanted else { return }
+        for i in toolbar.items.indices.reversed() where Self.allActionIdentifiers.contains(toolbar.items[i].itemIdentifier) {
+            toolbar.removeItem(at: i)
+        }
+        let at = (toolbar.items.firstIndex { $0.itemIdentifier == .allNotesDateFilter }) ?? toolbar.items.count
+        for (n, id) in wanted.enumerated() { toolbar.insertItem(withItemIdentifier: id, at: at + n) }
+    }
+
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        [.allNotesNew, .sidebarTrackingSeparator, .allNotesLayout, .allNotesSort, .flexibleSpace]
+            + actionIdentifiers(for: section) + [.allNotesDateFilter, .allNotesSearch]
+    }
+
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        [.allNotesNew, .sidebarTrackingSeparator, .allNotesLayout, .allNotesSort, .flexibleSpace, .allNotesDateFilter,
+         .allNotesSearch] + Array(Self.allActionIdentifiers)
+    }
+
+    func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier,
+                 willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+        switch identifier {
+        case .allNotesSearch: return searchItem
+        case .allNotesDateFilter: return dateItem
+        case .allNotesSort: return sortItem
+        case .allNotesLayout: return layoutItem
+        case .allNotesNew:
+            return makeItem(identifier, label: "New Note", symbol: "square.and.pencil", tip: "New note (⌘N)",
+                            action: #selector(newNote(_:)))
+        case .allNotesStar:
+            return makeItem(identifier, label: "Star", symbol: "star", tip: "Star the selected notes, keeping them first (⌃⌘S)",
+                            action: #selector(toggleStarred(_:)))
+        case .allNotesArchive:
+            return makeItem(identifier, label: "Archive", symbol: "archivebox", tip: "Archive the selected notes (⌃⌘A)",
+                            action: #selector(archiveNote(_:)))
+        case .allNotesTrash:
+            return makeItem(identifier, label: "Trash", symbol: "trash", tip: "Move the selected notes to the trash (⌘⌫)",
+                            action: #selector(moveToTrash(_:)))
+        case .allNotesOpen:
+            return makeItem(identifier, label: "Open", symbol: "macwindow", tip: "Open the selected notes in windows, out of the archive (⌘O)",
+                            action: #selector(openSelectedNotes(_:)))
+        case .allNotesUnarchive:
+            return makeItem(identifier, label: "Unarchive", symbol: "arrow.up.bin",
+                            tip: "Move the selected notes back to Active Notes (⌃⌘A)", action: #selector(moveToActive(_:)))
+        case .allNotesRestore:
+            let item = NSMenuToolbarItem(itemIdentifier: identifier)
+            item.label = "Put Back"
+            item.toolTip = "Put the selected notes back in Active Notes, or in the archive"
+            item.image = NSImage(systemSymbolName: "arrow.uturn.backward", accessibilityDescription: "Put Back")
+            item.target = self
+            item.action = #selector(moveToActive(_:))
+            let menu = NSMenu()
+            menu.addItem(withTitle: "Put Back in Active Notes", action: #selector(moveToActive(_:)), keyEquivalent: "").target = self
+            menu.addItem(withTitle: "Put Back in Archive", action: #selector(moveToArchive(_:)), keyEquivalent: "").target = self
+            item.menu = menu
+            return item
+        case .allNotesDelete:
+            return makeItem(identifier, label: "Delete", symbol: "trash.slash", tip: "Delete the selected notes permanently",
+                            action: #selector(deletePermanently(_:)))
+        case .allNotesEmptyTrash:
+            return makeItem(identifier, label: "Empty Trash", symbol: "xmark.bin", tip: "Delete every note in the trash permanently",
+                            action: #selector(emptyTrash(_:)))
+        default:
+            return nil
+        }
+    }
+
+    private func makeItem(_ identifier: NSToolbarItem.Identifier, label: String, symbol: String, tip: String,
+                          action: Selector) -> NSToolbarItem {
+        let item = NSToolbarItem(itemIdentifier: identifier)
+        item.label = label
+        item.paletteLabel = label
+        item.toolTip = tip
+        item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+        item.isBordered = true
+        item.target = self
+        item.action = action
+        return item
+    }
+}
+
+private extension NSToolbarItem.Identifier {
+    static let allNotesSearch = NSToolbarItem.Identifier("allNotesSearch")
+    static let allNotesDateFilter = NSToolbarItem.Identifier("allNotesDateFilter")
+    static let allNotesSort = NSToolbarItem.Identifier("allNotesSort")
+    static let allNotesLayout = NSToolbarItem.Identifier("allNotesLayout")
+    static let allNotesNew = NSToolbarItem.Identifier("allNotesNew")
+    static let allNotesStar = NSToolbarItem.Identifier("allNotesStar")
+    static let allNotesArchive = NSToolbarItem.Identifier("allNotesArchive")
+    static let allNotesTrash = NSToolbarItem.Identifier("allNotesTrash")
+    static let allNotesOpen = NSToolbarItem.Identifier("allNotesOpen")
+    static let allNotesUnarchive = NSToolbarItem.Identifier("allNotesUnarchive")
+    static let allNotesRestore = NSToolbarItem.Identifier("allNotesRestore")
+    static let allNotesDelete = NSToolbarItem.Identifier("allNotesDelete")
+    static let allNotesEmptyTrash = NSToolbarItem.Identifier("allNotesEmptyTrash")
+}
+
+// MARK: - Views
+
+/// The notes. Return opens the selected ones, Delete puts them in the trash, and a right-click
+/// offers what can be done with them.
+final class AllNotesCollectionView: NSCollectionView {
+    weak var controller: AllNotesWindowController?
+    /// The item a right-click landed on, while its menu is open.
+    private(set) var clickedIndex: Int?
+
+    override func keyDown(with event: NSEvent) {
+        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.numericPad, .function])
+        switch event.keyCode {
+        case 36, 76 where mods.isEmpty:             // Return, Enter
+            controller?.openSelectedNotes(nil)
+        case 51, 117 where mods.isEmpty || mods == .command:  // Delete, Forward Delete, ⌘⌫
+            controller?.moveToTrash(nil)
+        default:
+            super.keyDown(with: event)
+        }
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        let widthChanged = newSize.width != frame.width
+        super.setFrameSize(newSize)
+        // List rows span the width.
+        if widthChanged, controller?.layoutMode == .list { collectionViewLayout?.invalidateLayout() }
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let point = convert(event.locationInWindow, from: nil)
+        guard let path = indexPathForItem(at: point), let controller else { return nil }
+        clickedIndex = path.item
+        return controller.contextMenu()
+    }
+
+    override func didCloseMenu(_ menu: NSMenu, with event: NSEvent?) {
+        super.didCloseMenu(menu, with: event)
+        // The menu's action runs before this, so it still sees the clicked note.
+        DispatchQueue.main.async { [weak self] in self?.clickedIndex = nil }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        super.mouseDown(with: event)
+        if event.clickCount == 2 {
+            let point = convert(event.locationInWindow, from: nil)
+            if indexPathForItem(at: point) != nil { controller?.openSelectedNotes(nil) }
+        }
+    }
+}
+
+/// The sidebar's lists: Escape clears the tag filter.
+final class SidebarTableView: NSTableView {
+    var onEscape: (() -> Void)?
+
+    override func cancelOperation(_ sender: Any?) {
+        if let onEscape { onEscape() } else { super.cancelOperation(sender) }
+    }
+}
+
+final class SidebarCellView: NSTableCellView {
+    private let icon = NSImageView()
+    private let label = NSTextField(labelWithString: "")
+    private let countLabel = NSTextField(labelWithString: "")
+
+    init(identifier: NSUserInterfaceItemIdentifier) {
+        super.init(frame: .zero)
+        self.identifier = identifier
+        icon.symbolConfiguration = .init(pointSize: 13, weight: .regular)
+        icon.contentTintColor = .controlAccentColor
+        label.lineBreakMode = .byTruncatingTail
+        label.font = .systemFont(ofSize: 13)
+        countLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        countLabel.textColor = .secondaryLabelColor
+        countLabel.alignment = .right
+        for v in [icon, label, countLabel] as [NSView] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(v)
+        }
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        countLabel.setContentHuggingPriority(.required, for: .horizontal)
+        textField = label
+        imageView = icon
+        NSLayoutConstraint.activate([
+            icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
+            icon.centerYAnchor.constraint(equalTo: centerYAnchor),
+            icon.widthAnchor.constraint(equalToConstant: 18),
+            label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 6),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+            countLabel.leadingAnchor.constraint(greaterThanOrEqualTo: label.trailingAnchor, constant: 6),
+            countLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+            countLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    func configure(title: String, symbol: String, count: Int) {
+        label.stringValue = title
+        icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        countLabel.stringValue = count > 0 ? "\(count)" : ""
+    }
+}
+
+/// The star and archive buttons on a note in All Notes, shown while the pointer is over it
+/// (the star stays while the note is starred).
+final class NoteItemButtons: NSStackView {
+    let star = NoteItemButton(symbol: "star", label: "Star")
+    let archive = NoteItemButton(symbol: "archivebox", label: "Archive")
+    var onStar: (() -> Void)?
+    var onArchive: (() -> Void)?
+
+    init() {
+        super.init(frame: .zero)
+        orientation = .horizontal
+        spacing = 2
+        setViews([star, archive], in: .trailing)
+        star.target = self
+        star.action = #selector(starClicked)
+        archive.target = self
+        archive.action = #selector(archiveClicked)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    @objc private func starClicked() { onStar?() }
+    @objc private func archiveClicked() { onArchive?() }
+
+    func configure(section: AllNotesSection, starred: Bool, hovered: Bool) {
+        star.setSymbol(starred ? "star.fill" : "star")
+        star.contentTintColor = starred ? .systemYellow : .secondaryLabelColor
+        star.toolTip = starred ? "Unstar (⌃⌘S)" : "Star, to keep it first (⌃⌘S)"
+        star.isHidden = section != .active || !(starred || hovered)
+        archive.setSymbol(section == .archive ? "arrow.up.bin" : "archivebox")
+        archive.toolTip = section == .archive ? "Move to Active Notes (⌃⌘A)" : "Archive (⌃⌘A)"
+        archive.isHidden = section == .trash || !hovered
+    }
+}
+
+final class NoteItemButton: NSButton {
+    init(symbol: String, label: String) {
+        super.init(frame: NSRect(x: 0, y: 0, width: 24, height: 22))
+        isBordered = false
+        imagePosition = .imageOnly
+        refusesFirstResponder = true
+        contentTintColor = .secondaryLabelColor
+        setAccessibilityLabel(label)
+        setSymbol(symbol)
+        translatesAutoresizingMaskIntoConstraints = false
+        widthAnchor.constraint(equalToConstant: 24).isActive = true
+        heightAnchor.constraint(equalToConstant: 22).isActive = true
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    func setSymbol(_ symbol: String) {
+        image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 12, weight: .medium))
+    }
+}
+
+/// A view that reports the pointer entering and leaving it.
+class HoverView: NSView {
+    var onHover: ((Bool) -> Void)?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                       owner: self, userInfo: nil))
+    }
+
+    override func mouseEntered(with event: NSEvent) { onHover?(true) }
+    override func mouseExited(with event: NSEvent) { onHover?(false) }
+}
+
+/// A note as a card in the grid: the top of the note as it looks, on its own paper.
+final class NoteGridItem: NSCollectionViewItem {
+    static let identifier = NSUserInterfaceItemIdentifier("NoteGridItem")
+    static let cardSize = NSSize(width: 190, height: 170)
+    static let size = NSSize(width: cardSize.width, height: cardSize.height + 34)
+
+    private let card = CardView()
+    private let caption = NSTextField(labelWithString: "")
+    private let buttons = NoteItemButtons()
+    private var note: Note?
+    private var section: AllNotesSection = .active
+    private var hovered = false
+
+    override func loadView() {
+        let root = HoverView(frame: NSRect(origin: .zero, size: Self.size))
+        caption.font = .systemFont(ofSize: 11)
+        caption.textColor = .secondaryLabelColor
+        caption.alignment = .center
+        caption.lineBreakMode = .byTruncatingTail
+        for v in [card, caption, buttons] as [NSView] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            root.addSubview(v)
+        }
+        NSLayoutConstraint.activate([
+            card.topAnchor.constraint(equalTo: root.topAnchor),
+            card.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            card.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            card.heightAnchor.constraint(equalToConstant: Self.cardSize.height),
+            caption.topAnchor.constraint(equalTo: card.bottomAnchor, constant: 7),
+            caption.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 4),
+            caption.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -4),
+            buttons.topAnchor.constraint(equalTo: card.topAnchor, constant: 5),
+            buttons.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -5),
+        ])
+        root.onHover = { [weak self] inside in
+            self?.hovered = inside
+            self?.refreshButtons()
+        }
+        view = root
+    }
+
+    func configure(_ note: Note, section: AllNotesSection, isWindowed: Bool, controller: AllNotesWindowController) {
+        self.note = note
+        self.section = section
+        card.note = note
+        card.isWindowed = isWindowed
+        caption.stringValue = NoteListItem.caption(for: note, section: section)
+        let id = note.id
+        buttons.onStar = { [weak controller] in controller?.toggleStar(id) }
+        buttons.onArchive = { [weak controller] in controller?.toggleArchived(id) }
+        refreshButtons()
+        view.setAccessibilityLabel(note.title.isEmpty ? "Untitled Note" : note.title)
+    }
+
+    private func refreshButtons() {
+        buttons.configure(section: section, starred: note?.starred ?? false, hovered: hovered)
+    }
+
+    override var isSelected: Bool {
+        didSet { card.isSelected = isSelected }
+    }
+
+    override var highlightState: NSCollectionViewItem.HighlightState {
+        didSet { card.isSelected = isSelected || highlightState == .forSelection }
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        hovered = false
+    }
+}
+
+/// The card: a rendering of the top of the note, with a selection ring.
+final class CardView: NSView {
+    var note: Note? { didSet { needsDisplay = true } }
+    var isSelected = false { didSet { needsDisplay = true } }
+    /// Notes open in windows show a small window badge.
+    var isWindowed = false { didSet { needsDisplay = true } }
+
+    override var isFlipped: Bool { true }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let note else { return }
+        let rect = bounds.insetBy(dx: 2, dy: 2)
+        let shape = NSBezierPath(roundedRect: rect, xRadius: 8, yRadius: 8)
+        NSGraphicsContext.saveGraphicsState()
+        let shadow = NSShadow()
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.18)
+        shadow.shadowBlurRadius = 2
+        shadow.shadowOffset = NSSize(width: 0, height: -1)
+        shadow.set()
+        NotePalette.of(note.color).paper.setFill()
+        shape.fill()
+        NSGraphicsContext.restoreGraphicsState()
+        NSGraphicsContext.saveGraphicsState()
+        shape.addClip()
+        if let image = NotePreviewRenderer.shared.image(of: note, appearance: effectiveAppearance) {
+            image.draw(in: NSRect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.width * image.size.height / image.size.width),
+                       from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        if isWindowed, let badge = NSImage(systemSymbolName: "macwindow", accessibilityDescription: "Open in a window")?
+            .withSymbolConfiguration(.init(pointSize: 10, weight: .medium)) {
+            let size = badge.size
+            let at = NSRect(x: rect.maxX - size.width - 8, y: rect.maxY - size.height - 7, width: size.width, height: size.height)
+            NSColor.secondaryLabelColor.set()
+            badge.isTemplate = true
+            let tinted = NSImage(size: size, flipped: false) { r in
+                badge.draw(in: r)
+                NSColor.secondaryLabelColor.set()
+                r.fill(using: .sourceAtop)
+                return true
+            }
+            tinted.draw(in: at, from: .zero, operation: .sourceOver, fraction: 0.8, respectFlipped: true, hints: nil)
+        }
+        if isSelected {
+            NSColor.controlAccentColor.setStroke()
+            let ring = NSBezierPath(roundedRect: bounds.insetBy(dx: 1.5, dy: 1.5), xRadius: 9, yRadius: 9)
+            ring.lineWidth = 3
+            ring.stroke()
+        } else {
+            NSColor.separatorColor.setStroke()
+            shape.lineWidth = 0.5
+            shape.stroke()
+        }
+    }
+}
+
+/// A note as a row in the list: its title, its tags, a preview of its text and thumbnails
+/// of its images.
+final class NoteListItem: NSCollectionViewItem {
+    static let identifier = NSUserInterfaceItemIdentifier("NoteListItem")
+    static let thumbnailSize: CGFloat = 40
+    static let maxThumbnails = 6
+
+    static func height(for note: Note?) -> CGFloat {
+        guard let note else { return 64 }
+        var height: CGFloat = 50
+        if !note.tags.isEmpty { height += 17 }
+        if !note.imageFiles.isEmpty { height += thumbnailSize + 6 }
+        return height
+    }
+
+    /// The date shown with a note: when it was changed, archived or put in the trash (with
+    /// how long it has left there).
+    static func caption(for note: Note, section: AllNotesSection) -> String {
+        switch section {
+        case .active:
+            return shortDate(note.modifiedAt)
+        case .archive:
+            return "Archived " + shortDate(note.archivedAt ?? note.modifiedAt)
+        case .trash:
+            guard let purge = note.purgeDate else { return shortDate(note.modifiedAt) }
+            let days = max(0, Calendar.current.dateComponents([.day], from: Calendar.current.startOfDay(for: Date()),
+                                                              to: Calendar.current.startOfDay(for: purge)).day ?? 0)
+            return days <= 1 ? "Deleted tomorrow" : "Deleted in \(days) days"
+        }
+    }
+
+    static func shortDate(_ date: Date) -> String {
+        let calendar = Calendar.current
+        if calendar.isDateInToday(date) { return date.formatted(date: .omitted, time: .shortened) }
+        if calendar.isDateInYesterday(date) { return "Yesterday" }
+        if calendar.isDate(date, equalTo: Date(), toGranularity: .year) {
+            return date.formatted(.dateTime.month(.abbreviated).day())
+        }
+        return date.formatted(date: .numeric, time: .omitted)
+    }
+
+    private let background = ListRowBackground()
+    private let swatch = NSImageView()
+    private let titleLabel = NSTextField(labelWithString: "")
+    private let tagsLabel = NSTextField(labelWithString: "")
+    private let snippetLabel = NSTextField(labelWithString: "")
+    private let dateLabel = NSTextField(labelWithString: "")
+    private let windowBadge = NSImageView()
+    private let thumbnails = NSStackView()
+    private let buttons = NoteItemButtons()
+    private var note: Note?
+    private var section: AllNotesSection = .active
+    private var hovered = false
+
+    override func loadView() {
+        let root = HoverView(frame: NSRect(x: 0, y: 0, width: 400, height: 64))
+        titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+        titleLabel.lineBreakMode = .byTruncatingTail
+        tagsLabel.font = .systemFont(ofSize: 11, weight: .medium)
+        tagsLabel.textColor = .controlAccentColor
+        tagsLabel.lineBreakMode = .byTruncatingTail
+        snippetLabel.font = .systemFont(ofSize: 12)
+        snippetLabel.textColor = .secondaryLabelColor
+        snippetLabel.lineBreakMode = .byTruncatingTail
+        snippetLabel.maximumNumberOfLines = 1
+        dateLabel.font = .systemFont(ofSize: 11)
+        dateLabel.textColor = .secondaryLabelColor
+        dateLabel.alignment = .right
+        windowBadge.image = NSImage(systemSymbolName: "macwindow", accessibilityDescription: "Open in a window")
+        windowBadge.symbolConfiguration = .init(pointSize: 10, weight: .medium)
+        windowBadge.contentTintColor = .tertiaryLabelColor
+        windowBadge.toolTip = "Open in a window"
+        thumbnails.orientation = .horizontal
+        thumbnails.spacing = 6
+        let text = NSStackView(views: [titleLabel, tagsLabel, snippetLabel, thumbnails])
+        text.orientation = .vertical
+        text.alignment = .leading
+        text.spacing = 3
+        text.setCustomSpacing(6, after: snippetLabel)
+        for v in [background, swatch, text, dateLabel, windowBadge, buttons] as [NSView] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            root.addSubview(v)
+        }
+        for label in [titleLabel, tagsLabel, snippetLabel] {
+            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        }
+        dateLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        NSLayoutConstraint.activate([
+            background.topAnchor.constraint(equalTo: root.topAnchor),
+            background.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            background.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            background.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            swatch.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
+            swatch.topAnchor.constraint(equalTo: root.topAnchor, constant: 11),
+            swatch.widthAnchor.constraint(equalToConstant: 12),
+            swatch.heightAnchor.constraint(equalToConstant: 12),
+            text.leadingAnchor.constraint(equalTo: swatch.trailingAnchor, constant: 10),
+            text.topAnchor.constraint(equalTo: root.topAnchor, constant: 9),
+            text.trailingAnchor.constraint(lessThanOrEqualTo: buttons.leadingAnchor, constant: -8),
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: text.trailingAnchor),
+            snippetLabel.trailingAnchor.constraint(lessThanOrEqualTo: text.trailingAnchor),
+            buttons.trailingAnchor.constraint(equalTo: dateLabel.leadingAnchor, constant: -6),
+            buttons.centerYAnchor.constraint(equalTo: dateLabel.centerYAnchor),
+            dateLabel.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -14),
+            dateLabel.firstBaselineAnchor.constraint(equalTo: titleLabel.firstBaselineAnchor),
+            windowBadge.trailingAnchor.constraint(equalTo: dateLabel.trailingAnchor),
+            windowBadge.topAnchor.constraint(equalTo: dateLabel.bottomAnchor, constant: 6),
+        ])
+        root.onHover = { [weak self] inside in
+            self?.hovered = inside
+            self?.refresh()
+        }
+        view = root
+    }
+
+    func configure(_ note: Note, section: AllNotesSection, isWindowed: Bool, controller: AllNotesWindowController) {
+        self.note = note
+        self.section = section
+        swatch.image = NotePalette.swatch(note.color, diameter: 12)
+        let title = note.title
+        titleLabel.stringValue = title.isEmpty ? "Untitled Note" : title
+        titleLabel.textColor = title.isEmpty ? .secondaryLabelColor : .labelColor
+        // Tags once each, whatever case they're written in.
+        var seen = Set<String>()
+        let tags = note.tags.filter { seen.insert(TagParser.key($0)).inserted }
+        tagsLabel.stringValue = tags.map { "#" + $0 }.joined(separator: "  ")
+        tagsLabel.isHidden = tags.isEmpty
+        let snippet = note.snippet
+        snippetLabel.stringValue = snippet.isEmpty ? "No additional text" : snippet
+        snippetLabel.textColor = snippet.isEmpty ? .tertiaryLabelColor : .secondaryLabelColor
+        dateLabel.stringValue = Self.caption(for: note, section: section)
+        windowBadge.isHidden = !isWindowed
+        thumbnails.setViews(note.imageFiles.prefix(Self.maxThumbnails).map(Self.thumbnail), in: .leading)
+        thumbnails.isHidden = note.imageFiles.isEmpty
+        let id = note.id
+        buttons.onStar = { [weak controller] in controller?.toggleStar(id) }
+        buttons.onArchive = { [weak controller] in controller?.toggleArchived(id) }
+        refresh()
+        view.setAccessibilityLabel(titleLabel.stringValue)
+    }
+
+    private static func thumbnail(_ file: String) -> NSView {
+        let view = NSImageView()
+        view.image = NotePreviewRenderer.shared.thumbnail(file, size: thumbnailSize)
+        view.imageScaling = .scaleProportionallyUpOrDown
+        view.wantsLayer = true
+        view.layer?.cornerRadius = 4
+        view.layer?.masksToBounds = true
+        view.layer?.borderWidth = 0.5
+        view.layer?.borderColor = NSColor.separatorColor.cgColor
+        view.translatesAutoresizingMaskIntoConstraints = false
+        view.widthAnchor.constraint(equalToConstant: thumbnailSize).isActive = true
+        view.heightAnchor.constraint(equalToConstant: thumbnailSize).isActive = true
+        return view
+    }
+
+    private func refresh() {
+        buttons.configure(section: section, starred: note?.starred ?? false, hovered: hovered)
+        background.isHovered = hovered
+    }
+
+    override var isSelected: Bool {
+        didSet { background.isSelected = isSelected }
+    }
+
+    override var highlightState: NSCollectionViewItem.HighlightState {
+        didSet { background.isSelected = isSelected || highlightState == .forSelection }
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        hovered = false
+    }
+}
+
+final class ListRowBackground: NSView {
+    var isSelected = false { didSet { needsDisplay = true } }
+    var isHovered = false { didSet { needsDisplay = true } }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let shape = NSBezierPath(roundedRect: bounds, xRadius: 7, yRadius: 7)
+        if isSelected {
+            NSColor.controlAccentColor.withAlphaComponent(0.22).setFill()
+            shape.fill()
+        } else if isHovered {
+            NSColor.labelColor.withAlphaComponent(0.05).setFill()
+            shape.fill()
+        }
+    }
+}
+
+// MARK: - Previews
+
+/// Draws the top of a note as it looks in its window, for the grid, and makes thumbnails
+/// of images for the list. Both are kept until the note changes.
+final class NotePreviewRenderer {
+    static let shared = NotePreviewRenderer()
+
+    /// Notes are laid out this wide, then scaled down to the card.
+    static let renderWidth: CGFloat = 300
+
+    private var cache: [String: NSImage] = [:]
+    private var thumbnails: [String: NSImage] = [:]
+    private lazy var window: NSWindow = {
+        let window = NSWindow(contentRect: NSRect(x: -20000, y: -20000, width: Self.renderWidth, height: 400),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSView(frame: NSRect(x: 0, y: 0, width: Self.renderWidth, height: 400))
+        return window
+    }()
+    private lazy var textView: NoteTextView = {
+        let view = NoteTextView(frame: NSRect(x: 0, y: 0, width: Self.renderWidth, height: 400))
+        view.isEditable = false
+        view.isSelectable = false
+        view.textContainerInset = NSSize(width: NoteWindowController.margin, height: NoteWindowController.margin - 3)
+        window.contentView?.addSubview(view)
+        return view
+    }()
+
+    private func key(_ note: Note, dark: Bool) -> String {
+        "\(note.id)|\(note.modifiedAt.timeIntervalSinceReferenceDate)|\(note.color.rawValue)|\(note.font.rawValue)|\(note.fontSize)|\(note.text.hashValue)|\(dark)"
+    }
+
+    func image(of note: Note, appearance: NSAppearance) -> NSImage? {
+        let dark = Theme.isDark(appearance)
+        let key = key(note, dark: dark)
+        if let cached = cache[key] { return cached }
+        if cache.count > 400 { cache.removeAll() }
+        let height = (Self.renderWidth * NoteGridItem.cardSize.height / NoteGridItem.cardSize.width).rounded(.up)
+        window.appearance = appearance
+        let view = textView
+        view.appearance = appearance
+        view.noteID = note.id
+        view.setFrameSize(NSSize(width: Self.renderWidth, height: height))
+        view.setContent(NoteDocument.attributedString(note), style: NoteStyle(fontSize: CGFloat(note.fontSize), family: note.font))
+        view.palette = NotePalette.of(note.color)
+        view.setFrameSize(NSSize(width: Self.renderWidth, height: max(view.frame.height, height)))
+        view.layoutSubtreeIfNeeded()
+        let rect = NSRect(x: 0, y: 0, width: Self.renderWidth, height: height)
+        guard let rep = view.bitmapImageRepForCachingDisplay(in: rect) else { return nil }
+        var image: NSImage?
+        appearance.performAsCurrentDrawingAppearance {
+            view.cacheDisplay(in: rect, to: rep)
+            let result = NSImage(size: rect.size)
+            result.addRepresentation(rep)
+            image = result
+        }
+        cache[key] = image
+        return image
+    }
+
+    func thumbnail(_ file: String, size: CGFloat) -> NSImage? {
+        if let cached = thumbnails[file] { return cached }
+        guard let image = ImageStore.shared.image(for: file), image.size.width > 0, image.size.height > 0 else { return nil }
+        // A square from the middle of the image, at twice the size for Retina screens.
+        let side = size * 2
+        let scale = max(side / image.size.width, side / image.size.height)
+        let drawn = NSSize(width: image.size.width * scale, height: image.size.height * scale)
+        let thumb = NSImage(size: NSSize(width: side, height: side), flipped: false) { _ in
+            image.draw(in: NSRect(x: (side - drawn.width) / 2, y: (side - drawn.height) / 2, width: drawn.width, height: drawn.height))
+            return true
+        }
+        thumbnails[file] = thumb
+        return thumb
+    }
+}

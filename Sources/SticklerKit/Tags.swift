@@ -146,7 +146,7 @@ extension NoteStore {
     /// per note, most recently changed first.
     public func tagLists(excluding excluded: UUID? = nil, archivedOnly: Bool = false) -> [[String]] {
         notes.values
-            .filter { $0.id != excluded && (!archivedOnly || $0.isArchived) }
+            .filter { $0.id != excluded && !$0.isTrashed && (!archivedOnly || $0.isArchived) }
             .sorted { $0.modifiedAt > $1.modifiedAt }
             .map(\.tags)
             .filter { !$0.isEmpty }

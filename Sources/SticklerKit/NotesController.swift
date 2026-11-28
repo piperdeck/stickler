@@ -4,7 +4,8 @@ import AppKit
 public final class NotesController {
     public let store: NoteStore
     private var controllers: [UUID: NoteWindowController] = [:]
-    private var archiveController: ArchiveWindowController?
+    private var allNotesController: AllNotesWindowController?
+    private var purgeTimer: Timer?
 
     public init(store: NoteStore) {
         self.store = store
@@ -23,13 +24,21 @@ public final class NotesController {
         if !store.hadUnreadableNotes {
             ImageStore.shared.removeUnused(keeping: Set(store.notes.values.flatMap(\.imageFiles)))
         }
+        store.purgeTrash()
+        // Trash is emptied of notes past their time while Stickler runs, too.
+        purgeTimer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in
+            self?.store.purgeTrash()
+        }
         for note in store.openNotes {
             show(note, makeKey: false)
         }
+        // All Notes is the home window: shown at launch unless it was closed when Stickler last
+        // quit, and always when there's no note window to show.
+        if store.isFirstLaunch || controllers.isEmpty || AllNotesWindowController.wasOpen {
+            showAllNotes(makeKey: controllers.isEmpty)
+        }
         if store.isFirstLaunch {
             show(makeWelcomeNote(), makeKey: true)
-        } else if controllers.isEmpty {
-            newNote()
         } else if let front = store.openNotes.last, let window = controllers[front.id]?.window {
             window.makeKeyAndOrderFront(nil)
         }
@@ -147,26 +156,56 @@ public final class NotesController {
         return NSRect(x: visible.midX - size.width / 2, y: visible.midY - size.height / 2, width: size.width, height: size.height)
     }
 
-    // MARK: Archive
+    // MARK: Moving notes between states
 
-    /// Called when a note window is closed: blank notes are discarded, everything else is archived.
-    func archive(_ controller: NoteWindowController) {
-        var note = controller.finalNote()
+    /// Called when a note window is closed: blank notes are discarded, everything else stays
+    /// active, listed in All Notes.
+    func close(_ controller: NoteWindowController) {
+        let note = controller.finalNote()
         controllers[note.id] = nil
         if note.isBlank {
             store.delete(note.id)
         } else {
-            note.archivedAt = Date()
-            store.save(note)
+            store.save(note.moved(to: .active))
         }
     }
 
-    func restore(_ ids: [UUID]) {
+    /// The note as it stands: from its window while it has one, so pending edits come along.
+    private func current(_ id: UUID) -> Note? {
+        controllers[id]?.finalNote() ?? store.note(id)
+    }
+
+    /// Moves notes to `state`, closing the windows of any that leave the desktop and opening
+    /// windows for any that come onto it.
+    func move(_ ids: [UUID], to state: Note.State) {
         for id in ids {
-            guard var note = store.note(id) else { continue }
-            note.archivedAt = nil
-            store.save(note)
-            show(note, makeKey: true)
+            guard let note = current(id) else { continue }
+            if state != .windowed, let controller = controllers[id] {
+                controllers[id] = nil
+                controller.window?.close()
+            }
+            let moved = note.moved(to: state)
+            store.save(moved)
+            if state == .windowed { show(moved, makeKey: true) }
+        }
+    }
+
+    /// Opens notes in windows of their own, bringing them back from the archive or trash if need be.
+    func restore(_ ids: [UUID]) { move(ids, to: .windowed) }
+
+    func archive(_ ids: [UUID]) { move(ids, to: .archived) }
+
+    func trash(_ ids: [UUID]) { move(ids, to: .trashed) }
+
+    /// Stars or unstars active notes; archived and trashed ones can't be starred.
+    func setStarred(_ ids: [UUID], _ starred: Bool) {
+        for id in ids {
+            if let controller = controllers[id] {
+                controller.setStarred(starred)
+            } else if var note = store.note(id), note.isActive, note.starred != starred {
+                note.starred = starred
+                store.save(note)
+            }
         }
     }
 
@@ -178,26 +217,33 @@ public final class NotesController {
         }
     }
 
+    func emptyTrash() { deletePermanently(store.trashedNotes.map(\.id)) }
+
     /// Brings a note to the front, restoring it from the archive if need be, and shows the
     /// heading `heading` names (its anchor, or its Markdown name or text), if it's given.
-    /// Used by stickler://note/<id> and stickler://note/<id>#<heading> links.
+    /// Used by stickler://note/<id> and stickler://note/<id>#<heading> links. Notes in the
+    /// trash aren't opened.
     @discardableResult
     public func open(_ id: UUID, heading: String? = nil) -> Bool {
-        if controllers[id] == nil, let note = store.note(id) {
-            if note.isArchived { restore([id]) } else { show(note, makeKey: true) }
+        if controllers[id] == nil, let note = store.note(id), !note.isTrashed {
+            restore([id])
         }
         guard let controller = controllers[id] else { return false }
         controller.reveal(heading: heading)
         return true
     }
 
-    public func showArchive() {
-        if archiveController == nil {
-            archiveController = ArchiveWindowController(store: store, notes: self)
+    public func showAllNotes(makeKey: Bool = true) {
+        if allNotesController == nil {
+            allNotesController = AllNotesWindowController(store: store, notes: self)
         }
-        archiveController?.showWindow(nil)
-        archiveController?.window?.makeKeyAndOrderFront(nil)
+        allNotesController?.show(makeKey: makeKey)
     }
+
+    /// The All Notes window, if it's been made.
+    var allNotes: AllNotesWindowController? { allNotesController }
+
+    public var isAllNotesVisible: Bool { allNotesController?.window?.isVisible ?? false }
 
     public func saveAll() {
         controllers.values.forEach { $0.saveNow() }
@@ -215,7 +261,7 @@ public final class NotesController {
         • Type * and a space for a bullet
         \t• Tab indents, Shift-Tab outdents
         ⌘B is bold, ⌘I is italic, and ⌘+ or ⌘− resizes the text.
-        Close a note to archive it. Find it again with ⇧⌘A.
+        Close a note and it waits in All Notes (⇧⌘A).
         """
         let ns = text as NSString
         var note = Note(text: text)
@@ -242,7 +288,7 @@ extension NotesController: NoteLinkProvider {
     }
 
     private func title(of id: UUID) -> String? {
-        guard let title = controllers[id]?.liveTitle ?? store.note(id)?.title else { return nil }
+        guard store.note(id)?.isTrashed != true, let title = controllers[id]?.liveTitle ?? store.note(id)?.title else { return nil }
         return title.isEmpty ? "New Note" : title
     }
 
@@ -260,7 +306,7 @@ extension NotesController: NoteLinkProvider {
     func open(_ target: NoteLinkTarget) -> Bool { open(target.note, heading: target.fragment) }
 
     func linkableNotes() -> [LinkableNote] {
-        let open = store.openNotes
+        let open = store.activeNotes
             .filter { note in
                 controllers[note.id].map { !$0.textView.plainText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
                     ?? !note.isBlank
