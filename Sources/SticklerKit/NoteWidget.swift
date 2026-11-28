@@ -75,6 +75,25 @@ public struct NoteWidget: Codable, Equatable {
         }
     }
 
+    /// What a `:sum` adds up.
+    public struct SumOptions: Codable, Equatable {
+        /// Only the number that ends each line, rather than every number in it.
+        public var endOfLine: Bool
+        /// Numbers in tables are left out.
+        public var ignoreTables: Bool
+        /// Numbers in backticks, inline code or code blocks, are left out.
+        public var ignoreCode: Bool
+        /// Numbers in double quotation marks are left out.
+        public var ignoreQuotes: Bool
+
+        public init(endOfLine: Bool = false, ignoreTables: Bool = true, ignoreCode: Bool = true, ignoreQuotes: Bool = true) {
+            self.endOfLine = endOfLine
+            self.ignoreTables = ignoreTables
+            self.ignoreCode = ignoreCode
+            self.ignoreQuotes = ignoreQuotes
+        }
+    }
+
     /// How a `:paste` writes what's copied.
     public struct PasteOptions: Codable, Equatable {
         /// Each copy replaces the next line, rather than going on a new line of its own.
@@ -92,13 +111,16 @@ public struct NoteWidget: Codable, Equatable {
     public var count: CountOptions?
     /// How a `:math` shows answers; nil for the defaults.
     public var math: MathOptions?
+    /// What a `:sum` adds up; nil for the defaults.
+    public var sum: SumOptions?
     /// How a `:paste` writes; nil for the defaults.
     public var paste: PasteOptions?
     /// Where a `:numlist` item's count comes from and how it looks; nil for the defaults.
     public var numlist: NumlistOptions?
 
     public init(location: Int, kind: Kind, direction: Direction = .down, count: CountOptions? = nil,
-                math: MathOptions? = nil, paste: PasteOptions? = nil, numlist: NumlistOptions? = nil) {
+                math: MathOptions? = nil, paste: PasteOptions? = nil, numlist: NumlistOptions? = nil, sum: SumOptions? = nil) {
+        self.sum = sum
         self.location = location
         self.kind = kind
         self.direction = direction
@@ -173,6 +195,8 @@ final class WidgetBlock: NSObject {
     var math: NoteWidget.MathOptions
     /// How a `:paste` writes.
     var paste: NoteWidget.PasteOptions
+    /// What a `:sum` adds up.
+    var sum: NoteWidget.SumOptions = .init()
     /// What the chip shows: a sum or a word count.
     var value: String = ""
 
@@ -189,17 +213,20 @@ final class WidgetBlock: NSObject {
     convenience init(_ widget: NoteWidget) {
         self.init(kind: widget.kind, direction: widget.direction, count: widget.count ?? .words,
                   math: widget.math ?? .init(), paste: widget.paste ?? .init())
+        sum = widget.sum ?? .init()
     }
 
     func noteWidget(at location: Int) -> NoteWidget {
         NoteWidget(location: location, kind: kind, direction: direction,
                    count: kind == .wc && count != .words ? count : nil,
                    math: kind == .math && math != .init() ? math : nil,
-                   paste: kind == .paste && paste != .init() ? paste : nil)
+                   paste: kind == .paste && paste != .init() ? paste : nil,
+                   sum: kind == .sum && sum != .init() ? sum : nil)
     }
 
     func duplicate() -> WidgetBlock {
         let copy = WidgetBlock(kind: kind, direction: direction, count: count, math: math, paste: paste)
+        copy.sum = sum
         copy.value = value
         return copy
     }

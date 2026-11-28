@@ -100,8 +100,9 @@ extension NoteTextView {
         if selectedAnswer != nil { selectedAnswer = nil }
         let results = WidgetEngine.evaluate(ns, widgets: found.map {
             WidgetEngine.Widget(location: $0.0, kind: $0.1.block.kind, direction: $0.1.block.direction,
-                                count: $0.1.block.count, math: $0.1.block.math)
-        })
+                                count: $0.1.block.count, math: $0.1.block.math, sum: $0.1.block.sum)
+        }, tables: Dictionary(tableAttachments.map { ($0.0, $0.1.block.content.cells.flatMap { $0 }) },
+                              uniquingKeysWith: { a, _ in a }))
 
         var changed: [Int] = []
         for (location, attachment) in found {
@@ -304,7 +305,7 @@ extension NoteTextView {
     /// The `:wc`, `:math` or `:paste` chip under `point` (but not its arrow), which opens its options when clicked.
     func optionsChip(at point: NSPoint) -> (index: Int, kind: NoteWidget.Kind, rect: NSRect)? {
         guard isEditable, widgetArrow(at: point) == nil, let hit = widgetChip(at: point),
-              [.wc, .math, .paste].contains(hit.block.kind) else { return nil }
+              [.wc, .math, .paste, .sum].contains(hit.block.kind) else { return nil }
         return (hit.index, hit.block.kind, hit.rect)
     }
 
@@ -325,7 +326,26 @@ extension NoteTextView {
                 self?.setMathOptions(options, forWidgetAt: index)
             }
         case .paste: showPasteOptions(at: index, rect: rect)
+        case .sum:
+            Self.presentSumOptions(self, attachment.block.sum, rect) { [weak self] options in
+                self?.setSumOptions(options, forWidgetAt: index)
+            }
         default: break
+        }
+    }
+
+    /// Shows the sum options popover. Checks swap it out so no popover appears.
+    nonisolated(unsafe) static var presentSumOptions: (NoteTextView, NoteWidget.SumOptions, NSRect,
+                                                       @escaping (NoteWidget.SumOptions) -> Void) -> Void = { view, options, rect, change in
+        SumOptionsEditor.show(options, relativeTo: rect, of: view, onChange: change)
+    }
+
+    /// Changes what the `:sum` at `index` adds up, as one undoable step.
+    func setSumOptions(_ options: NoteWidget.SumOptions, forWidgetAt index: Int) {
+        replaceWidget(at: index, actionName: "Change Sum") { block in
+            guard block.kind == .sum, block.sum != options else { return false }
+            block.sum = options
+            return true
         }
     }
 
@@ -961,6 +981,101 @@ final class CountOptionsEditor: NSViewController, NSPopoverDelegate {
         options.characters = mode.selectedSegment == 1
         options.whitespace = whitespace.state == .on
         options.widgets = widgets.state == .on
+        refresh()
+        onChange(options)
+    }
+}
+
+/// The popover for a `:sum`: every number on a line or only the one that ends it, and
+/// what to leave out.
+final class SumOptionsEditor: NSViewController, NSPopoverDelegate {
+    private var options: NoteWidget.SumOptions
+    private let onChange: (NoteWidget.SumOptions) -> Void
+    private let endOfLine = NSButton(radioButtonWithTitle: "End of the line", target: nil, action: nil)
+    private let everything = NSButton(radioButtonWithTitle: "Everything", target: nil, action: nil)
+    private let tables = NSButton(checkboxWithTitle: "Ignore numbers in tables", target: nil, action: nil)
+    private let code = NSButton(checkboxWithTitle: "Ignore numbers in backticks", target: nil, action: nil)
+    private let quotes = NSButton(checkboxWithTitle: "Ignore numbers in quotation marks", target: nil, action: nil)
+
+    init(options: NoteWidget.SumOptions, onChange: @escaping (NoteWidget.SumOptions) -> Void) {
+        self.options = options
+        self.onChange = onChange
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    static func show(_ options: NoteWidget.SumOptions, relativeTo rect: NSRect, of view: NSView,
+                     onChange: @escaping (NoteWidget.SumOptions) -> Void) {
+        let editor = SumOptionsEditor(options: options, onChange: onChange)
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentViewController = editor
+        popover.delegate = editor
+        popover.show(relativeTo: rect, of: view, preferredEdge: .maxY)
+    }
+
+    private func detail(_ text: String) -> NSTextField {
+        let label = NSTextField(wrappingLabelWithString: text)
+        label.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        label.textColor = .secondaryLabelColor
+        label.preferredMaxLayoutWidth = 240
+        return label
+    }
+
+    override func loadView() {
+        for control in [endOfLine, everything, tables, code, quotes] {
+            control.target = self
+            control.action = #selector(changed(_:))
+        }
+        let endDetail = detail("Only a number that ends its line")
+        let everythingDetail = detail("Every number anywhere in a line")
+        let modes = NSStackView(views: [endOfLine, endDetail, everything, everythingDetail])
+        modes.orientation = .vertical
+        modes.alignment = .leading
+        modes.spacing = 3
+        modes.setCustomSpacing(10, after: endDetail)
+        let ignores = NSStackView(views: [tables, code, quotes])
+        ignores.orientation = .vertical
+        ignores.alignment = .leading
+        ignores.spacing = 6
+        let stack = NSStackView(views: [modes, ignores])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 14
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        for label in [endDetail, everythingDetail] {
+            label.leadingAnchor.constraint(equalTo: modes.leadingAnchor, constant: 20).isActive = true
+        }
+        let container = NSView()
+        container.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: container.topAnchor, constant: 16),
+            stack.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -16),
+            stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 18),
+            stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -18),
+        ])
+        view = container
+        refresh()
+        container.layoutSubtreeIfNeeded()
+        preferredContentSize = container.fittingSize
+        container.setFrameSize(container.fittingSize)
+    }
+
+    private func refresh() {
+        endOfLine.state = options.endOfLine ? .on : .off
+        everything.state = options.endOfLine ? .off : .on
+        tables.state = options.ignoreTables ? .on : .off
+        code.state = options.ignoreCode ? .on : .off
+        quotes.state = options.ignoreQuotes ? .on : .off
+    }
+
+    @objc private func changed(_ sender: Any?) {
+        if sender as? NSButton === endOfLine { options.endOfLine = true }
+        if sender as? NSButton === everything { options.endOfLine = false }
+        options.ignoreTables = tables.state == .on
+        options.ignoreCode = code.state == .on
+        options.ignoreQuotes = quotes.state == .on
         refresh()
         onChange(options)
     }
