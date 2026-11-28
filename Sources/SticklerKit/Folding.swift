@@ -228,41 +228,126 @@ extension NoteTextView {
         onFoldChange?()
     }
 
-    /// The collapsed item whose line ends at `location` (its last character, before the line
-    /// break), with the lines nested under it. Headings and Done sections aren't items.
+    /// The collapsed section whose line ends at `location` (its last character, before the line
+    /// break), with what it hides. A Done section has its own header, with no ellipsis.
     func collapsedSection(endingAt location: Int) -> (paragraph: NSRange, hidden: NSRange)? {
         guard foldedRanges.count > 0 else { return nil }
         return FoldParser.sections(in: ownedStorage).first { section in
             let prefix = LineParser.parse(ns, paragraphRange: section.paragraph)
             return prefix.contentEnd == location && !FoldParser.isDoneHeader(prefix, in: ownedStorage)
-                && HeadingParser.level(ns, prefix) == 0
+                && !noteLayoutManager.isFolded(section.paragraph.location)
         }
     }
 
-    /// Backspace at the end of a collapsed line works on the end of what it hides: the
-    /// section opens up and the caret goes to the end of its last line, for the delete to
-    /// carry on from there. A selection that takes in all of a collapsed line's text deletes
-    /// what's hidden under it as well. False when neither applies.
-    func deleteAroundCollapsedSection(backward: Bool) -> Bool {
-        guard selectedRanges.count == 1, !hasMarkedText() else { return false }
-        let sel = selectedRange()
-        if sel.length == 0 {
-            guard backward, let section = collapsedSection(endingAt: sel.location) else { return false }
-            let last = ns.paragraphRange(for: NSRange(location: NSMaxRange(section.hidden) - 1, length: 0))
-            let end = LineParser.parse(ns, paragraphRange: last).contentEnd
-            setCollapsed(false, [section.paragraph])
-            revealFolds(containing: [NSRange(location: end, length: 0)])
-            setSelectedRange(NSRange(location: end, length: 0))
-            return false
+    /// Every collapsed line on show, with what it hides: the ones with an ellipsis.
+    var ellipsisSections: [(paragraph: NSRange, hidden: NSRange)] {
+        foldedRanges.compactMap { folded -> (NSRange, NSRange)? in
+            guard folded.location > 0 else { return nil }
+            let para = ns.paragraphRange(for: NSRange(location: folded.location - 1, length: 0))
+            let prefix = LineParser.parse(ns, paragraphRange: para)
+            guard !FoldParser.isDoneHeader(prefix, in: ownedStorage) else { return nil }
+            return (para, folded)
         }
-        guard let section = collapsedSection(endingAt: NSMaxRange(sel)) else { return false }
-        let prefix = LineParser.parse(ns, paragraphRange: section.paragraph)
-        guard sel.location <= prefix.contentStart, prefix.contentRange.length > 0 else { return false }
-        // The line itself stays, emptied, keeping its line break; what was under it goes.
-        var end = NSMaxRange(section.hidden)
-        if end > 0, LineParser.isNewline(ns.character(at: end - 1)) { end -= 1 }
-        let range = NSRange(location: sel.location, length: end - sel.location)
-        return applyEdits([(range, "")], selection: NSRange(location: sel.location, length: 0))
+    }
+
+    /// The ellipsis at the end of a collapsed line, standing in for what it hides, in view
+    /// coordinates.
+    func ellipsisRect(forParagraph para: NSRange) -> NSRect? {
+        guard let container = textContainer else { return nil }
+        let lm = noteLayoutManager
+        let prefix = LineParser.parse(ns, paragraphRange: para)
+        let glyph = lm.glyphIndexForCharacter(at: prefix.contentEnd)
+        guard glyph < lm.numberOfGlyphs else { return nil }
+        let line = lm.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil, withoutAdditionalLayout: true)
+        guard line.height > 0 else { return nil }
+        let at = lm.location(forGlyphAt: glyph)
+        let font = ownedStorage.attribute(.font, at: max(prefix.contentEnd - 1, para.location), effectiveRange: nil) as? NSFont
+            ?? style.regular
+        let width = (font.pointSize * 1.45).rounded(), height = (font.pointSize * 0.8).rounded()
+        let centerY = line.minY + at.y - font.xHeight / 2
+        var x = line.minX + at.x + Self.ellipsisGap(font)
+        // Kept inside the text's right edge.
+        x = min(x, line.minX + container.size.width - container.lineFragmentPadding - width)
+        return NSRect(x: x, y: (centerY - height / 2).rounded(), width: width, height: height)
+            .offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
+    }
+
+    static func ellipsisGap(_ font: NSFont) -> CGFloat { (font.pointSize * 0.3).rounded() }
+
+    /// Whether the selection takes in the ellipsis, and so everything it stands for.
+    func isEllipsisSelected(_ section: (paragraph: NSRange, hidden: NSRange)) -> Bool {
+        let contentEnd = LineParser.parse(ns, paragraphRange: section.paragraph).contentEnd
+        return selectedRanges.map(\.rangeValue).contains { r in
+            r.length > 0 && r.location <= contentEnd && NSMaxRange(r) >= NSMaxRange(section.hidden)
+        }
+    }
+
+    /// The ellipses, faint, in a faint capsule; one that's selected sits on the selection color.
+    func drawEllipses(in dirtyRect: NSRect) {
+        for section in ellipsisSections {
+            guard let rect = ellipsisRect(forParagraph: section.paragraph), rect.intersects(dirtyRect) else { continue }
+            let capsule = NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2)
+            if isEllipsisSelected(section) {
+                let focused = window?.isKeyWindow == true && window?.firstResponder === self
+                (focused ? NSColor.selectedTextBackgroundColor : NSColor.unemphasizedSelectedTextBackgroundColor).setFill()
+            } else {
+                Theme.text.withAlphaComponent(0.08).setFill()
+            }
+            capsule.fill()
+            Theme.text.withAlphaComponent(0.45).setFill()
+            let dot = max(2, (rect.height * 0.22).rounded())
+            let spacing = (rect.width - dot * 3) / 4
+            for i in 0..<3 {
+                NSBezierPath(ovalIn: NSRect(x: rect.minX + spacing + CGFloat(i) * (dot + spacing), y: rect.midY - dot / 2,
+                                            width: dot, height: dot)).fill()
+            }
+        }
+    }
+
+    /// The collapsed section whose ellipsis the caret is just past, if it is.
+    var sectionPastEllipsis: (paragraph: NSRange, hidden: NSRange)? {
+        guard caretPastEllipsis, selectedRanges.count == 1, !hasExtraCursors, selectedRange().length == 0 else { return nil }
+        return collapsedSection(endingAt: selectedRange().location)
+    }
+
+    /// Puts the caret just past the ellipsis on `section`'s line: at the end of the line's
+    /// text, drawn after the ellipsis.
+    func placeCaretPastEllipsis(_ section: (paragraph: NSRange, hidden: NSRange)) {
+        let contentEnd = LineParser.parse(ns, paragraphRange: section.paragraph).contentEnd
+        isPlacingEllipsisCaret = true
+        setSelectedRange(NSRange(location: contentEnd, length: 0))
+        isPlacingEllipsisCaret = false
+        caretPastEllipsis = true
+        updateInsertionPointStateAndRestartTimer(true)
+    }
+
+    /// Back before the ellipsis, staying at the end of the line's text.
+    func placeCaretBeforeEllipsis() {
+        caretPastEllipsis = false
+        updateInsertionPointStateAndRestartTimer(true)
+    }
+
+    /// Past the ellipsis is past what it hides: typing or deleting there opens the section up
+    /// and carries on from the end of its last line. Returns whether it did.
+    @discardableResult
+    func openSectionPastEllipsis() -> Bool {
+        guard let section = sectionPastEllipsis else { return false }
+        openSection(section, caretAtEnd: true)
+        return true
+    }
+
+    /// Opens `section`, putting the caret at the end of its last line or its first.
+    func openSection(_ section: (paragraph: NSRange, hidden: NSRange), caretAtEnd: Bool) {
+        let target: Int
+        if caretAtEnd {
+            let last = ns.paragraphRange(for: NSRange(location: NSMaxRange(section.hidden) - 1, length: 0))
+            target = LineParser.parse(ns, paragraphRange: last).contentEnd
+        } else {
+            target = LineParser.parse(ns, paragraphRange: section.paragraph).contentEnd
+        }
+        setCollapsed(false, [section.paragraph])
+        revealFolds(containing: [NSRange(location: target, length: 0)])
+        setSelectedRange(NSRange(location: target, length: 0))
     }
 
     /// Expands every collapsed section that hides one of `ranges`' ends, outermost first, so

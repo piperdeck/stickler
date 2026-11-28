@@ -38,6 +38,11 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     weak var hoveredStamp: StampAttachment?
     /// The sum under the pointer, whose numbers are highlighted.
     weak var hoveredSum: WidgetBlock?
+    /// Set while the caret is just past a collapsed line's ellipsis: its place in the text is
+    /// the end of the line, but it's drawn after the ellipsis, standing for the end of what's
+    /// hidden. Any other change of selection clears it.
+    var caretPastEllipsis = false
+    var isPlacingEllipsisCaret = false
     /// The list of widgets on offer while `:name` is being typed.
     var widgetCompletion: WidgetCompletion?
     /// The list as it was when Escape put it away; it stays away until the line changes.
@@ -555,6 +560,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             if hasMarkedText() { return commitMarkedTextAtCursors(string, typed: typed, replacementRange: replacementRange) }
             clearExtraCursors()
         }
+        // Typed past a collapsed line's ellipsis, it goes at the end of what's hidden, shown.
+        if replacementRange.location == NSNotFound, !hasMarkedText() { openSectionPastEllipsis() }
         if replacementRange.location == NSNotFound, !hasMarkedText(), filterOperations(typing: typed) { return }
         if replacementRange.location == NSNotFound, !hasMarkedText(), completeWidget(onTyping: typed) { return }
         if replacementRange.location == NSNotFound, !hasMarkedText() { keepTypingOffWidgetLines() }
@@ -1053,7 +1060,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         if selectedAnswer != nil { selectedAnswer = nil; return }
         if !hasMarkedText(), filterOperations(typing: "") { return }
         if deleteBackwardAroundDone() { return }
-        if deleteAroundCollapsedSection(backward: true) { return }
+        // Past a collapsed line's ellipsis, Backspace deletes from the end of what it hides.
+        openSectionPastEllipsis()
         let sel = selectedRange()
         dashBulletCaret = nil
         if sel.length == 0, selectedRanges.count == 1, !hasMarkedText() {
@@ -1080,7 +1088,11 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
     public override func deleteForward(_ sender: Any?) {
         if selectedAnswer != nil { selectedAnswer = nil; return }
-        if deleteAroundCollapsedSection(backward: false) { return }
+        // Just before or after an ellipsis, Delete opens the section and deletes as usual.
+        if !openSectionPastEllipsis(), selectedRanges.count == 1, selectedRange().length == 0, !hasMarkedText(),
+           let section = collapsedSection(endingAt: selectedRange().location) {
+            openSection(section, caretAtEnd: false)
+        }
         let sel = selectedRange()
         if sel.length == 0, selectedRanges.count == 1, !hasMarkedText() {
             let prefix = linePrefix(containing: sel.location)
@@ -1100,6 +1112,10 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     // MARK: Keeping the caret out of markers
 
     public override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool) {
+        if !isPlacingEllipsisCaret, caretPastEllipsis {
+            caretPastEllipsis = false
+            needsDisplay = true
+        }
         if !isDrivingCursors, !isEditingAtCursors, !isFollowingEdit {
             // A click (without ⌘), or anything else that sets the selection, leaves one cursor.
             clearExtraCursors()
@@ -1135,6 +1151,12 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         if !stillSelecting { updateWidgetCompletion(typing: false) }
         updateSystemMathCompletion()
         refreshTableSelection()
+        // An ellipsis shows whether it's selected.
+        if !foldedRanges.isEmpty {
+            for section in ellipsisSections {
+                if let rect = ellipsisRect(forParagraph: section.paragraph) { setNeedsDisplay(rect.insetBy(dx: -3, dy: -3)) }
+            }
+        }
     }
 
     /// If the caret sits at the start of an item's text, moving left jumps to the previous line.
@@ -1150,33 +1172,67 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     }
 
     public override func moveDown(_ sender: Any?) {
+        caretPastEllipsis = false
         let before = selectedRange()
         super.moveDown(sender)
         enterTableIfCaretLanded(from: before, down: true)
     }
 
     public override func moveUp(_ sender: Any?) {
+        caretPastEllipsis = false
         let before = selectedRange()
         super.moveUp(sender)
         enterTableIfCaretLanded(from: before, down: false)
     }
 
     public override func moveLeft(_ sender: Any?) {
+        if stepLeftOverEllipsis() { return }
         if enterTableSideways(right: false) { return }
         if !moveBackOverPrefix() { super.moveLeft(sender) }
     }
 
     public override func moveBackward(_ sender: Any?) {
+        if stepLeftOverEllipsis() { return }
         if enterTableSideways(right: false) { return }
         if !moveBackOverPrefix() { super.moveBackward(sender) }
     }
 
     public override func moveRight(_ sender: Any?) {
+        if stepRightOverEllipsis() { return }
         if !enterTableSideways(right: true) { super.moveRight(sender) }
     }
 
     public override func moveForward(_ sender: Any?) {
+        if stepRightOverEllipsis() { return }
         if !enterTableSideways(right: true) { super.moveForward(sender) }
+    }
+
+    /// → at the end of a collapsed line stops just past its ellipsis before going on to the
+    /// next line.
+    private func stepRightOverEllipsis() -> Bool {
+        guard !hasExtraCursors, selectedRanges.count == 1, selectedRange().length == 0, !caretPastEllipsis,
+              let section = collapsedSection(endingAt: selectedRange().location) else {
+            caretPastEllipsis = false
+            return false
+        }
+        placeCaretPastEllipsis(section)
+        return true
+    }
+
+    /// ← just past an ellipsis goes before it; ← at the start of the line after a collapsed
+    /// section stops just past its ellipsis.
+    private func stepLeftOverEllipsis() -> Bool {
+        guard !hasExtraCursors, selectedRanges.count == 1, selectedRange().length == 0 else { return false }
+        if sectionPastEllipsis != nil {
+            placeCaretBeforeEllipsis()
+            return true
+        }
+        let caret = selectedRange().location
+        let line = linePrefix(containing: caret)
+        guard caret == line.contentStart,
+              let section = ellipsisSections.first(where: { NSMaxRange($0.hidden) == line.start }) else { return false }
+        placeCaretPastEllipsis(section)
+        return true
     }
 
     public override func moveWordLeft(_ sender: Any?) {
@@ -1224,6 +1280,17 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             } else {
                 toggleFold(atParagraph: header.paragraph.location)
             }
+            return
+        }
+        if event.modifierFlags.intersection([.shift, .command, .control]).isEmpty, let section = ellipsis(at: point) {
+            // Clicking the ellipsis opens what it stands for.
+            toggleFold(atParagraph: section.paragraph.location, recursive: event.modifierFlags.contains(.option))
+            return
+        }
+        if event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty, event.clickCount == 1,
+           let section = pastEllipsis(at: point) {
+            window?.makeFirstResponder(self)
+            placeCaretPastEllipsis(section)
             return
         }
         if event.modifierFlags.intersection([.shift, .command, .control]).isEmpty, let para = chevronParagraph(at: point) {
@@ -1375,7 +1442,21 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         (isEditable && (checkboxParagraph(at: point) != nil || widgetArrow(at: point) != nil || optionsChip(at: point) != nil
                         || stamp(at: point) != nil || numlistLabel(at: point) != nil))
             || chip(at: point) != nil || chevronParagraph(at: point) != nil || doneHeader(at: point) != nil
-            || doneItemDelete(at: point) != nil
+            || doneItemDelete(at: point) != nil || ellipsis(at: point) != nil
+    }
+
+    /// The collapsed section whose ellipsis is under `point`.
+    func ellipsis(at point: NSPoint) -> (paragraph: NSRange, hidden: NSRange)? {
+        ellipsisSections.first { ellipsisRect(forParagraph: $0.paragraph)?.insetBy(dx: -2, dy: -2).contains(point) == true }
+    }
+
+    /// The collapsed section whose line `point` is on, out past its ellipsis.
+    func pastEllipsis(at point: NSPoint) -> (paragraph: NSRange, hidden: NSRange)? {
+        ellipsisSections.first { section in
+            guard let rect = ellipsisRect(forParagraph: section.paragraph) else { return false }
+            let line = self.rect(forCharacterAt: LineParser.parse(ns, paragraphRange: section.paragraph).contentEnd)
+            return point.x > rect.maxX + 2 && point.y >= line.minY && point.y < line.maxY
+        }
     }
 
     public override func mouseMoved(with event: NSEvent) {
@@ -1848,6 +1929,16 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     public override func drawInsertionPoint(in rect: NSRect, color: NSColor, turnedOn flag: Bool) {
         let on = flag && selectedAnswer == nil
         lastCaretWidth = rect.width
+        // Just past an ellipsis, the caret is drawn after it.
+        if let section = sectionPastEllipsis, let ellipsis = ellipsisRect(forParagraph: section.paragraph) {
+            var moved = rect
+            moved.origin.x = ellipsis.maxX + Self.ellipsisGap(style.regular)
+            let shape = caretShape
+            super.drawInsertionPoint(in: rect, color: color, turnedOn: false)
+            caretOverlay.caret = on ? CaretOverlayView.Caret(rect: moved, color: color, bold: shape.bold, italic: shape.italic,
+                                                             highlight: shape.highlight, strikethrough: shape.strikethrough) : nil
+            return
+        }
         extraCaretsView.textViewDrewCaret(in: rect, on: on)
         let shape = caretShape
         guard on, shape.isShaped else {
@@ -2357,6 +2448,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
     public override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
+        drawEllipses(in: dirtyRect)
         if selectedRanges.count == 1, selectedRange().length == 0 { extraCaretsView.textViewDrew(dirtyRect) }
         guard let target = dropIndicator, let container = textContainer else { return }
         NSColor.controlAccentColor.set()

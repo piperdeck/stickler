@@ -69,6 +69,7 @@ scripts/build.sh install    # also copies it to /Applications
 | Type in several places at once | ⌘-click to add another cursor (⌘-drag adds a selection; ⌘-click a cursor again to take it away), in the note's text or in a table's cells. Click without ⌘, or press Escape, to go back to one |
 | Undo | ⌘Z, or the undo arrow in the bar at the top of the note (it shows when the pointer reaches the top edge) |
 | Indent, outdent | Tab, Shift-Tab. The lines nested under a line always come along |
+| Collapse what's nested under a line, or a heading's section | Click the chevron in the margin beside it (⌥-click for everything inside it too). A collapsed line ends in a faint ⋯ standing for what it hides; click it to open the section again. → at the end of the line stops just past the ⋯: typing or Backspace there opens the section and carries on from the end of its last line, while before the ⋯ they work on the line itself. Select the ⋯ (with the line's text, or a selection running on past it) and delete to delete everything it hides |
 | Move lines up or down | ⌥↑ / ⌥↓ (moves the line with the caret, or every line the selection touches). The lines nested under them come along, and they hop over a line at their own level together with whatever is nested under it, never landing in between |
 | End a list or quote | Press Return on an empty item or quote line |
 | Put a note away for now | Close it (⌘W). It stays active, in All Notes |
