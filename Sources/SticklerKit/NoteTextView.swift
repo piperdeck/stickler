@@ -395,8 +395,53 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         refreshChecklistDisplay()
     }
 
+    // MARK: Scrolling past the end
+
+    /// How far past its last line a note can always scroll (Sublime's "scroll past end",
+    /// VS Code's "scroll beyond last line"), and how far above the window's bottom edge typing
+    /// past it leaves the caret.
+    public static let scrollPastEnd: CGFloat = 100
+
+    /// `scrollPastEnd`, or, in a window shorter than that, half the window's height, so the
+    /// caret is left at the middle. None outside a scroll view.
+    var scrollPastEndSpace: CGFloat {
+        guard let visible = enclosingScrollView?.contentView.bounds.height, visible > 0 else { return 0 }
+        return visible < Self.scrollPastEnd ? (visible / 2).rounded() : Self.scrollPastEnd
+    }
+
+    /// Set from an edit until the end of the event, so the scroll that brings the caret into
+    /// view after typing leaves room below it.
+    private var isScrollingAfterEdit = false
+
+    /// The text view reaches `scrollPastEndSpace` below its text, whatever height it's given.
+    public override func setFrameSize(_ newSize: NSSize) {
+        var size = newSize
+        let space = scrollPastEndSpace
+        if isVerticallyResizable, space > 0, let container = textContainer {
+            let natural = noteLayoutManager.usedRect(for: container).height + textContainerInset.height * 2
+            size.height = max(size.height, (natural + space).rounded(.up))
+        }
+        super.setFrameSize(size)
+    }
+
+    /// Typing past the window's bottom edge scrolls the caret up to `scrollPastEndSpace` above it.
+    public override func scrollRangeToVisible(_ range: NSRange) {
+        guard isScrollingAfterEdit, let scroll = enclosingScrollView else { return super.scrollRangeToVisible(range) }
+        let clip = scroll.contentView
+        let visible = clip.bounds
+        let caret = caretRect(at: NSMaxRange(range))
+        guard caret.maxY > visible.maxY else { return super.scrollRangeToVisible(range) }
+        let top = min(caret.maxY + scrollPastEndSpace - visible.height, max(0, frame.height - visible.height))
+        clip.scroll(to: NSPoint(x: visible.minX, y: max(0, top)))
+        scroll.reflectScrolledClipView(clip)
+    }
+
     public override func didChangeText() {
         flushRestyle()
+        if !isScrollingAfterEdit {
+            isScrollingAfterEdit = true
+            DispatchQueue.main.async { [weak self] in self?.isScrollingAfterEdit = false }
+        }
         super.didChangeText()
         isFollowingEdit = false
         scheduleChecklistTidy()

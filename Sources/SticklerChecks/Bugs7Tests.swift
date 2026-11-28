@@ -130,6 +130,43 @@ struct Bugs7Tests {
         expect(g.text == "three\nfour")
     }
 
+    func notesScrollPastTheirEnd() {
+        defer { app.cleanUp() }
+        let notes = app.makeNotes()
+        notes.store.load()
+        let controller = notes.newNote()
+        defer { controller.window?.close() }
+        let view = controller.textView
+        let clip = try! require(view.enclosingScrollView?.contentView)
+        controller.window?.setContentSize(NSSize(width: 420, height: 375))
+        expect(view.scrollPastEndSpace == NoteTextView.scrollPastEnd)
+        // Types lines until the note scrolls, and gives the gap left below the caret then.
+        func gapAfterScrolling() -> CGFloat? {
+            for i in 1...80 {
+                let before = clip.bounds.minY
+                app.type("line \(i)\n", into: view)
+                if clip.bounds.minY != before {
+                    return clip.bounds.maxY - view.caretRect(at: view.selectedRange().location).maxY
+                }
+            }
+            return nil
+        }
+        let gap = try! require(gapAfterScrolling())
+        expect(abs(gap - NoteTextView.scrollPastEnd) < 2)
+        view.layoutManager?.ensureLayout(for: view.textContainer!)
+        // There's always room below the last line.
+        let used = view.layoutManager!.usedRect(for: view.textContainer!).height + view.textContainerInset.height * 2
+        expect(view.frame.height >= used + NoteTextView.scrollPastEnd - 1)
+
+        // In a window shorter than that, the caret is left at the middle.
+        controller.window?.setContentSize(NSSize(width: 300, height: 90))
+        view.selectAll(nil)
+        view.insertText("", replacementRange: NSRange(location: NSNotFound, length: 0))
+        expect(view.scrollPastEndSpace == (clip.bounds.height / 2).rounded())
+        let half = try! require(gapAfterScrolling())
+        expect(abs(half - clip.bounds.height / 2) < 2)
+    }
+
     func smartChecklistsForOneNote() {
         defer { settings.smartChecklists = false; app.cleanUp() }
         let notes = app.makeNotes()
@@ -172,5 +209,6 @@ let bugs7Checks: [(String, () throws -> Void)] = [
     ("Bugs7Tests.angleBracketsPair", { Bugs7Tests().angleBracketsPair() }),
     ("Bugs7Tests.mathSetsSeveralVariablesAtOnce", { Bugs7Tests().mathSetsSeveralVariablesAtOnce() }),
     ("Bugs7Tests.optionCommandDeleteTakesLineAndChildren", { Bugs7Tests().optionCommandDeleteTakesLineAndChildren() }),
+    ("Bugs7Tests.notesScrollPastTheirEnd", { Bugs7Tests().notesScrollPastTheirEnd() }),
     ("Bugs7Tests.smartChecklistsForOneNote", { Bugs7Tests().smartChecklistsForOneNote() }),
 ]
