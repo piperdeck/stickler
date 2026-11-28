@@ -324,6 +324,11 @@ public final class NoteStyle {
     /// blocks aren't numbered.
     var codeGutter: CGFloat { codeLineNumbers ? (lineNumberDigitsWidth + codePadding).rounded() : 0 }
 
+    /// A tab in code: four of its spaces.
+    var codeTabWidth: CGFloat {
+        (("    " as NSString).size(withAttributes: [.font: monoFont(bold: false, italic: false)]).width).rounded()
+    }
+
     /// Width of two digits of `lineNumberFont`.
     var lineNumberDigitsWidth: CGFloat {
         ("00" as NSString).size(withAttributes: [.font: lineNumberFont]).width
@@ -338,15 +343,17 @@ public final class NoteStyle {
         style.paragraphSpacing = inCodeBlock ? (endsCodeBlock ? paragraphSpacing : 0)
             : hasMarker ? listItemSpacing : heading == 0 ? plainParagraphSpacing : paragraphSpacing
         style.paragraphSpacingBefore = inCodeBlock ? 0 : headingSpacing(level: heading)
-        style.tabStops = (1...24).map { NSTextTab(textAlignment: .left, location: CGFloat($0) * indentWidth) }
-        style.defaultTabInterval = indentWidth
         let pad = inCodeBlock ? codePadding : 0
+        let gutter = inCodeBlock ? codeGutter : 0
+        // Code's tabs are four of its spaces, counted from where its lines start.
+        let tabWidth = inCodeBlock ? codeTabWidth : indentWidth
+        style.tabStops = (1...24).map { NSTextTab(textAlignment: .left, location: pad + gutter + CGFloat($0) * tabWidth) }
+        style.defaultTabInterval = tabWidth
         // Inline code is set in a smaller monospaced face, so a line holding nothing else
         // would otherwise come out shorter than its neighbours.
         if !inCodeBlock && heading == 0 { style.minimumLineHeight = textLineHeight }
-        let gutter = inCodeBlock ? codeGutter : 0
         style.firstLineHeadIndent = pad + gutter
-        style.headIndent = CGFloat(indent) * indentWidth + (hasMarker ? markerWidth : 0) + pad + gutter
+        style.headIndent = CGFloat(indent) * tabWidth + (hasMarker ? markerWidth : 0) + pad + gutter
         style.tailIndent = -pad
         style.lineBreakMode = .byWordWrapping
         paragraphStyles[key] = style
@@ -503,7 +510,8 @@ enum NoteStyler {
         }
 
         guard prefix.length > 0 else { return }
-        storage.addAttributes([.font: style.regular, .foregroundColor: Theme.text],
+        // Code's leading tabs are code, in its font, so the line keeps its height.
+        storage.addAttributes([.font: inCodeBlock ? style.monoFont(bold: false, italic: false) : style.regular, .foregroundColor: Theme.text],
                               range: NSRange(location: prefix.start, length: prefix.length))
         storage.removeAttribute(.strikethroughStyle, range: NSRange(location: prefix.start, length: prefix.length))
         if prefix.marker == .numbered {

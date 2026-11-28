@@ -61,6 +61,42 @@ struct Bugs7Tests {
         expect(numbered.paragraphStyle(indent: 0, hasMarker: false).firstLineHeadIndent == 0)
     }
 
+    func emptyCodeLinesAreNumberedOnTheirBaseline() {
+        let e = Editor()
+        e.load("```\nfoo\n\nbar\n```")
+        let layout = e.view.noteLayoutManager
+        layout.ensureLayout(for: e.view.textContainer!)
+        let numbers = layout.lineNumbers(of: NSRange(location: 0, length: e.view.ns.length))
+        expect(numbers.map(\.number) == [1, 2, 3])
+        // Each number sits as far down its line as the others.
+        let offsets = numbers.map { $0.baseline - $0.line.minY }
+        expect(offsets.count == 3 && offsets.allSatisfy { abs($0 - offsets[0]) < 0.5 })
+    }
+
+    func tabsInCodeLineUpWithTheCode() {
+        let e = Editor()
+        e.load("```\nfoo\nbar\n```")
+        let ns = e.view.ns
+        e.view.setSelectedRange(NSRange(location: ns.range(of: "foo").location, length: 0))
+        e.press(#selector(NSResponder.insertTab(_:)))
+        let tab = ns.range(of: "\tfoo").location
+        expect(tab != NSNotFound)
+        let style = e.view.style
+        // The tab is code, in code's font, so its line is no taller than the others.
+        expect((e.attribute(.font, at: tab) as? NSFont) == style.monoFont(bold: false, italic: false))
+        let layout = e.view.layoutManager!
+        layout.ensureLayout(for: e.view.textContainer!)
+        func x(_ i: Int) -> CGFloat {
+            let g = layout.glyphIndexForCharacter(at: i)
+            return layout.lineFragmentRect(forGlyphAt: g, effectiveRange: nil).minX + layout.location(forGlyphAt: g).x
+        }
+        func height(_ i: Int) -> CGFloat { layout.lineFragmentRect(forGlyphAt: layout.glyphIndexForCharacter(at: i), effectiveRange: nil).height }
+        let bar = ns.range(of: "bar").location
+        // Four of code's spaces in from where the other lines start.
+        expect(abs(x(tab + 1) - x(bar) - style.codeTabWidth) < 0.5)
+        expect(height(tab) == height(bar))
+    }
+
     func pairsTurnOffOneByOne() {
         defer { settings.autoPairsOff = [] }
         settings.autoPairsOff = [.parentheses, .angleBrackets]
@@ -297,6 +333,8 @@ let bugs7Checks: [(String, () throws -> Void)] = [
     ("Bugs7Tests.optionCommandDeleteTakesLineAndChildren", { Bugs7Tests().optionCommandDeleteTakesLineAndChildren() }),
     ("Bugs7Tests.notesScrollPastTheirEnd", { Bugs7Tests().notesScrollPastTheirEnd() }),
     ("Bugs7Tests.cropKeepsShapeAndCenterWithModifiers", { Bugs7Tests().cropKeepsShapeAndCenterWithModifiers() }),
+    ("Bugs7Tests.emptyCodeLinesAreNumberedOnTheirBaseline", { Bugs7Tests().emptyCodeLinesAreNumberedOnTheirBaseline() }),
+    ("Bugs7Tests.tabsInCodeLineUpWithTheCode", { Bugs7Tests().tabsInCodeLineUpWithTheCode() }),
     ("Bugs7Tests.undoingJoinedGroupsPutsThemBack", { Bugs7Tests().undoingJoinedGroupsPutsThemBack() }),
     ("Bugs7Tests.smartChecklistsForOneNote", { Bugs7Tests().smartChecklistsForOneNote() }),
 ]
