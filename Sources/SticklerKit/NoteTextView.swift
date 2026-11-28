@@ -1049,6 +1049,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         if selectedAnswer != nil { selectedAnswer = nil; return }
         if !hasMarkedText(), filterOperations(typing: "") { return }
         if deleteBackwardAroundDone() { return }
+        if deleteAroundCollapsedSection(backward: true) { return }
         let sel = selectedRange()
         dashBulletCaret = nil
         if sel.length == 0, selectedRanges.count == 1, !hasMarkedText() {
@@ -1075,6 +1076,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
     public override func deleteForward(_ sender: Any?) {
         if selectedAnswer != nil { selectedAnswer = nil; return }
+        if deleteAroundCollapsedSection(backward: false) { return }
         let sel = selectedRange()
         if sel.length == 0, selectedRanges.count == 1, !hasMarkedText() {
             let prefix = linePrefix(containing: sel.location)

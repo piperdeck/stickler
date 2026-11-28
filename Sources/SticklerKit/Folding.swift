@@ -228,6 +228,43 @@ extension NoteTextView {
         onFoldChange?()
     }
 
+    /// The collapsed item whose line ends at `location` (its last character, before the line
+    /// break), with the lines nested under it. Headings and Done sections aren't items.
+    func collapsedSection(endingAt location: Int) -> (paragraph: NSRange, hidden: NSRange)? {
+        guard foldedRanges.count > 0 else { return nil }
+        return FoldParser.sections(in: ownedStorage).first { section in
+            let prefix = LineParser.parse(ns, paragraphRange: section.paragraph)
+            return prefix.contentEnd == location && !FoldParser.isDoneHeader(prefix, in: ownedStorage)
+                && HeadingParser.level(ns, prefix) == 0
+        }
+    }
+
+    /// Backspace at the end of a collapsed line works on the end of what it hides: the
+    /// section opens up and the caret goes to the end of its last line, for the delete to
+    /// carry on from there. A selection that takes in all of a collapsed line's text deletes
+    /// what's hidden under it as well. False when neither applies.
+    func deleteAroundCollapsedSection(backward: Bool) -> Bool {
+        guard selectedRanges.count == 1, !hasMarkedText() else { return false }
+        let sel = selectedRange()
+        if sel.length == 0 {
+            guard backward, let section = collapsedSection(endingAt: sel.location) else { return false }
+            let last = ns.paragraphRange(for: NSRange(location: NSMaxRange(section.hidden) - 1, length: 0))
+            let end = LineParser.parse(ns, paragraphRange: last).contentEnd
+            setCollapsed(false, [section.paragraph])
+            revealFolds(containing: [NSRange(location: end, length: 0)])
+            setSelectedRange(NSRange(location: end, length: 0))
+            return false
+        }
+        guard let section = collapsedSection(endingAt: NSMaxRange(sel)) else { return false }
+        let prefix = LineParser.parse(ns, paragraphRange: section.paragraph)
+        guard sel.location <= prefix.contentStart, prefix.contentRange.length > 0 else { return false }
+        // The line itself stays, emptied, keeping its line break; what was under it goes.
+        var end = NSMaxRange(section.hidden)
+        if end > 0, LineParser.isNewline(ns.character(at: end - 1)) { end -= 1 }
+        let range = NSRange(location: sel.location, length: end - sel.location)
+        return applyEdits([(range, "")], selection: NSRange(location: sel.location, length: 0))
+    }
+
     /// Expands every collapsed section that hides one of `ranges`' ends, outermost first, so
     /// whatever an edit just put there can be seen. Returns whether anything was expanded.
     @discardableResult

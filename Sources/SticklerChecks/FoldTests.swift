@@ -99,6 +99,46 @@ struct FoldTests {
         expect(e.view.collapsedParagraphs == [0])
     }
 
+    func backspaceAtEndOfCollapsedItemDeletesFromItsLastLine() {
+        let e = Editor()
+        e.load("• A\n\t• a1\n\t\t• a2\n• B")
+        e.view.toggleFold(atParagraph: 4)
+        e.view.toggleFold(atParagraph: 0)
+        e.select(3)
+        e.backspace()
+        // Both sections open, and the last letter of the last line under A goes.
+        expect(e.text == "• A\n\t• a1\n\t\t• a\n• B")
+        expect(e.view.foldedRanges.isEmpty && e.caret == 15)
+        // A heading's section stays shut.
+        let h = Editor()
+        h.load("# Top\nbody\n# Next")
+        h.view.toggleFold(atParagraph: 0)
+        h.select(5)
+        h.backspace()
+        expect(h.text == "# To\nbody\n# Next")
+    }
+
+    func deletingACollapsedLineDeletesWhatsUnderIt() {
+        let e = Editor()
+        e.load("• A\n\t• a1\n\t\t• a2\n• B")
+        e.view.toggleFold(atParagraph: 0)
+        // The line's text, from its start: the line stays, empty.
+        e.select(0, 3)
+        e.backspace()
+        expect(e.text == "\n• B")
+        e.load("• A\n\t• a1\n• B")
+        e.view.toggleFold(atParagraph: 0)
+        e.select(2, 1)
+        e.press(#selector(NSResponder.deleteForward(_:)))
+        expect(e.text == "• \n• B")
+        // Just part of it leaves the hidden lines alone.
+        e.load("• AB\n\t• a1\n• B")
+        e.view.toggleFold(atParagraph: 0)
+        e.select(3, 1)
+        e.backspace()
+        expect(e.text == "• A\n\t• a1\n• B" && e.view.collapsedParagraphs == [0])
+    }
+
     func movingCollapsedLineTakesSection() {
         let e = Editor()
         e.load("• A\n\t• a1\n• B")
@@ -214,6 +254,8 @@ let foldChecks: [(String, () throws -> Void)] = [
     ("FoldTests.selectingHiddenTextExpands", { FoldTests().selectingHiddenTextExpands() }),
     ("FoldTests.collapsedStateIsSaved", { try FoldTests().collapsedStateIsSaved() }),
     ("FoldTests.returnAtEndOfCollapsedLineAddsLineAfterSection", { FoldTests().returnAtEndOfCollapsedLineAddsLineAfterSection() }),
+    ("FoldTests.backspaceAtEndOfCollapsedItemDeletesFromItsLastLine", { FoldTests().backspaceAtEndOfCollapsedItemDeletesFromItsLastLine() }),
+    ("FoldTests.deletingACollapsedLineDeletesWhatsUnderIt", { FoldTests().deletingACollapsedLineDeletesWhatsUnderIt() }),
     ("FoldTests.movingCollapsedLineTakesSection", { FoldTests().movingCollapsedLineTakesSection() }),
     ("FoldTests.movingPastCollapsedSiblingHopsOverIt", { FoldTests().movingPastCollapsedSiblingHopsOverIt() }),
     ("FoldTests.movingIntoCollapsedSectionExpandsIt", { FoldTests().movingIntoCollapsedSectionExpandsIt() }),
