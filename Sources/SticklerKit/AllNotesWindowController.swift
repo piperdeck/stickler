@@ -545,7 +545,7 @@ final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSTo
                         sizeForItemAt indexPath: IndexPath) -> NSSize {
         switch layoutMode {
         case .grid:
-            return NoteGridItem.size
+            return NoteGridItem.size(forWidth: collectionView.bounds.width)
         case .list:
             let width = max(200, collectionView.bounds.width - 24)
             let note = results.indices.contains(indexPath.item) ? results[indexPath.item] : nil
@@ -1186,8 +1186,8 @@ final class AllNotesCollectionView: NSCollectionView {
     override func setFrameSize(_ newSize: NSSize) {
         let widthChanged = newSize.width != frame.width
         super.setFrameSize(newSize)
-        // List rows span the width.
-        if widthChanged, controller?.layoutMode == .list { collectionViewLayout?.invalidateLayout() }
+        // List rows span the width, and grid cards grow to fill their columns.
+        if widthChanged { collectionViewLayout?.invalidateLayout() }
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
@@ -1340,8 +1340,20 @@ class HoverView: NSView {
 /// A note as a card in the grid: the top of the note as it looks, on its own paper.
 final class NoteGridItem: NSCollectionViewItem {
     static let identifier = NSUserInterfaceItemIdentifier("NoteGridItem")
-    static let cardSize = NSSize(width: 190, height: 170)
-    static let size = NSSize(width: cardSize.width, height: cardSize.height + 34)
+    /// The smallest a card gets; cards grow from this to fill the row.
+    static let cardSize = NSSize(width: 180, height: 162)
+    static let captionHeight: CGFloat = 34
+    static let size = NSSize(width: cardSize.width, height: cardSize.height + captionHeight)
+
+    /// The size of each card in a grid `width` wide (less its insets and spacing), as many to
+    /// a row as fit, no wider than 1.4 times the smallest.
+    static func size(forWidth width: CGFloat) -> NSSize {
+        let inset: CGFloat = 40, spacing: CGFloat = 16
+        let room = width - inset
+        let columns = max(1, floor((room + spacing) / (cardSize.width + spacing)))
+        let cardWidth = min(cardSize.width * 1.4, max(cardSize.width, floor((room - spacing * (columns - 1)) / columns) - 1))
+        return NSSize(width: cardWidth, height: (cardWidth * cardSize.height / cardSize.width).rounded() + captionHeight)
+    }
 
     private let card = CardView()
     private let caption = NSTextField(labelWithString: "")
@@ -1364,7 +1376,7 @@ final class NoteGridItem: NSCollectionViewItem {
             card.topAnchor.constraint(equalTo: root.topAnchor),
             card.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             card.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            card.heightAnchor.constraint(equalToConstant: Self.cardSize.height),
+            card.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -Self.captionHeight),
             caption.topAnchor.constraint(equalTo: card.bottomAnchor, constant: 7),
             caption.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 4),
             caption.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -4),
@@ -1589,7 +1601,8 @@ final class NoteListItem: NSCollectionViewItem {
         self.note = note
         self.section = section
         swatch.image = NotePalette.swatch(note.color, diameter: 12)
-        let title = note.title
+        // Tags have a line of their own, so the title leaves them out.
+        let title = Self.withoutTags(note.title)
         titleLabel.stringValue = title.isEmpty ? "Untitled Note" : title
         titleLabel.textColor = title.isEmpty ? .secondaryLabelColor : .labelColor
         // Tags once each, whatever case they're written in.
@@ -1609,6 +1622,17 @@ final class NoteListItem: NSCollectionViewItem {
         buttons.onArchive = { [weak controller] in controller?.toggleArchived(id) }
         refresh()
         view.setAccessibilityLabel(titleLabel.stringValue)
+    }
+
+    /// `text` without its tags, unless that leaves nothing.
+    static func withoutTags(_ text: String) -> String {
+        let ns = text as NSString
+        var out = text
+        for span in TagParser.allSpans(ns).reversed() {
+            out = (out as NSString).replacingCharacters(in: span, with: "")
+        }
+        let trimmed = out.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return trimmed.isEmpty ? text : trimmed
     }
 
     private static func thumbnail(_ file: String) -> NSView {

@@ -698,6 +698,12 @@ struct AppTests {
         let image = NotePreviewRenderer.shared.image(of: note, appearance: NSAppearance(named: .aqua)!)
         expect(image != nil)
         expect(abs((image?.size.width ?? 0) - NotePreviewRenderer.renderWidth) < 1)
+        // List titles leave out tags, which have a line of their own.
+        expect(NoteListItem.withoutTags("Groceries #home and more") == "Groceries and more")
+        expect(NoteListItem.withoutTags("#home") == "#home")
+        // Grid cards fill their rows.
+        let size = NoteGridItem.size(forWidth: 700)
+        expect(size.width >= NoteGridItem.cardSize.width && 3 * size.width + 2 * 16 + 40 <= 700)
     }
 }
 
