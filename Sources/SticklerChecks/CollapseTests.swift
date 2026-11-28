@@ -159,16 +159,20 @@ struct CollapseTests {
         expect(!chrome.isCollapseBadgeShowing)
         controller.setTitleBarVisible(false, animated: false)
         expect(chrome.isCollapseBadgeShowing)
-        // Open for a peek without a title, the text is right under where it would sit, so it
-        // goes until the note is back down to its strip.
+        // Down to its strip it sits on the strip; open for a peek without a title, the text
+        // is right under it, so it sits on an island of the bar's color.
+        expect(chrome.visibleIslandFrames.isEmpty)
         controller.setPeeking(true, animated: false)
-        expect(!chrome.isCollapseBadgeShowing)
+        expect(chrome.isCollapseBadgeShowing && chrome.visibleIslandFrames.count == 1)
+        chrome.layoutSubtreeIfNeeded()
+        let island = chrome.visibleIslandFrames[0]
+        expect(island.maxY < chrome.bounds.maxY && island.maxY >= chrome.bounds.maxY - 8)
         controller.setPeeking(false, animated: false)
-        expect(chrome.isCollapseBadgeShowing)
-        // With a title, it stays while open for a peek too.
+        expect(chrome.isCollapseBadgeShowing && chrome.visibleIslandFrames.isEmpty)
+        // With a title, it stays while open for a peek too, with no island.
         controller.setTitle("Trip")
         controller.setPeeking(true, animated: false)
-        expect(chrome.isCollapseBadgeShowing)
+        expect(chrome.isCollapseBadgeShowing && chrome.visibleIslandFrames.isEmpty)
         controller.setCollapsed(false, animated: false)
         expect(!chrome.isCollapseBadgeShowing)
         window.close()
@@ -211,9 +215,17 @@ struct CollapseTests {
         expect(badges.count == 2)
         expect(Set(badges.map(\.alphaValue)).count == 1 && badges.allSatisfy { $0.contentTintColor == .secondaryLabelColor })
         expect(badges.contains { $0.image === bold.image } && badges.contains { $0.image === bar.pinButton.image })
-        // Without a title the text is right under where it would sit, so it goes.
+        // Without a title they sit on islands: one for the bold badge, another for the pin.
+        expect(chrome.visibleIslandFrames.isEmpty)
         controller.setTitle("")
-        expect(!chrome.isBadgeShowing(for: bold) && chrome.isBadgeShowing(for: bar.pinButton))
+        expect(chrome.isBadgeShowing(for: bold) && chrome.isBadgeShowing(for: bar.pinButton))
+        expect(chrome.visibleIslandFrames.count == 2)
+        // Bold and italic side by side share one.
+        controller.textView.toggleItalic(nil)
+        expect(chrome.isBadgeShowing(for: italic) && chrome.visibleIslandFrames.count == 2)
+        // The bar up, the islands go with the badges.
+        controller.setTitleBarVisible(true, animated: false)
+        expect(chrome.visibleIslandFrames.isEmpty)
         window.close()
     }
 

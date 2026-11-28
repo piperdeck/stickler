@@ -898,8 +898,14 @@ final class NoteChromeView: NSView {
     private var collapsed = false
 
     var palette = NotePalette.of(.yellow) {
-        didSet { bar.palette = palette }
+        didSet {
+            bar.palette = palette
+            islands.forEach { $0.color = palette.titleBar }
+        }
     }
+    /// On an open note without a title, its text runs right up under the bar, so the badges sit
+    /// on little islands of the bar's color: one for each run of them side by side.
+    private var islands: [BadgeIsland] = []
 
     /// The strip that brings up the bar: the top edge, or the whole title strip when the note
     /// has a title, since there's no editable text there to keep clickable.
@@ -946,15 +952,30 @@ final class NoteChromeView: NSView {
 
     private func badge(for button: BarButton) -> NSImageView? { badges[ObjectIdentifier(button)] }
 
-    /// Whether `button`'s badge belongs in the note while the bar is hidden. An open note
-    /// without a title has its text right under the bar, where a badge in its middle would sit
-    /// on top of it; there only the pin (out at the edge) shows, and the rest only while the
-    /// note is down to its strip.
+    /// Whether `button`'s badge belongs in the note while the bar is hidden.
     private func wantsBadge(_ button: BarButton) -> Bool {
         if button === bar.pinButton { return pinned }
-        guard hasTitle || isShowingStrip else { return false }
         if button === bar.collapseButton { return collapsed }
         return button.isActive && !button.isHidden
+    }
+
+    /// Whether the badges need islands under them: the note is open and has no title, so its
+    /// text is where they sit.
+    private var badgesNeedIslands: Bool { !hasTitle && !isShowingStrip }
+
+    /// The islands for the badges showing: each run of neighbouring buttons gets one, as tall
+    /// as the buttons, so there's a little room between it and the note's top edge.
+    private func islandFrames(for buttons: [BarButton]) -> [NSRect] {
+        let spots = buttons.map { convert($0.frame, from: bar) }.sorted { $0.minX < $1.minX }
+        var runs: [NSRect] = []
+        for spot in spots {
+            if let last = runs.last, spot.minX - last.maxX <= NoteTitleBar.spacing + 5 {
+                runs[runs.count - 1] = last.union(spot)
+            } else {
+                runs.append(spot)
+            }
+        }
+        return runs
     }
 
     override func layout() {
@@ -1036,6 +1057,7 @@ final class NoteChromeView: NSView {
     /// They crossfade with the bar's buttons, faint copy in as the button goes out and back,
     /// rather than one vanishing before the other appears, which flashed.
     func refreshBadges(animated: Bool = false) {
+        refreshIslands(animated: animated)
         for button in badgeButtons {
             guard let badge = badge(for: button) else { continue }
             let show = wantsBadge(button)
@@ -1058,6 +1080,35 @@ final class NoteChromeView: NSView {
     }
 
     static let badgeAlpha: CGFloat = 0.45
+
+    private func refreshIslands(animated: Bool) {
+        let frames = badgesNeedIslands ? islandFrames(for: badgeButtons.filter(wantsBadge)) : []
+        while islands.count < frames.count {
+            let island = BadgeIsland()
+            island.color = palette.titleBar
+            island.isHidden = true
+            // Under every badge.
+            if let lowest = subviews.first(where: { view in badges.values.contains { $0 === view } }) {
+                addSubview(island, positioned: .below, relativeTo: lowest)
+            } else {
+                addSubview(island)
+            }
+            islands.append(island)
+        }
+        let alpha: CGFloat = isBarVisible ? 0 : 1
+        for (i, island) in islands.enumerated() {
+            guard i < frames.count else { island.isHidden = true; continue }
+            island.frame = frames[i]
+            if island.isHidden {
+                island.alphaValue = animated ? 0 : alpha
+                island.isHidden = false
+            }
+            if animated { island.animator().alphaValue = alpha } else { island.alphaValue = alpha }
+        }
+    }
+
+    /// How many badge islands are showing, for checks.
+    var visibleIslandFrames: [NSRect] { islands.filter { !$0.isHidden && $0.alphaValue > 0 }.map(\.frame) }
 
     /// Whether `button`'s faint badge is showing (or fading in).
     func isBadgeShowing(for button: BarButton) -> Bool {
@@ -1467,6 +1518,19 @@ final class NoteTitleBar: NSView {
 
     override func mouseDown(with event: NSEvent) {
         window?.performDrag(with: event)
+    }
+}
+
+/// The rounded patch of title bar color under a run of badges on a note without a title.
+final class BadgeIsland: NSView {
+    var color: NSColor = .clear { didSet { needsDisplay = true } }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        color.setFill()
+        let radius = bounds.height / 2
+        NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
     }
 }
 
