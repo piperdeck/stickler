@@ -452,9 +452,58 @@ struct SmartChecklistTests {
         e.undo.undo()
         expect(e.checklist == ["[ ] c", "Done", "[x] b", ""])
     }
+
+    func returnAtTheEndOfADoneHeaderStartsALineBelowTheSection() {
+        let e = Editor.smart(["[ ] a", "[ ] b", "", "after"])
+        e.check(line: 0)
+        e.select(LineParser.parse(e.text as NSString, paragraphContaining: e.lineStart(1)).contentEnd)
+        e.returnKey()
+        e.type("x")
+        expect(e.checklist == ["[ ] b", "Done", "[x] a", "x", "", "after"])
+        // Open, too.
+        let f = Editor.smart(["[ ] a", "[ ] b"])
+        f.check(line: 0)
+        f.view.toggleFold(atParagraph: f.lineStart(1))
+        f.select(LineParser.parse(f.text as NSString, paragraphContaining: f.lineStart(1)).contentEnd)
+        f.returnKey()
+        f.type("x")
+        expect(f.checklist == ["[ ] b", "Done", "[x] a", "x", ""])
+    }
+
+    func indentingTheLineAfterADoneSectionKeepsItOut() {
+        let e = Editor.smart(["[ ] a", "[ ] b", "after"])
+        e.check(line: 0)
+        e.select(e.lineStart(3) + 2)
+        e.tab()
+        expect(e.checklist == ["[ ] b", "Done", "[x] a", "", "\tafter"])
+        expect(e.doneSections.count == 1 && NSMaxRange(e.doneSections[0].range) == e.lineStart(3))
+        // The section stays collapsed, and the caret stays in the text.
+        expect(e.view.foldedRanges.contains { NSLocationInRange(e.lineStart(2), $0) })
+        expect(e.caret == e.lineStart(4) + 3)
+    }
+
+    func clickingADoneItemLeavesTheCaretBe() {
+        let e = Editor.smart(["[ ] a", "[ ] b", "after"])
+        e.check(line: 0)
+        e.view.toggleFold(atParagraph: e.lineStart(1))
+        e.select(e.lineStart(3) + 2)
+        // While the button is down, and when it comes up, the caret doesn't go onto the item.
+        e.view.isTrackingClick = true
+        e.view.setSelectedRanges([NSValue(range: NSRange(location: e.lineStart(2) + 5, length: 0))], affinity: .downstream, stillSelecting: true)
+        expect(e.caret == e.lineStart(3) + 2)
+        e.view.setSelectedRanges([NSValue(range: NSRange(location: e.lineStart(2) + 5, length: 0))], affinity: .downstream, stillSelecting: false)
+        expect(e.caret == e.lineStart(3) + 2)
+        // Dragging across its text still selects it.
+        e.view.setSelectedRanges([NSValue(range: NSRange(location: e.lineStart(2) + 4, length: 1))], affinity: .downstream, stillSelecting: true)
+        expect(e.view.selectedRange() == NSRange(location: e.lineStart(2) + 4, length: 1))
+        e.view.isTrackingClick = false
+    }
 }
 
 @MainActor let smartChecklistChecks: [(String, () throws -> Void)] = [
+    ("SmartChecklistTests.returnAtTheEndOfADoneHeaderStartsALineBelowTheSection", { SmartChecklistTests().returnAtTheEndOfADoneHeaderStartsALineBelowTheSection() }),
+    ("SmartChecklistTests.indentingTheLineAfterADoneSectionKeepsItOut", { SmartChecklistTests().indentingTheLineAfterADoneSectionKeepsItOut() }),
+    ("SmartChecklistTests.clickingADoneItemLeavesTheCaretBe", { SmartChecklistTests().clickingADoneItemLeavesTheCaretBe() }),
     ("SmartChecklistTests.checkingMovesAnItemToACollapsedDoneSection", { try SmartChecklistTests().checkingMovesAnItemToACollapsedDoneSection() }),
     ("SmartChecklistTests.laterItemsGoToTheEndOfTheDoneSection", { SmartChecklistTests().laterItemsGoToTheEndOfTheDoneSection() }),
     ("SmartChecklistTests.checkingChecksEverythingUnderAnItem", { SmartChecklistTests().checkingChecksEverythingUnderAnItem() }),
@@ -482,5 +531,3 @@ struct SmartChecklistTests {
     ("SmartChecklistTests.theDeleteButtonDeletesAnItemAndWhatsUnderIt", { SmartChecklistTests().theDeleteButtonDeletesAnItemAndWhatsUnderIt() }),
     ("SmartChecklistTests.checkedItemsStayPutWithTheSettingOff", { SmartChecklistTests().checkedItemsStayPutWithTheSettingOff() }),
 ]
-
-

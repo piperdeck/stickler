@@ -17,6 +17,9 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …).
 - In a math block, a name followed by `=` shows no `err` while its value is still to be typed.
 - Typing a new number over the one in a maximum width or height picker types it, rather than leaving the field empty.
 - Settings tabs too tall for the screen scroll.
+- Return at the end of a Done header starts a new line below the section, collapsed or not, instead of doing nothing.
+- Indenting the line right after a Done section no longer pulls it into the section: an empty line goes between them.
+- Clicking an item in a Done section no longer shows the caret on it for a moment.
 
 ### Tweaks
 

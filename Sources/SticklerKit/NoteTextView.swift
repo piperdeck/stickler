@@ -83,6 +83,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     /// Set after an edit: once the selection has settled, any collapsed section it ended up
     /// inside is expanded.
     var pendingFoldReveal = false
+    /// While a plain click (or drag) in the text is being tracked.
+    var isTrackingClick = false
     let chevronView = FoldChevronView()
     /// Draws the bold or italic caret, which would be clipped to the text's margins if the
     /// text view drew it itself.
@@ -823,6 +825,18 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             insertWidget(.hr, replacing: NSRange(location: prefix.start, length: prefix.contentEnd - prefix.start))
             return
         }
+        if sel.length == 0, sel.location == prefix.contentEnd, smartChecklistsEnabled,
+           let section = SmartChecklists.doneSections(in: ownedStorage).first(where: { $0.header == prefix.start }) {
+            // Return at the end of a Done header (collapsed or not) starts a line below the
+            // whole section, since nothing can be typed in among its items.
+            let end = NSMaxRange(section.range)
+            let indent = String(repeating: "\t", count: prefix.indent)
+            let endsLine = end > 0 && LineParser.isNewline(ns.character(at: end - 1))
+            let line = endsLine ? indent + "\n" : "\n" + indent
+            let caret = endsLine ? end + prefix.indent : end + 1 + prefix.indent
+            applyEdits([(NSRange(location: end, length: 0), line)], selection: NSRange(location: caret, length: 0))
+            return
+        }
         if sel.length == 0, sel.location == prefix.contentEnd, isCollapsed(prefix.paragraphRange),
            let hidden = FoldParser.hiddenRange(ofParagraph: prefix.paragraphRange, in: ownedStorage) {
             // Return at the end of a collapsed line starts the next line after what it hides.
@@ -887,7 +901,14 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         if delta > 0, lines.contains(where: { $0.indent >= LineParser.maxIndent }) { NSSound.beep(); return }
         var edits: [(NSRange, String)] = []
         for prefix in lines {
-            if let edit = indentEdit(prefix, by: delta) { edits.append(edit) }
+            guard var edit = indentEdit(prefix, by: delta) else { continue }
+            if delta > 0, wouldJoinDoneSection(prefix, indentedBy: delta) {
+                // Indented, the line straight after a Done section would read as a note on its
+                // last item and be taken into it: an empty line keeps it out.
+                // (Every indent edit starts at the start of its line.)
+                edit.1 = "\n" + edit.1
+            }
+            edits.append(edit)
         }
         if edits.isEmpty { NSSound.beep(); return }
         applyEdits(edits, actionName: delta > 0 ? "Indent" : "Outdent")
@@ -1086,7 +1107,9 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             revealFolds(containing: adjusted.map(\.rangeValue))
         }
         adjusted = adjustingForFolds(adjusted, from: selectedRange())
-        if !stillSelecting { adjusted = keepingCaretOffDoneItems(adjusted, from: selectedRange().location) }
+        if !stillSelecting || isTrackingClick {
+            adjusted = keepingCaretOffDoneItems(adjusted, from: selectedRanges, byMouse: isTrackingClick)
+        }
         if adjusted.count == 1, let r = adjusted.first?.rangeValue, r.length == 0, r.location <= ns.length {
             let prefix = linePrefix(containing: r.location)
             if prefix.length > 0, r.location >= prefix.start, r.location < prefix.contentStart {
@@ -1252,6 +1275,9 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             addCursor(with: event)
             return
         }
+        // AppKit's own click-and-drag tracking runs inside this call, until the button comes up.
+        isTrackingClick = true
+        defer { isTrackingClick = false }
         super.mouseDown(with: event)
     }
 
