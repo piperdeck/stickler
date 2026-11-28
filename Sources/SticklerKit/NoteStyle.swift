@@ -409,7 +409,16 @@ enum NoteStyler {
         let blocks = known ?? CodeParser.fencedBlocks(ns)
         let start = min(range.location, ns.length)
         let length = min(range.length, ns.length - start)
-        let full = ns.paragraphRange(for: NSRange(location: start, length: length))
+        var full = ns.paragraphRange(for: NSRange(location: start, length: length))
+        // A change on one line of highlighted code can recolor the lines after it (an
+        // unclosed string), so the whole block is restyled.
+        let highlighted = blocks.filter { block in
+            NSIntersectionRange(block, full).length > 0 || NSLocationInRange(full.location, block)
+        }.filter { block in
+            let fence = ns.paragraphRange(for: NSRange(location: block.location, length: 0))
+            return SyntaxHighlighter.language(ofFence: ns, paragraph: fence).map(SyntaxHighlighter.shared.knows) ?? false
+        }
+        for block in highlighted { full = NSUnionRange(full, block) }
         var loc = full.location
         while loc < NSMaxRange(full) {
             let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
@@ -419,6 +428,7 @@ enum NoteStyler {
                            endsCodeBlock: block.map { NSMaxRange(para) >= NSMaxRange($0) } ?? false)
             loc = NSMaxRange(para)
         }
+        for block in highlighted { SyntaxHighlighter.highlight(storage, block: block) }
     }
 
     /// What code is never formatted with.

@@ -422,6 +422,8 @@ struct SettingsTests {
         settings.autoPairs = true
         settings.allowSpellcheck = true
         settings.smartChecklists = false
+        settings.autoPairsOff = []
+        settings.codeLineNumbers = true
         settings.defaultNoteSize = NoteWindowController.defaultSize
     }
 

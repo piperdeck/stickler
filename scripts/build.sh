@@ -49,6 +49,9 @@ if [ -n "$VERSION_BRANCH" ]; then
     echo "▸ Version $VERSION_BRANCH ($(git rev-list --count HEAD))"
 fi
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+# highlight.js, which colors code blocks that name their language (BSD-3-Clause).
+cp Resources/highlight/highlight.js Resources/highlight/LICENSE "$APP/Contents/Resources/"
+mv "$APP/Contents/Resources/LICENSE" "$APP/Contents/Resources/highlight.js-LICENSE"
 
 # SwiftPM records the deployment target as the SDK version, and AppKit uses that version to
 # decide which look to give the app: anything before 26 gets the old, pre-Liquid Glass look,

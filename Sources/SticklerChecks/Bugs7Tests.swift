@@ -1,0 +1,130 @@
+import AppKit
+@testable import SticklerKit
+
+/// Syntax highlighting, line numbers, the quote and bracket pairs one by one, and smart
+/// checklists for one note.
+@MainActor
+struct Bugs7Tests {
+    let app = AppTests()
+    let settings = Settings.shared
+
+    func color(_ e: Editor, at index: Int) -> NSColor? { e.attribute(.foregroundColor, at: index) as? NSColor }
+
+    func namedLanguageIsHighlighted() {
+        let e = Editor()
+        e.load("```swift\nlet x = \"hi\" // note\n```")
+        let ns = e.text as NSString
+        expect(color(e, at: ns.range(of: "let").location) == SyntaxHighlighter.keyword)
+        expect(color(e, at: ns.range(of: "\"hi\"").location + 1) == SyntaxHighlighter.string)
+        expect(color(e, at: ns.range(of: "// note").location + 3) == SyntaxHighlighter.comment)
+        // Plain names keep the code's own color.
+        expect(color(e, at: ns.range(of: "x =").location) == Theme.text)
+    }
+
+    func unnamedOrUnknownLanguageIsPlain() {
+        for fence in ["```", "```nosuchlanguage"] {
+            let e = Editor()
+            e.load(fence + "\nlet x = \"hi\"\n```")
+            let ns = e.text as NSString
+            expect(color(e, at: ns.range(of: "let").location) == Theme.text)
+        }
+    }
+
+    func editingRecolorsLaterLines() {
+        let e = Editor()
+        e.view.autoPairsEnabled = false
+        e.load("```python\nx = 1\ny = 2\n```")
+        let ns = { e.text as NSString }
+        expect(color(e, at: ns().range(of: "2").location) == SyntaxHighlighter.number)
+        // Opening a triple-quoted string on the first line makes the next line part of it.
+        e.select(ns().range(of: "x = 1").location)
+        e.type("\"\"\"")
+        expect(color(e, at: ns().range(of: "2").location) == SyntaxHighlighter.string)
+    }
+
+    func aliasesWork() {
+        expect(SyntaxHighlighter.shared.knows("js") && SyntaxHighlighter.shared.knows("py")
+               && SyntaxHighlighter.shared.knows("haskell") && !SyntaxHighlighter.shared.knows("nope"))
+    }
+
+    func codeBlocksLeaveRoomForLineNumbers() {
+        defer { settings.codeLineNumbers = true }
+        settings.codeLineNumbers = true
+        let numbered = NoteStyle(fontSize: 14)
+        settings.codeLineNumbers = false
+        let plain = NoteStyle(fontSize: 14)
+        let a = numbered.paragraphStyle(indent: 0, hasMarker: false, inCodeBlock: true)
+        let b = plain.paragraphStyle(indent: 0, hasMarker: false, inCodeBlock: true)
+        expect(plain.codeGutter == 0 && numbered.codeGutter > 0)
+        expect(a.firstLineHeadIndent == b.firstLineHeadIndent + numbered.codeGutter)
+        // Text outside code isn't moved.
+        expect(numbered.paragraphStyle(indent: 0, hasMarker: false).firstLineHeadIndent == 0)
+    }
+
+    func pairsTurnOffOneByOne() {
+        defer { settings.autoPairsOff = [] }
+        settings.autoPairsOff = [.parentheses, .angleBrackets]
+        expect(!settings.autoPairs(.parentheses) && settings.autoPairs(.brackets))
+        let e = Editor()
+        e.view.autoPairOpeners = settings.autoPairOpeners
+        e.type("(")
+        expect(e.text == "(")
+        e.type(" [")
+        expect(e.text == "( []")
+        e.type("] <")
+        expect(e.text == "( [] <")
+        settings.autoPairs = false
+        expect(settings.autoPairOpeners.isEmpty)
+        settings.autoPairs = true
+    }
+
+    func angleBracketsPair() {
+        let e = Editor()
+        e.type("<")
+        expect(e.text == "<>" && e.caret == 1)
+        e.type("b>")
+        expect(e.text == "<b>" && e.caret == 3)
+    }
+
+    func smartChecklistsForOneNote() {
+        defer { settings.smartChecklists = false; app.cleanUp() }
+        let notes = app.makeNotes()
+        notes.store.load()
+        let controller = notes.newNote()
+        settings.smartChecklists = false
+        controller.applySettings()
+        expect(!controller.textView.smartChecklistsEnabled)
+        controller.setSmartChecklists(true)
+        expect(controller.textView.smartChecklistsEnabled && controller.note.smartChecklists == true)
+        // Settings no longer decide for this note…
+        settings.smartChecklists = false
+        controller.applySettings()
+        expect(controller.textView.smartChecklistsEnabled)
+        controller.setSmartChecklists(false)
+        settings.smartChecklists = true
+        controller.applySettings()
+        expect(!controller.textView.smartChecklistsEnabled)
+        // …until it goes back to them.
+        controller.setSmartChecklists(nil)
+        expect(controller.textView.smartChecklistsEnabled)
+        let menu = controller.smartChecklistsMenu()
+        expect(menu.items.first?.state == .on && menu.items.first?.title == "Use Global Setting (On)")
+        // The choice is saved with the note.
+        controller.setSmartChecklists(false)
+        let data = try! JSONEncoder().encode(controller.note)
+        expect(try! JSONDecoder().decode(Note.self, from: data).smartChecklists == false)
+        controller.window?.close()
+    }
+}
+
+@MainActor
+let bugs7Checks: [(String, () throws -> Void)] = [
+    ("Bugs7Tests.namedLanguageIsHighlighted", { Bugs7Tests().namedLanguageIsHighlighted() }),
+    ("Bugs7Tests.unnamedOrUnknownLanguageIsPlain", { Bugs7Tests().unnamedOrUnknownLanguageIsPlain() }),
+    ("Bugs7Tests.editingRecolorsLaterLines", { Bugs7Tests().editingRecolorsLaterLines() }),
+    ("Bugs7Tests.aliasesWork", { Bugs7Tests().aliasesWork() }),
+    ("Bugs7Tests.codeBlocksLeaveRoomForLineNumbers", { Bugs7Tests().codeBlocksLeaveRoomForLineNumbers() }),
+    ("Bugs7Tests.pairsTurnOffOneByOne", { Bugs7Tests().pairsTurnOffOneByOne() }),
+    ("Bugs7Tests.angleBracketsPair", { Bugs7Tests().angleBracketsPair() }),
+    ("Bugs7Tests.smartChecklistsForOneNote", { Bugs7Tests().smartChecklistsForOneNote() }),
+]
