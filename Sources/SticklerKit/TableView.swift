@@ -469,7 +469,7 @@ final class TableView: NSView {
             background.color.setFill()
             rect.fill()
         }
-        if let picture = block.image {
+        if let picture = block.currentImage {
             picture.draw(in: rect, from: block.sourceRect, operation: .sourceOver, fraction: 1, respectFlipped: true,
                          hints: [.interpolation: NSImageInterpolation.high.rawValue])
         } else {
@@ -483,6 +483,28 @@ final class TableView: NSView {
     }
 
     private var imageBlocks: [TableImage: ImageBlock] = [:]
+
+    /// The cells holding animated images (GIFs, say), with the images.
+    var animatedImages: [(Cell, ImageBlock)] {
+        var found: [(Cell, ImageBlock)] = []
+        for (r, row) in content.images.enumerated() {
+            for (c, image) in row.enumerated() {
+                guard let image else { continue }
+                let block = imageBlock(for: image)
+                if block.animation != nil { found.append((Cell(row: r, column: c), block)) }
+            }
+        }
+        return found
+    }
+
+    /// Redraws each animated image in the table that's due a new frame.
+    func advanceImageAnimation(at now: CFTimeInterval) {
+        for (cell, block) in animatedImages where !block.isBeingCropped {
+            guard let animation = block.animation, animation.frameIndex(at: now) != block.frameShown,
+                  let rect = imageRect(of: cell) else { continue }
+            setNeedsDisplay(rect)
+        }
+    }
 
     /// The image as one in the note's text, kept for drawing (which caches the cropped image).
     func imageBlock(for image: TableImage) -> ImageBlock {
@@ -1261,6 +1283,13 @@ final class TableView: NSView {
                 activate(cell)
                 trackCellSelection(anchor: cell, from: event)
             }
+        // A double-click on the border puts the size back to the automatic one.
+        case .columnEdge(let column) where event.clickCount == 2:
+            guard content.columnWidths[column] != nil else { return }
+            update("Column Width") { $0.columnWidths[column] = nil }
+        case .rowEdge(let row) where event.clickCount == 2:
+            guard content.rowHeights[row] != nil else { return }
+            update("Row Height") { $0.rowHeights[row] = nil }
         case .columnEdge(let column):
             trackResize(column: column, row: nil, from: event)
         case .rowEdge(let row):
@@ -2177,6 +2206,11 @@ final class TableCellEditor: NSTextView {
         case .text(let text, let plain):
             if let grid = TableView.grid(from: text), let table, let cell = table.active {
                 table.pasteCells(grid, at: cell)
+            } else if case let chipped = Self.chipping(Self.singleLine(text.string)), chipped.containsAttachments {
+                // An address on its own, and links (which come as Markdown), become chips, as
+                // they do in a note. Like `TableContent.setPasted`, that leaves bold and italic behind.
+                insertChipped(chipped)
+                table?.lookUpMissing(in: NoteDocument.links(in: chipped))
             } else if plain {
                 insertText(Self.singleLine(text.string), replacementRange: selectedRange())
             } else {

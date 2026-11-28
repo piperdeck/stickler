@@ -289,6 +289,20 @@ struct AppTests {
         used.window!.endSheet(sheet)
     }
 
+    func themeSettingSetsTheAppsAppearance() {
+        let defaults = UserDefaults(suiteName: "stickler-test-\(UUID().uuidString)")!
+        let settings = Settings(defaults: defaults)
+        defer { NSApp.appearance = nil }
+        expect(settings.theme == .system)
+        settings.theme = .dark
+        expect(NSApp.appearance?.name == .darkAqua)
+        settings.theme = .light
+        expect(NSApp.appearance?.name == .aqua)
+        settings.theme = .system
+        expect(NSApp.appearance == nil)
+        expect(Settings(defaults: defaults).theme == .system)
+    }
+
     func settingsWindowOpensFullyOnScreen() {
         let controller = SettingsWindowController.shared
         controller.show()
@@ -297,25 +311,39 @@ struct AppTests {
         guard let window = controller.window, let visible = window.screen?.visibleFrame else { return expect(false) }
         expect(window.frame.height > 200)
         expect(visible.contains(window.frame))
-        // Both tabs fit on screen too. Switching eases the window to the new size, keeping its
-        // top edge, rather than snapping to it.
+        expect(window.styleMask.contains(.resizable))
+        // Switching eases the window to the new tab's size, keeping its top edge, rather than
+        // snapping to it; but a taller tab doesn't make the window grow, and scrolls instead.
         let general = window.frame
-        controller.show(tab: "Widgets")
-        expect(window.frame == general)
-        wait(0.5)
-        let widgets = window.frame
-        expect(widgets.maxY == general.maxY)
-        expect(visible.contains(widgets))
-        // On a short screen both tabs are cut to its height, so there's no change of size to ease.
-        let bothFillScreen = widgets.height == visible.height && general.height == visible.height
-        expect(widgets.height > 150 && (bothFillScreen || widgets.height != general.height))
-        controller.show(tab: "General")
-        wait(0.08)
-        if !bothFillScreen {
-            expect(window.frame.height > min(widgets.height, general.height) && window.frame.height < max(widgets.height, general.height))
+        for tab in ["Export", "Appearance", "Widgets"] {
+            let before = window.frame
+            controller.show(tab: tab)
+            expect(window.frame == before)
+            wait(0.5)
+            expect(window.frame.maxY == general.maxY)
+            expect(window.frame.height <= general.height && window.frame.height > 150)
+            expect(visible.contains(window.frame))
         }
+        let widgets = window.frame
+        controller.show(tab: "General")
         wait(0.5)
         expect(window.frame == general)
+        // Made shorter by hand, it stays that short; a short tab still shrinks it to fit.
+        var shorter = general
+        shorter.size.height -= 60
+        shorter.origin.y += 60
+        window.setFrame(shorter, display: false)
+        NotificationCenter.default.post(name: NSWindow.didEndLiveResizeNotification, object: window)
+        controller.show(tab: "Widgets")
+        wait(0.5)
+        expect(window.frame.height == min(shorter.height, widgets.height))
+        expect(window.contentMaxSize.height >= window.contentRect(forFrameRect: window.frame).height)
+        controller.show(tab: "General")
+        wait(0.5)
+        expect(window.frame.height == shorter.height)
+        // Put back for the next check.
+        window.setFrame(general, display: false)
+        NotificationCenter.default.post(name: NSWindow.didEndLiveResizeNotification, object: window)
     }
 
     func clickingCircleTogglesCheckbox() {
@@ -509,6 +537,7 @@ let appChecks: [(String, () throws -> Void)] = [
     ("AppTests.windowCycleVisitsEveryWindowInTurn", { AppTests().windowCycleVisitsEveryWindowInTurn() }),
     ("AppTests.closingANoteFocusesTheOneUsedBefore", { AppTests().closingANoteFocusesTheOneUsedBefore() }),
     ("AppTests.windowWithASheetStaysInUse", { AppTests().windowWithASheetStaysInUse() }),
+    ("AppTests.themeSettingSetsTheAppsAppearance", { AppTests().themeSettingSetsTheAppsAppearance() }),
     ("AppTests.settingsWindowOpensFullyOnScreen", { AppTests().settingsWindowOpensFullyOnScreen() }),
     ("AppTests.clickingCircleTogglesCheckbox", { AppTests().clickingCircleTogglesCheckbox() }),
     ("AppTests.undoStepsThroughRealEventGroups", { AppTests().undoStepsThroughRealEventGroups() }),
@@ -517,3 +546,4 @@ let appChecks: [(String, () throws -> Void)] = [
     ("AppTests.titleBarShowsOnlyWhenPointerIsAtTheTop", { AppTests().titleBarShowsOnlyWhenPointerIsAtTheTop() }),
     ("AppTests.archiveSearchFiltersNotes", { AppTests().archiveSearchFiltersNotes() }),
 ]
+

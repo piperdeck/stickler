@@ -725,8 +725,8 @@ final class ImageWidthPicker: NSViewController, NSTextFieldDelegate, NSPopoverDe
         let formatter = NumberFormatter()
         formatter.numberStyle = .none
         formatter.allowsFloats = false
-        formatter.minimum = NSNumber(value: range.lowerBound)
-        formatter.maximum = NSNumber(value: range.upperBound)
+        // No minimum or maximum: with them, typing over the number refused its first digit (as
+        // too small), leaving the field empty. The value is kept within range when it's applied.
         field.formatter = formatter
         field.integerValue = initial
         field.alignment = .right

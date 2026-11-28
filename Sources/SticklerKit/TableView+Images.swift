@@ -123,7 +123,7 @@ extension TableView {
         for (i, background) in NoteImage.Background.allCases.enumerated() {
             let item = add(background.displayName, #selector(setCellImageBackground(_:)), tag: i, on: image.background == background,
                            to: backgrounds)
-            item.image = NoteTextView.swatch(background.color)
+            item.showInTitle(NoteTextView.swatch(background.color))
         }
         menu.addItem(withTitle: "Background", action: nil, keyEquivalent: "").submenu = backgrounds
         menu.addItem(.separator())

@@ -19,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillFinishLaunching(_ notification: Notification) {
         NSWindow.allowsAutomaticWindowTabbing = false
         NSApp.mainMenu = MainMenu.build()
+        Settings.shared.applyTheme()
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -280,7 +281,7 @@ enum MainMenu {
         for color in NoteColor.allCases {
             let entry = item(color.displayName, #selector(NoteWindowController.setNoteColor(_:)), "", [])
             entry.representedObject = color.rawValue
-            entry.image = NotePalette.swatch(color)
+            entry.showInTitle(NotePalette.swatch(color))
             menu.addItem(entry)
         }
         return menu

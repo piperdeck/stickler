@@ -21,6 +21,43 @@ struct TableImageTests {
         try body(pb)
     }
 
+    /// A two-frame GIF, red then blue, a tenth of a second each.
+    static func animatedGIF() throws -> Data {
+        let data = NSMutableData()
+        let destination = try require(CGImageDestinationCreateWithData(data, UTType.gif.identifier as CFString, 2, nil))
+        for color in [NSColor.systemRed, .systemBlue] {
+            let frame = try require(NSBitmapImageRep(data: ImageTests.png(width: 4, height: 4, color: color))?.cgImage)
+            let delay = [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: 0.1]] as CFDictionary
+            CGImageDestinationAddImage(destination, frame, delay)
+        }
+        expect(CGImageDestinationFinalize(destination))
+        return data as Data
+    }
+
+    /// A GIF in a cell plays, as it does in the note.
+    func animatedImagesPlayInCells() throws {
+        let gif = try require(ImageStore.shared.add(Self.animatedGIF(), type: .gif))
+        let e = Editor()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 400), styleMask: [.titled], backing: .buffered, defer: true)
+        window.contentView = e.view
+        defer { window.close() }
+        e.loadWithTable("@table", cells: [["a", "b"]])
+        let table = try require(e.table)
+        expect(e.view.imageAnimator.timer == nil)
+        e.event { table.putImages([TableImage(file: gif)], at: e.cell(0, 1), actionName: "Paste Image") }
+        expect(table.animatedImages.map(\.0) == [e.cell(0, 1)])
+        expect(e.view.imageAnimator.timer != nil)
+        // Drawing it shows the frame that's due.
+        let block = table.animatedImages[0].1
+        block.frameShown = -1
+        let rep = try require(table.bitmapImageRepForCachingDisplay(in: table.bounds))
+        table.cacheDisplay(in: table.bounds, to: rep)
+        expect(block.frameShown >= 0)
+        // Taken out, the clock stops.
+        e.undo.undo()
+        expect(table.animatedImages.isEmpty && e.view.imageAnimator.timer == nil)
+    }
+
     func imagesStayWithTheirCells() throws {
         let image = TableImage(file: try file(4, 4))
         var t = TableContent(cells: [["a", "b"], ["c", "d"]])
@@ -229,10 +266,10 @@ struct TableImageTests {
         expect(!titles.contains("Maximum Width…") && !titles.contains("Fill Width") && !titles.contains("Align Left"))
         expect(titles.contains("Copy Image") && titles.contains("Save Image…") && titles.contains("Delete Image"))
         expect(!titles.contains("Remove Crop"))
-        let dark = try require(menu.item(withTitle: "Background")?.submenu?.item(withTitle: "Dark Gray"))
+        let dark = try require(menu.item(withPlainTitle: "Background")?.submenu?.item(withPlainTitle: "Dark Gray"))
         e.event { table.setCellImageBackground(dark) }
         expect(table.content.image(row: 0, column: 1)?.background == .dark)
-        e.event { table.deleteCellImage(try? require(menu.item(withTitle: "Delete Image"))) }
+        e.event { table.deleteCellImage(try? require(menu.item(withPlainTitle: "Delete Image"))) }
         expect(table.content.allImages.isEmpty)
         e.undo.undo()
         expect(table.content.image(row: 0, column: 1)?.background == .dark)
@@ -251,7 +288,7 @@ struct TableImageTests {
         e.event { table.activate(cell) }
         let menu = NSMenu()
         table.addImageItems(to: menu, for: cell)
-        expect(menu.item(withTitle: "Crop") != nil && menu.item(withTitle: "Remove Crop") == nil)
+        expect(menu.item(withPlainTitle: "Crop") != nil && menu.item(withPlainTitle: "Remove Crop") == nil)
         let shown = e.view.convert(try require(table.imageRect(of: cell)), from: table)
         let aspect = image.aspect
         // Crop mode shows the whole image where it is, and the cell leaves it to the overlay.
@@ -276,7 +313,7 @@ struct TableImageTests {
         expect(table.active == cell)
         let cropMenu = NSMenu()
         table.addImageItems(to: cropMenu, for: cell)
-        expect(cropMenu.item(withTitle: "Remove Crop") != nil)
+        expect(cropMenu.item(withPlainTitle: "Remove Crop") != nil)
         e.undo.undo()
         expect(table.content.image(row: 0, column: 1)?.crop == nil)
     }
@@ -345,14 +382,14 @@ struct TableImageTests {
         let rect = try require(table.imageRect(of: imageCell))
         e.event { table.activate(imageCell) }
         let menu = try require(table.editor.menu(for: rightClick(at: NSPoint(x: rect.midX, y: rect.midY))))
-        expect(menu.item(withTitle: "Crop") != nil && menu.item(withTitle: "Insert Row Above") != nil)
+        expect(menu.item(withPlainTitle: "Crop") != nil && menu.item(withPlainTitle: "Insert Row Above") != nil)
         // And a text cell's offers its text items, then the row's and column's.
         let textRect = table.rect(of: e.cell(0, 0))
         e.event { table.activate(e.cell(0, 0)) }
         let textMenu = try require(table.editor.menu(for: rightClick(at: NSPoint(x: textRect.midX, y: textRect.midY))))
-        expect(textMenu.item(withTitle: "Insert Column Right") != nil && textMenu.item(withTitle: "Delete Table") != nil)
+        expect(textMenu.item(withPlainTitle: "Insert Column Right") != nil && textMenu.item(withPlainTitle: "Delete Table") != nil)
         // The only row can't be deleted, though this menu turns its items on itself.
-        expect(textMenu.item(withTitle: "Delete Row")?.action == nil)
+        expect(textMenu.item(withPlainTitle: "Delete Row")?.action == nil)
         // ⌘ over the image's edge shows the cursor for cropping it; not without ⌘, nor inside it.
         let edge = NSPoint(x: rect.maxX, y: rect.midY)
         expect(table.specialCursor(at: edge, modifiers: .command) != nil)
@@ -438,6 +475,7 @@ struct TableImageTests {
 @MainActor
 let tableImageChecks: [(String, () throws -> Void)] = [
     ("TableImageTests.imagesStayWithTheirCells", { try TableImageTests().imagesStayWithTheirCells() }),
+    ("TableImageTests.animatedImagesPlayInCells", { try TableImageTests().animatedImagesPlayInCells() }),
     ("TableImageTests.savesAndLoads", { try TableImageTests().savesAndLoads() }),
     ("TableImageTests.imagesFillTheirColumn", { try TableImageTests().imagesFillTheirColumn() }),
     ("TableImageTests.pastingPutsTheImageInTheCell", { try TableImageTests().pastingPutsTheImageInTheCell() }),

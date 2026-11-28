@@ -60,7 +60,7 @@ scripts/build.sh install    # also copies it to /Applications
 | Select several cells, rows or columns | Drag across cells, Shift-click a cell, or press Shift and an arrow in a cell whose text is all selected. Click a row or column's grab handle to select it (Shift-click for more). Delete empties the selected cells; ⌘C and ⌘X copy them as tab-separated text |
 | Bold, italic, strikethrough, highlight or code in a table | ⌘B, ⌘I, ⇧⌘X and ⇧⌘H (or the title bar and Format menu, or right-click ▸ Format) format the selected text in a cell, or what you type next; with several cells selected, they format all of their text. ⌘\\ (Clear Formatting) takes it all off again. Type `` ` `` around text, or select it and type `` ` ``, for code (or ⌥⌘C) |
 | Move a row or column | ⌃⌥⌘ and an arrow, or drag its grab handle |
-| Resize a column or row | Drag the right edge of a column's handle or the lower edge of a row's, or ⌃⌘ and an arrow |
+| Resize a column or row | Drag the right edge of a column's handle or the lower edge of a row's, or ⌃⌘ and an arrow. Double-click the edge to put it back to its automatic size |
 | Freeze rows or columns, insert or delete them, set a maximum size | Right-click a grab handle |
 | Horizontal rule | Type `---` on its own line and press Return (or type `:hr`) |
 | Code block | Type ```` ``` ```` on its own line and press Return, or select whole lines and type `` ` `` |
@@ -119,18 +119,24 @@ In a table, ⌘-click puts another cursor in a cell (the one you're typing in, o
 
 ## Settings
 
-Stickler ▸ Settings… (⌘,) has three sections. **General** holds:
+Stickler ▸ Settings… (⌘,) has four sections. The window can be made taller or shorter by hand, and switching to a longer section doesn't make it grow: a section taller than the window (or the screen) scrolls. **General** holds:
 
+- **Auto-hide title bars** (on by default): turned off, every note keeps its title bar showing, with the text starting below it.
+- **Automatically close quotation marks and brackets** (on by default): quotation marks, brackets and backticks close themselves as you type. With Edit ▸ Substitutions ▸ Smart Quotes on, quotation marks pair as curly ones (except in code).
+- **Allow spell checking** (on by default): spelling is checked, and corrected if macOS is set to, as you type.
+- **Smart checklists** (off by default): checking an item checks everything under it and moves it all to a Done section at the end of its checklist.
+
+**Appearance** holds:
+
+- **Appearance**: light, dark, or matching the system (the default).
 - **Fonts**: the families used for sans-serif, serif and monospaced notes, and for code. Each defaults to the system face.
 - **New Notes**: the font, text size, size and color a new note starts with. ⌘0 resets a note's text to this size. The size is the note's width and height in points: type them, nudge them with the arrows (10 points a click), or click **Size by Dragging…** for a stand-in note in the new-note color that sets them as you drag its edges, showing its size as it goes. Done (or Return or Escape) puts it away. A new note never starts bigger than the screen it's on.
-- **Auto-hide title bars** (on by default): turned off, every note keeps its title bar showing, with the text starting below it.
-- **Smart quotes and brackets** (on by default): brackets, quotes and backticks close themselves as you type.
-- **Allow spell checking** (on by default): spelling is checked, and corrected if macOS is set to, as you type.
-- **Date Stamps**: how `:now` and `:today` are written when copied to other apps or exported: ISO 8601 (`2026-11-19 14:30`, the default), ISO 8601 with the weekday (`2026-11-19 Thu 14:30`, as Org mode writes them), ISO 8601 with seconds and time zone (`2026-11-19T14:30:00-08:00`), the system's short, medium or long style, or patterns of your own (`dd.MM.yyyy HH:mm`).
 
 **Widgets** holds aliases: other names to type after the colon for each widget and for tables, separated by commas (`total, add` for `:sum`, say). Aliases are offered in the `:` list alongside the real names, and a pasted line that spells one makes the widget. An alias can't be a widget's own name, and only the first widget to claim a name gets it.
 
 It also holds **Numbered Lists**: how a new numbered list looks at the first three levels of indentation (numbers, then letters, then roman numerals, each with a dot and a background, to begin with). Deeper levels take turns with these. A list whose look has been changed by clicking one of its numbers keeps its own.
+
+And it holds **Date Stamps**: how `:now` and `:today` are written when copied to other apps or exported: ISO 8601 (`2026-11-19 14:30`, the default), ISO 8601 with the weekday (`2026-11-19 Thu 14:30`, as Org mode writes them), ISO 8601 with seconds and time zone (`2026-11-19T14:30:00-08:00`), the system's short, medium or long style, or patterns of your own (`dd.MM.yyyy HH:mm`).
 
 **Export** holds where the stylesheet for PDF and HTML export is (`~/.stickler/stickler-pdf.css` to begin with): type a path, or click **Choose…** for a CSS file, or a folder to make one in. **Show in Finder** shows it, making it first if it isn't there.
 

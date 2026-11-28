@@ -8,7 +8,21 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …).
 
 ## Unreleased
 
+### Bugs
+
+- Color swatches show in the note color and highlight color menus, and the image Background menus, on Macs set to leave images out of menus.
+- A link pasted into a table cell with ⌘V becomes a chip, and the caret comes back to the cell, after the chip, once the link editor closes.
+- Animated GIFs play in table cells.
+- With macOS's Smart Quotes on, quotation marks pair as curly ones (straight in code), so the caret stays between them.
+- In a math block, a name followed by `=` shows no `err` while its value is still to be typed.
+- Typing a new number over the one in a maximum width or height picker types it, rather than leaving the field empty.
+- Settings tabs too tall for the screen scroll.
+
 ### Tweaks
+
+- Settings has an Appearance tab: light, dark or matching the system, with Fonts and New Notes moved there, and Date Stamps moved to Widgets. The window can be made taller or shorter, and doesn't grow when switching to a longer tab.
+- The pairing setting is now called "Automatically close quotation marks and brackets".
+- Double-clicking the edge of a column's or row's grab handle puts it back to its automatic size.
 
 - A collapse chevron on an indented line sits on its thread line, the tip of an open one on the line, and the thread line leaves the same room above and below it.
 - The right-click menu starts with Format, which now holds Highlight, with its colors (and Remove Highlight) under Highlight Color just below it. Right-clicking a highlight without selecting it still recolors or removes all of it, from Format ▸ Highlight Color.

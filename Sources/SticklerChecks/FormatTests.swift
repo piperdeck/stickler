@@ -141,7 +141,7 @@ struct FormatTests {
         // It's in the Format menu, with ⌘\, and on right-clicking, just after the Format submenu.
         let main = MainMenu.build()
         let format = try require(main.items.first { $0.submenu?.title == "Format" }?.submenu)
-        let entry = try require(format.item(withTitle: "Clear Formatting"))
+        let entry = try require(format.item(withPlainTitle: "Clear Formatting"))
         expect(entry.keyEquivalent == "\\" && entry.keyEquivalentModifierMask == [.command])
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 400), styleMask: [.titled], backing: .buffered, defer: true)
         window.contentView = e.view
@@ -188,31 +188,31 @@ struct FormatTests {
                                                    clickCount: 1, pressure: 1))
         let menu = try require(e.view.menu(for: event))
         // AppKit's own items stay; its Font submenu gives way to Format, which comes first.
-        expect(menu.item(withTitle: "Copy") != nil)
-        expect(menu.item(withTitle: "Spelling and Grammar") != nil)
-        expect(menu.item(withTitle: "Font") == nil)
+        expect(menu.item(withPlainTitle: "Copy") != nil)
+        expect(menu.item(withPlainTitle: "Spelling and Grammar") != nil)
+        expect(menu.item(withPlainTitle: "Font") == nil)
         expect(menu.items.first?.title == "Format")
         expect(menu.items.count > 2 && menu.items[1].title == "Clear Formatting" && menu.items[2].isSeparatorItem)
         expect(!zip(menu.items, menu.items.dropFirst()).contains { $0.isSeparatorItem && $1.isSeparatorItem })
-        let format = try require(menu.item(withTitle: "Format")?.submenu)
+        let format = try require(menu.item(withPlainTitle: "Format")?.submenu)
         let titles = format.items.filter { !$0.isSeparatorItem }.map(\.title)
         expect(titles == ["Bold", "Italic", "Strikethrough", "Code", "Highlight", "Highlight Color", "H1", "H2", "H3", "Body",
                           "Bulleted List", "Numbered List", "Checklist", "Quote"])
         // Highlight's colors are in Highlight Color, under it, rather than in the menu itself.
-        let colors = try require(format.item(withTitle: "Highlight Color")?.submenu)
-        expect(colors.items.map(\.title) == ["Yellow", "Green", "Blue", "Pink", "Purple", "", "Remove Highlight"])
-        expect(menu.item(withTitle: "Highlight") == nil && menu.item(withTitle: "Highlight Color") == nil)
+        let colors = try require(format.item(withPlainTitle: "Highlight Color")?.submenu)
+        expect(colors.items.map(\.plainTitle) == ["Yellow", "Green", "Blue", "Pink", "Purple", "", "Remove Highlight"])
+        expect(menu.item(withPlainTitle: "Highlight") == nil && menu.item(withPlainTitle: "Highlight Color") == nil)
         // Every item shows its shortcut.
         expect(format.items.allSatisfy { $0.isSeparatorItem || $0.submenu != nil || !$0.keyEquivalent.isEmpty })
         // Validating an item sets its checkmark, as AppKit does when the menu opens.
         func state(_ title: String) -> NSControl.StateValue {
-            guard let item = format.item(withTitle: title) else { return .mixed }
+            guard let item = format.item(withPlainTitle: title) else { return .mixed }
             expect(item.target === e.view)
             expect(e.view.validateMenuItem(item))
             return item.state
         }
         func choose(_ title: String) {
-            guard let item = format.item(withTitle: title), let action = item.action else { return expect(false) }
+            guard let item = format.item(withPlainTitle: title), let action = item.action else { return expect(false) }
             e.event { _ = NSApp.sendAction(action, to: item.target, from: item) }
         }
         expect(state("Bold") == .on)
@@ -234,8 +234,8 @@ struct FormatTests {
         let context = MainMenu.contextFormatMenu(target: NSObject())
         func shortcut(_ item: NSMenuItem) -> String { "\(item.keyEquivalentModifierMask.rawValue) \(item.keyEquivalent)" }
         for item in context.items where !item.isSeparatorItem {
-            let twin = format.item(withTitle: item.title)
-                ?? format.items.compactMap(\.submenu).compactMap { $0.item(withTitle: item.title) }.first
+            let twin = format.item(withPlainTitle: item.title)
+                ?? format.items.compactMap(\.submenu).compactMap { $0.item(withPlainTitle: item.title) }.first
             expect(twin.map(shortcut) == shortcut(item))
         }
         // No two items in the main menu share a shortcut.

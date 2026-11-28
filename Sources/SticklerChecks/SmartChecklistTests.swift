@@ -224,10 +224,29 @@ struct SmartChecklistTests {
         e.check(line: 3)
         let grouped = ["top", "[ ] a", "[ ] b", "Done", "[x] c", "after"]
         expect(e.checklist == grouped)
-        // The last item can't move down past the Done section.
+        // The last item moving down leaves the checklist, hopping over the Done section and the
+        // line after it (an item just under the Done section would still be in the group), and
+        // can come back up the same way.
         e.select(e.lineStart(2))
         e.press(#selector(NoteTextView.moveLinesDown(_:)))
+        expect(e.checklist == ["top", "[ ] a", "Done", "[x] c", "after", "[ ] b"])
+        e.press(#selector(NoteTextView.moveLinesUp(_:)))
         expect(e.checklist == grouped)
+        expect(e.caret >= e.lineStart(2) && e.caret < e.lineStart(3))
+        // A nested item can't move into the Done section.
+        let f = Editor.smart(["[ ] a", "\t[ ] a1", "[ ] b", "after"])
+        f.check(line: 2)
+        expect(f.checklist == ["[ ] a", "\t[ ] a1", "Done", "[x] b", "after"])
+        f.select(f.lineStart(1))
+        f.press(#selector(NoteTextView.moveLinesDown(_:)))
+        expect(f.checklist == ["[ ] a", "\t[ ] a1", "Done", "[x] b", "after"])
+        // With nothing after the checklist, there's nowhere out to go.
+        let g = Editor.smart(["[ ] a", "[ ] b", "[ ] c"])
+        g.check(line: 2)
+        let end = g.checklist
+        g.select(g.lineStart(1))
+        g.press(#selector(NoteTextView.moveLinesDown(_:)))
+        expect(g.checklist == end)
         // A line below hops over the whole group.
         e.select(e.lineStart(5))
         e.press(#selector(NoteTextView.moveLinesUp(_:)))
@@ -346,6 +365,51 @@ struct SmartChecklistTests {
         expect(e.view.selectedRanges.map(\.rangeValue) == pieces)
     }
 
+    /// Typing on the line after a Done section that ends the note: the caret moves on past what's typed.
+    func typingAfterADoneSectionAtTheEndOfTheNote() {
+        let e = Editor.smart()
+        e.type("-[eggs\nmilk")
+        e.check(line: 0)
+        expect(e.checklist == ["[ ] milk", "Done", "[x] eggs", ""])
+        let end = (e.text as NSString).length
+        e.select(end)
+        e.type("xy")
+        expect(e.checklist == ["[ ] milk", "Done", "[x] eggs", "xy"])
+        expect(e.caret == end + 2)
+        // And it can be put anywhere in that line.
+        e.select(end + 1)
+        expect(e.caret == end + 1)
+        e.event { e.view.moveRight(nil) }
+        expect(e.caret == end + 2)
+    }
+
+    /// ⌥→ before what's left of the last item's line (a full stop, say) goes to the end of the
+    /// line, not on into the Done section below.
+    func wordRightStopsBeforeTheDoneSection() {
+        let e = Editor.smart(["[ ] a", "[ ] milk.", "[ ] c", "after"])
+        e.check(line: 2)
+        expect(e.checklist == ["[ ] a", "[ ] milk.", "Done", "[x] c", "after"])
+        let lineEnd = e.lineStart(2) - 1
+        e.select(lineEnd - 1)
+        e.event { e.view.moveWordRight(nil) }
+        expect(e.caret == lineEnd)
+        // From the end of the line, it goes on as before.
+        e.event { e.view.moveWordRight(nil) }
+        expect(e.caret > lineEnd)
+        // Elsewhere, words are words.
+        e.select(e.lineStart(1) + 4)
+        e.event { e.view.moveWordRight(nil) }
+        expect(e.caret == lineEnd - 1)
+        // Other items too: before a full stop, it goes past it, not into the next item.
+        let f = Editor.smart(["[ ] eggs.", "[ ] milk", "after"])
+        let end = f.lineStart(1) - 1
+        f.select(end - 1)
+        f.event { f.view.moveWordRight(nil) }
+        expect(f.caret == end)
+        f.event { f.view.moveWordRight(nil) }
+        expect(f.caret > end)
+    }
+
     func deleteAtTheEndOfTheHeaderDeletesTheSection() {
         let e = Editor.smart(["[ ] a", "[ ] b", "after"])
         e.check(line: 1)
@@ -410,9 +474,13 @@ struct SmartChecklistTests {
     ("SmartChecklistTests.turningItOnPutsCheckedItemsAway", { SmartChecklistTests().turningItOnPutsCheckedItemsAway() }),
     ("SmartChecklistTests.pastedCopiesGetTheirOwnIDs", { try SmartChecklistTests().pastedCopiesGetTheirOwnIDs() }),
     ("SmartChecklistTests.typingACheckedItemPutsItAway", { SmartChecklistTests().typingACheckedItemPutsItAway() }),
+    ("SmartChecklistTests.typingAfterADoneSectionAtTheEndOfTheNote", { SmartChecklistTests().typingAfterADoneSectionAtTheEndOfTheNote() }),
+    ("SmartChecklistTests.wordRightStopsBeforeTheDoneSection", { SmartChecklistTests().wordRightStopsBeforeTheDoneSection() }),
     ("SmartChecklistTests.theCaretStaysOffDoneItems", { SmartChecklistTests().theCaretStaysOffDoneItems() }),
     ("SmartChecklistTests.deleteAtTheEndOfTheHeaderDeletesTheSection", { SmartChecklistTests().deleteAtTheEndOfTheHeaderDeletesTheSection() }),
     ("SmartChecklistTests.deleteOnTheEmptyLineAfterADoneSectionGoesToItsHeader", { SmartChecklistTests().deleteOnTheEmptyLineAfterADoneSectionGoesToItsHeader() }),
     ("SmartChecklistTests.theDeleteButtonDeletesAnItemAndWhatsUnderIt", { SmartChecklistTests().theDeleteButtonDeletesAnItemAndWhatsUnderIt() }),
     ("SmartChecklistTests.checkedItemsStayPutWithTheSettingOff", { SmartChecklistTests().checkedItemsStayPutWithTheSettingOff() }),
 ]
+
+

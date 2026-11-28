@@ -13,6 +13,7 @@ final class SettingsWindowController: NSWindowController {
         // The window's size is animated by hand (see `SettingsTabViewController`).
         tabs.transitionOptions = []
         for (title, symbol, view) in [("General", "gearshape", AnyView(SettingsView(settings: .shared))),
+                                      ("Appearance", "paintbrush", AnyView(AppearanceSettingsView(settings: .shared))),
                                       ("Widgets", "square.grid.2x2", AnyView(WidgetSettingsView(settings: .shared))),
                                       ("Export", "square.and.arrow.up", AnyView(ExportSettingsView(settings: .shared)))] {
             let hosting = NSHostingController(rootView: view)
@@ -27,11 +28,17 @@ final class SettingsWindowController: NSWindowController {
         let window = NSWindow(contentViewController: tabs)
         // Like other apps' settings, the window is titled by the tab showing.
         window.title = tabs.tabViewItems[0].label
-        window.styleMask = [.titled, .closable]
+        // Taller or shorter, by hand; a tab longer than the window scrolls.
+        window.styleMask = [.titled, .closable, .resizable]
         window.toolbarStyle = .preference
         window.isReleasedWhenClosed = false
         window.tabbingMode = .disallowed
         super.init(window: window)
+        NotificationCenter.default.addObserver(forName: NSWindow.didEndLiveResizeNotification, object: window,
+                                               queue: .main) { [tabs] _ in
+            // Easing between tabs counts as a live resize too.
+            if !tabs.isEasing { tabs.chosenHeight = window.frame.height }
+        }
     }
 
     /// SwiftUI sizes the form only once it's laid out, and the window grows downward from its
@@ -44,16 +51,18 @@ final class SettingsWindowController: NSWindowController {
         let screen = NSApp.keyWindow?.screen ?? NSScreen.main ?? window.screen
         guard let visible = screen?.visibleFrame else { window.center(); return }
         var frame = window.frame
-        frame.size.height = min(frame.height, visible.height)
+        frame.size.height = min(frame.height, visible.height, tabs.chosenHeight ?? .infinity)
         frame.origin.x = visible.midX - frame.width / 2
         // A little above center, as NSWindow.center() places windows.
         frame.origin.y = visible.minY + max(0, (visible.height - frame.height) * 2 / 3)
         window.setFrame(frame, display: false)
+        if tabs.chosenHeight == nil { tabs.chosenHeight = frame.height }
+        SettingsTabViewController.limitResizing(of: window, to: controller)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    /// Shows the tab with this label ("General", "Widgets" or "Export").
+    /// Shows the tab with this label ("General", "Appearance", "Widgets" or "Export").
     func show(tab label: String) {
         if let index = tabs.tabViewItems.firstIndex(where: { $0.label == label }) { tabs.selectedTabViewItemIndex = index }
         show()
@@ -68,11 +77,42 @@ final class SettingsWindowController: NSWindowController {
 
 struct SettingsView: View {
     @ObservedObject var settings: Settings
+
+    var body: some View {
+        SettingsPane {
+            Section("Behavior") {
+                Toggle(isOn: $settings.autoHideTitleBars) {
+                    Text("Auto-hide title bars")
+                    Text("Show a note's title bar only when the pointer reaches its top edge.")
+                }
+                Toggle(isOn: $settings.autoPairs) {
+                    Text("Automatically close quotation marks and brackets")
+                    Text("Quotation marks, brackets and backticks close themselves as you type.")
+                }
+                Toggle("Allow spell checking", isOn: $settings.allowSpellcheck)
+                Toggle(isOn: $settings.smartChecklists) {
+                    Text("Smart checklists")
+                    Text("Checking an item checks everything under it, and moves it all to a Done section at the end of its checklist.")
+                }
+            }
+        }
+    }
+}
+
+/// Settings ▸ Appearance: light or dark, the fonts, and how new notes start out.
+struct AppearanceSettingsView: View {
+    @ObservedObject var settings: Settings
     private let families = Settings.allFamilies
     private let monoFamilies = Settings.monospacedFamilies
 
     var body: some View {
-        Form {
+        SettingsPane {
+            Section {
+                Picker("Appearance", selection: $settings.theme) {
+                    ForEach(Settings.Theme.allCases, id: \.self) { Text($0.displayName).tag($0) }
+                }
+            }
+
             Section("Fonts") {
                 familyPicker("Sans-Serif", families, \.sansFamily, systemName: "System (SF Pro)")
                 familyPicker("Serif", families, \.serifFamily, systemName: "System (New York)")
@@ -109,28 +149,7 @@ struct SettingsView: View {
             } header: {
                 Text("New Notes")
             }
-
-            Section("Behavior") {
-                Toggle(isOn: $settings.autoHideTitleBars) {
-                    Text("Auto-hide title bars")
-                    Text("Show a note's title bar only when the pointer reaches its top edge.")
-                }
-                Toggle(isOn: $settings.autoPairs) {
-                    Text("Smart quotes and brackets")
-                    Text("Brackets, quotes and backticks close themselves as you type.")
-                }
-                Toggle("Allow spell checking", isOn: $settings.allowSpellcheck)
-                Toggle(isOn: $settings.smartChecklists) {
-                    Text("Smart checklists")
-                    Text("Checking an item checks everything under it, and moves it all to a Done section at the end of its checklist.")
-                }
-            }
-
-            StampFormatSection(settings: settings)
         }
-        .formStyle(.grouped)
-        .frame(width: 460)
-        .fixedSize(horizontal: false, vertical: true)
     }
 
     /// A number field with steppers beside it, for a new note's width or height.
@@ -164,12 +183,13 @@ struct SettingsView: View {
     }
 }
 
-/// Settings ▸ Widgets: other names to type for each widget, and how numbered lists look.
+/// Settings ▸ Widgets: other names to type for each widget, how numbered lists look, and how
+/// date stamps are written.
 struct WidgetSettingsView: View {
     @ObservedObject var settings: Settings
 
     var body: some View {
-        Form {
+        SettingsPane {
             Section {
                 ForEach(NoteMacro.builtIn.map(\.name), id: \.self) { name in
                     TextField(text: binding(for: name), prompt: Text("none")) {
@@ -240,10 +260,9 @@ struct WidgetSettingsView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
             }
+
+            StampFormatSection(settings: settings)
         }
-        .formStyle(.grouped)
-        .frame(width: 460)
-        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func with(_ format: NumlistFormat, _ change: (inout NumlistFormat) -> Void) -> NumlistFormat {
@@ -267,7 +286,7 @@ struct WidgetSettingsView: View {
     }
 }
 
-/// Settings ▸ General ▸ Date Stamps: how `:now` and `:today` are written for other apps.
+/// Settings ▸ Widgets ▸ Date Stamps: how `:now` and `:today` are written for other apps.
 struct StampFormatSection: View {
     @ObservedObject var settings: Settings
     /// The example every format is shown with.
@@ -318,23 +337,36 @@ struct StampFormatSection: View {
 }
 
 /// Switching tabs eases the window to the new tab's size, keeping its top edge where it is
-/// (and the window on screen), while the new tab fades in, rather than snapping.
+/// (and the window on screen), while the new tab fades in, rather than snapping. A tab taller
+/// than the window doesn't make it grow: it's no taller than it opened, or than it was last
+/// made by hand, and the tab scrolls.
 final class SettingsTabViewController: NSTabViewController {
     static let resizeDuration: TimeInterval = 0.22
+
+    /// The window's height as it opened or was last made by hand.
+    var chosenHeight: CGFloat?
+    private(set) var isEasing = false
 
     override func tabView(_ tabView: NSTabView, didSelect item: NSTabViewItem?) {
         super.tabView(tabView, didSelect: item)
         guard let controller = item?.viewController, let window = controller.view.window else { return }
         let view = controller.view
-        let target = Self.frame(fitting: controller, in: window)
-        guard target != window.frame else { return }
-        guard window.isVisible else { return window.setFrame(target, display: false) }
+        let target = Self.frame(fitting: controller, in: window, atMost: chosenHeight)
+        // The window can't be moved past its limits, even by hand; set them for the new tab once it's there.
+        window.contentMaxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
+        window.contentMinSize = .zero
+        let limit = { Self.limitResizing(of: window, to: controller) }
+        guard target != window.frame else { return limit() }
+        guard window.isVisible else { window.setFrame(target, display: false); return limit() }
         view.alphaValue = 0
+        isEasing = true
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = Self.resizeDuration
             context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             window.animator().setFrame(target, display: true)
-        }, completionHandler: {
+        }, completionHandler: { [weak self] in
+            self?.isEasing = false
+            limit()
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = 0.12
                 view.animator().alphaValue = 1
@@ -342,12 +374,13 @@ final class SettingsTabViewController: NSTabViewController {
         })
     }
 
-    /// The window frame that fits `view`'s content, with the top edge kept and the whole
-    /// window on its screen.
-    static func frame(fitting controller: NSViewController, in window: NSWindow) -> NSRect {
+    /// The window frame that fits `view`'s content, no taller than `height`, with the top
+    /// edge kept and the whole window on its screen.
+    static func frame(fitting controller: NSViewController, in window: NSWindow, atMost height: CGFloat? = nil) -> NSRect {
         let size = contentSize(of: controller)
         guard size.width > 0, size.height > 0 else { return window.frame }
         var frame = window.frameRect(forContentRect: NSRect(origin: .zero, size: size))
+        if let height { frame.size.height = min(frame.height, height) }
         frame.origin = NSPoint(x: window.frame.minX, y: window.frame.maxY - frame.height)
         if let visible = window.screen?.visibleFrame {
             frame.size.height = min(frame.height, visible.height)
@@ -357,10 +390,20 @@ final class SettingsTabViewController: NSTabViewController {
         return frame
     }
 
+    /// By hand the window keeps its width, and goes no taller than the tab's form.
+    static func limitResizing(of window: NSWindow, to controller: NSViewController) {
+        let size = contentSize(of: controller)
+        guard size.width > 0, size.height > 0 else { return }
+        window.contentMinSize = NSSize(width: size.width, height: min(size.height, 160))
+        window.contentMaxSize = size
+    }
+
     /// The size a tab's form wants to be.
     static func contentSize(of controller: NSViewController) -> NSSize {
         if let hosting = controller as? NSHostingController<AnyView> {
-            return hosting.sizeThatFits(in: NSSize(width: 10_000, height: 10_000))
+            // Measured without its scroll view, which would take whatever height it's offered.
+            let measuring = NSHostingController(rootView: hosting.rootView.environment(\.settingsPaneMeasuring, true))
+            return measuring.sizeThatFits(in: NSSize(width: 10_000, height: 10_000))
         }
         controller.view.layoutSubtreeIfNeeded()
         return controller.view.fittingSize
@@ -372,7 +415,7 @@ struct ExportSettingsView: View {
     @ObservedObject var settings: Settings
 
     var body: some View {
-        Form {
+        SettingsPane {
             Section {
                 LabeledContent("Stylesheet") {
                     HStack(spacing: 6) {
@@ -395,9 +438,6 @@ struct ExportSettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .formStyle(.grouped)
-        .frame(width: 460)
-        .fixedSize(horizontal: false, vertical: true)
     }
 
     /// Picks the stylesheet for PDF and HTML export: a CSS file, or a folder to make one in.
@@ -419,5 +459,41 @@ struct ExportSettingsView: View {
         var path = url.path
         if path.hasPrefix(home + "/") { path = "~" + path.dropFirst(home.count) }
         settings.pdfStylesheetPath = path
+    }
+}
+
+/// A settings tab's form, at its full height, scrolling when the window is too short for it
+/// (the window is never taller than the screen).
+struct SettingsPane<Content: View>: View {
+    @ViewBuilder var content: Content
+    @Environment(\.settingsPaneMeasuring) private var measuring
+
+    var body: some View {
+        if measuring {
+            form
+        } else {
+            ScrollView(.vertical) { form }
+                .scrollBounceBehavior(.basedOnSize)
+        }
+    }
+
+    private var form: some View {
+        Form { content }
+            .formStyle(.grouped)
+            .scrollDisabled(true)
+            .frame(width: 460)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+private struct SettingsPaneMeasuringKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// Set while the window measures a tab, so its pane is measured at its form's full height.
+    var settingsPaneMeasuring: Bool {
+        get { self[SettingsPaneMeasuringKey.self] }
+        set { self[SettingsPaneMeasuringKey.self] = newValue }
     }
 }

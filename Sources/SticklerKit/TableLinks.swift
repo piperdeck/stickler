@@ -240,6 +240,9 @@ extension TableView {
         // The chip may have moved in its text while the editor was open.
         let index = active == cell ? editor.location(of: chip) ?? recordedIndex : recordedIndex
         guard let old = link(in: cell, at: index) else { return }
+        // Wherever the editor left the keyboard, typing carries on in the cell: just after the
+        // chip, or where it was, if it went.
+        defer { returnToCell(cell, caretAt: link(in: cell, at: index) != nil ? index + 1 : index) }
         let range = NSRange(location: index, length: 1)
         guard let result, !result.url.isEmpty else {
             // Escape on a new chip, or an emptied address: the chip goes.
@@ -278,6 +281,20 @@ extension TableView {
             update("Edit Link", apply)
         }
         if lookUpTitle || lookUpIcon { lookUp(new.url, title: lookUpTitle, icon: lookUpIcon) }
+    }
+
+    /// Edits `cell` again, with the caret at `location` in its text and the keyboard in it.
+    func returnToCell(_ cell: Cell, caretAt location: Int) {
+        guard let textView, textView.isEditable, cell.row < content.rowCount, cell.column < content.columnCount,
+              let window else { return }
+        // Not when the editor was closed by working somewhere else: another window, or other text.
+        if let key = NSApp.keyWindow, key !== window, !key.className.contains("Popover") { return }
+        let responder = window.firstResponder
+        guard responder == nil || responder === window || responder === textView || responder === editor else { return }
+        if active != cell { activate(cell, caret: .end) }
+        if window.firstResponder !== editor { window.makeFirstResponder(editor) }
+        let length = (editor.string as NSString).length
+        editor.setSelectedRange(NSRange(location: min(max(0, location), length), length: 0))
     }
 
     /// Fills in the missing titles and icons of the table's chips for `address`, from its page,

@@ -268,6 +268,28 @@ struct ImageTests {
         expect(e.text == "\(Self.mark)\n")
     }
 
+    func typingOverTheWidthPickersNumber() throws {
+        var applied: CGFloat?? = .none
+        let picker = ImageWidthPicker(width: 120, range: 24...4000) { applied = .some($0) }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 80), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentViewController = picker
+        picker.viewDidAppear()
+        let editor = try require(window.firstResponder as? NSTextView)
+        expect(editor.string == "120")
+        // The first digit typed over the number is below the minimum, but it's typed all the same.
+        editor.selectAll(nil)
+        editor.insertText("5", replacementRange: editor.selectedRange())
+        editor.insertText("0", replacementRange: editor.selectedRange())
+        expect(editor.string == "50")
+        // Return applies it, kept within range.
+        editor.selectAll(nil)
+        editor.insertText("9", replacementRange: editor.selectedRange())
+        editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        expect(applied == .some(24))
+        window.close()
+    }
+
     func widthPickerSetsMaximum() throws {
         let saved = NoteTextView.presentWidthPicker
         defer { NoteTextView.presentWidthPicker = saved }
@@ -513,6 +535,7 @@ let imageChecks: [(String, () throws -> Void)] = [
     ("ImageTests.dropSlotsAreBetweenParagraphs", { try ImageTests().dropSlotsAreBetweenParagraphs() }),
     ("ImageTests.layoutFillsOrCapsWidth", { try ImageTests().layoutFillsOrCapsWidth() }),
     ("ImageTests.changesAreUndoable", { try ImageTests().changesAreUndoable() }),
+    ("ImageTests.typingOverTheWidthPickersNumber", { try ImageTests().typingOverTheWidthPickersNumber() }),
     ("ImageTests.widthPickerSetsMaximum", { try ImageTests().widthPickerSetsMaximum() }),
     ("ImageTests.dragMathFollowsPointer", { ImageTests().dragMathFollowsPointer() }),
     ("ImageTests.copyingImages", { try ImageTests().copyingImages() }),

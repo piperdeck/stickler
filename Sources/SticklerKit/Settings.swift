@@ -44,6 +44,7 @@ public final class Settings: ObservableObject {
         static let stampCustomDate = "stampCustomDate"
         static let numlistLevels = "numlistLevels"
         static let pdfStylesheetPath = "pdfStylesheetPath"
+        static let theme = "theme"
     }
 
     private func changed() {
@@ -158,6 +159,43 @@ public final class Settings: ObservableObject {
         return min(max(value.rounded(), range.lowerBound), range.upperBound)
     }
 
+    // MARK: Appearance
+
+    /// Light or dark, or whichever the system is set to.
+    public enum Theme: String, CaseIterable {
+        case system, light, dark
+
+        public var displayName: String {
+            switch self {
+            case .system: return "Match System"
+            case .light: return "Light"
+            case .dark: return "Dark"
+            }
+        }
+
+        var appearance: NSAppearance? {
+            switch self {
+            case .system: return nil
+            case .light: return NSAppearance(named: .aqua)
+            case .dark: return NSAppearance(named: .darkAqua)
+            }
+        }
+    }
+
+    /// Whether Stickler is light, dark, or follows the system.
+    public var theme: Theme {
+        get { string(Key.theme).flatMap(Theme.init(rawValue:)) ?? .system }
+        set {
+            set(newValue.rawValue, Key.theme)
+            applyTheme()
+        }
+    }
+
+    /// Gives the app the chosen look; every window follows.
+    public func applyTheme() {
+        NSApp?.appearance = theme.appearance
+    }
+
     // MARK: Behavior
 
     /// The title bar hides until the pointer reaches a note's top edge. When off, it always shows.
@@ -166,7 +204,7 @@ public final class Settings: ObservableObject {
         set { set(newValue, Key.autoHideTitleBars) }
     }
 
-    /// Brackets, quotes and backticks close themselves as you type.
+    /// Quotation marks, brackets and backticks close themselves as you type.
     public var autoPairs: Bool {
         get { defaults.bool(forKey: Key.autoPairs) }
         set { set(newValue, Key.autoPairs) }

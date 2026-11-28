@@ -1,17 +1,24 @@
 import AppKit
 
-/// Watches the clipboard for a note holding a `:paste`. It only runs while the note is open
-/// on screen, and only looks at the clipboard's change count until something new is copied.
+/// Watches the clipboard for a note holding a `:paste`. It runs while the note is open (on
+/// screen or not: hidden with the app, say), and only looks at the clipboard's change count
+/// until something new is copied.
 final class ClipboardWatch {
     var timer: Timer?
+    /// Stops the watch when the note's window closes.
+    var closeObserver: NSObjectProtocol?
     /// Redraws the widgets' pulsing dots while watching.
     var pulse: Timer?
     /// The clipboard's change count when it was last looked at.
     var lastChangeCount = 0
+    /// Until when to keep looking at a copy that had nothing worth writing yet.
+    var retryUntil: Date?
 
     var isRunning: Bool { timer != nil }
 
     func stop() {
+        if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
+        closeObserver = nil
         timer?.invalidate()
         timer = nil
         pulse?.invalidate()
@@ -19,6 +26,7 @@ final class ClipboardWatch {
     }
 
     deinit {
+        if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
         timer?.invalidate()
         pulse?.invalidate()
         // The menu bar icon goes once nothing is left watching.
@@ -44,6 +52,9 @@ extension NoteTextView {
 
     /// How often the clipboard's change count is looked at, while a note with a `:paste` is open.
     static let clipboardPollInterval: TimeInterval = 0.4
+
+    /// How long a copy with nothing to write yet keeps being looked at.
+    static let clipboardRetryTime: TimeInterval = 5
 
     /// Where each `:paste` in the note is.
     var pasteWidgetLocations: [Int] { widgetAttachments.filter { $0.1.block.kind == .paste }.map(\.0) }
@@ -77,6 +88,13 @@ extension NoteTextView {
         }
         RunLoop.main.add(pulse, forMode: .common)
         clipboardWatch.pulse = pulse
+        // A closed note's window lingers, still holding the note. Merely being off screen (the
+        // app hidden, or the window not yet shown as the app starts) doesn't stop the watch,
+        // since nothing would start it again when the note comes back.
+        clipboardWatch.closeObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.stopClipboardWatch() }
+        }
     }
 
     private func stopClipboardWatch() {
@@ -86,8 +104,7 @@ extension NoteTextView {
     }
 
     private func clipboardTick() {
-        // A closed note's window lingers; once it's gone from the screen the watch stops.
-        guard let window, window.isVisible || window.isMiniaturized, isEditable else { return stopClipboardWatch() }
+        guard window != nil, isEditable else { return stopClipboardWatch() }
         checkClipboard()
     }
 
@@ -146,16 +163,28 @@ extension NoteTextView {
     func checkClipboard() -> Bool {
         let pboard = Self.clipboard
         let count = pboard.changeCount
-        guard count != clipboardWatch.lastChangeCount else { return false }
-        clipboardWatch.lastChangeCount = count
+        if count != clipboardWatch.lastChangeCount {
+            clipboardWatch.lastChangeCount = count
+            clipboardWatch.retryUntil = Date().addingTimeInterval(Self.clipboardRetryTime)
+        } else {
+            guard let until = clipboardWatch.retryUntil, Date() < until else { return false }
+        }
         guard isEditable, !hasMarkedText() else { return false }
+        // An app can say it's copied something before it's finished writing it (a browser
+        // copying a large image announces it, then writes the picture a moment later, which
+        // doesn't count as a new copy), so a copy with nothing to write is looked at again
+        // for a little while.
+        guard let found = Self.clipboardEntry(from: pboard) else { return false }
+        var first: (text: NSMutableAttributedString, chips: [LinkChip])? = found
+        clipboardWatch.retryUntil = nil
         // Each widget is found again by its attachment after the one before it has written,
         // since writing moves things about.
         let widgets = widgetAttachments.filter { $0.1.block.kind == .paste }.map(\.1)
         var wrote = false
         for widget in widgets {
             guard let location = widgetAttachments.first(where: { $0.1 === widget })?.0,
-                  let entry = Self.clipboardEntry(from: pboard) else { continue }
+                  let entry = first ?? Self.clipboardEntry(from: pboard) else { continue }
+            first = nil
             if pasteEntry(entry.text, forWidgetAt: location) {
                 wrote = true
                 for chip in entry.chips { lookUp(chip, title: chip.title.isEmpty, icon: true) }

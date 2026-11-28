@@ -119,6 +119,22 @@ struct TableLinkTests {
         expect(e.view.tables.first?.content.allLinks.count == 2)
     }
 
+    /// A plain ⌘V of an address makes a chip, as Paste and Match Style does.
+    func pastingALinkWithCommandVMakesAChip() throws {
+        LinkChipTests.stubLookups(["https://example.com/a": "Example"])
+        defer { LinkChipTests.stubLookups() }
+        let e = Editor()
+        e.loadWithTable("@table", cells: [["see "]])
+        let table = try require(e.table)
+        table.activate(e.cell(0, 0), caret: .end)
+        let plain = pasteboard("https://example.com/a")
+        defer { plain.releaseGlobally() }
+        e.event { table.editor.paste(from: plain) }
+        expect(e.cells == [["see \(Self.chip)"]])
+        expect(table.content.links[0][0] == [NoteLink(location: 4, url: "https://example.com/a", title: "Example")])
+        expect(table.editor.selectedRange() == NSRange(location: 5, length: 0))
+    }
+
     func pastedCellsMakeChips() throws {
         let e = Editor()
         e.loadWithTable("@table", cells: [["a"]])
@@ -155,6 +171,10 @@ struct TableLinkTests {
         try withClipboard("https://found.dev") {
             try withPresenter { shown in
                 let e = Editor()
+                let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 400), styleMask: [.titled],
+                                      backing: .buffered, defer: true)
+                window.contentView = e.view
+                defer { window.close() }
                 e.loadWithTable("@table", cells: [["a"]])
                 let table = try require(e.table)
                 table.activate(e.cell(0, 0), caret: .end)
@@ -163,7 +183,11 @@ struct TableLinkTests {
                 let (chip, isNew, finish) = try require(shown())
                 expect(isNew && chip.url == "https://found.dev")
                 expect(e.cells == [["a" + Self.chip]])
+                // Wherever the editor leaves the keyboard, it comes back to the cell, just after the chip.
+                e.view.window?.makeFirstResponder(e.view)
                 finish(LinkChipEditor.Result(url: "https://found.dev", title: "", icon: nil, iconEdited: false))
+                expect(table.active == e.cell(0, 0) && e.view.window?.firstResponder === table.editor)
+                expect(table.editor.selectedRange() == NSRange(location: 2, length: 0))
                 expect(table.content.links[0][0].first?.title == "Found It")
                 expect(table.editor.chipAttachment(at: 1)?.chip.title == "Found It")
                 // One undo takes the whole chip away.
@@ -260,6 +284,7 @@ let tableLinkChecks: [(String, () throws -> Void)] = [
     ("TableLinkTests.markdownWritesAndReadsChips", { TableLinkTests().markdownWritesAndReadsChips() }),
     ("TableLinkTests.pastedMarkdownTableKeepsItsLinksAndLooksThemUp", { try TableLinkTests().pastedMarkdownTableKeepsItsLinksAndLooksThemUp() }),
     ("TableLinkTests.pastingAnAddressInACellMakesAChip", { try TableLinkTests().pastingAnAddressInACellMakesAChip() }),
+    ("TableLinkTests.pastingALinkWithCommandVMakesAChip", { try TableLinkTests().pastingALinkWithCommandVMakesAChip() }),
     ("TableLinkTests.pastedCellsMakeChips", { try TableLinkTests().pastedCellsMakeChips() }),
     ("TableLinkTests.copyingFromACellGivesAddresses", { try TableLinkTests().copyingFromACellGivesAddresses() }),
     ("TableLinkTests.commandKInACellMakesAChip", { try TableLinkTests().commandKInACellMakesAChip() }),

@@ -137,8 +137,10 @@ extension NoteTextView {
 
     /// A move of `block` past `neighbor` that keeps Done sections with their groups: a group's
     /// lines all moving together bring its Done section along, a line moving up from below a
-    /// group hops over all of it, and a Done section on its own is hopped over whole. Nil when
-    /// the move would part a Done section from its group, or split one.
+    /// group hops over all of it, the last item moving down hops out over the Done section (and an
+    /// item coming back up hops in over it), and a
+    /// Done section on its own is hopped over whole. Nil when the move would part a Done section
+    /// from its group, or split one.
     func checklistMove(_ block: NSRange, past neighbor: NSRange, up: Bool) -> (block: NSRange, neighbor: NSRange)? {
         guard smartChecklistsEnabled else { return (block, neighbor) }
         let lines = SmartChecklists.lines(in: ownedStorage)
@@ -169,7 +171,25 @@ extension NoteTextView {
                 // Inside a group, lines move among its items, but never into or out of its Done section.
                 let containsDone = block.location <= done.location && NSMaxRange(block) >= NSMaxRange(done)
                 if NSIntersectionRange(block, done).length > 0, !containsDone { return nil }
-                if !containsDone, NSIntersectionRange(neighbor, done).length > 0 { return nil }
+                if !containsDone, NSIntersectionRange(neighbor, done).length > 0 {
+                    // The last of the group's items moving down leaves the checklist: it hops over the
+                    // Done section and the line after it (with whatever's nested under that), since
+                    // an item just under the Done section would still be part of the group, and be
+                    // tidied back above it. Nested items stay in; there's nowhere out at the note's end.
+                    guard !up, LineParser.parse(ns, paragraphContaining: block.location).indent == group.base,
+                          NSMaxRange(whole) < ns.length else { return nil }
+                    let next = ns.paragraphRange(for: NSRange(location: NSMaxRange(whole), length: 0))
+                    let end = indentChildrenEnd(of: next)
+                    neighbor = NSRange(location: NSMaxRange(block), length: end - NSMaxRange(block))
+                    return (block, neighbor)
+                }
+                continue
+            }
+            // An item moving up to just under a Done section would be part of its group, so it
+            // hops over the Done section too, back among the group's items (as it left them).
+            let first = LineParser.parse(ns, paragraphContaining: block.location)
+            if up, neighbor.location == NSMaxRange(whole), first.marker?.isCheckbox == true, first.indent == group.base {
+                neighbor = NSRange(location: done.location, length: block.location - done.location)
                 continue
             }
             guard NSIntersectionRange(neighbor, done).length > 0 || (done.location == whole.location && NSIntersectionRange(neighbor, whole).length > 0) else { continue }
@@ -410,14 +430,45 @@ extension NoteTextView {
         guard smartChecklistsEnabled, ranges.count == 1, let r = ranges.first?.rangeValue, r.length == 0 else { return ranges }
         guard let section = SmartChecklists.doneSections(in: ownedStorage).first(where: {
             let items = NSMaxRange(ns.paragraphRange(for: NSRange(location: $0.header, length: 0)))
+            // The end of the note is on the section's last item when the section ends the note
+            // (on a line of its own); after a line below the section, it's on that line.
             return r.location >= items && (r.location < NSMaxRange($0.range)
-                || (r.location == ns.length && !LineParser.isNewline(ns.character(at: ns.length - 1))))
+                || (r.location == ns.length && NSMaxRange($0.range) == ns.length
+                    && !LineParser.isNewline(ns.character(at: ns.length - 1))))
         }) else { return ranges }
         let headerEnd = LineParser.parse(ns, paragraphContaining: section.header).contentEnd
         let after = NSMaxRange(section.range)
         let canGoAfter = after < ns.length || (after == ns.length && LineParser.isNewline(ns.character(at: after - 1)))
         let target = r.location > old && canGoAfter ? after : headerEnd
         return [NSValue(range: NSRange(location: target, length: 0))]
+    }
+
+    public override func moveWordRight(_ sender: Any?) {
+        stoppingBeforeDone { super.moveWordRight(sender) }
+    }
+
+    public override func moveWordForward(_ sender: Any?) {
+        stoppingBeforeDone { super.moveWordForward(sender) }
+    }
+
+    /// A move by words from a line with text still after the caret, that would go on past the
+    /// line's end into a Done section below (whose header and items aren't words to stop at),
+    /// or from a checklist item with only punctuation left (into the next item, past its
+    /// checkbox), stops at the end of the line instead: past what's left of it.
+    private func stoppingBeforeDone(_ move: () -> Void) {
+        let old = selectedRange()
+        move()
+        guard selectedRanges.count == 1, old.length == 0 else { return }
+        let new = selectedRange().location
+        let line = LineParser.parse(ns, paragraphContaining: old.location)
+        guard line.contentEnd > old.location, new > line.contentEnd else { return }
+        let rest = ns.substring(with: NSRange(location: old.location, length: line.contentEnd - old.location))
+        let onlyPunctuation = rest.unicodeScalars.allSatisfy { !CharacterSet.alphanumerics.contains($0) }
+        let intoDone = smartChecklistsEnabled && SmartChecklists.doneSections(in: ownedStorage).contains(where: {
+            $0.header >= NSMaxRange(line.paragraphRange) && $0.header <= new
+        })
+        guard intoDone || (onlyPunctuation && line.marker?.isCheckbox == true) else { return }
+        setSelectedRange(NSRange(location: line.contentEnd, length: 0))
     }
 
     /// Delete at the end of a Done header deletes the whole section; on an empty line just

@@ -93,12 +93,13 @@ struct WidgetEngineTests {
     }
 
     func mathAreaAnswersAndAssigns() {
-        let (s, found) = widgets(":math\ncarrots = 4\nCarrots * 3 =\n3+4=\ntotal = carrots + 1 =\noops + 1 =\n5 / 0 =\nsqrt(-1) =\n3 + =\njust text\n:end\n1+1=")
+        // A name not set yet, then `=`, is a variable still being typed: no answer, and no err.
+        let (s, found) = widgets(":math\ncarrots = 4\nprice =\ncarrots =\nCarrots * 3 =\n3+4=\ntotal = carrots + 1 =\noops + 1 =\n5 / 0 =\nsqrt(-1) =\n3 + =\njust text\n:end\n1+1=")
         let results = WidgetEngine.evaluate(s, widgets: found)
         let texts = results.answers.map(\.text)
-        expect(texts == ["12", "7", "5", "err", "err", "err", "err"])
+        expect(texts == ["4", "12", "7", "5", "err", "err", "err", "err"])
         // Each is drawn after the line's last character.
-        let first = results.answers[0]
+        let first = results.answers[1]
         expect(s.substring(with: NSRange(location: first.location, length: 1)) == "=")
     }
 

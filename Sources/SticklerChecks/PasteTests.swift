@@ -50,6 +50,49 @@ struct PasteWidgetTests {
         expect(shown(e) == "first\none\n<w>\nlast")
     }
 
+    func writesCopiedImages() {
+        let c = Clipboard()
+        defer { c.restore() }
+        let e = editor("first\n:paste\nlast", c)
+        // As a browser copies an image: the picture, with a bit of HTML pointing at it.
+        c.pb.clearContents()
+        c.pb.declareTypes([.png, .html], owner: nil)
+        c.pb.setData(ImageTests.png(width: 40, height: 20), forType: .png)
+        c.pb.setString("<img src=\"https://example.com/a.png\">", forType: .html)
+        var wrote = false
+        e.event { wrote = e.view.checkClipboard() }
+        expect(wrote)
+        expect(shown(e) == "first\n<w>\n<w>\nlast")
+        expect(e.view.textStorage!.attribute(.attachment, at: 6, effectiveRange: nil) is ImageAttachment)
+
+        // A browser copying a large image says so before the picture is written, and writing
+        // it doesn't count as a new copy: it's looked at again until it's there.
+        c.pb.clearContents()
+        c.pb.declareTypes([.png, .html], owner: nil)
+        c.pb.setString("<img src=\"https://example.com/b.png\">", forType: .html)
+        let count = c.pb.changeCount
+        e.event { wrote = e.view.checkClipboard() }
+        expect(!wrote)
+        expect(shown(e) == "first\n<w>\n<w>\nlast")
+        c.pb.setData(ImageTests.png(width: 30, height: 30), forType: .png)
+        expect(c.pb.changeCount == count)
+        e.event { wrote = e.view.checkClipboard() }
+        expect(wrote)
+        expect(shown(e) == "first\n<w>\n<w>\n<w>\nlast")
+        // Once written, it isn't written again.
+        e.event { wrote = e.view.checkClipboard() }
+        expect(!wrote)
+        // Nor is a copy that never has anything to write, once a little while has gone by.
+        c.pb.clearContents()
+        c.pb.setString("  ", forType: .string)
+        e.event { _ = e.view.checkClipboard() }
+        expect(e.view.clipboardWatch.retryUntil != nil)
+        e.view.clipboardWatch.retryUntil = Date().addingTimeInterval(-1)
+        c.pb.setString("late", forType: .string)
+        e.event { wrote = e.view.checkClipboard() }
+        expect(!wrote)
+    }
+
     func insertsLinesGoingUp() {
         let c = Clipboard()
         defer { c.restore() }
@@ -175,6 +218,12 @@ struct PasteWidgetTests {
         expect(first.textView.string == "a\n\u{FFFC}\nb")
         expect(bar.isShowingIcon && bar.activeCount == 1)
 
+        // Out of sight (the app hidden, say) it keeps watching.
+        first.window?.orderOut(nil)
+        app.wait(NoteTextView.clipboardPollInterval * 2.5)
+        expect(first.textView.clipboardWatch.isRunning && bar.activeCount == 1)
+        first.window?.orderFront(nil)
+
         // Closing the note stops it watching, and the icon goes.
         _ = first.windowShouldClose(first.window!)
         first.window?.close()
@@ -201,6 +250,7 @@ let pasteChecks: [(String, () throws -> Void)] = [
     ("PasteWidgetTests.menuBarIconFollowsWatchingWidgets", { PasteWidgetTests().menuBarIconFollowsWatchingWidgets() }),
     ("PasteWidgetTests.dotPulsesWhileWatching", { PasteWidgetTests().dotPulsesWhileWatching() }),
     ("PasteWidgetTests.insertsLinesGoingDown", { PasteWidgetTests().insertsLinesGoingDown() }),
+    ("PasteWidgetTests.writesCopiedImages", { PasteWidgetTests().writesCopiedImages() }),
     ("PasteWidgetTests.insertsLinesGoingUp", { PasteWidgetTests().insertsLinesGoingUp() }),
     ("PasteWidgetTests.overwritesUntilEndThenInserts", { PasteWidgetTests().overwritesUntilEndThenInserts() }),
     ("PasteWidgetTests.overwritingAgainstAnEndInserts", { PasteWidgetTests().overwritingAgainstAnEndInserts() }),

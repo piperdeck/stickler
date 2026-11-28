@@ -100,6 +100,8 @@ extension NoteTextView {
             needsDisplay = true
         }
         tableView(for: block)?.contentDidChange()
+        // An animated image may have come into the table, or gone.
+        updateImageAnimation()
         if notify { NotificationCenter.default.post(name: NSText.didChangeNotification, object: self) }
     }
 

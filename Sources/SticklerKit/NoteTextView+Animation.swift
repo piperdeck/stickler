@@ -25,7 +25,8 @@ extension NoteTextView {
 
     /// Starts the clock if the note holds animated images and is in a window, and stops it otherwise.
     func updateImageAnimation() {
-        let shortest = window == nil ? nil : animatedImages.compactMap { $0.1.animation?.shortestFrame }.min()
+        let shortest = window == nil ? nil : (animatedImages.map(\.1) + tableViews.values.flatMap { $0.animatedImages.map(\.1) })
+            .compactMap { $0.animation?.shortestFrame }.min()
         guard let shortest else { return imageAnimator.stop() }
         let interval = max(1.0 / 60, shortest / 2)
         if let timer = imageAnimator.timer, abs(timer.timeInterval - interval) < 0.001 { return }
@@ -43,8 +44,10 @@ extension NoteTextView {
         guard let window, window.isVisible, window.occlusionState.contains(.visible),
               let container = textContainer, let layout = layoutManager else { return }
         let images = animatedImages
-        guard !images.isEmpty else { return imageAnimator.stop() }
+        let tables = tableViews.values.filter { !$0.isHidden && !$0.animatedImages.isEmpty }
+        guard !images.isEmpty || !tables.isEmpty else { return imageAnimator.stop() }
         let now = CACurrentMediaTime()
+        for table in tables where table.frame.intersects(visibleRect) { table.advanceImageAnimation(at: now) }
         let visible = visibleRect
         for (location, block) in images where !block.isBeingCropped {
             guard let animation = block.animation, animation.frameIndex(at: now) != block.frameShown else { continue }
