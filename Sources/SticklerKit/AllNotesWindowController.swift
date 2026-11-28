@@ -2069,15 +2069,23 @@ final class TagPillsView: NSView {
 // MARK: - Previews
 
 /// Draws the top of a note as it looks in its window, for the grid, and makes thumbnails
-/// of images for the list. Both are kept until the note changes.
+/// of images for the list. Each note keeps one picture (for each of light and dark) until it
+/// changes, and the system can let go of them when memory runs short.
 final class NotePreviewRenderer {
     static let shared = NotePreviewRenderer()
 
     /// Notes are laid out this wide, then scaled down to the card.
     static let renderWidth: CGFloat = 300
 
-    private var cache: [String: NSImage] = [:]
-    private var thumbnails: [String: NSImage] = [:]
+    /// A note's picture, with the key of the note as it was drawn.
+    private final class Preview {
+        let key: String
+        let image: NSImage
+        init(key: String, image: NSImage) { self.key = key; self.image = image }
+    }
+    /// By note and appearance, so a note that changes replaces its old picture.
+    private let previews = NSCache<NSString, Preview>()
+    private let thumbnails = NSCache<NSString, NSImage>()
     private lazy var window: NSWindow = {
         let window = NSWindow(contentRect: NSRect(x: -20000, y: -20000, width: Self.renderWidth, height: 400),
                               styleMask: [.borderless], backing: .buffered, defer: false)
@@ -2101,8 +2109,8 @@ final class NotePreviewRenderer {
     func image(of note: Note, appearance: NSAppearance) -> NSImage? {
         let dark = Theme.isDark(appearance)
         let key = key(note, dark: dark)
-        if let cached = cache[key] { return cached }
-        if cache.count > 400 { cache.removeAll() }
+        let slot = "\(note.id)|\(dark)" as NSString
+        if let cached = previews.object(forKey: slot), cached.key == key { return cached.image }
         let height = (Self.renderWidth * NoteGridItem.cardSize.height / NoteGridItem.cardSize.width).rounded(.up)
         window.appearance = appearance
         let view = textView
@@ -2122,22 +2130,31 @@ final class NotePreviewRenderer {
             result.addRepresentation(rep)
             image = result
         }
-        cache[key] = image
+        if let image { previews.setObject(Preview(key: key, image: image), forKey: slot, cost: rep.bytesPerRow * rep.pixelsHigh) }
         return image
     }
 
     func thumbnail(_ file: String, size: CGFloat) -> NSImage? {
-        if let cached = thumbnails[file] { return cached }
+        let key = "\(file)|\(size)" as NSString
+        if let cached = thumbnails.object(forKey: key) { return cached }
         guard let image = ImageStore.shared.image(for: file), image.size.width > 0, image.size.height > 0 else { return nil }
-        // A square from the middle of the image, at twice the size for Retina screens.
+        // A square from the middle of the image, at twice the size for Retina screens, drawn
+        // once into pixels of its own so the whole image needn't be kept for it.
         let side = size * 2
+        let pixels = Int(side.rounded(.up))
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels, bitsPerSample: 8,
+                                         samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                         bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
+        rep.size = NSSize(width: side, height: side)
         let scale = max(side / image.size.width, side / image.size.height)
         let drawn = NSSize(width: image.size.width * scale, height: image.size.height * scale)
-        let thumb = NSImage(size: NSSize(width: side, height: side), flipped: false) { _ in
-            image.draw(in: NSRect(x: (side - drawn.width) / 2, y: (side - drawn.height) / 2, width: drawn.width, height: drawn.height))
-            return true
-        }
-        thumbnails[file] = thumb
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        image.draw(in: NSRect(x: (side - drawn.width) / 2, y: (side - drawn.height) / 2, width: drawn.width, height: drawn.height))
+        NSGraphicsContext.restoreGraphicsState()
+        let thumb = NSImage(size: rep.size)
+        thumb.addRepresentation(rep)
+        thumbnails.setObject(thumb, forKey: key)
         return thumb
     }
 }
