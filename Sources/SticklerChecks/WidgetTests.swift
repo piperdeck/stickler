@@ -147,11 +147,11 @@ struct WidgetEngineTests {
     }
 
     func mathAreaAnswersAndAssigns() {
-        // A name not set yet, then `=`, is a variable still being typed: no answer, and no err.
-        let (s, found) = widgets(":math\ncarrots = 4\nprice =\ncarrots =\nCarrots * 3 =\n3+4=\ntotal = carrots + 1 =\noops + 1 =\n5 / 0 =\nsqrt(-1) =\n3 + =\njust text\n:end\n1+1=")
+        // Only `:=` sets a variable, so a name not set yet, then `=`, can't be worked out.
+        let (s, found) = widgets(":math\ncarrots := 4\nprice =\ncarrots =\nCarrots * 3 =\n3+4=\ntotal := carrots + 1 =\noops + 1 =\n5 / 0 =\nsqrt(-1) =\n3 + =\njust text\n:end\n1+1=")
         let results = WidgetEngine.evaluate(s, widgets: found)
         let texts = results.answers.map(\.text)
-        expect(texts == ["4", "12", "7", "5", "err", "err", "err", "err"])
+        expect(texts == ["err", "4", "12", "7", "5", "err", "err", "err", "err"])
         // Each is drawn after the line's last character.
         let first = results.answers[1]
         expect(s.substring(with: NSRange(location: first.location, length: 1)) == "=")
@@ -442,7 +442,7 @@ struct WidgetEditorTests {
 
     func mathAnswersAreMarked() {
         let e = Editor()
-        e.loadWithWidgets(":math\nx = 6\nx * 7 =")
+        e.loadWithWidgets(":math\nx := 6\nx * 7 =")
         let end = (e.text as NSString).length - 1
         expect(e.attribute(.stMathAnswer, at: end) as? String == "42")
     }
@@ -529,7 +529,7 @@ struct WidgetEditorTests {
 
     func offersVariablesInMathArea() {
         let e = Editor()
-        e.loadWithWidgets(":math\ncarrots = 4\nCarrot price = 2.5\n")
+        e.loadWithWidgets(":math\ncarrots := 4\nCarrot price := 2.5\n")
         e.select((e.text as NSString).length)
         e.type("car")
         expect(e.view.variableCompletion?.matches.map(\.name) == ["carrots", "Carrot price"])
@@ -559,14 +559,14 @@ struct WidgetEditorTests {
 
     func variablesOnlyFromEarlierLinesOfTheArea() {
         let e = Editor()
-        e.loadWithWidgets("total = 3\n:math\nx = 1\n")
+        e.loadWithWidgets("total := 3\n:math\nx := 1\n")
         e.select((e.text as NSString).length)
         e.type("to")
         expect(e.view.variableCompletion == nil)
         // An exact name needs no completing.
         e.type("\nx")
         expect(e.view.variableCompletion == nil)
-        e.type("\nxylophone = 2\nx")
+        e.type("\nxylophone := 2\nx")
         expect(e.view.variableCompletion?.matches.map(\.name) == ["xylophone"])
         // Escape puts it away for this name.
         e.press(#selector(NSResponder.cancelOperation(_:)))
@@ -581,7 +581,7 @@ struct WidgetEditorTests {
 
     func movingTheCaretDoesNotOfferVariables() {
         let e = Editor()
-        e.loadWithWidgets(":math\nxylophone = 2\nx + 1")
+        e.loadWithWidgets(":math\nxylophone := 2\nx + 1")
         e.select((e.text as NSString).length - 4)
         expect(e.view.variableCompletion == nil)
     }

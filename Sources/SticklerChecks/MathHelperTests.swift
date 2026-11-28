@@ -9,7 +9,7 @@ struct MathHelperTests {
     }
 
     func findsTheNumbersMathWorksWith() {
-        let text = ":math\nx = 2 + 1,200.5\nnote 5 here\nmeeting at 3 = fun\nx * 4 =\n□ + 7 =\n:end\n8 + 9 ="
+        let text = ":math\nx := 2 + 1,200.5\nnote 5 here\nmeeting at 3 = fun\nx * 4 =\n□ + 7 =\n:end\n8 + 9 ="
         let s = NSMutableAttributedString(string: text)
         NoteDocument.makeWidgets(in: s)
         let found = NoteDocument.widgets(in: s).map {
@@ -17,9 +17,9 @@ struct MathHelperTests {
         }
         let ns = s.string as NSString
         let results = WidgetEngine.evaluate(ns, widgets: found)
-        // Not a variable's name, a line math doesn't work out, or past the `:end`.
-        expect(results.terms.map { ns.substring(with: $0.range) } == ["2", "1,200.5", "x", "4", "□", "7"])
-        expect(results.terms.map(\.isPlaceholder) == [false, false, false, false, true, false])
+        // The name being set too, but not a line math doesn't work out, or past the `:end`.
+        expect(results.terms.map { ns.substring(with: $0.range) } == ["x", "2", "1,200.5", "x", "4", "□", "7"])
+        expect(results.terms.map(\.isPlaceholder) == [false, false, false, false, false, true, false])
         // A line with an empty slot waits for it before answering.
         expect(results.answers.map(\.text) == ["4,810"])
         expect(results.mathAreas.count == 1)
@@ -28,11 +28,11 @@ struct MathHelperTests {
 
     func variablesAreTermsToo() {
         let e = Editor()
-        e.loadWithWidgets(":math\nhourly rate = 20\nx = 3\nx = x + 1\nHourly Rate * x2 + sqrt(x) + pi + y =\n")
-        // A variable used is one, by its longest name, once it's been set; one being set
-        // isn't, and nor are functions, constants or names never set.
+        e.loadWithWidgets(":math\nhourly rate := 20\nx := 3\nx := x + 1\nHourly Rate * x2 + sqrt(x) + pi + y =\n")
+        // A variable used is one, by its longest name, once it's been set, and so is one being
+        // set; functions, constants and names never set aren't.
         // (`x2` is a name of its own.)
-        expect(termTexts(e) == ["20", "3", "x", "1", "Hourly Rate", "x"])
+        expect(termTexts(e) == ["hourly rate", "20", "x", "3", "x", "x", "1", "Hourly Rate", "x"])
         let x = (e.text as NSString).range(of: "x + 1").location
         expect(e.attribute(.stMathTerm, at: x) as? Bool == false)
     }
@@ -119,9 +119,9 @@ struct MathHelperTests {
         // A function after a number multiplies it; nothing is added after an existing `=`.
         let g = Editor()
         g.loadWithWidgets(":math\n")
-        g.type("x = 2 @sqrt")
+        g.type("x := 2 @sqrt")
         g.returnKey()
-        expect(g.text.hasSuffix("\nx = 2 × sqrt(□)"))
+        expect(g.text.hasSuffix("\nx := 2 × sqrt(□)"))
     }
 
     func escapePutsTheListAway() {
@@ -288,7 +288,7 @@ struct MathHelperTests {
 
     func selectingAVariableWhereItsSetSelectsItEverywhere() {
         let e = Editor()
-        e.loadWithWidgets(":math\nrate = 5\nunit price = 2\ntotal = rate * unit price =\nrate = rate + 1\nrate + 1 =\n:end\nrate = 9\nrate =")
+        e.loadWithWidgets(":math\nrate := 5\nunit price := 2\ntotal := rate * unit price =\nrate := rate + 1\nrate + 1 =\n:end\nrate := 9\nrate =")
         let ns = e.text as NSString
         func ranges(of word: String) -> [NSRange] {
             var found: [NSRange] = []
@@ -308,14 +308,14 @@ struct MathHelperTests {
         expect(e.view.selectedRange() == rates[0])
         // Typing renames it everywhere.
         e.type("r")
-        expect(e.text.hasPrefix("\u{FFFC}\nr = 5\nunit price = 2\ntotal = r * unit price =\nr = r + 1\nr + 1 =\n"))
+        expect(e.text.hasPrefix("\u{FFFC}\nr := 5\nunit price := 2\ntotal := r * unit price =\nr := r + 1\nr + 1 =\n"))
         // A plain click goes back to one cursor.
         e.select(2)
         expect(!e.view.hasExtraCursors)
 
         // Part of a name, or a use of it, doesn't.
         let f = Editor()
-        f.loadWithWidgets(":math\nunit price = 2\nunit price * 2 =")
+        f.loadWithWidgets(":math\nunit price := 2\nunit price * 2 =")
         f.select(6, 4)
         f.view.selectVariableEverywhere()
         expect(!f.view.hasExtraCursors)

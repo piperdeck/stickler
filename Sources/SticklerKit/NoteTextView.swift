@@ -627,6 +627,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         if replacementRange.location == NSNotFound, !hasMarkedText(), filterOperations(typing: typed) { return }
         if replacementRange.location == NSNotFound, !hasMarkedText(), completeWidget(onTyping: typed) { return }
         if replacementRange.location == NSNotFound, !hasMarkedText() { keepTypingOffWidgetLines() }
+        if replacementRange.location == NSNotFound, !hasMarkedText(), typeInMathDeclaration(typed) { return }
         // A character that can't be part of a tag finishes the one before the caret.
         if replacementRange.location == NSNotFound, !hasMarkedText(), let first = typed.utf16.first,
            !TagParser.isNameCharacter(first) {
@@ -1135,6 +1136,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         if deleteBackwardAroundDone() { return }
         // Past a collapsed line's ellipsis, Backspace deletes from the end of what it hides.
         openSectionPastEllipsis()
+        if deleteInMathDeclaration(forward: false) { return }
         let sel = selectedRange()
         dashBulletCaret = nil
         if sel.length == 0, selectedRanges.count == 1, !hasMarkedText() {
@@ -1166,6 +1168,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
            let section = collapsedSection(endingAt: selectedRange().location) {
             openSection(section, caretAtEnd: false)
         }
+        if deleteInMathDeclaration(forward: true) { return }
         let sel = selectedRange()
         if sel.length == 0, selectedRanges.count == 1, !hasMarkedText() {
             let prefix = linePrefix(containing: sel.location)

@@ -122,23 +122,104 @@ struct Bugs7Tests {
         expect(e.text == "<b>" && e.caret == 3)
     }
 
-    func mathSetsSeveralVariablesAtOnce() {
-        let text = NSMutableAttributedString(string: ":math\nfoo, bar, baz = 1, 2, 3\nfoo + bar * baz =\nw, h = 1,200, 2 * foo\nw / h =\nx, y = y, x =\na, b = 1, 2, 3 =\n")
+    func mathDeclaresWithColonEquals() {
+        let text = NSMutableAttributedString(string: ":math\nfoo, bar, baz := 1, 2, 3\nfoo + bar * baz =\nw, h := 1,200, 2 * foo\nw / h =\nx, y := y, x =\na, b := 1, 2, 3\nq = 5\nq =\nc, d := 1,2 =\ne := □\nf, g := 4, \n")
         NoteDocument.makeWidgets(in: text)
         let found = NoteDocument.widgets(in: text).map {
             WidgetEngine.Widget(location: $0.location, kind: $0.kind, direction: $0.direction)
         }
         let s = text.string as NSString
         let results = WidgetEngine.evaluate(s, widgets: found)
-        expect(results.answers.map(\.text) == ["7", "600", "err", "err"])
-        expect(results.variables.map(\.name) == ["foo", "bar", "baz", "w", "h"])
-        // Its numbers are outlined, as on any line math works out.
-        let line = s.range(of: "1, 2, 3")
-        expect(results.terms.contains { $0.range == NSRange(location: line.location, length: 1) })
-        expect(results.terms.contains { $0.range == NSRange(location: line.location + 6, length: 1) })
-        expect(MathExpression.splitValues("1,200, 3", count: 2) == ["1,200", " 3"])
-        expect(MathExpression.splitValues("1,2", count: 2) == ["1", "2"])
-        expect(MathExpression.splitValues("sqrt(4), 2", count: 2) == ["sqrt(4)", " 2"])
+        // Only `:=` sets a variable: `q = 5` is neither set nor worked out, so `q =` can't be.
+        // More values than names is `err`; a slot or a value still to type isn't, yet.
+        expect(results.answers.map(\.text) == ["7", "600", "err", "err", "err", "1, 2"])
+        // A name whose value is there is set while the rest are still being typed.
+        expect(results.variables.map(\.name) == ["foo", "bar", "baz", "w", "h", "c", "d", "f"])
+        // The names being set and the values' numbers are all Tabbed to.
+        let line = s.range(of: "foo, bar, baz := 1, 2, 3")
+        for (offset, length) in [(0, 3), (5, 3), (10, 3), (17, 1), (20, 1), (23, 1)] {
+            expect(results.terms.contains { $0.range == NSRange(location: line.location + offset, length: length) && !$0.isPlaceholder })
+        }
+        // Commas group digits only between digits, and not inside parentheses.
+        let values = "x, y := 1,200, max(1, 2)" as NSString
+        let parsed = MathLine(values, LineParser.parse(values, paragraphContaining: 0))
+        expect(parsed.isDeclaration && parsed.names.count == 2 && !parsed.asks)
+        expect(parsed.values.map { values.substring(with: $0) } == ["1,200", "max(1, 2)"])
+    }
+
+    /// The math line after `:math`, and what's selected on it.
+    private func mathLine(_ e: Editor) -> (String, String) {
+        let ns = e.text as NSString
+        let line = ns.substring(from: ns.range(of: "\n").location + 1)
+        return (line, ns.substring(with: e.view.selectedRange()))
+    }
+
+    func colonEqualsPutsInASlotForEachName() {
+        let e = Editor()
+        e.loadWithWidgets(":math\n")
+        e.type("width, height :=")
+        // One slot per name, the first selected to be typed over.
+        expect(mathLine(e) == ("width, height := □, □", "□"))
+        e.type("3")
+        // A comma before the next value goes on to it, and the space after it is already there.
+        e.type(", ")
+        expect(mathLine(e) == ("width, height := 3, □", "□"))
+        e.type("4")
+        expect(e.view.widgetResults.variables.map(\.name) == ["width", "height"])
+        // Tab visits the names and values like any other numbers.
+        e.select((e.text as NSString).range(of: "width").location, 5)
+        e.tab()
+        expect(mathLine(e).1 == "height")
+        e.tab()
+        expect(mathLine(e).1 == "3")
+        // Not after a line with more on it, nor with no name before it.
+        let f = Editor()
+        f.loadWithWidgets(":math\nx : 5\n:=")
+        f.select((f.text as NSString).range(of: ":").location + 1)
+        f.type("=")
+        expect(f.text.hasSuffix("x := 5\n:="))
+        f.select((f.text as NSString).length)
+        f.type("=")
+        expect(f.text.hasSuffix(":=="))
+    }
+
+    func commasAmongTheNamesKeepTheValuesInStep() {
+        let e = Editor()
+        e.loadWithWidgets(":math\na, b := 1, 2")
+        let ns = { e.text as NSString }
+        // A comma after a name adds a name slot, selected, and a value slot after its value.
+        e.select(ns().range(of: "a,").location + 1)
+        e.type(",")
+        expect(mathLine(e) == ("a, □, b := 1, □, 2", "□"))
+        e.type(" c")
+        expect(mathLine(e).0 == "a, c, b := 1, □, 2")
+        // Deleting that comma puts the names together and takes the empty value slot away.
+        e.select(ns().range(of: "a,").location + 2)
+        e.backspace()
+        expect(mathLine(e).0 == "a c, b := 1, 2")
+        // With both values filled in, both stay, and the line says so.
+        e.select(ns().range(of: "c,").location + 2)
+        e.backspace()
+        expect(mathLine(e).0 == "a c b := 1, 2")
+        expect(e.view.widgetResults.answers.map(\.text) == ["err"])
+        // As does a value typed after the last one.
+        let f = Editor()
+        f.loadWithWidgets(":math\nx := 1")
+        f.select((f.text as NSString).length)
+        f.type(", 2")
+        expect(mathLine(f).0 == "x := 1, 2")
+        expect(f.view.widgetResults.answers.map(\.text) == ["err"])
+        // Backspace on an empty name slot takes it, its comma and its value slot away.
+        let g = Editor()
+        g.loadWithWidgets(":math\nx := 1")
+        g.select((g.text as NSString).range(of: "x").location + 1)
+        g.type(",")
+        expect(mathLine(g) == ("x, □ := 1, □", "□"))
+        g.backspace()
+        expect(mathLine(g).0 == "x := 1")
+        // In one step each.
+        g.undo.undo()
+        expect(mathLine(g).0 == "x, □ := 1, □")
     }
 
     func optionCommandDeleteTakesLineAndChildren() {
@@ -370,12 +451,14 @@ let bugs7Checks: [(String, () throws -> Void)] = [
     ("Bugs7Tests.codeBlocksLeaveRoomForLineNumbers", { Bugs7Tests().codeBlocksLeaveRoomForLineNumbers() }),
     ("Bugs7Tests.pairsTurnOffOneByOne", { Bugs7Tests().pairsTurnOffOneByOne() }),
     ("Bugs7Tests.angleBracketsPair", { Bugs7Tests().angleBracketsPair() }),
-    ("Bugs7Tests.mathSetsSeveralVariablesAtOnce", { Bugs7Tests().mathSetsSeveralVariablesAtOnce() }),
+    ("Bugs7Tests.mathDeclaresWithColonEquals", { Bugs7Tests().mathDeclaresWithColonEquals() }),
     ("Bugs7Tests.optionCommandDeleteTakesLineAndChildren", { Bugs7Tests().optionCommandDeleteTakesLineAndChildren() }),
     ("Bugs7Tests.notesScrollPastTheirEnd", { Bugs7Tests().notesScrollPastTheirEnd() }),
     ("Bugs7Tests.cropKeepsShapeAndCenterWithModifiers", { Bugs7Tests().cropKeepsShapeAndCenterWithModifiers() }),
     ("Bugs7Tests.emptyCodeLinesAreNumberedOnTheirBaseline", { Bugs7Tests().emptyCodeLinesAreNumberedOnTheirBaseline() }),
     ("Bugs7Tests.tabsInCodeLineUpWithTheCode", { Bugs7Tests().tabsInCodeLineUpWithTheCode() }),
+    ("Bugs7Tests.colonEqualsPutsInASlotForEachName", { Bugs7Tests().colonEqualsPutsInASlotForEachName() }),
+    ("Bugs7Tests.commasAmongTheNamesKeepTheValuesInStep", { Bugs7Tests().commasAmongTheNamesKeepTheValuesInStep() }),
     ("Bugs7Tests.typingScrollsAsArrowKeysDo", { Bugs7Tests().typingScrollsAsArrowKeysDo() }),
     ("Bugs7Tests.undoingJoinedGroupsPutsThemBack", { Bugs7Tests().undoingJoinedGroupsPutsThemBack() }),
     ("Bugs7Tests.smartChecklistsForOneNote", { Bugs7Tests().smartChecklistsForOneNote() }),
