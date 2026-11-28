@@ -176,6 +176,8 @@ final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSTo
     let tagTable = SidebarTableView()
     private let tagSortButton = NSPopUpButton(frame: .zero, pullsDown: true)
     private let tagsHeader = NSTextField(labelWithString: "Tags")
+    /// Opens Stickler's settings, from the sidebar's bottom left corner.
+    let settingsButton = NSButton()
     private let emptyTitle = NSTextField(labelWithString: "")
     private let emptyDetail = NSTextField(labelWithString: "")
     private let emptyStack = NSStackView()
@@ -301,8 +303,18 @@ final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSTo
         tagScroll.autohidesScrollers = true
         tagScroll.automaticallyAdjustsContentInsets = false
 
+        settingsButton.isBordered = false
+        settingsButton.bezelStyle = .accessoryBarAction
+        settingsButton.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: "Settings")?
+            .withSymbolConfiguration(.init(pointSize: 14, weight: .regular))
+        settingsButton.imagePosition = .imageOnly
+        settingsButton.contentTintColor = .secondaryLabelColor
+        settingsButton.toolTip = "Stickler Settings (⌘,)"
+        settingsButton.target = self
+        settingsButton.action = #selector(showSettings(_:))
+
         let view = NSView()
-        for v in [sectionScroll, tagsHeader, tagSortButton, tagScroll] as [NSView] {
+        for v in [sectionScroll, tagsHeader, tagSortButton, tagScroll, settingsButton] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(v)
         }
@@ -320,7 +332,11 @@ final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSTo
             tagScroll.topAnchor.constraint(equalTo: tagsHeader.bottomAnchor, constant: 4),
             tagScroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             tagScroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            tagScroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            tagScroll.bottomAnchor.constraint(equalTo: settingsButton.topAnchor, constant: -6),
+            settingsButton.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
+            settingsButton.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -12),
+            settingsButton.widthAnchor.constraint(equalToConstant: 28),
+            settingsButton.heightAnchor.constraint(equalToConstant: 24),
         ])
         let controller = NSViewController()
         controller.view = view
@@ -710,6 +726,11 @@ final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSTo
             return true
         }
         return false
+    }
+
+    @objc func showSettings(_ sender: Any?) {
+        SettingsWindowController.shared.show()
+        NSApp.activate()
     }
 
     @objc func newNote(_ sender: Any?) {

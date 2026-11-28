@@ -605,6 +605,11 @@ struct AppTests {
         let sections = all.sectionTable.enclosingScrollView!
         expect(sections.contentView.bounds.height >= all.sectionTable.rect(ofRow: 2).maxY + all.sectionTable.rect(ofRow: 0).minY - 0.5)
         expect(sections.contentView.bounds.origin.y == 0)
+        // The settings cog sits in the sidebar's bottom left corner.
+        let cog = all.settingsButton
+        let corner = cog.convert(cog.bounds, to: nil)
+        expect(cog.window === all.window && corner.minX < 30 && corner.minY < 30)
+        expect(cog.action == #selector(AllNotesWindowController.showSettings(_:)))
         all.window?.close()
     }
 
