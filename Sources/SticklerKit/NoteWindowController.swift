@@ -77,6 +77,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         textView.setContent(NoteDocument.attributedString(note))
         textView.onFoldChange = { [weak self] in self?.scheduleSave() }
         textView.onAnchorChange = { [weak self] in self?.scheduleSave() }
+        textView.onTypingAttributesChange = { [weak self] in self?.chrome.bar.refreshFormatting() }
         let id = note.id
         textView.otherNotesTags = { [weak store] in store?.tagLists(excluding: id) ?? [] }
         textView.onChipChange = { [weak self] in
@@ -864,10 +865,10 @@ final class NoteChromeView: NSView {
     /// The note's title as worked out from its text, shown in a collapsed note's strip when
     /// it has no title of its own.
     let stripLabel = NSTextField(labelWithString: "")
-    /// While the bar is hidden, a faint pin stays where the pin button is on a pinned note, and
-    /// a faint chevron where the collapse button is on a collapsed one.
-    private let pinBadge = NSImageView()
-    private let collapseBadge = NSImageView()
+    /// While the bar is hidden, a faint copy of a button stays where it is when it's on: the
+    /// pin on a pinned note, the chevron on a collapsed one, and the formatting that applies at
+    /// the caret. One badge per button, all made and drawn the same way.
+    private var badges: [ObjectIdentifier: NSImageView] = [:]
     private var hasTitle = false
     private var scroll: NSScrollView?
     private var areas: [NSTrackingArea] = []
@@ -907,15 +908,33 @@ final class NoteChromeView: NSView {
         stripLabel.isHidden = true
         addSubview(stripLabel)
 
-        for (badge, symbol, label) in [(pinBadge, "pin.fill", "Pinned"), (collapseBadge, "chevron.right", "Collapsed")] {
-            badge.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)?
-                .withSymbolConfiguration(.init(pointSize: 11, weight: .regular))
+        for button in badgeButtons {
+            let badge = NSImageView()
             badge.contentTintColor = .secondaryLabelColor
             badge.alphaValue = Self.badgeAlpha
             badge.isHidden = true
+            badges[ObjectIdentifier(button)] = badge
             addSubview(badge)
         }
         needsLayout = true
+    }
+
+    /// The bar buttons that leave a badge behind while they're on.
+    private var badgeButtons: [BarButton] {
+        [bar.pinButton, bar.collapseButton] + NoteTitleBar.Item.formatting.map(bar.button)
+    }
+
+    private func badge(for button: BarButton) -> NSImageView? { badges[ObjectIdentifier(button)] }
+
+    /// Whether `button`'s badge belongs in the note while the bar is hidden. An open note
+    /// without a title has its text right under the bar, where a badge in its middle would sit
+    /// on top of it; there only the pin (out at the edge) shows, and the rest only while the
+    /// note is down to its strip.
+    private func wantsBadge(_ button: BarButton) -> Bool {
+        if button === bar.pinButton { return pinned }
+        guard hasTitle || isShowingStrip else { return false }
+        if button === bar.collapseButton { return collapsed }
+        return button.isActive && !button.isHidden
     }
 
     override func layout() {
@@ -928,12 +947,16 @@ final class NoteChromeView: NSView {
         }
         layoutTitle()
         layoutToast()
-        for (badge, button) in [(pinBadge, bar.pinButton), (collapseBadge, bar.collapseButton)] {
-            let spot = convert(button.frame, from: bar)
-            let size = badge.image?.size ?? NSSize(width: 12, height: 12)
-            badge.frame = NSRect(x: (spot.midX - size.width / 2).rounded(), y: (spot.midY - size.height / 2).rounded(),
-                                 width: size.width, height: size.height)
-        }
+        // Narrowing the note can move a formatting button into the ⋯ menu.
+        refreshBadges()
+    }
+
+    /// Each badge sits exactly over its button's image.
+    private func placeBadge(_ badge: NSImageView, for button: BarButton) {
+        let spot = convert(button.frame, from: bar)
+        let size = badge.image?.size ?? NSSize(width: 12, height: 12)
+        badge.frame = NSRect(x: (spot.midX - size.width / 2).rounded(), y: (spot.midY - size.height / 2).rounded(),
+                             width: size.width, height: size.height)
     }
 
     /// The title starts beside the close button. With the bar up it keeps to the bar's free
@@ -992,12 +1015,15 @@ final class NoteChromeView: NSView {
     /// The badges show while the bar, which has the real buttons, is hidden.
     /// They crossfade with the bar's buttons, faint copy in as the button goes out and back,
     /// rather than one vanishing before the other appears, which flashed.
-    private func refreshBadges(animated: Bool = false) {
-        // An open note without a title has its text right under the bar, where the chevron
-        // would sit on top of it; there it shows only while the note is down to its strip.
-        let chevron = collapsed && (hasTitle || isShowingStrip)
-        for (badge, wanted) in [(pinBadge, pinned), (collapseBadge, chevron)] {
-            let show = wanted
+    func refreshBadges(animated: Bool = false) {
+        for button in badgeButtons {
+            guard let badge = badge(for: button) else { continue }
+            let show = wantsBadge(button)
+            if show {
+                // The button's own symbol, as the button draws it (a filled pin, a right chevron).
+                if badge.image !== button.image { badge.image = button.image }
+                placeBadge(badge, for: button)
+            }
             let alpha: CGFloat = isBarVisible ? 0 : Self.badgeAlpha
             if show && badge.isHidden {
                 // Coming in from nothing: start from clear.
@@ -1013,10 +1039,13 @@ final class NoteChromeView: NSView {
 
     static let badgeAlpha: CGFloat = 0.45
 
-    /// Whether the faint chevron is showing (or fading in).
-    var isCollapseBadgeShowing: Bool {
-        collapsed && (hasTitle || isShowingStrip) && !isBarVisible && !collapseBadge.isHidden
+    /// Whether `button`'s faint badge is showing (or fading in).
+    func isBadgeShowing(for button: BarButton) -> Bool {
+        wantsBadge(button) && !isBarVisible && badge(for: button)?.isHidden == false
     }
+
+    /// Whether the faint chevron is showing (or fading in).
+    var isCollapseBadgeShowing: Bool { isBadgeShowing(for: bar.collapseButton) }
 
     func setBarVisible(_ visible: Bool, animated: Bool) {
         guard visible != isBarVisible else { return }
@@ -1185,6 +1214,8 @@ final class NoteTitleBar: NSView {
     enum Item: CaseIterable {
         case undo, bold, italic, strikethrough, code, highlight, textStyle, font, color
 
+        /// The ones that are on while they apply at the caret, and leave a badge while the bar is hidden.
+        static let formatting: [Item] = [.bold, .italic, .strikethrough, .code, .highlight, .textStyle]
         /// Left to right, as shown.
         static let visualOrder: [Item] = [.undo, .bold, .italic, .strikethrough, .code, .highlight, .textStyle, .font, .color]
         /// Most important first: the last ones move into the ⋯ menu first as the note narrows.
@@ -1349,7 +1380,8 @@ final class NoteTitleBar: NSView {
     /// Bold, italic, code and highlight light up when they apply to the selection; undo is available
     /// when there's something to undo.
     func refreshFormatting() {
-        guard let controller, !isHidden else { return }
+        // Kept up to date while the bar is hidden too, for the badges of what's on.
+        guard let controller else { return }
         let textView = controller.textView
         let undo = button(.undo)
         undo.isEnabled = controller.canUndo
@@ -1364,6 +1396,7 @@ final class NoteTitleBar: NSView {
         button(.italic).isEnabled = textView.canStyleSelection
         button(.strikethrough).isEnabled = textView.canStyleSelection
         button(.highlight).isEnabled = textView.canStyleSelection
+        (superview as? NoteChromeView)?.refreshBadges()
     }
 
     @objc private func itemClicked(_ sender: BarButton) {

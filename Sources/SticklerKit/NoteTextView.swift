@@ -107,6 +107,9 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     var headingCache: [NoteHeading]?
     /// Called when a heading is given an anchor, which isn't an edit but is saved.
     var onAnchorChange: (() -> Void)?
+    /// Called when what's typed next changes (⌘B with nothing selected, say), so the title
+    /// bar's formatting buttons can follow.
+    var onTypingAttributesChange: (() -> Void)?
     /// Where links to other notes are looked up and followed. The notes controller.
     nonisolated(unsafe) static weak var noteLinks: NoteLinkProvider?
 
@@ -425,6 +428,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             attrs[.strikethroughStyle] = attrs[.stStrikethrough] != nil ? NSUnderlineStyle.single.rawValue : nil
             let oldShape = caretShape
             super.typingAttributes = attrs
+            onTypingAttributesChange?()
             // Turning bold, italic or highlighting on or off reshapes the caret straight away.
             if window != nil, caretShape != oldShape { updateInsertionPointStateAndRestartTimer(true) }
         }

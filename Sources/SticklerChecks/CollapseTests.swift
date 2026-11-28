@@ -174,6 +174,49 @@ struct CollapseTests {
         window.close()
     }
 
+    /// Formatting that's on at the caret leaves a badge too, made the same way as the pin's
+    /// and the chevron's: the button's own symbol.
+    func activeFormattingKeepsABadge() throws {
+        defer { app.cleanUp() }
+        let notes = app.makeNotes()
+        notes.store.load()
+        let controller = notes.newNote()
+        let window = try require(controller.window)
+        window.setContentSize(NSSize(width: 520, height: 300))
+        window.contentView?.layoutSubtreeIfNeeded()
+        let chrome = controller.chrome
+        let bar = chrome.bar
+        let bold = bar.button(.bold), italic = bar.button(.italic)
+        controller.setTitle("Plans")
+        app.type("plain ", into: controller.textView)
+        controller.setTitleBarVisible(false, animated: false)
+        expect(!chrome.isBadgeShowing(for: bold))
+        // ⌘B with nothing selected: what's typed next will be bold.
+        controller.textView.toggleBold(nil)
+        expect(bold.isActive && chrome.isBadgeShowing(for: bold) && !chrome.isBadgeShowing(for: italic))
+        app.type("strong", into: controller.textView)
+        expect(chrome.isBadgeShowing(for: bold))
+        controller.textView.setSelectedRange(NSRange(location: 1, length: 0))
+        expect(!chrome.isBadgeShowing(for: bold))
+        controller.textView.setSelectedRange(NSRange(location: 8, length: 0))
+        expect(chrome.isBadgeShowing(for: bold))
+        // The real button takes its place while the bar is up.
+        controller.setTitleBarVisible(true, animated: false)
+        expect(!chrome.isBadgeShowing(for: bold))
+        controller.setTitleBarVisible(false, animated: false)
+        // Pinned too: every badge is its button's own image, in the same faint tint.
+        controller.togglePinned(nil)
+        expect(chrome.isBadgeShowing(for: bar.pinButton))
+        let badges = chrome.subviews.compactMap { $0 as? NSImageView }.filter { !$0.isHidden }
+        expect(badges.count == 2)
+        expect(Set(badges.map(\.alphaValue)).count == 1 && badges.allSatisfy { $0.contentTintColor == .secondaryLabelColor })
+        expect(badges.contains { $0.image === bold.image } && badges.contains { $0.image === bar.pinButton.image })
+        // Without a title the text is right under where it would sit, so it goes.
+        controller.setTitle("")
+        expect(!chrome.isBadgeShowing(for: bold) && chrome.isBadgeShowing(for: bar.pinButton))
+        window.close()
+    }
+
     /// A collapsed note opening under a pointer at its top edge grows downward, and its
     /// tracking areas briefly lag, sending exits for a pointer still over the bar. Those are
     /// ignored, so the bar doesn't flash off and on.
@@ -206,6 +249,7 @@ let collapseChecks: [(String, () throws -> Void)] = [
     ("CollapseTests.opensUpwardsNearTheBottomOfTheScreen", { try CollapseTests().opensUpwardsNearTheBottomOfTheScreen() }),
     ("CollapseTests.titleBarButtonAndMenuToggle", { try CollapseTests().titleBarButtonAndMenuToggle() }),
     ("CollapseTests.collapsedNoteKeepsAChevronBadge", { try CollapseTests().collapsedNoteKeepsAChevronBadge() }),
+    ("CollapseTests.activeFormattingKeepsABadge", { try CollapseTests().activeFormattingKeepsABadge() }),
     ("CollapseTests.staleExitsDontHideTheBar", { CollapseTests().staleExitsDontHideTheBar() }),
     ("CollapseTests.collapsedStateRoundTrips", { try CollapseTests().collapsedStateRoundTrips() }),
 ]
