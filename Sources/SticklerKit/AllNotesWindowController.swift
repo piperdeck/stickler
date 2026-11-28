@@ -649,6 +649,10 @@ final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSTo
         collectionView.controller = self
 
         collectionScroll.documentView = collectionView
+        // Scrolling slides notes under the pointer, so hover is worked out again as it goes.
+        collectionScroll.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(collectionScrolled(_:)),
+                                               name: NSView.boundsDidChangeNotification, object: collectionScroll.contentView)
         collectionScroll.hasVerticalScroller = true
         collectionScroll.autohidesScrollers = true
         collectionScroll.drawsBackground = true
@@ -706,6 +710,7 @@ final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSTo
         collectionView.collectionViewLayout = makeFlowLayout()
         collectionView.reloadData()
         select(selected)
+        DispatchQueue.main.async { [weak self] in self?.refreshHover() }
         (layoutItem.view as? NSSegmentedControl)?.selectedSegment = mode == .list ? 0 : 1
     }
 
@@ -734,7 +739,7 @@ final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSTo
         case .grid:
             return NoteGridItem.size(forWidth: collectionView.bounds.width)
         case .list:
-            let width = max(200, collectionView.bounds.width - 24)
+            let width = max(1, collectionView.bounds.width - 25)
             let note = results.indices.contains(indexPath.item) ? results[indexPath.item] : nil
             return NSSize(width: width, height: NoteListItem.height(for: note))
         }
@@ -755,6 +760,13 @@ final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSTo
 
     func collectionView(_ collectionView: NSCollectionView, didSelectItemsAt indexPaths: Set<IndexPath>) { refreshToolbar() }
     func collectionView(_ collectionView: NSCollectionView, didDeselectItemsAt indexPaths: Set<IndexPath>) { refreshToolbar() }
+
+    @objc private func collectionScrolled(_ notification: Notification) { refreshHover() }
+
+    /// Puts each note's hover look right for where the pointer is now.
+    func refreshHover() {
+        for item in collectionView.visibleItems() { (item.view as? HoverView)?.refreshHover() }
+    }
 
     private func refreshToolbar() { window?.toolbar?.validateVisibleItems() }
 
@@ -1532,6 +1544,14 @@ final class NoteItemButton: NSButton {
 /// A view that reports the pointer entering and leaving it.
 class HoverView: NSView {
     var onHover: ((Bool) -> Void)?
+    /// Whether the pointer was last known to be over the view.
+    private(set) var isPointerInside = false
+
+    private func setPointerInside(_ inside: Bool) {
+        guard inside != isPointerInside else { return }
+        isPointerInside = inside
+        onHover?(inside)
+    }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -1540,12 +1560,27 @@ class HoverView: NSView {
                                        owner: self, userInfo: nil))
     }
 
-    override func mouseEntered(with event: NSEvent) { onHover?(true) }
-    override func mouseExited(with event: NSEvent) { onHover?(false) }
+    override func mouseEntered(with event: NSEvent) { setPointerInside(true) }
+    override func mouseExited(with event: NSEvent) { setPointerInside(false) }
+
+    /// Looks again at where the pointer is. Scrolling moves views under a pointer that stays
+    /// still, and AppKit doesn't always say it left them.
+    func refreshHover() {
+        guard let window, window.isKeyWindow, !isHiddenOrHasHiddenAncestor else { return setPointerInside(false) }
+        let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        let visible = visibleRect
+        setPointerInside(!visible.isEmpty && visible.contains(point) && bounds.contains(point))
+    }
+
+    /// A view reused for another note starts out without the pointer.
+    func resetHover() { setPointerInside(false) }
 }
 
 /// A note as a card in the grid: the top of the note as it looks, on its own paper.
 final class NoteGridItem: NSCollectionViewItem {
+    /// Whether the star and archive buttons are showing, as they do while the pointer is over the card.
+    var isHovered: Bool { hovered }
+
     static let identifier = NSUserInterfaceItemIdentifier("NoteGridItem")
     /// The smallest a card gets; cards grow from this to fill the row.
     static let cardSize = NSSize(width: 180, height: 162)
@@ -1560,6 +1595,7 @@ final class NoteGridItem: NSCollectionViewItem {
         let room = width - inset
         let columns = max(1, floor((room + spacing) / (cardSize.width + spacing)))
         let cardWidth = min(cardSize.width * 1.4, max(cardSize.width, floor((room - spacing * (columns - 1)) / columns) - 1))
+            .clamped(below: max(1, room - 1))
         return NSSize(width: cardWidth, height: (cardWidth * cardSize.height / cardSize.width).rounded() + captionHeight)
     }
 
@@ -1639,7 +1675,9 @@ final class NoteGridItem: NSCollectionViewItem {
 
     override func prepareForReuse() {
         super.prepareForReuse()
+        (view as? HoverView)?.resetHover()
         hovered = false
+        refreshButtons()
     }
 }
 
@@ -1791,6 +1829,7 @@ final class NoteListItem: NSCollectionViewItem {
 
     override func prepareForReuse() {
         super.prepareForReuse()
+        row.resetHover()
         row.isHovered = false
     }
 }
@@ -1942,6 +1981,11 @@ final class ListRowView: HoverView {
             NSRect(x: NoteListItem.textX, y: bounds.maxY - 1 / scale, width: bounds.width - NoteListItem.textX - 12, height: 1 / scale).fill()
         }
     }
+}
+
+private extension CGFloat {
+    /// No more than `limit`.
+    func clamped(below limit: CGFloat) -> CGFloat { Swift.min(self, limit) }
 }
 
 private extension NSView {

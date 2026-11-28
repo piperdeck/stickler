@@ -702,6 +702,37 @@ struct AppTests {
         all.window?.close()
     }
 
+    /// Scrolling the list works hover out again, so a note the pointer has left doesn't stay lit.
+    func scrollingClearsStaleHover() {
+        defer { cleanUp() }
+        let notes = makeNotes()
+        notes.store.load()
+        for i in 0..<40 { notes.store.save(Note(text: "note \(i)", isOpen: false)) }
+        let all = AllNotesWindowController(store: notes.store, notes: notes)
+        let keep = all.layoutMode
+        defer { all.setLayout(keep); all.window?.close() }
+        all.setLayout(.list)
+        all.window?.orderFront(nil)
+        all.window?.layoutIfNeeded()
+        all.collectionView.layoutSubtreeIfNeeded()
+        let row = try! require(all.collectionView.visibleItems().first?.view as? ListRowView)
+        row.mouseEntered(with: NSEvent())
+        expect(row.isHovered)
+        // The pointer isn't over it any more (this window isn't even the key one).
+        let clip = all.collectionView.enclosingScrollView!.contentView
+        clip.scroll(to: NSPoint(x: 0, y: 30))
+        expect(!row.isHovered)
+        // The same in the grid.
+        all.setLayout(.grid)
+        clip.scroll(to: .zero)
+        all.collectionView.layoutSubtreeIfNeeded()
+        let card = try! require(all.collectionView.visibleItems().first as? NoteGridItem)
+        (card.view as? HoverView)?.mouseEntered(with: NSEvent())
+        expect(card.isHovered)
+        clip.scroll(to: NSPoint(x: 0, y: 30))
+        expect(!card.isHovered)
+    }
+
     /// Grid cards draw the top of the note.
     func gridCardsRenderTheNote() {
         let note = Note(text: "# Shopping\n• eggs\n• flour", color: .mint)
@@ -749,6 +780,7 @@ let appChecks: [(String, () throws -> Void)] = [
     ("AppTests.allNotesSortsStarredFirst", { AppTests().allNotesSortsStarredFirst() }),
     ("AppTests.allNotesFiltersByTag", { AppTests().allNotesFiltersByTag() }),
     ("AppTests.droppingNotesOnSidebarMovesThem", { AppTests().droppingNotesOnSidebarMovesThem() }),
+    ("AppTests.scrollingClearsStaleHover", { AppTests().scrollingClearsStaleHover() }),
     ("AppTests.gridCardsRenderTheNote", { AppTests().gridCardsRenderTheNote() }),
 ]
 
