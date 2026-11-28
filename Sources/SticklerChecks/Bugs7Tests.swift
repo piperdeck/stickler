@@ -200,6 +200,59 @@ struct Bugs7Tests {
         expect(tiny.height >= ImageCrop.minSize - 0.01 && abs(tiny.width / tiny.height - 2) < 0.01)
     }
 
+    func undoingJoinedGroupsPutsThemBack() {
+        defer { app.cleanUp() }
+        let notes = app.makeNotes()
+        notes.store.load()
+        let controller = notes.newNote()
+        defer { controller.window?.close() }
+        // In a real note, whose undo manager groups by event, as typing does.
+        let view = controller.textView
+        // For this note alone, so a change to Settings by another check can't turn them off.
+        controller.setSmartChecklists(true)
+        view.setContent(NSAttributedString(string: ["[ ] a", "[ ] b", "", "[ ] c", "[ ] d"].joined(separator: "\n")))
+        view.checklistsConformed = false
+        view.smartChecklistsEnabled = true
+        func lineStart(_ n: Int) -> Int {
+            var loc = 0
+            for _ in 0..<n { loc = NSMaxRange(view.ns.paragraphRange(for: NSRange(location: loc, length: 0))) }
+            return loc
+        }
+        func check(_ n: Int) {
+            let line = LineParser.parse(view.ns, paragraphContaining: lineStart(n))
+            view.revealFolds(containing: [NSRange(location: line.contentEnd, length: 0)])
+            view.setSelectedRange(NSRange(location: line.contentStart, length: line.contentEnd - line.contentStart))
+            view.toggleChecked(nil)
+            app.wait(0.05)
+        }
+        check(0)
+        check(5)
+        let before = view.string
+        expect(SmartChecklists.doneSections(in: view.textStorage!).count == 2)
+        // Deleting the blank line between the groups joins them, Done sections and all.
+        view.setSelectedRange(NSRange(location: lineStart(3), length: 1))
+        view.doCommand(by: #selector(NSResponder.deleteBackward(_:)))
+        app.wait(0.05)
+        expect(SmartChecklists.doneSections(in: view.textStorage!).count == 1)
+        // One ⌘Z parts them again, as they were.
+        let undo = try! require(view.undoManager)
+        undo.undo()
+        app.wait(0.05)
+        expect(view.string == before)
+        let sections = SmartChecklists.doneSections(in: view.textStorage!)
+        expect(sections.count == 2)
+        // Every line outside the Done sections can be edited.
+        for n in [0, 3, 4] {
+            let start = lineStart(n)
+            expect(!sections.contains { NSLocationInRange(start, $0.range) })
+            expect(view.allowsChecklistEdit([NSRange(location: start, length: 0)], ["z"]))
+        }
+        // And ⇧⌘Z joins them again.
+        undo.redo()
+        app.wait(0.05)
+        expect(SmartChecklists.doneSections(in: view.textStorage!).count == 1)
+    }
+
     func smartChecklistsForOneNote() {
         defer { settings.smartChecklists = false; app.cleanUp() }
         let notes = app.makeNotes()
@@ -244,5 +297,6 @@ let bugs7Checks: [(String, () throws -> Void)] = [
     ("Bugs7Tests.optionCommandDeleteTakesLineAndChildren", { Bugs7Tests().optionCommandDeleteTakesLineAndChildren() }),
     ("Bugs7Tests.notesScrollPastTheirEnd", { Bugs7Tests().notesScrollPastTheirEnd() }),
     ("Bugs7Tests.cropKeepsShapeAndCenterWithModifiers", { Bugs7Tests().cropKeepsShapeAndCenterWithModifiers() }),
+    ("Bugs7Tests.undoingJoinedGroupsPutsThemBack", { Bugs7Tests().undoingJoinedGroupsPutsThemBack() }),
     ("Bugs7Tests.smartChecklistsForOneNote", { Bugs7Tests().smartChecklistsForOneNote() }),
 ]

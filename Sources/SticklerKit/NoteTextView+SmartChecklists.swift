@@ -56,18 +56,31 @@ extension NoteTextView {
         setSelectedRanges(selection.map { NSValue(range: $0) }, affinity: .downstream, stillSelecting: false)
     }
 
-    /// After an edit, the checklists are put in order once it's settled, as a step of their own.
+    /// After an edit, the checklists are put in order once it's settled, in the same undo step
+    /// as the edit: undone on its own, putting them in order would leave its groups half
+    /// joined (a Done section in the middle of a group, swallowing the lines after it).
     func scheduleChecklistTidy() {
         guard smartChecklistsEnabled, !checklistTidyScheduled, !isTidyingChecklists, !isChangingHistory else { return }
         checklistTidyScheduled = true
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.checklistTidyScheduled else { return }
-            let undo = self.undoManager
-            let opened = undo.map { $0.groupingLevel == 0 } ?? false
-            if opened { undo?.beginUndoGrouping() }
-            self.asSeparateUndoStep { self.tidyChecklists() }
-            if opened { undo?.endUndoGrouping() }
-        }
+        // At the end of this pass of the run loop, just before the undo manager closes the
+        // event's undo group.
+        RunLoop.main.perform(#selector(runScheduledChecklistTidy), target: self, argument: nil,
+                             order: Self.checklistTidyOrdering, modes: [.default, .eventTracking, .modalPanel])
+    }
+
+    /// Before `NSUndoCloseGroupingRunLoopOrdering` (350000), which ends the event's undo group.
+    static let checklistTidyOrdering = 340_000
+
+    @objc func runScheduledChecklistTidy() {
+        guard checklistTidyScheduled else { return }
+        let undo = undoManager
+        // Outside an event there's no group open to join, so it's a step of its own.
+        let opened = undo.map { $0.groupingLevel == 0 } ?? false
+        if opened { undo?.beginUndoGrouping() }
+        breakUndoCoalescing()
+        tidyChecklists()
+        breakUndoCoalescing()
+        if opened { undo?.endUndoGrouping() }
     }
 
     /// Copies follow their items, and headers count their items.
