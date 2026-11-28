@@ -111,6 +111,20 @@ public struct NotePalette {
                 blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
     }
 
+    /// A round swatch in a bright, saturated version of the paper color, which stands out in
+    /// lists in light and dark mode alike.
+    public static func brightSwatch(_ color: NoteColor, diameter: CGFloat = 14) -> NSImage {
+        let light = rgb(hex(color).0)
+        var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        (light.usingColorSpace(.sRGB) ?? light).getHue(&h, saturation: &s, brightness: &b, alpha: &a)
+        let bright = NSColor(hue: h, saturation: s < 0.05 ? s : min(1, max(0.55, s * 2)), brightness: s < 0.05 ? 0.8 : 0.95, alpha: 1)
+        return NSImage(size: NSSize(width: diameter, height: diameter), flipped: false) { rect in
+            bright.setFill()
+            NSBezierPath(ovalIn: rect.insetBy(dx: 0.5, dy: 0.5)).fill()
+            return true
+        }
+    }
+
     /// A round swatch of the paper color, for menus and the color button.
     public static func swatch(_ color: NoteColor, diameter: CGFloat = 14) -> NSImage {
         let palette = NotePalette.of(color)

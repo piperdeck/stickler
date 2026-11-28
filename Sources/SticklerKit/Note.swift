@@ -345,7 +345,10 @@ public struct Note: Codable, Identifiable, Equatable {
     /// markers or heading marks.
     public var title: String {
         let custom = trimmedCustomTitle
-        return custom.isEmpty ? (displayLines.first ?? "") : custom
+        guard custom.isEmpty else { return custom }
+        // A note of nothing but tags is titled by them.
+        return displayLines.first ?? LineParser.contentLines(of: displayText)
+            .map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty } ?? ""
     }
 
     /// The text after the title line (all of it, for a note with a custom title), flattened
@@ -354,9 +357,43 @@ public struct Note: Codable, Identifiable, Equatable {
         (trimmedCustomTitle.isEmpty ? displayLines.dropFirst() : displayLines[...]).joined(separator: "  ")
     }
 
+    /// The note's lines without list markers or heading marks, leaving out empty lines and
+    /// lines of nothing but tags (tags often sit on a line of their own at the top).
     private var displayLines: [String] {
         LineParser.contentLines(of: displayText)
             .map { HeadingParser.stripped($0).trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
+            .filter { !$0.isEmpty && !Note.isOnlyTags($0) }
+    }
+
+    static func isOnlyTags(_ line: String) -> Bool {
+        let ns = line as NSString
+        let spans = TagParser.spans(ns, in: NSRange(location: 0, length: ns.length))
+        guard !spans.isEmpty else { return false }
+        var rest = line
+        for span in spans.reversed() { rest = (rest as NSString).replacingCharacters(in: span, with: "") }
+        return rest.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
+    /// A title the note really has: one set by hand, or a heading on its first line. Nil when
+    /// its first line is just the start of its text.
+    public var explicitTitle: String? {
+        let custom = trimmedCustomTitle
+        if !custom.isEmpty { return custom }
+        let first = LineParser.contentLines(of: displayText)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .first { !$0.isEmpty && !Note.isOnlyTags($0) }
+        guard let first, HeadingParser.stripped(first) != first else { return nil }
+        let title = HeadingParser.stripped(first).trimmingCharacters(in: .whitespaces)
+        return title.isEmpty ? nil : title
+    }
+
+    /// The note's text, flattened for a preview: everything after an explicit title, or all
+    /// of it when it has none.
+    public var previewText: String { previewLines.joined(separator: "  ") }
+
+    /// The lines `previewText` is made of.
+    public var previewLines: [String] {
+        if !trimmedCustomTitle.isEmpty { return displayLines }
+        return Array(explicitTitle == nil ? displayLines[...] : displayLines.dropFirst())
     }
 }

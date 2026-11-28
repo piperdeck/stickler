@@ -711,6 +711,11 @@ struct AppTests {
         // List titles leave out tags, which have a line of their own.
         expect(NoteListItem.withoutTags("Groceries #home and more") == "Groceries and more")
         expect(NoteListItem.withoutTags("#home") == "#home")
+        // A title is one set by hand, or a heading on the first line (after any line of tags).
+        expect(Note(text: "#a#b\n# Plans\nmore").explicitTitle == "Plans")
+        expect(Note(text: "just text\nmore").explicitTitle == nil)
+        expect(Note(text: "x", customTitle: "Mine").explicitTitle == "Mine")
+        expect(Note(text: "just text\nmore").previewText == "just text  more")
         // Grid cards fill their rows.
         let size = NoteGridItem.size(forWidth: 700)
         expect(size.width >= NoteGridItem.cardSize.width && 3 * size.width + 2 * 16 + 40 <= 700)

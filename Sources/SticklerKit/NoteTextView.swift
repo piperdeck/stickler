@@ -1233,6 +1233,13 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             open(attachment.chip)
             return
         }
+        // Clicking a tag picks its color.
+        if event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty, event.clickCount == 1,
+           let (index, tag) = tag(at: point) {
+            let rect = rect(forCharacterAt: index)
+            TagColors.menu(for: tag.name).popUp(positioning: nil, at: NSPoint(x: rect.minX, y: rect.maxY + 4), in: self)
+            return
+        }
         // A plain click on a number math works with selects it, ready to be typed over.
         if isEditable, event.clickCount == 1, event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty,
            let term = mathTerm(at: point) {

@@ -226,10 +226,13 @@ enum Scratch {
                 ("Standup notes #work\nShipped the export pipeline. Next: All Notes window.", .fog, true, 90),
                 ("Wifi password\nguest network: lakehouse-2024", .peach, false, 600),
                 ("Ideas\n## Garden #garden\nTomatoes along the south fence\n## Kitchen\nNew shelf", .sage, false, 3000),
+                ("#home#work#urgent\nPay the electricity bill before Friday, and ask about the new tariff. The old one ends this month and the letter said something about smart meters too.", .coral, false, 4000),
             ]
             for (text, color, starred, minutes) in samples {
                 notes.store.save(Note(text: text, color: color, modifiedAt: now.addingTimeInterval(-minutes * 60), isOpen: false, starred: starred))
             }
+            TagColors.set(.green, for: "home"); TagColors.set(.orange, for: "urgent")
+            defer { TagColors.set(nil, for: "home"); TagColors.set(nil, for: "urgent") }
             if let appearance = args.dropFirst(2).first, appearance == "dark" { NSApp.appearance = NSAppearance(named: .darkAqua) }
             notes.showAllNotes(); wait(1.0)
             let aw = NSApp.windows.first { $0.title == "All Notes" }!

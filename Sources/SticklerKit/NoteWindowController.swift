@@ -180,19 +180,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
 
     /// Copies the live editor and window state into the note.
     private func syncNote() {
-        note.text = textView.plainText
-        note.bold = textView.boldSpans
-        note.italic = textView.italicSpans
-        note.strikethrough = textView.strikethroughSpans
-        note.highlights = textView.highlightSpans
-        note.links = textView.links
-        note.images = textView.images
-        note.widgets = textView.widgets
-        note.tables = textView.tables
-        note.stamps = textView.stamps
-        note.collapsed = textView.collapsedParagraphs
-        note.anchors = textView.anchors
-        note.checklist = textView.checklistMarks
+        note.takeContent(from: textView)
         note.fontSize = Double(textView.style.fontSize)
         note.font = textView.style.family
         note.frame = expandedFrame ?? note.frame
@@ -1563,5 +1551,25 @@ final class NoteWindow: NSWindow {
     override func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(performClose(_:)) { return true }
         return super.validateMenuItem(item)
+    }
+}
+
+extension Note {
+    /// Takes the text and everything in it (formatting, links, images, widgets, tables…) from
+    /// a text view showing the note.
+    mutating func takeContent(from textView: NoteTextView) {
+        text = textView.plainText
+        bold = textView.boldSpans
+        italic = textView.italicSpans
+        strikethrough = textView.strikethroughSpans
+        highlights = textView.highlightSpans
+        links = textView.links
+        images = textView.images
+        widgets = textView.widgets
+        tables = textView.tables
+        stamps = textView.stamps
+        collapsed = textView.collapsedParagraphs
+        anchors = textView.anchors
+        checklist = textView.checklistMarks
     }
 }

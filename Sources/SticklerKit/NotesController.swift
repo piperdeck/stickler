@@ -217,6 +217,66 @@ public final class NotesController {
         }
     }
 
+    /// Gives notes a new paper color.
+    func setColor(_ ids: [UUID], _ color: NoteColor) {
+        for id in ids {
+            if let controller = controllers[id] {
+                controller.setColor(color)
+                controller.saveNow()
+            } else if var note = store.note(id), note.color != color {
+                note.color = color
+                store.save(note)
+            }
+        }
+    }
+
+    /// Edits notes' text with `edit`, which returns whether it changed anything: in the note's
+    /// window if it has one (so it can be undone there), otherwise in a text view of its own.
+    @discardableResult
+    func editText(of ids: [UUID], _ edit: (NoteTextView) -> Bool) -> [UUID] {
+        var changed: [UUID] = []
+        for id in ids {
+            if let controller = controllers[id] {
+                if edit(controller.textView) {
+                    changed.append(id)
+                    controller.saveNow()
+                }
+                continue
+            }
+            guard var note = store.note(id) else { continue }
+            let view = NoteTextView(frame: NSRect(x: 0, y: 0, width: 400, height: 400), fontSize: CGFloat(note.fontSize))
+            view.style = NoteStyle(fontSize: CGFloat(note.fontSize), family: note.font)
+            view.noteID = id
+            view.setContent(NoteDocument.attributedString(note))
+            guard edit(view) else { continue }
+            note.takeContent(from: view)
+            note.modifiedAt = Date()
+            store.save(note)
+            changed.append(id)
+        }
+        return changed
+    }
+
+    /// Adds the tag `name` to notes that don't have it.
+    @discardableResult
+    func addTag(_ name: String, to ids: [UUID]) -> [UUID] {
+        editText(of: ids) { $0.addTag(name) }
+    }
+
+    /// Renames a tag in every note that has it, wherever the note is.
+    func renameTag(_ old: String, to new: String) {
+        let ids = store.notes.values.filter { $0.tags.contains { TagParser.key($0) == TagParser.key(old) } }.map(\.id)
+        editText(of: ids) { $0.renameTag(old, to: new) }
+        TagColors.rename(old, to: new)
+    }
+
+    /// Takes a tag out of every note that has it, wherever the note is.
+    func deleteTag(_ name: String) {
+        let ids = store.notes.values.filter { $0.tags.contains { TagParser.key($0) == TagParser.key(name) } }.map(\.id)
+        editText(of: ids) { $0.removeTag(name) }
+        TagColors.set(nil, for: name)
+    }
+
     func emptyTrash() { deletePermanently(store.trashedNotes.map(\.id)) }
 
     /// Brings a note to the front, restoring it from the archive if need be, and shows the
