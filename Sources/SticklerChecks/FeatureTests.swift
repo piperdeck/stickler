@@ -10,26 +10,62 @@ extension Editor {
 /// Bold, italic and code: text can be bold and italic at once, but code is never either.
 @MainActor
 struct CodeFormattingTests {
-    func boldSkipsInlineCode() {
+    func boldTurnsInlineCodeBackIntoText() {
         let e = Editor()
         e.load("a `code` b")
         e.select(0, 10)
         e.event { e.view.toggleBold(nil) }
-        expect(e.view.boldSpans == [Span(0, 2), Span(8, 2)])
-        // Turning it off again treats the selection as fully bold.
+        expect(e.text == "a code b" && e.view.boldSpans == [Span(0, 8)])
+        expect(e.view.selectedRange() == NSRange(location: 0, length: 8))
         e.event { e.view.toggleBold(nil) }
         expect(e.view.boldSpans.isEmpty)
-    }
-
-    func boldInsideCodeDoesNothing() {
-        let e = Editor()
+        // Just the code selected.
         e.load("a `code` b")
         e.select(3, 4)
-        expect(!e.view.canStyleSelection)
+        expect(e.view.canStyleSelection)
         e.event { e.view.toggleBold(nil) }
-        expect(e.view.boldSpans.isEmpty)
-        e.select(5, 0)
+        expect(e.text == "a code b" && e.view.boldSpans == [Span(2, 4)])
+        // Code blocks are left alone.
+        e.load("```\nx\n```")
+        e.select(4, 1)
         expect(!e.view.canStyleSelection)
+    }
+
+    func boldWithTheCaretInCodeStepsOutOfIt() {
+        let e = Editor()
+        e.load("a `code` b")
+        // At the end of the code: past its closing backtick.
+        e.select(7)
+        e.event { e.view.toggleBold(nil) }
+        expect(e.caret == 8 && e.text == "a `code` b")
+        e.type("X")
+        expect(e.text == "a `code`X b" && e.view.boldSpans == [Span(8, 1)])
+        // In the middle, past it too; at its start, before it.
+        e.load("a `code` b")
+        e.select(5)
+        e.event { e.view.toggleBold(nil) }
+        expect(e.text == "a `code` b" && e.caret == 8)
+        e.select(3)
+        e.event { e.view.toggleItalic(nil) }
+        expect(e.caret == 2 && e.view.typingAttributes[.stItalic] != nil)
+    }
+
+    func codeNeverKeepsFormatting() {
+        let e = Editor()
+        // Bold flags under backticks are dropped, so taking the backticks away leaves plain text.
+        e.view.setContent(NoteDocument.attributedString(text: "x `ab` y", bold: [Span(0, 8)], italic: []))
+        expect(e.view.boldSpans == [Span(0, 2), Span(6, 2)])
+        e.select(2, 1)
+        e.backspace()
+        e.select(4, 1)
+        e.backspace()
+        expect(e.text == "x ab y" && e.view.boldSpans == [Span(0, 2), Span(4, 2)])
+        // Typing bold into a pair of backticks types plain code.
+        let f = Editor()
+        f.event { f.view.toggleBold(nil) }
+        f.type("`")
+        f.type("z")
+        expect(f.text == "`z`" && f.view.boldSpans.isEmpty)
     }
 
     func boldAndItalicCombine() {
@@ -584,8 +620,9 @@ struct ThreadLineTests {
 @MainActor
 let featureChecks: [(String, () throws -> Void)] = [
     ("ThreadLineTests.depths", { ThreadLineTests().depths() }),
-    ("CodeFormattingTests.boldSkipsInlineCode", { CodeFormattingTests().boldSkipsInlineCode() }),
-    ("CodeFormattingTests.boldInsideCodeDoesNothing", { CodeFormattingTests().boldInsideCodeDoesNothing() }),
+    ("CodeFormattingTests.boldTurnsInlineCodeBackIntoText", { CodeFormattingTests().boldTurnsInlineCodeBackIntoText() }),
+    ("CodeFormattingTests.boldWithTheCaretInCodeStepsOutOfIt", { CodeFormattingTests().boldWithTheCaretInCodeStepsOutOfIt() }),
+    ("CodeFormattingTests.codeNeverKeepsFormatting", { CodeFormattingTests().codeNeverKeepsFormatting() }),
     ("CodeFormattingTests.boldAndItalicCombine", { CodeFormattingTests().boldAndItalicCombine() }),
     ("CodeFormattingTests.codeRemovesBoldAndItalic", { CodeFormattingTests().codeRemovesBoldAndItalic() }),
     ("CodeFormattingTests.codeToggleUnwraps", { CodeFormattingTests().codeToggleUnwraps() }),

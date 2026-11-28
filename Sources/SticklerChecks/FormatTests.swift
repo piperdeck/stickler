@@ -4,20 +4,20 @@ import AppKit
 /// Strikethrough, and the right-click menu's Format submenu.
 @MainActor
 struct FormatTests {
-    func strikethroughTogglesAndSkipsCode() {
+    func strikethroughTogglesAndTurnsCodeOff() {
         let e = Editor()
         e.load("a `code` b")
         e.select(0, 10)
         e.event { e.view.toggleStrikethrough(nil) }
-        expect(e.view.strikethroughSpans == [Span(0, 2), Span(8, 2)])
+        expect(e.text == "a code b" && e.view.strikethroughSpans == [Span(0, 8)])
         expect(e.attribute(.strikethroughStyle, at: 0) as? Int == NSUnderlineStyle.single.rawValue)
-        expect(e.attribute(.strikethroughStyle, at: 4) == nil)
+        expect(e.attribute(.strikethroughStyle, at: 4) as? Int == NSUnderlineStyle.single.rawValue)
         expect(e.view.isActive(.stStrikethrough))
         e.event { e.view.toggleStrikethrough(nil) }
         expect(e.view.strikethroughSpans.isEmpty)
         expect(e.attribute(.strikethroughStyle, at: 0) == nil)
         e.undo.undo()
-        expect(e.view.strikethroughSpans == [Span(0, 2), Span(8, 2)])
+        expect(e.view.strikethroughSpans == [Span(0, 8)])
     }
 
     func strikethroughLeavesMarkersAndHeadingMarksAlone() {
@@ -121,13 +121,15 @@ struct FormatTests {
             e.event { toggle(nil) }
         }
         expect(!e.view.boldSpans.isEmpty && !e.view.highlightSpans.isEmpty)
+        // Bold took the code's backticks away.
+        expect(e.text == "# all of it\n- plain code words")
         let item = MainMenu.clearFormattingItem()
         expect(e.view.validateMenuItem(item))
         e.event { e.view.clearFormatting(item) }
         expect(e.view.boldSpans.isEmpty && e.view.italicSpans.isEmpty && e.view.strikethroughSpans.isEmpty)
         expect(e.view.highlightSpans.isEmpty)
         // What's written into the text stays.
-        expect(e.text == "# all of it\n- plain `code` words")
+        expect(e.text == "# all of it\n- plain code words")
         expect(!e.view.validateMenuItem(item))
         // One step to undo.
         e.view.undoManager?.undo()
@@ -255,7 +257,7 @@ struct FormatTests {
 
 @MainActor
 let formatChecks: [(String, () throws -> Void)] = [
-    ("FormatTests.strikethroughTogglesAndSkipsCode", { FormatTests().strikethroughTogglesAndSkipsCode() }),
+    ("FormatTests.strikethroughTogglesAndTurnsCodeOff", { FormatTests().strikethroughTogglesAndTurnsCodeOff() }),
     ("FormatTests.strikethroughLeavesMarkersAndHeadingMarksAlone", { FormatTests().strikethroughLeavesMarkersAndHeadingMarksAlone() }),
     ("FormatTests.strikethroughTypesAndStopsAtNewline", { FormatTests().strikethroughTypesAndStopsAtNewline() }),
     ("FormatTests.caretShowsTheComingStrikethrough", { FormatTests().caretShowsTheComingStrikethrough() }),

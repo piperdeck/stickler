@@ -37,6 +37,8 @@ extension NoteTextView {
         guard isEditable else { return }
         // In a table, it's the cell being edited, or the selected cells, that change.
         if let table = editingTable { return table.toggleHighlight() }
+        // Highlighting turns code off, as bold does.
+        if isTurningOn(.stHighlight) { leaveInlineCode() }
         let selected = selectedRanges.map(\.rangeValue).filter { $0.length > 0 }
         if selected.isEmpty {
             if isCaretInCode { NSSound.beep(); return }
@@ -65,6 +67,7 @@ extension NoteTextView {
         guard let raw = item?.representedObject as? String, let color = HighlightColor(rawValue: raw) else { return }
         Self.highlightColor = color
         if let table = editingTable { return table.setHighlight(color) }
+        if hasSelection { leaveInlineCode() }
         let ranges = highlightTargets
         if ranges.isEmpty {
             if isCaretInCode { NSSound.beep(); return }

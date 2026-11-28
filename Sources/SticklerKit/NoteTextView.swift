@@ -1651,8 +1651,11 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         guard isEditable else { return }
         // In a table, it's the cell being edited, or the selected cells, that change.
         if let table = editingTable { return table.toggleFormat(key, actionName: actionName) }
+        // Turning formatting on turns code off: inline code in the selection loses its
+        // backticks, and a caret in inline code steps out of it.
+        if isTurningOn(key) { leaveInlineCode() }
         let selected = selectedRanges.map(\.rangeValue).filter { $0.length > 0 }
-        // Code can't be bold, italic or struck through, so those parts of the selection are left alone.
+        // Code blocks can't be bold, italic or struck through, so those parts of the selection are left alone.
         let ranges = selected.flatMap(textOutsideCode)
         if !selected.isEmpty && ranges.isEmpty { NSSound.beep(); return }
         if ranges.isEmpty {
@@ -1712,11 +1715,16 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         return !ranges.isEmpty && isApplied(key, in: ranges)
     }
 
-    /// Whether bold, italic and strikethrough can apply to the selection: some of it is outside code.
+    /// Whether bold, italic and strikethrough can apply to the selection: some of it is outside
+    /// code blocks. (Inline code they turn back into text.)
     var canStyleSelection: Bool {
         if let table = editingTable { return table.canFormatSelection }
         let selected = selectedRanges.map(\.rangeValue).filter { $0.length > 0 }
-        return selected.isEmpty ? !isCaretInCode : !selected.flatMap(textOutsideCode).isEmpty
+        if selected.isEmpty { return !isInCodeBlock(LineParser.parse(ns, paragraphContaining: selectedRange().location)) }
+        let blocks = CodeParser.fencedBlocks(ns)
+        return selected.contains { range in
+            LineParser.paragraphStarts(ns, covering: range).contains { start in !blocks.contains { NSLocationInRange(start, $0) } }
+        }
     }
 
     // MARK: Code
@@ -1742,6 +1750,60 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         }
         if loc < NSMaxRange(range) { pieces.append(NSRange(location: loc, length: NSMaxRange(range) - loc)) }
         return pieces
+    }
+
+    var hasSelection: Bool { selectedRanges.contains { $0.rangeValue.length > 0 } }
+
+    /// Whether toggling `key` now would turn it on: for a caret, always worth making room for;
+    /// for a selection, unless all of its text outside code already has it.
+    func isTurningOn(_ key: NSAttributedString.Key) -> Bool {
+        let outside = selectedRanges.map(\.rangeValue).filter { $0.length > 0 }.flatMap(textOutsideCode)
+        return !hasSelection || outside.isEmpty || !isApplied(key, in: outside)
+    }
+
+    /// Makes room for formatting where code is: inline code the selection touches loses its
+    /// backticks, keeping the same text selected; a caret inside inline code steps out of it,
+    /// before the opening backticks from its start, and past the closing ones from anywhere
+    /// else. Fenced blocks stay.
+    func leaveInlineCode() {
+        guard selectedRanges.count == 1, !hasExtraCursors else { return }
+        let sel = selectedRange()
+        func ticks(at location: Int) -> Int {
+            var n = 0
+            while location + n < ns.length, ns.character(at: location + n) == 0x60 { n += 1 }
+            return n
+        }
+        if sel.length == 0 {
+            let prefix = LineParser.parse(ns, paragraphContaining: sel.location)
+            guard !isInCodeBlock(prefix), let span = CodeParser.inlineSpans(ns, in: prefix.contentRange).first(where: {
+                sel.location > $0.location && sel.location < NSMaxRange($0)
+            }) else { return }
+            // (Closing and reopening it at the caret can't work: the two sets of backticks
+            // would meet and read as one longer run, keeping it all code.)
+            let n = ticks(at: span.location)
+            let target = sel.location <= span.location + n ? span.location : NSMaxRange(span)
+            setSelectedRange(NSRange(location: target, length: 0))
+            return
+        }
+        var spans: [NSRange] = []
+        for start in LineParser.paragraphStarts(ns, covering: sel) {
+            let prefix = LineParser.parse(ns, paragraphContaining: start)
+            guard !isInCodeBlock(prefix) else { continue }
+            spans += CodeParser.inlineSpans(ns, in: prefix.contentRange).filter { NSIntersectionRange($0, sel).length > 0 }
+        }
+        guard !spans.isEmpty else { return }
+        var removed: [NSRange] = []
+        for span in spans {
+            let n = ticks(at: span.location)
+            removed.append(NSRange(location: span.location, length: n))
+            removed.append(NSRange(location: NSMaxRange(span) - n, length: n))
+        }
+        // Where a place in the text ends up once the backticks are gone.
+        func mapped(_ p: Int) -> Int {
+            p - removed.reduce(0) { $0 + max(0, min(p, NSMaxRange($1)) - $1.location) }
+        }
+        let start = mapped(sel.location), end = mapped(NSMaxRange(sel))
+        applyEdits(removed.map { ($0, "") }, selection: NSRange(location: start, length: end - start), actionName: "Code")
     }
 
     /// Whether the caret is inside code, between its backticks or within a fenced block.
