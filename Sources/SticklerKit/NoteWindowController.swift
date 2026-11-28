@@ -245,6 +245,8 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         note.modifiedAt = Date()
         updateTitle()
         scheduleSave()
+        // Formatting can change without the selection moving (a highlight recolored, say).
+        chrome.bar.refreshFormatting()
     }
 
     public func textViewDidChangeSelection(_ notification: Notification) {
@@ -916,7 +918,7 @@ final class NoteChromeView: NSView {
     /// While the bar is hidden, a faint copy of a button stays where it is when it's on: the
     /// pin on a pinned note, the chevron on a collapsed one, and the formatting that applies at
     /// the caret. One badge per button, all made and drawn the same way.
-    private var badges: [ObjectIdentifier: NSImageView] = [:]
+    private var badges: [ObjectIdentifier: BadgeView] = [:]
     private var hasTitle = false
     private var scroll: NSScrollView?
     private var areas: [NSTrackingArea] = []
@@ -963,9 +965,7 @@ final class NoteChromeView: NSView {
         addSubview(stripLabel)
 
         for button in badgeButtons {
-            let badge = NSImageView()
-            badge.contentTintColor = .secondaryLabelColor
-            badge.alphaValue = Self.badgeAlpha
+            let badge = BadgeView()
             badge.isHidden = true
             badges[ObjectIdentifier(button)] = badge
             addSubview(badge)
@@ -978,7 +978,7 @@ final class NoteChromeView: NSView {
         [bar.pinButton, bar.collapseButton] + NoteTitleBar.Item.formatting.map(bar.button)
     }
 
-    private func badge(for button: BarButton) -> NSImageView? { badges[ObjectIdentifier(button)] }
+    private func badge(for button: BarButton) -> BadgeView? { badges[ObjectIdentifier(button)] }
 
     /// Whether `button`'s badge belongs in the note while the bar is hidden.
     private func wantsBadge(_ button: BarButton) -> Bool {
@@ -1020,12 +1020,9 @@ final class NoteChromeView: NSView {
         refreshBadges()
     }
 
-    /// Each badge sits exactly over its button's image.
-    private func placeBadge(_ badge: NSImageView, for button: BarButton) {
-        let spot = convert(button.frame, from: bar)
-        let size = badge.image?.size ?? NSSize(width: 12, height: 12)
-        badge.frame = NSRect(x: (spot.midX - size.width / 2).rounded(), y: (spot.midY - size.height / 2).rounded(),
-                             width: size.width, height: size.height)
+    /// Each badge sits exactly over its button, with the button's image in the same place.
+    private func placeBadge(_ badge: BadgeView, for button: BarButton) {
+        badge.frame = convert(button.frame, from: bar)
     }
 
     /// The title starts beside the close button. With the bar up it keeps to the bar's free
@@ -1092,9 +1089,10 @@ final class NoteChromeView: NSView {
             if show {
                 // The button's own symbol, as the button draws it (a filled pin, a right chevron).
                 if badge.image !== button.image { badge.image = button.image }
+                badge.fill = button.isActive ? button.activeFill : nil
                 placeBadge(badge, for: button)
             }
-            let alpha: CGFloat = isBarVisible ? 0 : Self.badgeAlpha
+            let alpha: CGFloat = isBarVisible ? 0 : 1
             if show && badge.isHidden {
                 // Coming in from nothing: start from clear.
                 badge.alphaValue = animated ? 0 : alpha
@@ -1489,6 +1487,8 @@ final class NoteTitleBar: NSView {
         button(.italic).isActive = textView.isActive(.stItalic)
         button(.strikethrough).isActive = textView.isActive(.stStrikethrough)
         button(.highlight).isActive = textView.isActive(.stHighlight)
+        // The highlighter, while on, sits on the color it's highlighting in.
+        button(.highlight).activeFill = textView.activeHighlightColor?.fill
         button(.code).isActive = textView.isSelectionCode
         button(.textStyle).isActive = textView.currentHeadingLevel > 0
         button(.bold).isEnabled = textView.canStyleSelection
@@ -1549,6 +1549,35 @@ final class NoteTitleBar: NSView {
     }
 }
 
+/// A badge: a faint copy of a bar button's image where the button is, left while the bar is
+/// hidden. On a color (the highlighter's), the image is drawn stronger, to stand out from it.
+final class BadgeView: NSView {
+    var image: NSImage? { didSet { needsDisplay = true } }
+    var fill: NSColor? { didSet { if fill != oldValue { needsDisplay = true } } }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        if let fill {
+            fill.setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: 5, yRadius: 5).fill()
+        }
+        guard let image else { return }
+        let size = image.size
+        let rect = NSRect(x: (bounds.midX - size.width / 2).rounded(), y: (bounds.midY - size.height / 2).rounded(),
+                          width: size.width, height: size.height)
+        let tint = fill == nil ? NSColor.secondaryLabelColor.withAlphaComponent(NoteChromeView.badgeAlpha)
+            : NSColor.labelColor.withAlphaComponent(0.85)
+        let tinted = NSImage(size: size, flipped: false) { r in
+            image.draw(in: r)
+            tint.set()
+            r.fill(using: .sourceAtop)
+            return true
+        }
+        tinted.draw(in: rect)
+    }
+}
+
 /// The rounded patch of title bar color under a run of badges on a note without a title.
 final class BadgeIsland: NSView {
     var color: NSColor = .clear { didSet { needsDisplay = true } }
@@ -1564,6 +1593,12 @@ final class BadgeIsland: NSView {
 
 /// A small borderless symbol button for the title bar.
 final class BarButton: NSButton {
+    /// While on, the button sits on this color instead of the usual faint grey (the
+    /// highlighter, on its highlight's color).
+    var activeFill: NSColor? {
+        didSet { if activeFill != oldValue { needsDisplay = true } }
+    }
+
     var isActive = false {
         didSet {
             guard isActive != oldValue else { return }
@@ -1643,6 +1678,15 @@ final class BarButton: NSButton {
     }
 
     override func draw(_ dirtyRect: NSRect) {
+        if isActive, let activeFill {
+            activeFill.setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: 5, yRadius: 5).fill()
+            if isHighlighted || isHovered {
+                NSColor.labelColor.withAlphaComponent(isHighlighted ? 0.12 : 0.06).setFill()
+                NSBezierPath(roundedRect: bounds, xRadius: 5, yRadius: 5).fill()
+            }
+            return super.draw(dirtyRect)
+        }
         let alpha: CGFloat = isHighlighted ? 0.16 : isActive && isHovered ? 0.13 : isActive ? 0.09 : isHovered ? 0.07 : 0
         if alpha > 0 {
             NSColor.labelColor.withAlphaComponent(alpha).setFill()

@@ -211,10 +211,12 @@ struct CollapseTests {
         // Pinned too: every badge is its button's own image, in the same faint tint.
         controller.togglePinned(nil)
         expect(chrome.isBadgeShowing(for: bar.pinButton))
-        let badges = chrome.subviews.compactMap { $0 as? NSImageView }.filter { !$0.isHidden }
+        let badges = chrome.subviews.compactMap { $0 as? BadgeView }.filter { !$0.isHidden }
         expect(badges.count == 2)
-        expect(Set(badges.map(\.alphaValue)).count == 1 && badges.allSatisfy { $0.contentTintColor == .secondaryLabelColor })
+        expect(Set(badges.map(\.alphaValue)).count == 1 && badges.allSatisfy { $0.fill == nil })
         expect(badges.contains { $0.image === bold.image } && badges.contains { $0.image === bar.pinButton.image })
+        // Each badge sits right over its button.
+        expect(badges.allSatisfy { badge in [bold, bar.pinButton].contains { chrome.convert($0.frame, from: bar) == badge.frame } })
         // Without a title they sit on islands: one for the bold badge, another for the pin.
         expect(chrome.visibleIslandFrames.isEmpty)
         controller.setTitle("")
@@ -226,6 +228,42 @@ struct CollapseTests {
         // The bar up, the islands go with the badges.
         controller.setTitleBarVisible(true, animated: false)
         expect(chrome.visibleIslandFrames.isEmpty)
+        window.close()
+    }
+
+    /// The highlighter, while on, sits on its highlight's color, in the bar and as a badge.
+    func highlighterShowsItsColor() throws {
+        defer { app.cleanUp() }
+        let notes = app.makeNotes()
+        notes.store.load()
+        let controller = notes.newNote()
+        let window = try require(controller.window)
+        window.setContentSize(NSSize(width: 520, height: 300))
+        window.contentView?.layoutSubtreeIfNeeded()
+        let chrome = controller.chrome, button = chrome.bar.button(.highlight)
+        let saved = NoteTextView.highlightColor
+        defer { NoteTextView.highlightColor = saved }
+        NoteTextView.highlightColor = .green
+        controller.setTitleBarVisible(true, animated: false)
+        expect(button.activeFill == nil)
+        controller.textView.toggleHighlight(nil)
+        expect(button.isActive && button.activeFill == HighlightColor.green.fill)
+        app.type("lit", into: controller.textView)
+        // A selection of pink highlighting shows pink.
+        controller.textView.setSelectedRange(NSRange(location: 0, length: 3))
+        let pink = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+        pink.representedObject = "pink"
+        controller.textView.setHighlightColor(pink)
+        expect(button.activeFill == HighlightColor.pink.fill)
+        // Hidden, its badge (on an island, with no title) sits on the same color.
+        controller.setTitleBarVisible(false, animated: false)
+        expect(chrome.isBadgeShowing(for: button))
+        let badge = try require(chrome.subviews.compactMap { $0 as? BadgeView }.first { !$0.isHidden && $0.image === button.image })
+        expect(badge.fill == HighlightColor.pink.fill && chrome.visibleIslandFrames.count == 1)
+        // Off again, no color.
+        controller.textView.setSelectedRange(NSRange(location: 3, length: 0))
+        controller.textView.toggleHighlight(nil)
+        expect(button.activeFill == nil && !chrome.isBadgeShowing(for: button))
         window.close()
     }
 
@@ -262,6 +300,7 @@ let collapseChecks: [(String, () throws -> Void)] = [
     ("CollapseTests.titleBarButtonAndMenuToggle", { try CollapseTests().titleBarButtonAndMenuToggle() }),
     ("CollapseTests.collapsedNoteKeepsAChevronBadge", { try CollapseTests().collapsedNoteKeepsAChevronBadge() }),
     ("CollapseTests.activeFormattingKeepsABadge", { try CollapseTests().activeFormattingKeepsABadge() }),
+    ("CollapseTests.highlighterShowsItsColor", { try CollapseTests().highlighterShowsItsColor() }),
     ("CollapseTests.staleExitsDontHideTheBar", { CollapseTests().staleExitsDontHideTheBar() }),
     ("CollapseTests.collapsedStateRoundTrips", { try CollapseTests().collapsedStateRoundTrips() }),
 ]

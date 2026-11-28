@@ -319,18 +319,19 @@ struct NoteChromeTests {
         let notes = app.makeNotes()
         notes.store.load()
         let controller = notes.newNote()
-        let badge = controller.chrome.subviews.compactMap { $0 as? NSImageView }.first!
-        expect(badge.isHidden)
+        let chrome = controller.chrome
+        expect(!chrome.isBadgeShowing(for: chrome.bar.pinButton))
         controller.togglePinned(nil)
         expect(controller.window?.level == .floating)
-        expect(!badge.isHidden && badge.alphaValue < 1)
+        let badge = chrome.subviews.compactMap { $0 as? BadgeView }.first { !$0.isHidden && $0.image === chrome.bar.pinButton.image }
+        expect(badge != nil && chrome.isBadgeShowing(for: chrome.bar.pinButton))
         controller.setTitleBarVisible(true, animated: false)
-        expect(badge.isHidden || badge.alphaValue == 0)  // the bar's own pin button takes over
+        expect(!chrome.isBadgeShowing(for: chrome.bar.pinButton))  // the bar's own pin button takes over
         expect(controller.chrome.bar.pinButton.isActive)
         controller.setTitleBarVisible(false, animated: false)
-        expect(!badge.isHidden && badge.alphaValue > 0)
+        expect(chrome.isBadgeShowing(for: chrome.bar.pinButton) && (badge?.alphaValue ?? 0) > 0)
         controller.togglePinned(nil)
-        expect(badge.isHidden && controller.window?.level == .normal)
+        expect(badge?.isHidden == true && controller.window?.level == .normal)
     }
 
     func colorFontAndTitlePersist() {

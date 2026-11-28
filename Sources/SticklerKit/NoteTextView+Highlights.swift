@@ -159,6 +159,23 @@ extension NoteTextView {
         noteLayoutManager.invalidateDisplay(forCharacterRange: ranges.reduce(ranges[0]) { NSUnionRange($0, $1) })
     }
 
+    /// The color of the highlighting that's on: in the selection (the first color in it), or
+    /// for what's typed next. Nil when highlighting isn't on.
+    var activeHighlightColor: HighlightColor? {
+        guard isActive(.stHighlight) else { return nil }
+        if editingTable != nil { return Self.highlightColor }
+        let selected = selectedRanges.map(\.rangeValue).filter { $0.length > 0 }.flatMap(textOutsideCode)
+        if selected.isEmpty { return typingHighlight }
+        for range in selected {
+            var found: HighlightColor?
+            ownedStorage.enumerateAttribute(.stHighlight, in: range, options: []) { value, _, stop in
+                if let raw = value as? String, let color = HighlightColor(rawValue: raw) { found = color; stop.pointee = true }
+            }
+            if let found { return found }
+        }
+        return Self.highlightColor
+    }
+
     /// The typing color, if highlighting is on for what's typed next.
     var typingHighlight: HighlightColor? {
         (typingAttributes[.stHighlight] as? String).flatMap(HighlightColor.init(rawValue:))
