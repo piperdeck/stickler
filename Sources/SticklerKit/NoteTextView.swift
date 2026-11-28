@@ -442,7 +442,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     static func withoutDerivedKeys(_ attrs: [NSAttributedString.Key: Any]) -> [NSAttributedString.Key: Any] {
         var attrs = attrs
         for key in [NSAttributedString.Key.stMarker, .stCodeBlock, .stInlineCode, .stAutoCloser, .attachment,
-                    .stNumberHighlight, .stMathAnswer, .stMathAnswerRoom, .stMathTerm, .stCollapsed, .stFolded, .kern, .stChecklistID, .stSelectionMark] { attrs[key] = nil }
+                    .stNumberHighlight, .stMathAnswer, .stMathAnswerRoom, .stEllipsisRoom, .stMathTerm, .stCollapsed, .stFolded, .kern, .stChecklistID, .stSelectionMark] { attrs[key] = nil }
         return attrs
     }
 
@@ -1995,10 +1995,14 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     public override func drawInsertionPoint(in rect: NSRect, color: NSColor, turnedOn flag: Bool) {
         let on = flag && selectedAnswer == nil
         lastCaretWidth = rect.width
-        // Just past an ellipsis, the caret is drawn after it.
-        if let section = sectionPastEllipsis, let ellipsis = ellipsisRect(forParagraph: section.paragraph) {
+        // At the end of a collapsed line, the caret is drawn before its ellipsis, or after it
+        // when it's just past it.
+        if selectedRanges.count == 1, !hasExtraCursors, selectedRange().length == 0, !foldedRanges.isEmpty,
+           let section = collapsedSection(endingAt: selectedRange().location),
+           let ellipsis = ellipsisRect(forParagraph: section.paragraph) {
+            let gap = Self.ellipsisGap(style.regular)
             var moved = rect
-            moved.origin.x = ellipsis.maxX + Self.ellipsisGap(style.regular)
+            moved.origin.x = caretPastEllipsis ? ellipsis.maxX + gap : ellipsis.minX - gap - rect.width / 2
             let shape = caretShape
             super.drawInsertionPoint(in: rect, color: color, turnedOn: false)
             caretOverlay.caret = on ? CaretOverlayView.Caret(rect: moved, color: color, bold: shape.bold, italic: shape.italic,

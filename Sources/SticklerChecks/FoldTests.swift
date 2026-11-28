@@ -112,8 +112,16 @@ struct FoldTests {
         // One ellipsis, on A's line, just after its text.
         expect(e.view.ellipsisSections.map(\.paragraph.location) == [0])
         let rect = try require(e.view.ellipsisRect(forParagraph: NSRange(location: 0, length: 4)))
-        let end = e.view.rect(forCharacterAt: 2)
-        expect(rect.minX > end.maxX && rect.midY > end.minY && rect.midY < end.maxY)
+        // In the room kept for it after the line's last character, so the line wraps with it.
+        let room = try require(e.attribute(.stEllipsisRoom, at: 2) as? CGFloat)
+        expect(e.attribute(.kern, at: 2) as? CGFloat == room)
+        let lineEnd = e.view.caretRect(at: 3)
+        expect(rect.maxX < lineEnd.minX && rect.minX > lineEnd.minX - room)
+        expect(rect.midY > lineEnd.minY && rect.midY < lineEnd.maxY)
+        // Opened, the room goes.
+        e.view.toggleFold(atParagraph: 0)
+        expect(e.attribute(.stEllipsisRoom, at: 2) == nil && e.attribute(.kern, at: 2) == nil)
+        e.view.toggleFold(atParagraph: 0)
         expect(e.view.isOverClickable(NSPoint(x: rect.midX, y: rect.midY)))
 
         // → from the end of A's text stops past the ellipsis; the caret's place is still the end of the line.

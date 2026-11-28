@@ -1,6 +1,9 @@
 import AppKit
 
 extension NSAttributedString.Key {
+    /// Display-only: on a collapsed line's last character, the room kept after it (as kerning)
+    /// for the line's ellipsis. The value is a `CGFloat`.
+    static let stEllipsisRoom = NSAttributedString.Key("app.stickler.ellipsisRoom")
     /// Persisted: the paragraph holding it is collapsed, hiding what's nested under it.
     /// Any character of a paragraph may carry it; it's applied to the whole paragraph.
     static let stCollapsed = NSAttributedString.Key("app.stickler.collapsed")
@@ -136,8 +139,56 @@ extension NoteTextView {
     }
 
     /// Re-derives what's hidden from the collapsed paragraphs and the text, dropping the
-    /// collapsed flag from paragraphs that no longer have anything under them.
+    /// collapsed flag from paragraphs that no longer have anything under them, and keeps room
+    /// for each collapsed line's ellipsis.
     func refreshFolds() {
+        refreshFoldedRanges()
+        refreshEllipsisRooms()
+    }
+
+    /// Keeps room at the end of each collapsed line for its ellipsis, as kerning after the
+    /// line's last character (as math answers do), so the line wraps with the ellipsis on it.
+    func refreshEllipsisRooms() {
+        let all = NSRange(location: 0, length: ownedStorage.length)
+        var stale: [(NSRange, CGFloat)] = []
+        ownedStorage.enumerateAttribute(.stEllipsisRoom, in: all, options: []) { value, range, _ in
+            if let room = value as? CGFloat { stale.append((range, room)) }
+        }
+        var wanted: [(Int, CGFloat)] = []
+        for section in ellipsisSections {
+            let prefix = LineParser.parse(ns, paragraphRange: section.paragraph)
+            let anchor = prefix.contentEnd - 1
+            guard anchor >= section.paragraph.location,
+                  ownedStorage.attribute(.stMathAnswerRoom, at: anchor, effectiveRange: nil) == nil else { continue }
+            let font = ownedStorage.attribute(.font, at: anchor, effectiveRange: nil) as? NSFont ?? style.regular
+            wanted.append((anchor, Self.ellipsisRoom(font)))
+        }
+        let current = stale.flatMap { range, room in (range.location..<NSMaxRange(range)).map { ($0, room) } }
+        guard current.map(\.0) != wanted.map(\.0) || current.map(\.1) != wanted.map(\.1) else { return }
+        let wasRestyling = isRestyling
+        isRestyling = true
+        ownedStorage.beginEditing()
+        for (range, _) in stale {
+            ownedStorage.removeAttribute(.kern, range: range)
+            ownedStorage.removeAttribute(.stEllipsisRoom, range: range)
+        }
+        for (anchor, room) in wanted {
+            ownedStorage.addAttributes([.kern: room, .stEllipsisRoom: room], range: NSRange(location: anchor, length: 1))
+        }
+        ownedStorage.endEditing()
+        isRestyling = wasRestyling
+    }
+
+    /// The room kept for an ellipsis: a gap, the ellipsis, and a gap for the caret after it.
+    static func ellipsisRoom(_ font: NSFont) -> CGFloat {
+        ellipsisGap(font) * 2 + ellipsisSize(font).width
+    }
+
+    static func ellipsisSize(_ font: NSFont) -> NSSize {
+        NSSize(width: (font.pointSize * 1.45).rounded(), height: (font.pointSize * 0.8).rounded())
+    }
+
+    private func refreshFoldedRanges() {
         let ns = self.ns
         let all = NSRange(location: 0, length: ownedStorage.length)
         var stale: [NSRange] = []
@@ -263,9 +314,12 @@ extension NoteTextView {
         let at = lm.location(forGlyphAt: glyph)
         let font = ownedStorage.attribute(.font, at: max(prefix.contentEnd - 1, para.location), effectiveRange: nil) as? NSFont
             ?? style.regular
-        let width = (font.pointSize * 1.45).rounded(), height = (font.pointSize * 0.8).rounded()
+        let size = Self.ellipsisSize(font), width = size.width, height = size.height
         let centerY = line.minY + at.y - font.xHeight / 2
-        var x = line.minX + at.x + Self.ellipsisGap(font)
+        // In the room kept for it after the line's text, when there is one.
+        let room = prefix.contentEnd > para.location
+            ? ownedStorage.attribute(.stEllipsisRoom, at: prefix.contentEnd - 1, effectiveRange: nil) as? CGFloat : nil
+        var x = line.minX + at.x + Self.ellipsisGap(font) - (room ?? 0)
         // Kept inside the text's right edge.
         x = min(x, line.minX + container.size.width - container.lineFragmentPadding - width)
         return NSRect(x: x, y: (centerY - height / 2).rounded(), width: width, height: height)
