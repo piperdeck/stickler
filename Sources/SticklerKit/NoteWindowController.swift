@@ -97,7 +97,8 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
             self?.pointerInsideChanged(inside)
         }
         window.onInteraction = { [weak self] in self?.peekInteraction() }
-        window.onUserMove = { [weak self] in self?.stripTop = nil }
+        window.onDragStart = { [weak self] in self?.userDragBegan() }
+        window.onDragEnd = { [weak self] moved in self?.userDragEnded(moved: moved) }
         if note.collapsedToBar { applyCollapsed(animated: false) }
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(settingsDidChange(_:)), name: Settings.didChange, object: nil)
@@ -431,8 +432,27 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         }
     }
 
+    /// Whether the note is being dragged by its title bar (or strip) right now.
+    private(set) var isBeingDragged = false
+
+    /// A collapsed note doesn't open while it's dragged about (a pause on the way would
+    /// otherwise open it, and the rest of the drag would move the open note).
+    private func userDragBegan() {
+        isBeingDragged = true
+        cancelPendingPeek()
+    }
+
+    /// Put down somewhere new, a note's title bar is where it now sits: a strip stays there,
+    /// shut, until the pointer leaves it and comes back.
+    func userDragEnded(moved: Bool) {
+        isBeingDragged = false
+        guard moved else { return }
+        stripTop = nil
+        if isShowingStrip { peekSuppressed = chrome.isPointerInside }
+    }
+
     @objc private func openIfPointerRests() {
-        guard chrome.isPointerInside, !peekSuppressed else { return }
+        guard chrome.isPointerInside, !peekSuppressed, !isBeingDragged else { return }
         setPeeking(true)
     }
 
@@ -1592,13 +1612,15 @@ final class NoteTitleField: NSTextField {
 final class NoteWindow: NSWindow {
     /// Called on each click or key press in the window.
     var onInteraction: (() -> Void)?
-    /// Called when the note is dragged by its title bar.
-    var onUserMove: (() -> Void)?
+    /// Called when a drag by the title bar starts, and when it ends, with whether the note moved.
+    var onDragStart: (() -> Void)?
+    var onDragEnd: ((Bool) -> Void)?
 
     override func performDrag(with event: NSEvent) {
         let start = frame.origin
+        onDragStart?()
         super.performDrag(with: event)
-        if frame.origin != start { onUserMove?() }
+        onDragEnd?(frame.origin != start)
     }
 
     override func sendEvent(_ event: NSEvent) {

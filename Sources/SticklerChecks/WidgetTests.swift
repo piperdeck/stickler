@@ -60,13 +60,11 @@ struct WidgetEngineTests {
     }
 
     func sumsAddUpMathAnswersNotTheirTerms() {
-        let (s, found) = widgets(":sum\n:math\n2 + 3 =\n10\n4 / 0 =\n1 + □ =\nx = 6")
+        let (s, found) = widgets(":sum\n:math\n2 + 3 =\n10\n4 / 0 =\n1 + □ =\nx = 6\n7 * 2 =")
         let results = WidgetEngine.evaluate(s, widgets: found)
-        // 5 (the answer, not 2 and 3), 10, 4 and 0 (whose line is err), 1 (still waiting for a
-        // number), and 6 (no answer on that line).
-        expect(results.values[found[0].location] == "26")
-        let numbers = results.highlights.map { s.substring(with: $0.range) }
-        expect(!numbers.contains("2") && !numbers.contains("3") && numbers.contains("10") && numbers.contains("4"))
+        // Seeing a :math, it adds up only the answers math works out: 5 and 14.
+        expect(results.values[found[0].location] == "19")
+        expect(results.highlights.isEmpty)
         let answer = results.answers.first { $0.text == "5" }
         expect(answer.map { results.answerSums[$0.location] == [found[0].location] } == true)
         // A sum that doesn't see the math adds up the numbers as written.
@@ -75,6 +73,13 @@ struct WidgetEngineTests {
         let (u, plain) = widgets("2.5 + 3 =\n:sum ↑\n:math ↑")
         let plainResults = WidgetEngine.evaluate(u, widgets: plain)
         expect(plainResults.values[plain[0].location] == "5.5" && plainResults.highlights.isEmpty)
+    }
+
+    func sumsLeaveOutCodeBlocks() {
+        let (s, found) = widgets(":sum\n1\n```\n20\n```\n300 `4`")
+        expect(WidgetEngine.evaluate(s, widgets: found).values[found[0].location] == "305")
+        let (t, math) = widgets(":sum\n:math\n1 + 1 =\n```\n2 + 2 =\n```")
+        expect(WidgetEngine.evaluate(t, widgets: math).values[math[0].location] == "2")
     }
 
     func countsWords() {
@@ -535,6 +540,7 @@ let widgetChecks: [(String, () throws -> Void)] = [
     ("WidgetEngineTests.sumLooksDownToEnd", { WidgetEngineTests().sumLooksDownToEnd() }),
     ("WidgetEngineTests.sumLooksUp", { WidgetEngineTests().sumLooksUp() }),
     ("WidgetEngineTests.numbersKnowWhichSumsSawThem", { WidgetEngineTests().numbersKnowWhichSumsSawThem() }),
+    ("WidgetEngineTests.sumsLeaveOutCodeBlocks", { WidgetEngineTests().sumsLeaveOutCodeBlocks() }),
     ("WidgetEngineTests.sumsAddUpMathAnswersNotTheirTerms", { WidgetEngineTests().sumsAddUpMathAnswersNotTheirTerms() }),
     ("WidgetEngineTests.countsWords", { WidgetEngineTests().countsWords() }),
     ("WidgetEngineTests.evaluatesExpressions", { WidgetEngineTests().evaluatesExpressions() }),

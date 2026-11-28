@@ -94,7 +94,7 @@ struct CollapseTests {
         // Moved by hand while open, it shuts to where its title bar now is.
         controller.setPeeking(true, animated: false)
         window.setFrame(window.frame.offsetBy(dx: 0, dy: 20), display: false)
-        (window as? NoteWindow)?.onUserMove?()
+        controller.userDragEnded(moved: true)
         let top = window.frame.maxY
         controller.setPeeking(false, animated: false)
         expect(window.frame.maxY == top && window.frame.height == controller.collapsedHeight)

@@ -81,15 +81,24 @@ enum WidgetEngine {
         var answersSeen = Set<Int>()
         let answered = results.answers.filter { $0.value != nil && answersSeen.insert($0.location).inserted }
 
+        let mathWidgets = sorted.filter { $0.kind == .math }.map(\.location)
+        let codeBlocks = sorted.contains { $0.kind == .sum } ? CodeParser.fencedBlocks(s) : []
+
         var seen: [NSRange: [Int]] = [:]
         for widget in sorted {
             let range = sightline(of: widget, ends: ends, in: s)
             switch widget.kind {
             case .sum:
-                // A math line with an answer counts as its answer, not the numbers in it.
-                let lines = answered.filter { NSLocationInRange($0.location, range) }
-                var numbers = Numbers.find(in: s, range: range).filter { number in
-                    !lines.contains { NSIntersectionRange($0.line, number.range).length > 0 }
+                // A sum that can see a :math adds up only what math works out; otherwise it
+                // adds up every number it sees. Either way, code blocks are left out.
+                let seesMath = mathWidgets.contains { NSLocationInRange($0, range) }
+                let lines = answered.filter { answer in
+                    NSLocationInRange(answer.location, range) && !codeBlocks.contains { NSLocationInRange(answer.location, $0) }
+                }
+                var numbers = seesMath ? [] : Numbers.find(in: s, range: range).filter { number in
+                    !codeBlocks.contains { NSIntersectionRange($0, number.range).length > 0 }
+                        // A math line with an answer counts as its answer, not the numbers in it.
+                        && !lines.contains { NSIntersectionRange($0.line, number.range).length > 0 }
                 }
                 for number in numbers { seen[number.range, default: []].append(widget.location) }
                 for answer in lines {
