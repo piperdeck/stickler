@@ -83,6 +83,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     /// Set after an edit: once the selection has settled, any collapsed section it ended up
     /// inside is expanded.
     var pendingFoldReveal = false
+    /// While a plain click (or drag) in the text is being tracked.
+    var isTrackingClick = false
     let chevronView = FoldChevronView()
     /// Draws the bold or italic caret, which would be clipped to the text's margins if the
     /// text view drew it itself.
@@ -1105,7 +1107,9 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             revealFolds(containing: adjusted.map(\.rangeValue))
         }
         adjusted = adjustingForFolds(adjusted, from: selectedRange())
-        if !stillSelecting { adjusted = keepingCaretOffDoneItems(adjusted, from: selectedRange().location) }
+        if !stillSelecting || isTrackingClick {
+            adjusted = keepingCaretOffDoneItems(adjusted, from: selectedRanges, byMouse: isTrackingClick)
+        }
         if adjusted.count == 1, let r = adjusted.first?.rangeValue, r.length == 0, r.location <= ns.length {
             let prefix = linePrefix(containing: r.location)
             if prefix.length > 0, r.location >= prefix.start, r.location < prefix.contentStart {
@@ -1271,6 +1275,9 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             addCursor(with: event)
             return
         }
+        // AppKit's own click-and-drag tracking runs inside this call, until the button comes up.
+        isTrackingClick = true
+        defer { isTrackingClick = false }
         super.mouseDown(with: event)
     }
 

@@ -436,8 +436,11 @@ extension NoteTextView {
     }
 
     /// A caret can't sit on a Done section's items: one that would goes past the section, or
-    /// back to the end of its header, whichever way it was going. Selections are left alone.
-    func keepingCaretOffDoneItems(_ ranges: [NSValue], from old: Int) -> [NSValue] {
+    /// back to the end of its header, whichever way it was going. A click there (or a drag
+    /// that comes back to where it started) doesn't move the caret at all, so it never shows
+    /// on the item, even while the button is down. Selections are left alone.
+    func keepingCaretOffDoneItems(_ ranges: [NSValue], from oldRanges: [NSValue], byMouse: Bool) -> [NSValue] {
+        let old = oldRanges.first?.rangeValue.location ?? 0
         guard smartChecklistsEnabled, ranges.count == 1, let r = ranges.first?.rangeValue, r.length == 0 else { return ranges }
         guard let section = SmartChecklists.doneSections(in: ownedStorage).first(where: {
             let items = NSMaxRange(ns.paragraphRange(for: NSRange(location: $0.header, length: 0)))
@@ -447,6 +450,7 @@ extension NoteTextView {
                 || (r.location == ns.length && NSMaxRange($0.range) == ns.length
                     && !LineParser.isNewline(ns.character(at: ns.length - 1))))
         }) else { return ranges }
+        if byMouse { return oldRanges }
         let headerEnd = LineParser.parse(ns, paragraphContaining: section.header).contentEnd
         let after = NSMaxRange(section.range)
         let canGoAfter = after < ns.length || (after == ns.length && LineParser.isNewline(ns.character(at: after - 1)))
