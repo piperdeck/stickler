@@ -414,6 +414,41 @@ enum MathArea {
                 // A name not set yet, then `=`, is a variable being set, whose value is still to be
                 // typed: no answer (and no `err`) until it is.
                 if value == nil, MathExpression.variableName(parts[0]) != nil { continue }
+            case 2 where MathExpression.variableName(parts[0]) == nil && parts[0].contains(","):
+                // `a, b, c = 1, 2, 3` sets several at once (each value worked out with the
+                // variables set before the line).
+                let names = parts[0].components(separatedBy: ",").map(MathExpression.variableName)
+                guard names.count > 1, names.allSatisfy({ $0 != nil }) else { continue }
+                let pieces = MathExpression.splitValues(parts[1], count: names.count)
+                let values = pieces?.map { MathExpression.evaluate($0, variables: known) } ?? []
+                guard pieces != nil, values.allSatisfy({ $0 != nil }) else {
+                    if asks, placeholders.isEmpty {
+                        result.answers.append(WidgetEngine.Answer(location: prefix.contentEnd - 1, text: "err"))
+                    }
+                    continue
+                }
+                let spelledNames = parts[0].components(separatedBy: ",")
+                for (index, name) in names.enumerated() {
+                    guard let name, let value = values[index] else { continue }
+                    variables[name] = value
+                    let spelled = spelledNames[index].split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                    let first = result.variables.first { $0.key == name }?.name ?? spelled
+                    result.variables.append(WidgetEngine.Variable(name: first, value: value, line: para.location, area: range))
+                }
+                let raw = s.substring(with: prefix.contentRange) as NSString
+                let firstEquals = raw.range(of: "=").location
+                if firstEquals != NSNotFound {
+                    let expression = NSRange(location: firstEquals + 1, length: raw.length - firstEquals - 1)
+                    result.terms += MathExpression.termRanges(in: raw.substring(with: expression), variables: known).map {
+                        WidgetEngine.Term(range: NSRange(location: prefix.contentStart + expression.location + $0.location,
+                                                         length: $0.length), isPlaceholder: false)
+                    }
+                }
+                if asks, placeholders.isEmpty {
+                    let text = values.compactMap { $0 }.map { answer($0, options: options) }.joined(separator: ", ")
+                    result.answers.append(WidgetEngine.Answer(location: prefix.contentEnd - 1, text: text))
+                }
+                continue
             case 2:
                 let name = MathExpression.variableName(parts[0])
                 value = MathExpression.evaluate(parts[1], variables: variables)
@@ -497,6 +532,34 @@ enum MathExpression {
         var i = 2.0
         while i <= n { product *= i; i += 1 }
         return product
+    }
+
+    /// The values of `a, b, c = 1, 2, 3`: `text` cut at the commas outside parentheses into
+    /// `count` pieces. Commas also group digits (`1,200`), so commas followed by a space are
+    /// tried first, then every comma. Nil when neither gives `count` pieces.
+    static func splitValues(_ text: String, count: Int) -> [String]? {
+        func split(spaced: Bool) -> [String] {
+            var pieces: [String] = []
+            var current = ""
+            var depth = 0
+            let chars = Array(text)
+            for (i, c) in chars.enumerated() {
+                if c == "(" { depth += 1 } else if c == ")" { depth -= 1 }
+                if c == ",", depth == 0, !spaced || (i + 1 < chars.count && chars[i + 1].isWhitespace) {
+                    pieces.append(current)
+                    current = ""
+                } else {
+                    current.append(c)
+                }
+            }
+            pieces.append(current)
+            return pieces
+        }
+        for spaced in [true, false] {
+            let pieces = split(spaced: spaced)
+            if pieces.count == count, pieces.allSatisfy({ !$0.trimmingCharacters(in: .whitespaces).isEmpty }) { return pieces }
+        }
+        return nil
     }
 
     /// A variable's name in its canonical form (lowercased, single spaces), if `text` is one:

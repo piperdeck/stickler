@@ -86,6 +86,25 @@ struct Bugs7Tests {
         expect(e.text == "<b>" && e.caret == 3)
     }
 
+    func mathSetsSeveralVariablesAtOnce() {
+        let text = NSMutableAttributedString(string: ":math\nfoo, bar, baz = 1, 2, 3\nfoo + bar * baz =\nw, h = 1,200, 2 * foo\nw / h =\nx, y = y, x =\na, b = 1, 2, 3 =\n")
+        NoteDocument.makeWidgets(in: text)
+        let found = NoteDocument.widgets(in: text).map {
+            WidgetEngine.Widget(location: $0.location, kind: $0.kind, direction: $0.direction)
+        }
+        let s = text.string as NSString
+        let results = WidgetEngine.evaluate(s, widgets: found)
+        expect(results.answers.map(\.text) == ["7", "600", "err", "err"])
+        expect(results.variables.map(\.name) == ["foo", "bar", "baz", "w", "h"])
+        // Its numbers are outlined, as on any line math works out.
+        let line = s.range(of: "1, 2, 3")
+        expect(results.terms.contains { $0.range == NSRange(location: line.location, length: 1) })
+        expect(results.terms.contains { $0.range == NSRange(location: line.location + 6, length: 1) })
+        expect(MathExpression.splitValues("1,200, 3", count: 2) == ["1,200", " 3"])
+        expect(MathExpression.splitValues("1,2", count: 2) == ["1", "2"])
+        expect(MathExpression.splitValues("sqrt(4), 2", count: 2) == ["sqrt(4)", " 2"])
+    }
+
     func smartChecklistsForOneNote() {
         defer { settings.smartChecklists = false; app.cleanUp() }
         let notes = app.makeNotes()
@@ -126,5 +145,6 @@ let bugs7Checks: [(String, () throws -> Void)] = [
     ("Bugs7Tests.codeBlocksLeaveRoomForLineNumbers", { Bugs7Tests().codeBlocksLeaveRoomForLineNumbers() }),
     ("Bugs7Tests.pairsTurnOffOneByOne", { Bugs7Tests().pairsTurnOffOneByOne() }),
     ("Bugs7Tests.angleBracketsPair", { Bugs7Tests().angleBracketsPair() }),
+    ("Bugs7Tests.mathSetsSeveralVariablesAtOnce", { Bugs7Tests().mathSetsSeveralVariablesAtOnce() }),
     ("Bugs7Tests.smartChecklistsForOneNote", { Bugs7Tests().smartChecklistsForOneNote() }),
 ]
