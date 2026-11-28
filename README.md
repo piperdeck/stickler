@@ -1,6 +1,6 @@
 # Stickler
 
-A small native macOS replacement for Stickies. Notes are plain text with bold, italic, strikethrough, highlights, code and headings, they save themselves, and the All Notes window keeps every one of them, open or closed, archived or in the trash.
+A small macOS replacement for Stickies. Designed by me (Piper Deck) and built with Claude Code. The rest of this README is currently AI generated. 
 
 ## Build and install
 
