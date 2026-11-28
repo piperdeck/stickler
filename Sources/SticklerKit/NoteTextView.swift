@@ -899,7 +899,14 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         if delta > 0, lines.contains(where: { $0.indent >= LineParser.maxIndent }) { NSSound.beep(); return }
         var edits: [(NSRange, String)] = []
         for prefix in lines {
-            if let edit = indentEdit(prefix, by: delta) { edits.append(edit) }
+            guard var edit = indentEdit(prefix, by: delta) else { continue }
+            if delta > 0, wouldJoinDoneSection(prefix, indentedBy: delta) {
+                // Indented, the line straight after a Done section would read as a note on its
+                // last item and be taken into it: an empty line keeps it out.
+                // (Every indent edit starts at the start of its line.)
+                edit.1 = "\n" + edit.1
+            }
+            edits.append(edit)
         }
         if edits.isEmpty { NSSound.beep(); return }
         applyEdits(edits, actionName: delta > 0 ? "Indent" : "Outdent")

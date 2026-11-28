@@ -424,6 +424,17 @@ extension NoteTextView {
         needsDisplay = true
     }
 
+    /// Whether `line`, outside any Done section, would be taken into the one just above it once
+    /// indented by `delta`: it starts right where the section ends and would then be nested in it.
+    func wouldJoinDoneSection(_ line: LinePrefix, indentedBy delta: Int) -> Bool {
+        guard smartChecklistsEnabled, line.start > 0,
+              let section = SmartChecklists.doneSections(in: ownedStorage).first(where: { NSMaxRange($0.range) == line.start })
+        else { return false }
+        if FoldParser.isBlank(ns, line) { return false }
+        let base = LineParser.parse(ns, paragraphContaining: section.header).indent
+        return line.indent + delta > base
+    }
+
     /// A caret can't sit on a Done section's items: one that would goes past the section, or
     /// back to the end of its header, whichever way it was going. Selections are left alone.
     func keepingCaretOffDoneItems(_ ranges: [NSValue], from old: Int) -> [NSValue] {
