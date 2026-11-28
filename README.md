@@ -25,7 +25,7 @@ scripts/build.sh install    # also copies it to /Applications
 | Bigger or smaller text (whole note) | ⌘+ / ⌘− (⌘0 resets) |
 | Start a bullet list | Type `*` or `-`, then a space, at the start of a line |
 | Start a checklist | Type `-[` (or `- [`) at the start of a line |
-| Move checked items out of the way | Turn on Smart checklists in Settings. Checking an item checks everything under it and moves it all to a collapsed Done section at the end of its checklist (with a faded copy of any unchecked item it was under). Click Done to open it; unchecking an item there moves it back, and the ✕ beside an item deletes it. Its ⋯ menu unchecks or deletes everything in it, as does Delete at the end of the Done line |
+| Move checked items out of the way | Turn on Smart checklists in Settings. Checking an item checks everything under it and moves it all to a collapsed Done section at the end of its checklist (with a faded copy of any unchecked item it was under). Click Done to open it; unchecking an item there moves it back, and the ✕ beside an item deletes it. Its ⋯ menu unchecks or deletes everything in it, as does Delete at the end of the Done line. To turn them on or off for one note alone, use ⋯ in its title bar ▸ Smart Checklists |
 | Quote something | Type `>` and a space at the start of a line, or ⌘' (Format ▸ Quote, or the text style button) for the selected lines. Return carries the quote on to the next line; Return on an empty quote line ends it. Tab nests a quote inside the one above it |
 | Start a numbered list | Type a first label and a space at the start of a line (`1. `, `a) `, `(i) `, `A. `…), or `:numlist` and a space (or pick it from the `:` list), or ⇧⌘8 for the selected lines. Return adds the next number, Tab nests a new list that starts from 1, and ⇧Tab (or Return on an empty item) moves it back out to carry on the list there |
 | Start over or continue a numbered list, or change its style | Click one of its numbers |
@@ -39,7 +39,7 @@ scripts/build.sh install    # also copies it to /Applications
 | Add an image | Paste it (a screenshot, an image copied from a browser, or image files copied in the Finder), or drag it in from the Finder, a browser or Photos. PNG, JPEG, GIF, HEIC, WebP, TIFF, PDF and SVG all work, and animated GIFs (and animated PNG and WebP) play |
 | Move text or images | Drag a selection (text, images or both), or an image on its own, to another place in the note or into another note. Hold ⌥ to copy instead. Bold, italic, strikethrough, links and image settings come along. Images go between paragraphs, shown by a line; text goes where the caret shows. Dropped into another app, it's always a copy |
 | Resize an image | Drag its edge or corner to set its maximum width. Double-click it to make it fill the note's width |
-| Crop an image | Right-click it and choose Crop, drag the crop's edges or corners (or drag inside it to move the image under it), then click Done (or press Return; Escape cancels). Or hold ⌘ and drag the image's edge or corner to crop it in one go. Remove Crop, or ⌘-double-clicking the image, shows the whole image again |
+| Crop an image | Right-click it and choose Crop, drag the crop's edges or corners (or drag inside it to move the image under it), then click Done (or press Return; Escape cancels). As with a window, hold ⇧ while dragging an edge or corner to keep the crop's shape, ⌥ to keep its center where it is, or both. Or hold ⌘ and drag the image's edge or corner to crop it in one go. Remove Crop, or ⌘-double-clicking the image, shows the whole image again |
 | Change an image | Right-click it: maximum width, fill width, crop, alignment, a background color behind transparent images, Copy Image, Save Image… |
 | Add a widget (sum, word count, math, paste, end, rule) | Type `:` at the start of an empty line and pick one from the list (↑/↓ and Return, or click), or type its whole name and a space, like `:sum ` |
 | Stamp the date and time, or just the date | Type `:now` or `:today` and a space, anywhere a word could start (or pick one from the `:` list) |
@@ -47,6 +47,7 @@ scripts/build.sh install    # also copies it to /Applications
 | Make a widget look the other way | Click the arrow on its right |
 | Count characters instead of words | Click a `:wc` |
 | Show math answers as fractions | Click a `:math` |
+| Set several math variables at once | `foo, bar, baz = 1, 2, 3` below a `:math` |
 | Paste in a math operation | Below a `:math`, type `@` (letters after it narrow the list, like `@sq`) or press ⌘. (then type to narrow it), and pick one. Its numbers start as empty boxes: type one, then Tab to the next |
 | Change a number in a math line | Click it (it's outlined, as are the variables a line uses) to select it whole and type over it. Tab / ⇧Tab go on to the next or previous one |
 | Collect what you copy into a note | Add a `:paste`; click it to choose between inserting new lines and overwriting the lines in its way |
@@ -63,11 +64,12 @@ scripts/build.sh install    # also copies it to /Applications
 | Resize a column or row | Drag the right edge of a column's handle or the lower edge of a row's, or ⌃⌘ and an arrow. Double-click the edge to put it back to its automatic size |
 | Freeze rows or columns, insert or delete them, set a maximum size | Right-click a grab handle |
 | Horizontal rule | Type `---` on its own line and press Return (or type `:hr`) |
-| Code block | Type ```` ``` ```` on its own line and press Return, or select whole lines and type `` ` `` |
-| Wrap a selection in brackets or quotes | Select it and type `(`, `[`, `{`, `"`, `'` or `` ` `` |
+| Code block | Type ```` ``` ```` on its own line and press Return, or select whole lines and type `` ` ``. Name a language after the opening backticks (```` ```swift ````, ```` ```py ````…) to color the code by it. Settings ▸ General turns line numbers on or off |
+| Wrap a selection in brackets or quotes | Select it and type `(`, `[`, `{`, `<`, `"`, `'` or `` ` ``. Settings ▸ General chooses which of them close themselves as you type |
 | Check an item off | Click its circle, or ⇧⌘U. Hold ⌥ (⌥-click, or ⌥⇧⌘U) to set the items nested under it the same way |
 | Type in several places at once | ⌘-click to add another cursor (⌘-drag adds a selection; ⌘-click a cursor again to take it away), in the note's text or in a table's cells. Click without ⌘, or press Escape, to go back to one |
 | Undo | ⌘Z, or the undo arrow in the bar at the top of the note (it shows when the pointer reaches the top edge) |
+| Delete a line and everything nested under it | ⌥⌘⌫ |
 | Indent, outdent | Tab, Shift-Tab. The lines nested under a line always come along |
 | Collapse what's nested under a line, or a heading's section | Click the chevron in the margin beside it (⌥-click for everything inside it too). A collapsed line ends in a faint ⋯ standing for what it hides; click it to open the section again. → at the end of the line stops just past the ⋯: typing or Backspace there opens the section and carries on from the end of its last line, while before the ⋯ they work on the line itself. Select the ⋯ (with the line's text, or a selection running on past it) and delete to delete everything it hides |
 | Move lines up or down | ⌥↑ / ⌥↓ (moves the line with the caret, or every line the selection touches). The lines nested under them come along, and they hop over a line at their own level together with whatever is nested under it, never landing in between |
