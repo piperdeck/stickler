@@ -704,6 +704,43 @@ struct TableSelectionTests {
         expect(table.cellSelection == nil)
     }
 
+    func deleteInALoneEmptyCellDeletesTheTable() throws {
+        let e = Editor()
+        e.loadWithTable("before\n@table\nafter", cells: [["a"]])
+        let table = try require(e.table)
+        table.activate(e.cell(0, 0))
+        e.event { table.editor.doCommand(by: #selector(NSResponder.deleteBackward(_:))) }
+        // Emptying it leaves the table…
+        expect(e.table != nil && e.cells == [[""]])
+        // …and deleting again in the empty cell takes it away.
+        e.event { table.editor.doCommand(by: #selector(NSResponder.deleteBackward(_:))) }
+        expect(e.table == nil)
+        // With more than one cell, an empty one just stays empty.
+        let f = Editor()
+        f.loadWithTable("@table", cells: [["", "b"]])
+        let other = try require(f.table)
+        other.activate(f.cell(0, 0))
+        f.event { other.editor.doCommand(by: #selector(NSResponder.deleteBackward(_:))) }
+        expect(f.table != nil)
+    }
+
+    func shiftArrowsCarryOnOutOfTheText() throws {
+        let e = Editor()
+        e.loadWithTable("@table", cells: [["abc", "x"], ["y", "z"]])
+        let table = try require(e.table)
+        table.activate(e.cell(0, 1), caret: .start)
+        table.activate(e.cell(0, 0), caret: .start)
+        let editor = table.editor
+        editor.setSelectedRange(NSRange(location: 1, length: 0))
+        // From the middle, Shift-← selects the text before the caret…
+        e.keyInCell(Key.left, .shift)
+        expect(table.cellSelection == nil && editor.selectedRange() == NSRange(location: 0, length: 1))
+        // …and once it can go no further, carries on into the cells.
+        e.keyInCell(Key.down, .shift)
+        e.keyInCell(Key.down, .shift)
+        expect(table.cellSelection == Range(anchor: e.cell(0, 0), head: e.cell(1, 0)))
+    }
+
     func rowsAndColumnsSelectWhole() throws {
         let e = Editor()
         e.loadWithTable("@table", cells: [["a", "b", "c"], ["d", "e", "f"]])
@@ -803,6 +840,8 @@ let tableChecks: [(String, () throws -> Void)] = [
     ("TableEditorTests.pastedTabsAndLinesFillCells", { try TableEditorTests().pastedTabsAndLinesFillCells() }),
     ("TableSelectionTests.deleteClearsSelectedCells", { try TableSelectionTests().deleteClearsSelectedCells() }),
     ("TableSelectionTests.commandDeleteDeletesSelectedRowsAndColumns", { try TableSelectionTests().commandDeleteDeletesSelectedRowsAndColumns() }),
+    ("TableSelectionTests.deleteInALoneEmptyCellDeletesTheTable", { try TableSelectionTests().deleteInALoneEmptyCellDeletesTheTable() }),
+    ("TableSelectionTests.shiftArrowsCarryOnOutOfTheText", { try TableSelectionTests().shiftArrowsCarryOnOutOfTheText() }),
     ("TableSelectionTests.shiftArrowsSelectFromACell", { try TableSelectionTests().shiftArrowsSelectFromACell() }),
     ("TableSelectionTests.rowsAndColumnsSelectWhole", { try TableSelectionTests().rowsAndColumnsSelectWhole() }),
     ("TableSelectionTests.typingReplacesTheFirstCell", { try TableSelectionTests().typingReplacesTheFirstCell() }),

@@ -958,9 +958,21 @@ final class TableView: NSView {
             case []: return arrowOutOfText(direction)
             case [.shift]:
                 // With all of a cell's text selected (as when it's entered), Shift and an arrow
-                // select cells instead of text.
-                guard let cell = active, editor.selectedRange() == NSRange(location: 0, length: (editor.string as NSString).length)
-                else { return false }
+                // select cells instead of text. Otherwise they select the cell's text until it
+                // can go no further that way, and then carry on into the next cell, selecting cells.
+                guard let cell = active else { return false }
+                let before = editor.selectedRange()
+                if before != NSRange(location: 0, length: (editor.string as NSString).length) {
+                    let extend: Selector
+                    switch direction {
+                    case .up: extend = #selector(NSResponder.moveUpAndModifySelection(_:))
+                    case .down: extend = #selector(NSResponder.moveDownAndModifySelection(_:))
+                    case .left: extend = #selector(NSResponder.moveLeftAndModifySelection(_:))
+                    case .right: extend = #selector(NSResponder.moveRightAndModifySelection(_:))
+                    }
+                    editor.doCommand(by: extend)
+                    guard editor.selectedRange() == before else { return true }
+                }
                 extendCellSelection(from: CellRange(anchor: cell, head: cell), direction)
             case [.command]: navigate(direction, via: .arrow)
             case [.control, .option, .command]: moveActive(direction)
@@ -2152,6 +2164,10 @@ final class TableCellEditor: NSTextView {
         case _ where table.activeImage != nil && NSStringFromSelector(selector).hasPrefix("delete"):
             // Backspace, Delete and the like take out the cell's image.
             table.removeActiveImage()
+        case _ where NSStringFromSelector(selector).hasPrefix("delete") && string.isEmpty
+            && table.content.rowCount == 1 && table.content.columnCount == 1:
+            // A table that's down to one empty cell goes altogether.
+            table.deleteTable(nil)
         default:
             super.doCommand(by: selector)
         }
