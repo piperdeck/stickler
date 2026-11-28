@@ -45,9 +45,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
-    /// Clicking the Dock icon with no windows showing brings back All Notes.
+    /// Clicking the Dock icon brings back All Notes if it isn't showing, note windows or not.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !flag || (!notes.hasOpenNotes && !notes.isAllNotesVisible) { notes.showAllNotes() }
+        notes.reopenFromDock()
         return true
     }
 

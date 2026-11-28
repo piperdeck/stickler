@@ -150,7 +150,7 @@ There is no need to save. Notes are written to disk a moment after you stop typi
 
 ## All Notes
 
-All Notes (⇧⌘A, or click Stickler in the Dock with no windows showing) is Stickler's home window. It opens at launch unless you closed it before quitting. A note is always in one of four places:
+All Notes (⇧⌘A, or click Stickler in the Dock) is Stickler's home window. It opens at launch unless you closed it before quitting. A note is always in one of four places:
 
 - **In a window**, on screen. Closing the window (⌘W) keeps it active.
 - **Active**: listed under Active Notes, whether or not it has a window (those that do show a small window badge). Only active notes can be starred.

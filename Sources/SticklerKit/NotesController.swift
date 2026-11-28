@@ -300,6 +300,13 @@ public final class NotesController {
         allNotesController?.show(makeKey: makeKey)
     }
 
+    /// A click on the Dock icon: brings All Notes back (out of the Dock too, if it was
+    /// minimized) unless it's already on screen.
+    public func reopenFromDock() {
+        if let window = allNotesController?.window, window.isVisible, !window.isMiniaturized { return }
+        showAllNotes()
+    }
+
     /// The All Notes window, if it's been made.
     var allNotes: AllNotesWindowController? { allNotesController }
 

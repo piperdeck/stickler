@@ -739,6 +739,23 @@ struct AppTests {
         expect(!card.isHovered)
     }
 
+    /// Clicking the Dock icon brings All Notes back when it's been closed, even with notes open.
+    func dockIconBringsBackAllNotes() {
+        defer { cleanUp() }
+        let notes = makeNotes()
+        notes.store.load()
+        let keep = AllNotesWindowController.wasOpen
+        defer { AllNotesWindowController.wasOpen = keep }
+        let note = notes.newNote()
+        notes.showAllNotes(makeKey: false)
+        notes.allNotes?.window?.close()
+        expect(!notes.isAllNotesVisible && notes.hasOpenNotes)
+        notes.reopenFromDock()
+        expect(notes.isAllNotesVisible)
+        notes.allNotes?.window?.close()
+        note.window?.close()
+    }
+
     /// Grid cards draw the top of the note.
     func gridCardsRenderTheNote() {
         let note = Note(text: "# Shopping\n• eggs\n• flour", color: .mint)
@@ -787,6 +804,7 @@ let appChecks: [(String, () throws -> Void)] = [
     ("AppTests.allNotesFiltersByTag", { AppTests().allNotesFiltersByTag() }),
     ("AppTests.droppingNotesOnSidebarMovesThem", { AppTests().droppingNotesOnSidebarMovesThem() }),
     ("AppTests.scrollingClearsStaleHover", { AppTests().scrollingClearsStaleHover() }),
+    ("AppTests.dockIconBringsBackAllNotes", { AppTests().dockIconBringsBackAllNotes() }),
     ("AppTests.gridCardsRenderTheNote", { AppTests().gridCardsRenderTheNote() }),
 ]
 
