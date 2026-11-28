@@ -374,10 +374,14 @@ extension NoteTextView {
     /// whether what they link to is still there, may have changed.
     @objc func refreshNoteLinkChips(_ notification: Notification? = nil) {
         guard ownedStorage.length > 0 else { return }
+        // Only chips linking to the note that changed, when it's known which one did: every
+        // note is saved after each pause in typing.
+        let changed = notification?.userInfo?["id"] as? UUID ?? (notification?.object as? NoteTextView)?.noteID
         var ranges: [NSRange] = []
         ownedStorage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: ownedStorage.length), options: []) { value, range, _ in
             // Those with titles of their own too, since they're greyed out once what they link to is gone.
             guard let chip = (value as? LinkChipAttachment)?.chip, chip.isNoteLink else { return }
+            if let changed, NoteLinkTarget(chip.url)?.note != changed { return }
             ranges.append(range)
         }
         for range in ranges {
