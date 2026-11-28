@@ -176,12 +176,15 @@ struct Bugs7Tests {
         let clip = try! require(view.enclosingScrollView?.contentView)
         controller.window?.setContentSize(NSSize(width: 420, height: 375))
         expect(view.scrollPastEndSpace == NoteTextView.scrollPastEnd)
-        // Types lines until the note scrolls, and gives the gap left below the caret then.
+        // Types lines until the note scrolls, and gives the gap left below the caret once the
+        // scroll has eased to a stop.
         func gapAfterScrolling() -> CGFloat? {
             for i in 1...80 {
                 let before = clip.bounds.minY
                 app.type("line \(i)\n", into: view)
+                app.wait(0.02)
                 if clip.bounds.minY != before {
+                    app.wait(NoteTextView.caretScrollDuration + 0.2)
                     return clip.bounds.maxY - view.caretRect(at: view.selectedRange().location).maxY
                 }
             }
@@ -191,16 +194,54 @@ struct Bugs7Tests {
         expect(abs(gap - NoteTextView.scrollPastEnd) < 2)
         view.layoutManager?.ensureLayout(for: view.textContainer!)
         // There's always room below the last line.
-        let used = view.layoutManager!.usedRect(for: view.textContainer!).height + view.textContainerInset.height * 2
+        let used = view.layoutManager!.usedRect(for: view.textContainer!).height + view.textContainerInset.height
         expect(view.frame.height >= used + NoteTextView.scrollPastEnd - 1)
 
-        // In a window shorter than that, the caret is left at the middle.
+        // In a window shorter than that, the caret is left at the middle (its middle at the
+        // window's).
         controller.window?.setContentSize(NSSize(width: 300, height: 90))
         view.selectAll(nil)
         view.insertText("", replacementRange: NSRange(location: NSNotFound, length: 0))
         expect(view.scrollPastEndSpace == (clip.bounds.height / 2).rounded())
         let half = try! require(gapAfterScrolling())
-        expect(abs(half - clip.bounds.height / 2) < 2)
+        let caret = view.caretRect(at: view.selectedRange().location)
+        expect(abs(half + caret.height / 2 - clip.bounds.height / 2) < 2)
+    }
+
+    func typingScrollsAsArrowKeysDo() {
+        defer { app.cleanUp() }
+        let notes = app.makeNotes()
+        notes.store.load()
+        let controller = notes.newNote()
+        defer { controller.window?.close() }
+        let view = controller.textView
+        let clip = try! require(view.enclosingScrollView?.contentView)
+        controller.window?.setContentSize(NSSize(width: 420, height: 300))
+        view.setContent(NSAttributedString(string: (1...60).map { "line \($0)" }.joined(separator: "\n")))
+        app.wait(0.1)
+        // Puts the caret at the end of the last line wholly in view, at the top of the note.
+        func caretOnLastLineInView() {
+            clip.scroll(to: .zero)
+            view.enclosingScrollView?.reflectScrolledClipView(clip)
+            let layout = view.layoutManager!
+            let glyphs = layout.glyphRange(forBoundingRect: clip.bounds.insetBy(dx: 0, dy: 15), in: view.textContainer!)
+            let last = layout.characterIndexForGlyph(at: NSMaxRange(glyphs) - 1)
+            let line = view.ns.paragraphRange(for: NSRange(location: last, length: 0))
+            view.setSelectedRange(NSRange(location: NSMaxRange(line) - 1, length: 0))
+            app.wait(0.05)
+        }
+        func settledTop() -> CGFloat { app.wait(NoteTextView.caretScrollDuration + 0.2); return clip.bounds.minY }
+        caretOnLastLineInView()
+        view.moveDown(nil)
+        let arrowTop = settledTop()
+        expect(arrowTop > 0)
+        caretOnLastLineInView()
+        view.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        // It eases there rather than jumping…
+        app.wait(0.02)
+        expect(clip.bounds.minY < arrowTop - 1)
+        // …to the same place.
+        expect(abs(settledTop() - arrowTop) < 1)
     }
 
     func cropKeepsShapeAndCenterWithModifiers() {
@@ -335,6 +376,7 @@ let bugs7Checks: [(String, () throws -> Void)] = [
     ("Bugs7Tests.cropKeepsShapeAndCenterWithModifiers", { Bugs7Tests().cropKeepsShapeAndCenterWithModifiers() }),
     ("Bugs7Tests.emptyCodeLinesAreNumberedOnTheirBaseline", { Bugs7Tests().emptyCodeLinesAreNumberedOnTheirBaseline() }),
     ("Bugs7Tests.tabsInCodeLineUpWithTheCode", { Bugs7Tests().tabsInCodeLineUpWithTheCode() }),
+    ("Bugs7Tests.typingScrollsAsArrowKeysDo", { Bugs7Tests().typingScrollsAsArrowKeysDo() }),
     ("Bugs7Tests.undoingJoinedGroupsPutsThemBack", { Bugs7Tests().undoingJoinedGroupsPutsThemBack() }),
     ("Bugs7Tests.smartChecklistsForOneNote", { Bugs7Tests().smartChecklistsForOneNote() }),
 ]

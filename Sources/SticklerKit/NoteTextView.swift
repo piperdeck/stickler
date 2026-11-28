@@ -398,8 +398,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     // MARK: Scrolling past the end
 
     /// How far past its last line a note can always scroll (Sublime's "scroll past end",
-    /// VS Code's "scroll beyond last line"), and how far above the window's bottom edge typing
-    /// past it leaves the caret.
+    /// VS Code's "scroll beyond last line"). Going past the bottom edge at the end of a note,
+    /// typing or with the arrow keys, leaves the caret this far above it.
     public static let scrollPastEnd: CGFloat = 100
 
     /// `scrollPastEnd`, or, in a window shorter than that, half the window's height, so the
@@ -410,31 +410,41 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     }
 
     /// Set from an edit until the end of the event, so the scroll that brings the caret into
-    /// view after typing leaves room below it.
+    /// view after typing is eased like an arrow key's.
     private var isScrollingAfterEdit = false
 
-    /// The text view reaches `scrollPastEndSpace` below its text, whatever height it's given.
+    /// The text view reaches `scrollPastEndSpace` below its last line (taking in the inset
+    /// below it), whatever height it's given.
     public override func setFrameSize(_ newSize: NSSize) {
         var size = newSize
         let space = scrollPastEndSpace
         if isVerticallyResizable, space > 0, let container = textContainer {
-            let natural = noteLayoutManager.usedRect(for: container).height + textContainerInset.height * 2
-            size.height = max(size.height, (natural + space).rounded(.up))
+            let lastLine = noteLayoutManager.usedRect(for: container).height + textContainerInset.height
+            size.height = max(size.height, (lastLine + max(space, textContainerInset.height)).rounded(.up))
         }
         super.setFrameSize(size)
     }
 
-    /// Typing past the window's bottom edge scrolls the caret up to `scrollPastEndSpace` above it.
+    /// After an edit, the caret is brought into view as arrow keys bring it: AppKit picks the
+    /// same spot for both (the caret at the middle of the window, or as far down as the room
+    /// past the end allows), but scrolls there at once after an edit, so it's eased there
+    /// here, as arrow keys ease it.
     public override func scrollRangeToVisible(_ range: NSRange) {
-        guard isScrollingAfterEdit, let scroll = enclosingScrollView else { return super.scrollRangeToVisible(range) }
-        let clip = scroll.contentView
-        let visible = clip.bounds
-        let caret = caretRect(at: NSMaxRange(range))
-        guard caret.maxY > visible.maxY else { return super.scrollRangeToVisible(range) }
-        let top = min(caret.maxY + scrollPastEndSpace - visible.height, max(0, frame.height - visible.height))
-        clip.scroll(to: NSPoint(x: visible.minX, y: max(0, top)))
-        scroll.reflectScrolledClipView(clip)
+        guard isScrollingAfterEdit, let clip = enclosingScrollView?.contentView else { return super.scrollRangeToVisible(range) }
+        let start = clip.bounds.origin
+        super.scrollRangeToVisible(range)
+        let target = clip.bounds.origin
+        guard target != start else { return }
+        clip.setBoundsOrigin(start)
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = Self.caretScrollDuration
+            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            clip.animator().setBoundsOrigin(target)
+        }
     }
+
+    /// How long arrow keys take to scroll the caret back into view.
+    static let caretScrollDuration: TimeInterval = 0.18
 
     public override func didChangeText() {
         flushRestyle()
