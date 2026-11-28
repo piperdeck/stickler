@@ -175,6 +175,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         for name in [Notification.Name.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
             NotificationCenter.default.addObserver(self, selector: #selector(undoneOrRedone(_:)), name: name, object: nil)
         }
+        // A menu command (⌘V, Cut…) doesn't come through the window as a key press does.
+        NotificationCenter.default.addObserver(self, selector: #selector(menuSentAction(_:)), name: NSMenu.didSendActionNotification, object: nil)
         // Chips showing another note's title or heading follow it as it changes.
         for name in [Notification.Name.noteHeadingsDidChange, .noteStoreDidChange] {
             NotificationCenter.default.addObserver(self, selector: #selector(refreshNoteLinkChips(_:)), name: name, object: nil)
@@ -1333,6 +1335,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
               let box = noteLayoutManager.markerRect(forCharacterAt: prefix.markerLocation) else { return nil }
         return box.insetBy(dx: -4, dy: -4).contains(p) ? prefix : nil
     }
+
+    @objc private func menuSentAction(_ notification: Notification) { flushChecklistTidy() }
 
     @objc private func undoneOrRedone(_ notification: Notification) {
         guard let manager = notification.object as? UndoManager, manager === undoManager else { return }

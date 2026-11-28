@@ -99,7 +99,8 @@ extension NoteTextView {
         let first = line.nameIndex(at: range.location)
         // The values of the names put together, of which as many as there were commas go,
         // if they're empty slots.
-        let joined = Array(first...min(first + commas, line.values.count - 1)).filter { $0 < line.values.count }
+        // (There may be fewer values than names, or none yet.)
+        let joined = (first...(first + commas)).filter { $0 < line.values.count }
         var dropped = Set<Int>()
         for index in joined.reversed() where dropped.count < commas && joined.count - dropped.count > 1 {
             let value = line.values[index]

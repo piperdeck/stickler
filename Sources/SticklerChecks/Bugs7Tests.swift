@@ -220,6 +220,16 @@ struct Bugs7Tests {
         // In one step each.
         g.undo.undo()
         expect(mathLine(g).0 == "x, □ := 1, □")
+        // Fewer values than names, or none yet, is no trouble.
+        for text in ["a, b :=", "a, b, c := 1", "a, b, c :="] {
+            let h = Editor()
+            h.loadWithWidgets(":math\n" + text)
+            let ns = h.text as NSString
+            h.select(ns.range(of: ",", options: .backwards).location + 1)
+            h.backspace()
+            h.select(ns.range(of: "a").location, 4)
+            h.press(#selector(NSText.cut(_:)))
+        }
     }
 
     func optionCommandDeleteTakesLineAndChildren() {
@@ -358,7 +368,9 @@ struct Bugs7Tests {
         expect(tiny.height >= ImageCrop.minSize - 0.01 && abs(tiny.width / tiny.height - 2) < 0.01)
     }
 
-    func undoingJoinedGroupsPutsThemBack() {
+    /// Each group with its own Done section (the lines are the same once checked), the groups
+    /// between are joined by deleting the blank line between them, then that's undone.
+    func undoingJoinedGroupsPutsThemBack(_ lines: [String] = ["[ ] a", "[ ] b", "", "[ ] c", "[ ] d"], checking: [Int] = [0, 5]) {
         defer { app.cleanUp() }
         let notes = app.makeNotes()
         notes.store.load()
@@ -368,7 +380,7 @@ struct Bugs7Tests {
         let view = controller.textView
         // For this note alone, so a change to Settings by another check can't turn them off.
         controller.setSmartChecklists(true)
-        view.setContent(NSAttributedString(string: ["[ ] a", "[ ] b", "", "[ ] c", "[ ] d"].joined(separator: "\n")))
+        view.setContent(NSAttributedString(string: lines.joined(separator: "\n")))
         view.checklistsConformed = false
         view.smartChecklistsEnabled = true
         func lineStart(_ n: Int) -> Int {
@@ -383,8 +395,7 @@ struct Bugs7Tests {
             view.toggleChecked(nil)
             app.wait(0.05)
         }
-        check(0)
-        check(5)
+        for n in checking { check(n) }
         let before = view.string
         expect(SmartChecklists.doneSections(in: view.textStorage!).count == 2)
         let collapsedBefore = view.foldedRanges
@@ -465,5 +476,9 @@ let bugs7Checks: [(String, () throws -> Void)] = [
     ("Bugs7Tests.commasAmongTheNamesKeepTheValuesInStep", { Bugs7Tests().commasAmongTheNamesKeepTheValuesInStep() }),
     ("Bugs7Tests.typingScrollsAsArrowKeysDo", { Bugs7Tests().typingScrollsAsArrowKeysDo() }),
     ("Bugs7Tests.undoingJoinedGroupsPutsThemBack", { Bugs7Tests().undoingJoinedGroupsPutsThemBack() }),
+    // Items with the same text, the second of each checked.
+    ("Bugs7Tests.undoingJoinedGroupsOfLikeItemsPutsThemBack", {
+        Bugs7Tests().undoingJoinedGroupsPutsThemBack(["[ ] foo", "[ ] foo", "", "[ ] bar", "[ ] bar"], checking: [1, 5])
+    }),
     ("Bugs7Tests.smartChecklistsForOneNote", { Bugs7Tests().smartChecklistsForOneNote() }),
 ]

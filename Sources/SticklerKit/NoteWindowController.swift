@@ -1826,6 +1826,9 @@ final class NoteWindow: NSWindow {
     override func sendEvent(_ event: NSEvent) {
         if event.type == .leftMouseDown || event.type == .rightMouseDown || event.type == .keyDown { onInteraction?() }
         super.sendEvent(event)
+        // Checklists an edit left out of order are put in order while the event's undo group
+        // is still open, so undo takes back both at once.
+        (firstResponder as? NoteTextView)?.flushChecklistTidy()
     }
 
     override func performClose(_ sender: Any?) {

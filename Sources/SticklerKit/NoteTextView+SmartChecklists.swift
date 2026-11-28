@@ -68,6 +68,14 @@ extension NoteTextView {
                              order: Self.checklistTidyOrdering, modes: [.default, .eventTracking, .modalPanel])
     }
 
+    /// Puts the checklists in order now, if an edit has left that to do: straight after the
+    /// key press, click or menu command that made the edit, so it's in the same undo group.
+    /// (The run loop can close the event's group before the scheduled tidy gets its turn.)
+    func flushChecklistTidy() {
+        guard checklistTidyScheduled else { return }
+        runScheduledChecklistTidy()
+    }
+
     /// Before `NSUndoCloseGroupingRunLoopOrdering` (350000), which ends the event's undo group.
     static let checklistTidyOrdering = 340_000
 
