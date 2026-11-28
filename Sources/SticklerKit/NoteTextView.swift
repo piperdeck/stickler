@@ -823,6 +823,18 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             insertWidget(.hr, replacing: NSRange(location: prefix.start, length: prefix.contentEnd - prefix.start))
             return
         }
+        if sel.length == 0, sel.location == prefix.contentEnd, smartChecklistsEnabled,
+           let section = SmartChecklists.doneSections(in: ownedStorage).first(where: { $0.header == prefix.start }) {
+            // Return at the end of a Done header (collapsed or not) starts a line below the
+            // whole section, since nothing can be typed in among its items.
+            let end = NSMaxRange(section.range)
+            let indent = String(repeating: "\t", count: prefix.indent)
+            let endsLine = end > 0 && LineParser.isNewline(ns.character(at: end - 1))
+            let line = endsLine ? indent + "\n" : "\n" + indent
+            let caret = endsLine ? end + prefix.indent : end + 1 + prefix.indent
+            applyEdits([(NSRange(location: end, length: 0), line)], selection: NSRange(location: caret, length: 0))
+            return
+        }
         if sel.length == 0, sel.location == prefix.contentEnd, isCollapsed(prefix.paragraphRange),
            let hidden = FoldParser.hiddenRange(ofParagraph: prefix.paragraphRange, in: ownedStorage) {
             // Return at the end of a collapsed line starts the next line after what it hides.
