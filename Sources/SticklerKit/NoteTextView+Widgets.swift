@@ -932,7 +932,7 @@ private final class CompletionMenuRow: NSView {
 
 /// The popover for a `:wc`: words or characters, and for characters, whether spaces and
 /// widgets count. Changes apply as they're made.
-final class CountOptionsEditor: NSViewController, NSPopoverDelegate {
+final class CountOptionsEditor: NSViewController {
     private var options: NoteWidget.CountOptions
     private let onChange: (NoteWidget.CountOptions) -> Void
     private let mode = NSSegmentedControl(labels: ["Words", "Characters"], trackingMode: .selectOne, target: nil, action: nil)
@@ -950,11 +950,7 @@ final class CountOptionsEditor: NSViewController, NSPopoverDelegate {
     static func show(_ options: NoteWidget.CountOptions, relativeTo rect: NSRect, of view: NSView,
                      onChange: @escaping (NoteWidget.CountOptions) -> Void) {
         let editor = CountOptionsEditor(options: options, onChange: onChange)
-        let popover = NSPopover()
-        popover.behavior = .transient
-        popover.contentViewController = editor
-        popover.delegate = editor
-        popover.show(relativeTo: rect, of: view, preferredEdge: .maxY)
+        editor.showInPopover(relativeTo: rect, of: view)
     }
 
     override func loadView() {
@@ -967,20 +963,8 @@ final class CountOptionsEditor: NSViewController, NSPopoverDelegate {
         options.orientation = .vertical
         options.alignment = .leading
         options.spacing = 6
-        let stack = NSStackView(views: [mode, options])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 12
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        // The controls sit inside a padded container: a stack's own edge insets weren't
-        // counted in the popover's size, so the toggle ran into its edges.
-        let container = NSView()
-        container.addSubview(stack)
+        let (container, _) = Self.popoverContent([mode, options], spacing: 12)
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: container.topAnchor, constant: 16),
-            stack.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -16),
-            stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 18),
-            stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -18),
             mode.widthAnchor.constraint(greaterThanOrEqualToConstant: 180),
         ])
         view = container
@@ -1009,7 +993,7 @@ final class CountOptionsEditor: NSViewController, NSPopoverDelegate {
 
 /// The popover for a `:sum`: every number on a line or only the one that ends it, and
 /// what to leave out.
-final class SumOptionsEditor: NSViewController, NSPopoverDelegate {
+final class SumOptionsEditor: NSViewController {
     private var options: NoteWidget.SumOptions
     private let onChange: (NoteWidget.SumOptions) -> Void
     private let endOfLine = NSButton(radioButtonWithTitle: "End of line", target: nil, action: nil)
@@ -1029,11 +1013,7 @@ final class SumOptionsEditor: NSViewController, NSPopoverDelegate {
     static func show(_ options: NoteWidget.SumOptions, relativeTo rect: NSRect, of view: NSView,
                      onChange: @escaping (NoteWidget.SumOptions) -> Void) {
         let editor = SumOptionsEditor(options: options, onChange: onChange)
-        let popover = NSPopover()
-        popover.behavior = .transient
-        popover.contentViewController = editor
-        popover.delegate = editor
-        popover.show(relativeTo: rect, of: view, preferredEdge: .maxY)
+        editor.showInPopover(relativeTo: rect, of: view)
     }
 
     private func detail(_ text: String) -> NSTextField {
@@ -1060,22 +1040,10 @@ final class SumOptionsEditor: NSViewController, NSPopoverDelegate {
         ignores.orientation = .vertical
         ignores.alignment = .leading
         ignores.spacing = 6
-        let stack = NSStackView(views: [modes, ignores])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 14
-        stack.translatesAutoresizingMaskIntoConstraints = false
+        let (container, _) = Self.popoverContent([modes, ignores], spacing: 14)
         for label in [endDetail, everythingDetail] {
             label.leadingAnchor.constraint(equalTo: modes.leadingAnchor, constant: 20).isActive = true
         }
-        let container = NSView()
-        container.addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: container.topAnchor, constant: 16),
-            stack.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -16),
-            stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 18),
-            stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -18),
-        ])
         view = container
         refresh()
         container.layoutSubtreeIfNeeded()
@@ -1103,7 +1071,7 @@ final class SumOptionsEditor: NSViewController, NSPopoverDelegate {
 }
 
 /// The popover for a `:math`: whether answers that are fractions show as one.
-final class MathOptionsEditor: NSViewController, NSPopoverDelegate {
+final class MathOptionsEditor: NSViewController {
     private var options: NoteWidget.MathOptions
     private let onChange: (NoteWidget.MathOptions) -> Void
     private let fractions = NSButton(checkboxWithTitle: "Show fractions", target: nil, action: nil)
@@ -1119,11 +1087,7 @@ final class MathOptionsEditor: NSViewController, NSPopoverDelegate {
     static func show(_ options: NoteWidget.MathOptions, relativeTo rect: NSRect, of view: NSView,
                      onChange: @escaping (NoteWidget.MathOptions) -> Void) {
         let editor = MathOptionsEditor(options: options, onChange: onChange)
-        let popover = NSPopover()
-        popover.behavior = .transient
-        popover.contentViewController = editor
-        popover.delegate = editor
-        popover.show(relativeTo: rect, of: view, preferredEdge: .maxY)
+        editor.showInPopover(relativeTo: rect, of: view)
     }
 
     override func loadView() {
@@ -1134,18 +1098,8 @@ final class MathOptionsEditor: NSViewController, NSPopoverDelegate {
         detail.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         detail.textColor = .secondaryLabelColor
         detail.preferredMaxLayoutWidth = 220
-        let stack = NSStackView(views: [fractions, detail])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 6
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        let container = NSView()
-        container.addSubview(stack)
+        let (container, _) = Self.popoverContent([fractions, detail], spacing: 6)
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: container.topAnchor, constant: 16),
-            stack.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -16),
-            stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 18),
-            stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -18),
             detail.widthAnchor.constraint(equalToConstant: 220),
         ])
         view = container

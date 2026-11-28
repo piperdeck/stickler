@@ -423,7 +423,7 @@ extension NoteTextView {
 
 /// The popover for a `:paste`: whether what's copied goes on new lines or overwrites the
 /// lines in the widget's way. Changes apply as they're made.
-final class PasteOptionsEditor: NSViewController, NSPopoverDelegate {
+final class PasteOptionsEditor: NSViewController {
     private var options: NoteWidget.PasteOptions
     private let onChange: (NoteWidget.PasteOptions) -> Void
     private let mode = NSSegmentedControl(labels: ["Insert lines", "Overwrite lines"], trackingMode: .selectOne,
@@ -441,11 +441,7 @@ final class PasteOptionsEditor: NSViewController, NSPopoverDelegate {
     static func show(_ options: NoteWidget.PasteOptions, relativeTo rect: NSRect, of view: NSView,
                      onChange: @escaping (NoteWidget.PasteOptions) -> Void) {
         let editor = PasteOptionsEditor(options: options, onChange: onChange)
-        let popover = NSPopover()
-        popover.behavior = .transient
-        popover.contentViewController = editor
-        popover.delegate = editor
-        popover.show(relativeTo: rect, of: view, preferredEdge: .maxY)
+        editor.showInPopover(relativeTo: rect, of: view)
     }
 
     static func explanation(_ options: NoteWidget.PasteOptions) -> String {
@@ -460,18 +456,8 @@ final class PasteOptionsEditor: NSViewController, NSPopoverDelegate {
         detail.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         detail.textColor = .secondaryLabelColor
         detail.preferredMaxLayoutWidth = 240
-        let stack = NSStackView(views: [mode, detail])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 10
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        let container = NSView()
-        container.addSubview(stack)
+        let (container, _) = Self.popoverContent([mode, detail], spacing: 10)
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: container.topAnchor, constant: 16),
-            stack.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -16),
-            stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 18),
-            stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -18),
             detail.widthAnchor.constraint(equalToConstant: 240),
         ])
         view = container

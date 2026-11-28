@@ -226,7 +226,7 @@ extension NoteTextView {
 
 /// The popover for a numbered item: whether it carries on from the list above or starts
 /// over, and how its whole list looks. Changes apply as they're made.
-final class NumlistOptionsEditor: NSViewController, NSPopoverDelegate {
+final class NumlistOptionsEditor: NSViewController {
     enum Change: Equatable {
         case continues(Bool)
         case format(NumlistFormat)
@@ -253,11 +253,7 @@ final class NumlistOptionsEditor: NSViewController, NSPopoverDelegate {
 
     static func show(_ item: NumberedLists.Item, relativeTo rect: NSRect, of view: NSView, onChange: @escaping OnChange) {
         let editor = NumlistOptionsEditor(item: item, onChange: onChange)
-        let popover = NSPopover()
-        popover.behavior = .transient
-        popover.contentViewController = editor
-        popover.delegate = editor
-        popover.show(relativeTo: rect, of: view, preferredEdge: .maxY)
+        editor.showInPopover(relativeTo: rect, of: view)
     }
 
     private static func label(_ text: String) -> NSTextField {
@@ -289,21 +285,12 @@ final class NumlistOptionsEditor: NSViewController, NSPopoverDelegate {
 
         let backgroundRow = NSStackView(views: [background, backgroundColor])
         backgroundRow.spacing = 8
-        let stack = NSStackView(views: [Self.label("Sequence"), sequence, sequenceDetail,
-                                        Self.label("Style"), styles, punctuation, backgroundRow, formatDetail])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 6
+        let (container, stack) = Self.popoverContent([Self.label("Sequence"), sequence, sequenceDetail,
+                                                      Self.label("Style"), styles, punctuation, backgroundRow, formatDetail],
+                                                     spacing: 6)
         stack.setCustomSpacing(14, after: sequenceDetail)
         stack.setCustomSpacing(8, after: backgroundRow)
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        let container = NSView()
-        container.addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: container.topAnchor, constant: 16),
-            stack.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -16),
-            stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 18),
-            stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -18),
             sequenceDetail.widthAnchor.constraint(equalToConstant: 230),
             sequence.widthAnchor.constraint(equalToConstant: 230),
             styles.widthAnchor.constraint(equalToConstant: 230),
