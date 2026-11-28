@@ -409,7 +409,16 @@ extension NoteTextView {
     @discardableResult
     func revealHeading(_ fragment: String) -> Bool {
         guard let heading = HeadingLinks.resolve(fragment, in: headings) else { return false }
-        let para = ns.paragraphRange(for: NSRange(location: heading.location, length: 0))
+        revealHeading(at: heading.location)
+        return true
+    }
+
+    /// Scrolls the heading whose paragraph starts at `location` to the top of the note,
+    /// expanding any collapsed section it's in (and its own), puts the caret at its end and
+    /// flashes it.
+    func revealHeading(at location: Int) {
+        guard location < ns.length else { return }
+        let para = ns.paragraphRange(for: NSRange(location: location, length: 0))
         revealFolds(containing: [NSRange(location: para.location, length: 0)])
         if isCollapsed(para) { setCollapsed(false, [para]) }
         let prefix = LineParser.parse(ns, paragraphRange: para)
@@ -426,7 +435,6 @@ extension NoteTextView {
         }
         let text = NSRange(location: start, length: max(0, prefix.contentEnd - start))
         if text.length > 0, window?.isVisible == true { showFindIndicator(for: text) }
-        return true
     }
 
     // MARK: Copying links

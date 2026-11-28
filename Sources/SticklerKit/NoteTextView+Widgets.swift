@@ -17,7 +17,8 @@ enum NoteMacro: Equatable {
     case table
     case stamp(NoteStamp.Kind)
 
-    static let builtIn: [NoteMacro] = NoteWidget.Kind.allCases.map { .widget($0) } + [.table]
+    /// A table comes before a table of contents, so `:t` still offers it first.
+    static let builtIn: [NoteMacro] = NoteWidget.Kind.allCases.filter { $0 != .toc }.map { .widget($0) } + [.table, .widget(.toc)]
         + NoteStamp.Kind.allCases.map { .stamp($0) }
     static var all: [NoteMacro] { builtIn }
 
@@ -110,6 +111,21 @@ extension NoteTextView {
             let value = block.kind == .paste ? pasteStatus(at: location, block: block) : results.values[location] ?? ""
             if block.value != value {
                 block.value = value
+                changed.append(location)
+            }
+        }
+        // Tables of contents list the headings, and know which one they're under.
+        let tocs = found.filter { $0.1.block.kind == .toc }
+        if !tocs.isEmpty {
+            let entries = HeadingLinks.headings(in: ownedStorage).map {
+                WidgetBlock.TOCEntry(level: $0.level, text: $0.text, location: $0.location)
+            }
+            for (location, attachment) in tocs {
+                let block = attachment.block
+                let current = entries.lastIndex { $0.location < location }
+                guard block.toc != entries || block.tocCurrent != current else { continue }
+                block.toc = entries
+                block.tocCurrent = current
                 changed.append(location)
             }
         }
@@ -302,6 +318,40 @@ extension NoteTextView {
         let size = noteLayoutManager.attachmentSize(forGlyphAt: glyph)
         let chip = NSRect(x: line.minX, y: line.minY, width: size.width, height: line.height)
         return chip.contains(point) ? (index, attachment.block, chip) : nil
+    }
+
+    /// Where the `:toc` at `index` is drawn, in view coordinates. (An attachment glyph's
+    /// location is its cell's bottom left corner, already moved off the baseline.)
+    func tocFrame(at index: Int) -> NSRect? {
+        guard index < ownedStorage.length, let container = textContainer,
+              let cell = (ownedStorage.attribute(.attachment, at: index, effectiveRange: nil) as? WidgetAttachment)?
+                .attachmentCell as? WidgetCell, cell.block.kind == .toc else { return nil }
+        let glyph = noteLayoutManager.glyphIndexForCharacter(at: index)
+        guard glyph < noteLayoutManager.numberOfGlyphs else { return nil }
+        let fragment = noteLayoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+        let origin = noteLayoutManager.location(forGlyphAt: glyph)
+        let frame = cell.cellFrame(for: container, proposedLineFragment: fragment, glyphPosition: origin, characterIndex: index)
+        let bottom = fragment.minY + origin.y
+        return NSRect(x: fragment.minX + origin.x + textContainerOrigin.x, y: bottom - frame.height + textContainerOrigin.y,
+                      width: frame.width, height: frame.height)
+    }
+
+    /// The heading whose row of a `:toc` is under `point` (view coordinates): where its paragraph starts.
+    func tocHeading(at point: NSPoint) -> Int? {
+        guard let hit = widgetChip(at: point), hit.block.kind == .toc, let frame = tocFrame(at: hit.index),
+              let cell = (ownedStorage.attribute(.attachment, at: hit.index, effectiveRange: nil) as? WidgetAttachment)?
+                .attachmentCell as? WidgetCell,
+              let row = cell.tocRow(at: point, inCell: frame, font: WidgetCell.font(at: hit.index, in: noteLayoutManager),
+                                    flipped: isFlipped) else { return nil }
+        return hit.block.toc[row].location
+    }
+
+    /// Clicking a heading in a `:toc` goes to it.
+    func followTOC(at point: NSPoint) -> Bool {
+        guard let location = tocHeading(at: point) else { return false }
+        window?.makeFirstResponder(self)
+        revealHeading(at: location)
+        return true
     }
 
     /// The `:wc`, `:math` or `:paste` chip under `point` (but not its arrow), which opens its options when clicked.

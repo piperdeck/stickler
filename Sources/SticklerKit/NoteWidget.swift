@@ -20,6 +20,8 @@ public struct NoteWidget: Codable, Equatable {
         /// An item in a numbered list. Unlike the others it's a list marker, at the start of a
         /// line of text, rather than a line of its own.
         case numlist
+        /// A table of contents: the note's headings, each a link to its heading.
+        case toc
 
         /// What the widget is typed as, after the colon.
         public var name: String { rawValue }
@@ -34,11 +36,12 @@ public struct NoteWidget: Codable, Equatable {
             case .hr: return "A horizontal rule"
             case .paste: return "Writes out what you copy"
             case .numlist: return "An item in a numbered list"
+            case .toc: return "A table of contents of the headings"
             }
         }
 
         /// Whether it looks up or down the note.
-        public var hasDirection: Bool { self != .end && self != .hr && self != .numlist }
+        public var hasDirection: Bool { ![.end, .hr, .numlist, .toc].contains(self) }
     }
 
     public enum Direction: String, Codable {
@@ -199,6 +202,18 @@ final class WidgetBlock: NSObject {
     var sum: NoteWidget.SumOptions = .init()
     /// What the chip shows: a sum or a word count.
     var value: String = ""
+    /// What a `:toc` lists: the note's headings, worked out after every edit.
+    var toc: [TOCEntry] = []
+    /// Which of `toc` the `:toc` itself is under (the nearest heading above it), if any.
+    var tocCurrent: Int?
+
+    /// One line of a `:toc`.
+    struct TOCEntry: Equatable {
+        var level: Int
+        var text: String
+        /// Where the heading's paragraph starts.
+        var location: Int
+    }
 
     init(kind: NoteWidget.Kind, direction: NoteWidget.Direction = .down,
          count: NoteWidget.CountOptions = .words, math: NoteWidget.MathOptions = .init(),
@@ -228,6 +243,8 @@ final class WidgetBlock: NSObject {
         let copy = WidgetBlock(kind: kind, direction: direction, count: count, math: math, paste: paste)
         copy.sum = sum
         copy.value = value
+        copy.toc = toc
+        copy.tocCurrent = tocCurrent
         return copy
     }
 }
@@ -316,7 +333,7 @@ final class WidgetCell: NSTextAttachmentCell {
             s.append(NSAttributedString(string: "Paste  ", attributes: dim))
             s.append(NSAttributedString(string: block.value.isEmpty ? (block.paste.overwrite ? "overwrite" : "insert") : block.value,
                                         attributes: strong))
-        case .numlist:
+        case .numlist, .toc:
             break
         case .end:
             s.append(NSAttributedString(string: "end", attributes: [
@@ -356,6 +373,12 @@ final class WidgetCell: NSTextAttachmentCell {
             let ruleHeight = (lineHeight * 2).rounded()
             return NSRect(x: 0, y: (font.descender - (ruleHeight - lineHeight) / 2).rounded(),
                           width: max(40, lineWidth - 1), height: ruleHeight)
+        }
+        if block.kind == .toc {
+            let size = tocSize(font)
+            let width = min(size.width, max(40, lineWidth - 1))
+            // The bottom row sits on the line's baseline, like a one-line chip; the rest rise above it.
+            return NSRect(x: 0, y: y, width: width, height: size.height)
         }
         let labelWidth = ceil(label(font).size().width)
         let width = m.padX + leading(font) + labelWidth + m.gap + m.arrowSide + m.padX
@@ -432,13 +455,21 @@ final class WidgetCell: NSTextAttachmentCell {
         }
 
         let box = rect.insetBy(dx: 0.5, dy: 0.5)
-        let radius = min(box.height / 2, font.pointSize * 0.45)
+        // As round as a one-line chip, whatever its height.
+        let oneLine = ceil(font.ascender - font.descender) + m.padY * 2 - 1
+        let radius = min(box.height / 2, oneLine / 2, font.pointSize * 0.45)
         let shape = NSBezierPath(roundedRect: box, xRadius: radius, yRadius: radius)
         NSColor.labelColor.withAlphaComponent(0.07).setFill()
         shape.fill()
         NSColor.labelColor.withAlphaComponent(0.16).setStroke()
         shape.lineWidth = 1
         shape.stroke()
+
+        if block.kind == .toc {
+            if let controlView { drawnFrame = (rect, ObjectIdentifier(controlView)) }
+            drawTOC(in: rect, font: font, flipped: controlView?.isFlipped ?? true)
+            return
+        }
 
         if block.kind == .paste {
             // The dot pulses while the note is watching the clipboard, and is still otherwise.
@@ -457,6 +488,92 @@ final class WidgetCell: NSTextAttachmentCell {
 
         if let arrowRect = arrowRect(inCell: rect, font: font) {
             Self.drawArrow(block.direction, in: arrowRect)
+        }
+    }
+
+    // MARK: Table of contents
+
+    /// Where the cell was last drawn, and in which view: what clicks on its rows go by.
+    var drawnFrame: (rect: NSRect, view: ObjectIdentifier)?
+
+    /// How far each heading level is indented past the one above it.
+    static func tocIndent(for font: NSFont) -> CGFloat { (font.pointSize * 1.1).rounded() }
+
+    /// The height of one row of a `:toc`.
+    static func tocRowHeight(for font: NSFont) -> CGFloat { ceil((font.ascender - font.descender) * 1.25) }
+
+    /// A `:toc` row's text, as drawn: in the note's font, top-level headings bold.
+    func tocText(_ entry: WidgetBlock.TOCEntry, font: NSFont) -> NSAttributedString {
+        let top = entry.level == tocBaseLevel
+        let face = top ? NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask) : font
+        return NSAttributedString(string: entry.text, attributes: [
+            .font: face, .foregroundColor: top ? NSColor.labelColor : NSColor.labelColor.withAlphaComponent(0.8),
+        ])
+    }
+
+    /// What an empty `:toc` says.
+    func tocPlaceholder(_ font: NSFont) -> NSAttributedString {
+        NSAttributedString(string: "No headings", attributes: [.font: font, .foregroundColor: NSColor.tertiaryLabelColor])
+    }
+
+    /// The shallowest heading level listed, which sits at the left edge.
+    private var tocBaseLevel: Int { block.toc.map(\.level).min() ?? 1 }
+
+    private func tocLeading(_ entry: WidgetBlock.TOCEntry, font: NSFont) -> CGFloat {
+        CGFloat(entry.level - tocBaseLevel) * Self.tocIndent(for: font)
+    }
+
+    /// The whole chip's size, fitting its longest row.
+    func tocSize(_ font: NSFont) -> NSSize {
+        let m = Self.metrics(for: font)
+        let rows = max(1, block.toc.count)
+        let widest = block.toc.isEmpty ? ceil(tocPlaceholder(font).size().width)
+            : block.toc.map { tocLeading($0, font: font) + ceil(tocText($0, font: font).size().width) }.max() ?? 0
+        let height = CGFloat(rows) * Self.tocRowHeight(for: font) + m.padY * 2 + Self.tocRowInset(for: font) * 2
+        return NSSize(width: ceil(widest + m.padX * 2), height: ceil(height))
+    }
+
+    /// Room above the first row and below the last, besides the chip's own padding.
+    static func tocRowInset(for font: NSFont) -> CGFloat { (font.pointSize * 0.25).rounded() }
+    /// Room either side of a row's text inside its highlight.
+    static func tocRowPad(for font: NSFont) -> CGFloat { (font.pointSize * 0.3).rounded() }
+
+    /// Where row `index` is in a chip drawn at `cellFrame`.
+    func tocRowRect(_ index: Int, inCell cellFrame: NSRect, font: NSFont, flipped: Bool) -> NSRect {
+        let m = Self.metrics(for: font)
+        let height = Self.tocRowHeight(for: font)
+        let top = m.padY + Self.tocRowInset(for: font) + CGFloat(index) * height
+        let x = cellFrame.minX + m.padX - Self.tocRowPad(for: font)
+        let width = cellFrame.width - (m.padX - Self.tocRowPad(for: font)) * 2
+        let y = flipped ? cellFrame.minY + top : cellFrame.maxY - top - height
+        return NSRect(x: x, y: y, width: width, height: height)
+    }
+
+    /// The row of a chip drawn at `cellFrame` that `point` is on.
+    func tocRow(at point: NSPoint, inCell cellFrame: NSRect, font: NSFont, flipped: Bool = true) -> Int? {
+        block.toc.indices.first { tocRowRect($0, inCell: cellFrame, font: font, flipped: flipped).contains(point) }
+    }
+
+    private func drawTOC(in rect: NSRect, font: NSFont, flipped: Bool) {
+        let pad = Self.tocRowPad(for: font)
+        let lineHeight = ceil(font.ascender - font.descender)
+        guard !block.toc.isEmpty else {
+            let row = tocRowRect(0, inCell: rect, font: font, flipped: flipped)
+            tocPlaceholder(font).draw(at: NSPoint(x: row.minX + pad, y: row.minY + (row.height - lineHeight) / 2))
+            return
+        }
+        for (i, entry) in block.toc.enumerated() {
+            let row = tocRowRect(i, inCell: rect, font: font, flipped: flipped)
+            if i == block.tocCurrent {
+                // The heading this table of contents is under.
+                let radius = min(row.height / 2, font.pointSize * 0.35)
+                NSColor.labelColor.withAlphaComponent(0.08).setFill()
+                NSBezierPath(roundedRect: row.insetBy(dx: 0, dy: 0.5), xRadius: radius, yRadius: radius).fill()
+            }
+            let lead = tocLeading(entry, font: font)
+            let textRect = NSRect(x: row.minX + pad + lead, y: row.minY + (row.height - lineHeight) / 2,
+                                  width: max(0, row.width - pad * 2 - lead), height: lineHeight)
+            tocText(entry, font: font).draw(with: textRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
         }
     }
 

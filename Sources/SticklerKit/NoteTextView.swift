@@ -1311,6 +1311,10 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             showNumlistOptions(at: label.index, rect: label.rect)
             return
         }
+        if event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty, event.clickCount == 1,
+           followTOC(at: point) {
+            return
+        }
         if event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty,
            let chip = optionsChip(at: point) {
             showWidgetOptions(at: chip.index, rect: chip.rect)
@@ -1446,7 +1450,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         (isEditable && (checkboxParagraph(at: point) != nil || widgetArrow(at: point) != nil || optionsChip(at: point) != nil
                         || stamp(at: point) != nil || numlistLabel(at: point) != nil))
             || chip(at: point) != nil || chevronParagraph(at: point) != nil || doneHeader(at: point) != nil
-            || doneItemDelete(at: point) != nil || ellipsis(at: point) != nil
+            || doneItemDelete(at: point) != nil || ellipsis(at: point) != nil || tocHeading(at: point) != nil
     }
 
     /// The collapsed section whose ellipsis is under `point`.
