@@ -1281,8 +1281,9 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         }
         // AppKit's own click-and-drag tracking runs inside this call, until the button comes up.
         isTrackingClick = true
-        defer { isTrackingClick = false }
         super.mouseDown(with: event)
+        isTrackingClick = false
+        if event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty { selectVariableEverywhere() }
     }
 
     private var showingHandCursor = false

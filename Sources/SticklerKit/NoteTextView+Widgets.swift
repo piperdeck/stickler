@@ -201,6 +201,61 @@ extension NoteTextView {
         return true
     }
 
+    /// Where the variable whose name is selected on the line that sets it appears in its math
+    /// area: that name, then every other place it's set or used, in order. Nil unless exactly
+    /// the name of a variable being set is selected.
+    func variableAppearances(of selection: NSRange) -> [NSRange]? {
+        guard selection.length > 0, NSMaxRange(selection) <= ns.length else { return nil }
+        let para = ns.paragraphRange(for: NSRange(location: selection.location, length: 0))
+        guard let variable = widgetResults.variables.first(where: { $0.line == para.location }),
+              setNameRange(inParagraph: para).map({ $0 == selection }) == true else { return nil }
+        let key = variable.key
+        // Every variable in the area, so a longer name (`unit price`) isn't taken for a shorter one.
+        var known: [String: Double] = [:]
+        for v in widgetResults.variables where v.area == variable.area { known[v.key] = v.value }
+        var found: [NSRange] = []
+        var loc = variable.area.location
+        while loc < NSMaxRange(variable.area) {
+            let line = ns.paragraphRange(for: NSRange(location: loc, length: 0))
+            guard line.length > 0 else { break }
+            loc = NSMaxRange(line)
+            let prefix = LineParser.parse(ns, paragraphRange: line)
+            var expression = prefix.contentRange
+            if let name = setNameRange(inParagraph: line) {
+                if MathExpression.variableName(ns.substring(with: name)) == key { found.append(name) }
+                expression = NSRange(location: NSMaxRange(name), length: prefix.contentEnd - NSMaxRange(name))
+            }
+            for term in MathExpression.termRanges(in: ns.substring(with: expression), variables: known) {
+                let range = NSRange(location: expression.location + term.location, length: term.length)
+                if MathExpression.variableName(ns.substring(with: range)) == key { found.append(range) }
+            }
+        }
+        return found.count > 1 ? found : nil
+    }
+
+    /// The name before the `=` on a line of the form `name = …`, without the spaces around it.
+    private func setNameRange(inParagraph para: NSRange) -> NSRange? {
+        let prefix = LineParser.parse(ns, paragraphRange: para)
+        let equals = ns.range(of: "=", options: .literal, range: prefix.contentRange)
+        guard equals.location != NSNotFound else { return nil }
+        var start = prefix.contentStart, end = equals.location
+        // A heading's marks aren't part of the name.
+        if let marks = HeadingParser.marksRange(ns, prefix) { start = max(start, NSMaxRange(marks)) }
+        while start < end, ns.character(at: start) == 0x20 || ns.character(at: start) == 0x09 { start += 1 }
+        while end > start, ns.character(at: end - 1) == 0x20 || ns.character(at: end - 1) == 0x09 { end -= 1 }
+        let range = NSRange(location: start, length: end - start)
+        return range.length > 0 && MathExpression.variableName(ns.substring(with: range)) != nil ? range : nil
+    }
+
+    /// Selecting a variable's name on the line that sets it selects it everywhere else in its
+    /// math area too, with a cursor at each, so it can be renamed in one go.
+    func selectVariableEverywhere() {
+        guard isEditable, !hasExtraCursors, selectedRanges.count == 1,
+              let found = variableAppearances(of: selectedRange()) else { return }
+        let primary = found.firstIndex(of: selectedRange()) ?? 0
+        setCursors(found.map { TextCursor($0) }, primary: primary)
+    }
+
     /// Highlights the numbers the sum chip `hit` adds up, while the pointer is on it.
     func setHoveredSum(_ hit: (index: Int, block: WidgetBlock, rect: NSRect)?) {
         guard hit?.block !== hoveredSum || noteLayoutManager.hoveredSum != hit?.index else { return }

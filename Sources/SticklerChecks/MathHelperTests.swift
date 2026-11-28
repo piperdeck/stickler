@@ -286,6 +286,48 @@ struct MathHelperTests {
         expect(e.text.hasSuffix("\n7 + 3 =\n"))
     }
 
+    func selectingAVariableWhereItsSetSelectsItEverywhere() {
+        let e = Editor()
+        e.loadWithWidgets(":math\nrate = 5\nunit price = 2\ntotal = rate * unit price =\nrate = rate + 1\nrate + 1 =\n:end\nrate = 9\nrate =")
+        let ns = e.text as NSString
+        func ranges(of word: String) -> [NSRange] {
+            var found: [NSRange] = []
+            var search = NSRange(location: 0, length: ns.length)
+            while case let r = ns.range(of: word, range: search), r.location != NSNotFound {
+                found.append(r)
+                search = NSRange(location: NSMaxRange(r), length: ns.length - NSMaxRange(r))
+            }
+            return found
+        }
+        let rates = ranges(of: "rate")
+        // The name, where it's set: every rate in the math area, not the ones after its :end.
+        e.select(rates[0].location, rates[0].length)
+        e.view.selectVariableEverywhere()
+        let all = ([e.view.selectedRange()] + e.view.extraCursors.map(\.range)).sorted { $0.location < $1.location }
+        expect(all == Array(rates.prefix(5)))
+        expect(e.view.selectedRange() == rates[0])
+        // Typing renames it everywhere.
+        e.type("r")
+        expect(e.text.hasPrefix("\u{FFFC}\nr = 5\nunit price = 2\ntotal = r * unit price =\nr = r + 1\nr + 1 =\n"))
+        // A plain click goes back to one cursor.
+        e.select(2)
+        expect(!e.view.hasExtraCursors)
+
+        // Part of a name, or a use of it, doesn't.
+        let f = Editor()
+        f.loadWithWidgets(":math\nunit price = 2\nunit price * 2 =")
+        f.select(6, 4)
+        f.view.selectVariableEverywhere()
+        expect(!f.view.hasExtraCursors)
+        let use = (f.text as NSString).range(of: "unit price", options: .backwards)
+        f.select(use.location, use.length)
+        f.view.selectVariableEverywhere()
+        expect(!f.view.hasExtraCursors)
+        f.select(2, 10)
+        f.view.selectVariableEverywhere()
+        expect(f.view.extraCursors.map(\.range) == [use])
+    }
+
     func tabStillIndentsElsewhere() {
         let e = Editor()
         e.loadWithWidgets(":math\n2 + 2 =\nwords")
@@ -312,5 +354,6 @@ let mathHelperChecks: [(String, () throws -> Void)] = [
     ("MathHelperTests.choosingAnOperationPutsTheListAway", { MathHelperTests().choosingAnOperationPutsTheListAway() }),
     ("MathHelperTests.operationsKeepTheirPlaceInTheExpression", { MathHelperTests().operationsKeepTheirPlaceInTheExpression() }),
     ("MathHelperTests.clickingANumberSelectsIt", { try MathHelperTests().clickingANumberSelectsIt() }),
+    ("MathHelperTests.selectingAVariableWhereItsSetSelectsItEverywhere", { MathHelperTests().selectingAVariableWhereItsSetSelectsItEverywhere() }),
     ("MathHelperTests.tabStillIndentsElsewhere", { MathHelperTests().tabStillIndentsElsewhere() }),
 ]
