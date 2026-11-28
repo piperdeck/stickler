@@ -493,44 +493,57 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         let full = window.frame
         if !isAnimatingFrame { expandedHeight = full.height }
         window.contentMinSize = NSSize(width: Self.minContentSize.width, height: height)
-        // A note that opened upwards shuts back down to where its strip was.
-        let top = stripTop ?? full.maxY
+        // A note that opened upwards shuts back down to where its strip was: first its top
+        // edge comes down to there, then its bottom edge comes up to the strip. Otherwise only
+        // the bottom edge moves.
+        let top = min(stripTop ?? full.maxY, full.maxY)
         stripTop = nil
-        let target = NSRect(x: full.minX, y: top - height, width: full.width, height: height)
+        var steps: [NSRect] = []
+        if top < full.maxY {
+            let stepHeight = max(top - full.minY, height)
+            steps.append(NSRect(x: full.minX, y: top - stepHeight, width: full.width, height: stepHeight))
+        }
+        steps.append(NSRect(x: full.minX, y: top - height, width: full.width, height: height))
         // Typing has nowhere to go while the text is hidden.
         if window.firstResponder === textView { window.makeFirstResponder(nil) }
-        animateFrame(to: target, animated: animated) { [weak self] in
+        animateFrames(steps, animated: animated) { [weak self] in
             guard let self, self.isShowingStrip else { return }
             self.window?.contentMaxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: height)
             self.chrome.isShowingStrip = true
         }
     }
 
-    /// Brings the window back to its full height, top edge staying put.
+    /// Brings the window back to its full height: its bottom edge goes down, as far as the
+    /// bottom of the screen; then, if that isn't room enough, its top edge goes up the rest of
+    /// the way (no higher than the top of the screen), and the strip's place is remembered so
+    /// it shuts back down to it.
     private func applyExpanded(animated: Bool) {
         guard let window else { return }
-        let top = window.frame.maxY
+        let start = window.frame
+        let top = start.maxY
         window.contentMaxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         chrome.isShowingStrip = false
-        var target = NSRect(x: window.frame.minX, y: top - expandedHeight, width: window.frame.width, height: expandedHeight)
-        // Too near the bottom of the screen to open downwards, it opens upwards, as far as
-        // it needs to (but no higher than the top of the screen).
-        if let visible = (window.screen ?? NSScreen.main)?.visibleFrame, target.minY < visible.minY {
-            let raised = min(visible.minY, max(visible.maxY - expandedHeight, target.minY))
-            if raised > target.minY {
+        var steps = [NSRect(x: start.minX, y: top - expandedHeight, width: start.width, height: expandedHeight)]
+        if let visible = (window.screen ?? NSScreen.main)?.visibleFrame, top - expandedHeight < visible.minY {
+            let bottom = min(max(visible.minY, top - expandedHeight), start.minY)
+            let raised = min(visible.minY, max(visible.maxY - expandedHeight, top - expandedHeight))
+            if raised > top - expandedHeight {
                 if stripTop == nil { stripTop = top }
-                target.origin.y = raised
+                steps = [NSRect(x: start.minX, y: bottom, width: start.width, height: top - bottom),
+                         NSRect(x: start.minX, y: raised, width: start.width, height: expandedHeight)]
             }
         }
         if window.firstResponder === window { window.makeFirstResponder(textView) }
-        animateFrame(to: target, animated: animated) { [weak self] in
+        animateFrames(steps, animated: animated) { [weak self] in
             guard let self, !self.isShowingStrip else { return }
             self.window?.contentMinSize = Self.minContentSize
         }
     }
 
-    private func animateFrame(to target: NSRect, animated: Bool, completion: @escaping () -> Void) {
-        guard let window else { return }
+    /// Moves the window through `steps` in turn, each edge on its own, taking time in
+    /// proportion to how far each step goes.
+    private func animateFrames(_ steps: [NSRect], animated: Bool, completion: @escaping () -> Void) {
+        guard let window, let target = steps.last else { return }
         isAnimatingFrame = true
         frameAnimation += 1
         let id = frameAnimation
@@ -548,11 +561,26 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
             done()
             return
         }
-        NSAnimationContext.runAnimationGroup({ context in
-            context.duration = 0.16
-            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            window.animator().setFrame(target, display: true)
-        }, completionHandler: { MainActor.assumeIsolated { done() } })
+        var previous = window.frame
+        let moves = steps.compactMap { step -> (NSRect, CGFloat)? in
+            defer { previous = step }
+            let distance = abs(step.minY - previous.minY) + abs(step.maxY - previous.maxY)
+            return distance > 0.5 ? (step, distance) : nil
+        }
+        let total = max(moves.reduce(0) { $0 + $1.1 }, 1)
+        let duration: TimeInterval = moves.count > 1 ? 0.24 : 0.16
+        func run(_ index: Int) {
+            guard id == frameAnimation else { return }
+            guard index < moves.count else { return done() }
+            let (step, distance) = moves[index]
+            NSAnimationContext.runAnimationGroup({ context in
+                context.duration = duration * Double(distance / total)
+                context.timingFunction = CAMediaTimingFunction(name: moves.count == 1 ? .easeInEaseOut
+                                                               : index == 0 ? .easeIn : .easeOut)
+                window.animator().setFrame(step, display: true)
+            }, completionHandler: { MainActor.assumeIsolated { run(index + 1) } })
+        }
+        run(0)
     }
 
     // MARK: Settings
