@@ -205,6 +205,11 @@ extension NoteTextView {
                 loc = NSMaxRange(para)
             }
         }
+        // A collapsed line can have nothing under it for a moment: halfway through an undo,
+        // which puts an edit back a piece at a time, or after an edit that leaves checklists
+        // out of order, until they're put in order. It keeps its flag till then, so undoing
+        // finds it as it was.
+        if isChangingHistory || checklistTidyScheduled { stale.removeAll() }
         let desired = FoldParser.merged(FoldParser.sections(in: ownedStorage).map(\.hidden))
         let current = foldedRanges
         guard !stale.isEmpty || desired != current else { return }

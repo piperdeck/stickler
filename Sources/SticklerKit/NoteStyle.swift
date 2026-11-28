@@ -226,6 +226,10 @@ public final class NoteStyle {
     }
     /// Height of one line of regular text, before line spacing.
     let textLineHeight: CGFloat
+    /// Whether code blocks number their lines, as set in Settings.
+    let codeLineNumbers: Bool
+    /// The face of code blocks' line numbers: smaller than the code itself.
+    let lineNumberFont: NSFont
     private var paragraphStyles: [Int: NSParagraphStyle] = [:]
     private var kerns: [Marker: CGFloat] = [:]
     private var headingFonts: [Int: NSFont] = [:]
@@ -253,6 +257,8 @@ public final class NoteStyle {
         lineSpacing = (size * 0.22).rounded()
         paragraphSpacing = (size * 0.35).rounded()
         textLineHeight = NSLayoutManager().defaultLineHeight(for: regular)
+        codeLineNumbers = Settings.shared.codeLineNumbers
+        lineNumberFont = NSFont.monospacedDigitSystemFont(ofSize: (monoSize * 0.85).rounded(), weight: .regular)
     }
 
     /// The note family's face, from the family chosen in Settings if there is one, otherwise
@@ -313,6 +319,21 @@ public final class NoteStyle {
     /// Inset of code from the edges of its block's background.
     var codePadding: CGFloat { (fontSize * 0.6).rounded() }
 
+    /// Width of the column of line numbers in a code block, room enough for two digits (a
+    /// third reaches into the block's padding), with a gap after them. None while code
+    /// blocks aren't numbered.
+    var codeGutter: CGFloat { codeLineNumbers ? (lineNumberDigitsWidth + codePadding).rounded() : 0 }
+
+    /// A tab in code: four of its spaces.
+    var codeTabWidth: CGFloat {
+        (("    " as NSString).size(withAttributes: [.font: monoFont(bold: false, italic: false)]).width).rounded()
+    }
+
+    /// Width of two digits of `lineNumberFont`.
+    var lineNumberDigitsWidth: CGFloat {
+        ("00" as NSString).size(withAttributes: [.font: lineNumberFont]).width
+    }
+
     func paragraphStyle(indent: Int, hasMarker: Bool, inCodeBlock: Bool = false, heading: Int = 0,
                         endsCodeBlock: Bool = false) -> NSParagraphStyle {
         let key = ((indent * 4 + (hasMarker ? 1 : 0) + (inCodeBlock ? 2 : 0)) * 8 + heading) * 2 + (endsCodeBlock ? 1 : 0)
@@ -322,14 +343,17 @@ public final class NoteStyle {
         style.paragraphSpacing = inCodeBlock ? (endsCodeBlock ? paragraphSpacing : 0)
             : hasMarker ? listItemSpacing : heading == 0 ? plainParagraphSpacing : paragraphSpacing
         style.paragraphSpacingBefore = inCodeBlock ? 0 : headingSpacing(level: heading)
-        style.tabStops = (1...24).map { NSTextTab(textAlignment: .left, location: CGFloat($0) * indentWidth) }
-        style.defaultTabInterval = indentWidth
         let pad = inCodeBlock ? codePadding : 0
+        let gutter = inCodeBlock ? codeGutter : 0
+        // Code's tabs are four of its spaces, counted from where its lines start.
+        let tabWidth = inCodeBlock ? codeTabWidth : indentWidth
+        style.tabStops = (1...24).map { NSTextTab(textAlignment: .left, location: pad + gutter + CGFloat($0) * tabWidth) }
+        style.defaultTabInterval = tabWidth
         // Inline code is set in a smaller monospaced face, so a line holding nothing else
         // would otherwise come out shorter than its neighbours.
         if !inCodeBlock && heading == 0 { style.minimumLineHeight = textLineHeight }
-        style.firstLineHeadIndent = pad
-        style.headIndent = CGFloat(indent) * indentWidth + (hasMarker ? markerWidth : 0) + pad
+        style.firstLineHeadIndent = pad + gutter
+        style.headIndent = CGFloat(indent) * tabWidth + (hasMarker ? markerWidth : 0) + pad + gutter
         style.tailIndent = -pad
         style.lineBreakMode = .byWordWrapping
         paragraphStyles[key] = style
@@ -392,7 +416,16 @@ enum NoteStyler {
         let blocks = known ?? CodeParser.fencedBlocks(ns)
         let start = min(range.location, ns.length)
         let length = min(range.length, ns.length - start)
-        let full = ns.paragraphRange(for: NSRange(location: start, length: length))
+        var full = ns.paragraphRange(for: NSRange(location: start, length: length))
+        // A change on one line of highlighted code can recolor the lines after it (an
+        // unclosed string), so the whole block is restyled.
+        let highlighted = blocks.filter { block in
+            NSIntersectionRange(block, full).length > 0 || NSLocationInRange(full.location, block)
+        }.filter { block in
+            let fence = ns.paragraphRange(for: NSRange(location: block.location, length: 0))
+            return SyntaxHighlighter.language(ofFence: ns, paragraph: fence).map(SyntaxHighlighter.shared.knows) ?? false
+        }
+        for block in highlighted { full = NSUnionRange(full, block) }
         var loc = full.location
         while loc < NSMaxRange(full) {
             let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
@@ -402,6 +435,7 @@ enum NoteStyler {
                            endsCodeBlock: block.map { NSMaxRange(para) >= NSMaxRange($0) } ?? false)
             loc = NSMaxRange(para)
         }
+        for block in highlighted { SyntaxHighlighter.highlight(storage, block: block) }
     }
 
     /// What code is never formatted with.
@@ -476,7 +510,8 @@ enum NoteStyler {
         }
 
         guard prefix.length > 0 else { return }
-        storage.addAttributes([.font: style.regular, .foregroundColor: Theme.text],
+        // Code's leading tabs are code, in its font, so the line keeps its height.
+        storage.addAttributes([.font: inCodeBlock ? style.monoFont(bold: false, italic: false) : style.regular, .foregroundColor: Theme.text],
                               range: NSRange(location: prefix.start, length: prefix.length))
         storage.removeAttribute(.strikethroughStyle, range: NSRange(location: prefix.start, length: prefix.length))
         if prefix.marker == .numbered {

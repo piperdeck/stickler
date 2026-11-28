@@ -14,7 +14,6 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …).
 - A link pasted into a table cell with ⌘V becomes a chip, and the caret comes back to the cell, after the chip, once the link editor closes.
 - Animated GIFs play in table cells.
 - With macOS's Smart Quotes on, quotation marks pair as curly ones (straight in code), so the caret stays between them.
-- In a math block, a name followed by `=` shows no `err` while its value is still to be typed.
 - Typing a new number over the one in a maximum width or height picker types it, rather than leaving the field empty.
 - Settings tabs too tall for the screen scroll.
 - Return at the end of a Done header starts a new line below the section, collapsed or not, instead of doing nothing.
@@ -22,6 +21,7 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …).
 - Clicking an item in a Done section no longer shows the caret on it for a moment.
 - Shift and an arrow in a table cell carry on into the next cell, selecting cells, once the cell's text can be selected no further, wherever the selection started.
 - Code never keeps bold, italic, strikethrough or highlighting, so none comes back when its backticks are taken away.
+- Undoing an edit that joins two checklist groups (deleting the empty line between them) parts them again in one step, with their Done sections collapsed as they were, rather than leaving a Done section in the middle of a group and the lines after it uneditable.
 
 ### Tweaks
 
@@ -39,6 +39,9 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …).
 - Turning bold, italic, strikethrough or highlighting on turns inline code off: selected code loses its backticks, and a caret in code steps out of it.
 - Formatting that's on at the caret keeps a faint badge of its button while the title bar is hidden, as the pin and collapse chevron do; on a note without a title the badges sit on small islands of the title bar's color. The highlighter, while on, sits on its highlight's color.
 - Holding ⌥ over a checkbox, chevron or other clickable thing leaves the pointer a hand.
+- Variables in math are set with `:=` (`price := 4`), and `=` always asks for an answer. Typing `:=` at the end of a line puts in an empty box for each name's value; a comma typed among the names adds a name and a box for its value, and deleting one takes an empty box away. Values that don't match their names one for one show `err`. The names being set are outlined and Tabbed to, with the values.
+- Notes can always be scrolled 100 pt past their last line, and typing past the window's bottom edge scrolls as the arrow keys do: to the same place, eased there the same way.
+- Each kind of quote and bracket can close itself or not, under "Automatically close quotation marks and brackets", and `<` now closes with `>`.
 
 ### Features
 
@@ -99,6 +102,12 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …).
   - Links stay clickable in the PDF, and links to headings jump to them. `@page` sets the margins and `--paper-size` the paper (Letter or A4 for your region unless you pick another).
   - An HTML file holds its styles and images, so it can be opened anywhere on its own.
 - `:toc` makes a table of contents: the note's headings, indented by level, in a chip that fits them. Click one to go to it, and the heading the table of contents sits under is faintly highlighted. In HTML and PDF exports it's a list of links to the headings.
+- Code blocks whose opening fence names a language (```` ```swift ````, ```` ```py ````…) are colored by it, in 51 languages, with highlight.js.
+- Code blocks number their lines (Settings ▸ General, on to begin with), starting again in each block.
+- Several math variables can be set at once: `a, b, c := 1, 2, 3`.
+- ⌥⌘⌫ deletes the line with the caret and everything nested under it.
+- Cropping an image follows the Mac's window resizing: ⇧ keeps the crop's shape, ⌥ keeps its center, both do both.
+- A note's ⋯ menu sets Smart Checklists for that note alone: Use Global Setting, On or Off.
 
 ## 0.3.1 - 2026-11-20
 

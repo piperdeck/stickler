@@ -371,6 +371,94 @@ enum Numbers {
 
 // MARK: - Math
 
+/// A line of a math area, read by its `:=`: `names := values` declares variables, and any other
+/// line ending in `=` asks for its answer. Ranges are in the note's text, each without the
+/// spaces around it.
+struct MathLine {
+    /// Has a `:=`, so it sets the variables named before it.
+    var isDeclaration = false
+    /// The names before `:=`, split at its commas (an empty one is a zero-length range).
+    var names: [NSRange] = []
+    /// The `:=`.
+    var assignment = NSRange(location: NSNotFound, length: 0)
+    /// What's after `:=` (up to an `=` ending the line), split at commas; none while there's
+    /// nothing there.
+    var values: [NSRange] = []
+    /// On a line that isn't a declaration, what's before the `=` ending it.
+    var expression = NSRange(location: NSNotFound, length: 0)
+    /// Ends in `=` (not the `=` of `:=`), asking for the line's answer.
+    var asks = false
+
+    init(_ s: NSString, _ prefix: LinePrefix) {
+        var start = prefix.contentStart
+        // A heading's marks aren't part of the math.
+        if let marks = HeadingParser.marksRange(s, prefix) { start = max(start, NSMaxRange(marks)) }
+        var end = prefix.contentEnd
+        while end > start, Self.isSpace(s.character(at: end - 1)) { end -= 1 }
+        if end > start, s.character(at: end - 1) == 0x3D, end - 1 == start || s.character(at: end - 2) != 0x3A {
+            asks = true
+            end -= 1
+        }
+        let whole = NSRange(location: start, length: end - start)
+        let assign = s.range(of: ":=", options: .literal, range: whole)
+        guard assign.location != NSNotFound else {
+            expression = Self.trimmed(s, whole)
+            return
+        }
+        isDeclaration = true
+        assignment = assign
+        names = Self.split(s, NSRange(location: start, length: assign.location - start), digitGrouping: false)
+        let right = NSRange(location: NSMaxRange(assign), length: end - NSMaxRange(assign))
+        if Self.trimmed(s, right).length > 0 {
+            values = Self.split(s, right, digitGrouping: true)
+            // `1,2` for two names is two values, though a comma between digits groups them.
+            if values.count < names.count {
+                let every = Self.split(s, right, digitGrouping: false)
+                if every.count == names.count { values = every }
+            }
+        }
+    }
+
+    /// Which name the caret at `location` (before the `:=`) is in.
+    func nameIndex(at location: Int) -> Int {
+        names.lastIndex { $0.location <= location } ?? 0
+    }
+
+    static func isSpace(_ c: unichar) -> Bool { c == 0x20 || c == 0x09 }
+
+    static func trimmed(_ s: NSString, _ range: NSRange) -> NSRange {
+        var a = range.location, b = NSMaxRange(range)
+        while a < b, isSpace(s.character(at: a)) { a += 1 }
+        while b > a, isSpace(s.character(at: b - 1)) { b -= 1 }
+        return NSRange(location: a, length: b - a)
+    }
+
+    /// `range` cut at its commas outside parentheses, each piece trimmed. With
+    /// `digitGrouping`, a comma between two digits (`1,200`) groups them instead.
+    static func split(_ s: NSString, _ range: NSRange, digitGrouping: Bool) -> [NSRange] {
+        func isDigit(_ i: Int) -> Bool {
+            guard i >= range.location, i < NSMaxRange(range) else { return false }
+            let c = s.character(at: i)
+            return c >= 0x30 && c <= 0x39
+        }
+        var pieces: [NSRange] = []
+        var pieceStart = range.location
+        var depth = 0
+        for i in range.location..<NSMaxRange(range) {
+            switch s.character(at: i) {
+            case 0x28: depth += 1
+            case 0x29: depth -= 1
+            case 0x2C where depth <= 0 && !(digitGrouping && isDigit(i - 1) && isDigit(i + 1)):
+                pieces.append(trimmed(s, NSRange(location: pieceStart, length: i - pieceStart)))
+                pieceStart = i + 1
+            default: break
+            }
+        }
+        pieces.append(trimmed(s, NSRange(location: pieceStart, length: NSMaxRange(range) - pieceStart)))
+        return pieces
+    }
+}
+
 enum MathArea {
     struct Result {
         var answers: [WidgetEngine.Answer] = []
@@ -382,10 +470,10 @@ enum MathArea {
     static let placeholder = "\u{25A1}"
     static let placeholderCharacter: unichar = 0x25A1
 
-    /// Walks the lines a math widget can see, top to bottom. `name = expression` sets a
-    /// variable; a line ending in `=` gets its answer drawn after it (`name = expression =`
-    /// does both). A line with an empty slot still waiting for a number gets no answer yet, nor
-    /// does a name not set yet followed by `=` (a variable whose value is still to be typed).
+    /// Walks the lines a math widget can see, top to bottom. `name := expression` sets a
+    /// variable (`a, b := 1, 2` several), and a line ending in `=` gets its answer drawn after
+    /// it (`total := a + b =` does both). A line still holding an empty slot gets no answer yet.
+    /// A declaration whose values don't match its names one for one gets `err` after them.
     static func evaluate(_ s: NSString, range: NSRange, options: NoteWidget.MathOptions = .init()) -> Result {
         var result = Result()
         var variables: [String: Double] = [:]
@@ -398,54 +486,56 @@ enum MathArea {
             guard !prefix.isContentEmpty else { continue }
             let placeholders = placeholderRanges(s, in: prefix.contentRange)
             result.terms += placeholders.map { WidgetEngine.Term(range: $0, isPlaceholder: true) }
-            let content = HeadingParser.stripped(s.substring(with: prefix.contentRange))
-            guard content.contains("=") else { continue }
-            let trimmed = content.trimmingCharacters(in: .whitespaces)
-            let asks = trimmed.hasSuffix("=")
-            var parts = trimmed.components(separatedBy: "=")
-            if asks { parts.removeLast() }
-
+            let line = MathLine(s, prefix)
             // What this line can use: the variables set before it.
             let known = variables
-            var value: Double?
-            switch parts.count {
-            case 1:
-                value = MathExpression.evaluate(parts[0], variables: variables)
-                // A name not set yet, then `=`, is a variable being set, whose value is still to be
-                // typed: no answer (and no `err`) until it is.
-                if value == nil, MathExpression.variableName(parts[0]) != nil { continue }
-            case 2:
-                let name = MathExpression.variableName(parts[0])
-                value = MathExpression.evaluate(parts[1], variables: variables)
-                if let name, let value {
+            func terms(in piece: NSRange) -> [WidgetEngine.Term] {
+                MathExpression.termRanges(in: s.substring(with: piece), variables: known).map {
+                    WidgetEngine.Term(range: NSRange(location: piece.location + $0.location, length: $0.length), isPlaceholder: false)
+                }
+            }
+            let answerAt = prefix.contentEnd - 1
+
+            if line.isDeclaration {
+                let names = line.names.map { MathExpression.variableName(s.substring(with: $0)) }
+                // The names being set, and the values' numbers and variables, are Tabbed to.
+                for (i, name) in line.names.enumerated() where names[i] != nil { result.terms.append(.init(range: name, isPlaceholder: false)) }
+                for value in line.values { result.terms += terms(in: value) }
+                let values = line.values.map { MathExpression.evaluate(s.substring(with: $0), variables: known) }
+                // Still being typed: a slot to fill, or a name or value not there yet.
+                let typing = !placeholders.isEmpty || line.values.isEmpty
+                    || (line.names + line.values).contains { $0.length == 0 }
+                guard line.values.count == line.names.count else {
+                    if !typing { result.answers.append(WidgetEngine.Answer(location: answerAt, text: "err")) }
+                    continue
+                }
+                for (i, name) in names.enumerated() {
+                    guard let name, let value = values[i] else { continue }
                     variables[name] = value
-                    let spelled = parts[0].split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                    let spelled = s.substring(with: line.names[i]).split(whereSeparator: \.isWhitespace).joined(separator: " ")
                     let first = result.variables.first { $0.key == name }?.name ?? spelled
                     result.variables.append(WidgetEngine.Variable(name: first, value: value, line: para.location, area: range))
                 }
-                if name == nil && asks { value = nil }
-            default:
-                guard asks else { continue }
-            }
-            // The numbers and variables in the expression (after a variable's name being set),
-            // on lines math works out.
-            if asks || value != nil {
-                let raw = s.substring(with: prefix.contentRange) as NSString
-                let firstEquals = raw.range(of: "=").location
-                var expression = NSRange(location: 0, length: raw.length)
-                if parts.count == 2, firstEquals != NSNotFound {
-                    expression = NSRange(location: firstEquals + 1, length: raw.length - firstEquals - 1)
+                if line.asks, placeholders.isEmpty {
+                    let worked = values.compactMap { $0 }
+                    if worked.count == values.count, names.allSatisfy({ $0 != nil }) {
+                        let text = worked.map { answer($0, options: options) }.joined(separator: ", ")
+                        result.answers.append(WidgetEngine.Answer(location: answerAt, text: text, value: worked.count == 1 ? worked[0] : nil,
+                                                                  line: worked.count == 1 ? prefix.contentRange : NSRange(location: NSNotFound, length: 0)))
+                    } else {
+                        result.answers.append(WidgetEngine.Answer(location: answerAt, text: "err"))
+                    }
                 }
-                result.terms += MathExpression.termRanges(in: raw.substring(with: expression), variables: known).map {
-                    WidgetEngine.Term(range: NSRange(location: prefix.contentStart + expression.location + $0.location,
-                                                     length: $0.length), isPlaceholder: false)
-                }
+                continue
             }
-            if asks, placeholders.isEmpty {
-                let text = value.map { answer($0, options: options) } ?? "err"
-                result.answers.append(WidgetEngine.Answer(location: prefix.contentEnd - 1, text: text, value: value,
-                                                          line: prefix.contentRange))
-            }
+
+            // Any other line is worked out when it ends in `=`.
+            guard line.asks else { continue }
+            result.terms += terms(in: line.expression)
+            guard placeholders.isEmpty else { continue }
+            let value = MathExpression.evaluate(s.substring(with: line.expression), variables: known)
+            result.answers.append(WidgetEngine.Answer(location: answerAt, text: value.map { answer($0, options: options) } ?? "err",
+                                                      value: value, line: prefix.contentRange))
         }
         return result
     }

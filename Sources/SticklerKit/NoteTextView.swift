@@ -12,6 +12,9 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     private var isReplacingContent = false
     /// Whether typing an opening bracket, quote or backtick also inserts its closer.
     public var autoPairsEnabled = true
+    /// The straight characters whose pairs close themselves, while `autoPairsEnabled` is on
+    /// (curly quotes go by the straight ones they're typed with).
+    public var autoPairOpeners: Set<unichar> = Set(Settings.AutoPair.allCases.map(\.opener))
     /// Whether checked items move to a Done section at the end of their checklist. Turning it
     /// on puts the note's checked items away; turning it off takes its Done sections apart.
     public var smartChecklistsEnabled = false {
@@ -172,6 +175,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         for name in [Notification.Name.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
             NotificationCenter.default.addObserver(self, selector: #selector(undoneOrRedone(_:)), name: name, object: nil)
         }
+        // A menu command (⌘V, Cut…) doesn't come through the window as a key press does.
+        NotificationCenter.default.addObserver(self, selector: #selector(menuSentAction(_:)), name: NSMenu.didSendActionNotification, object: nil)
         // Chips showing another note's title or heading follow it as it changes.
         for name in [Notification.Name.noteHeadingsDidChange, .noteStoreDidChange] {
             NotificationCenter.default.addObserver(self, selector: #selector(refreshNoteLinkChips(_:)), name: name, object: nil)
@@ -392,8 +397,63 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         refreshChecklistDisplay()
     }
 
+    // MARK: Scrolling past the end
+
+    /// How far past its last line a note can always scroll (Sublime's "scroll past end",
+    /// VS Code's "scroll beyond last line"). Going past the bottom edge at the end of a note,
+    /// typing or with the arrow keys, leaves the caret this far above it.
+    public static let scrollPastEnd: CGFloat = 100
+
+    /// `scrollPastEnd`, or, in a window shorter than that, half the window's height, so the
+    /// caret is left at the middle. None outside a scroll view.
+    var scrollPastEndSpace: CGFloat {
+        guard let visible = enclosingScrollView?.contentView.bounds.height, visible > 0 else { return 0 }
+        return visible < Self.scrollPastEnd ? (visible / 2).rounded() : Self.scrollPastEnd
+    }
+
+    /// Set from an edit until the end of the event, so the scroll that brings the caret into
+    /// view after typing is eased like an arrow key's.
+    private var isScrollingAfterEdit = false
+
+    /// The text view reaches `scrollPastEndSpace` below its last line (taking in the inset
+    /// below it), whatever height it's given.
+    public override func setFrameSize(_ newSize: NSSize) {
+        var size = newSize
+        let space = scrollPastEndSpace
+        if isVerticallyResizable, space > 0, let container = textContainer {
+            let lastLine = noteLayoutManager.usedRect(for: container).height + textContainerInset.height
+            size.height = max(size.height, (lastLine + max(space, textContainerInset.height)).rounded(.up))
+        }
+        super.setFrameSize(size)
+    }
+
+    /// After an edit, the caret is brought into view as arrow keys bring it: AppKit picks the
+    /// same spot for both (the caret at the middle of the window, or as far down as the room
+    /// past the end allows), but scrolls there at once after an edit, so it's eased there
+    /// here, as arrow keys ease it.
+    public override func scrollRangeToVisible(_ range: NSRange) {
+        guard isScrollingAfterEdit, let clip = enclosingScrollView?.contentView else { return super.scrollRangeToVisible(range) }
+        let start = clip.bounds.origin
+        super.scrollRangeToVisible(range)
+        let target = clip.bounds.origin
+        guard target != start else { return }
+        clip.setBoundsOrigin(start)
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = Self.caretScrollDuration
+            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            clip.animator().setBoundsOrigin(target)
+        }
+    }
+
+    /// How long arrow keys take to scroll the caret back into view.
+    static let caretScrollDuration: TimeInterval = 0.18
+
     public override func didChangeText() {
         flushRestyle()
+        if !isScrollingAfterEdit {
+            isScrollingAfterEdit = true
+            DispatchQueue.main.async { [weak self] in self?.isScrollingAfterEdit = false }
+        }
         super.didChangeText()
         isFollowingEdit = false
         scheduleChecklistTidy()
@@ -569,6 +629,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         if replacementRange.location == NSNotFound, !hasMarkedText(), filterOperations(typing: typed) { return }
         if replacementRange.location == NSNotFound, !hasMarkedText(), completeWidget(onTyping: typed) { return }
         if replacementRange.location == NSNotFound, !hasMarkedText() { keepTypingOffWidgetLines() }
+        if replacementRange.location == NSNotFound, !hasMarkedText(), typeInMathDeclaration(typed) { return }
         // A character that can't be part of a tag finishes the one before the caret.
         if replacementRange.location == NSNotFound, !hasMarkedText(), let first = typed.utf16.first,
            !TagParser.isNameCharacter(first) {
@@ -638,10 +699,20 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     // MARK: Brackets and quotes
 
     static let pairs: [unichar: unichar] = Dictionary(uniqueKeysWithValues: [
-        ("(", ")"), ("[", "]"), ("{", "}"), ("\"", "\""), ("'", "'"), ("`", "`"), ("“", "”"), ("‘", "’"),
+        ("(", ")"), ("[", "]"), ("{", "}"), ("<", ">"), ("\"", "\""), ("'", "'"), ("`", "`"), ("“", "”"), ("‘", "’"),
     ].map { (($0.0 as NSString).character(at: 0), ($0.1 as NSString).character(at: 0)) })
 
     private static func isQuote(_ c: unichar) -> Bool { pairs[c] == c }
+
+    /// The character a pair's setting goes by: the straight quote for a curly one, and the
+    /// opener for a closer (so stepping over a closer follows its pair's setting too).
+    private static func straightOpener(of c: unichar) -> unichar {
+        switch c {
+        case 0x201C, 0x201D: return 0x22  // “ ”
+        case 0x2018, 0x2019: return 0x27  // ‘ ’
+        default: return pairs.first { $0.value == c && $0.key != c }?.key ?? c
+        }
+    }
 
     private static func isWordCharacter(_ c: unichar) -> Bool {
         guard let scalar = Unicode.Scalar(c) else { return true }  // half of a surrogate pair
@@ -655,6 +726,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         let typedNS = typed as NSString
         guard typedNS.length == 1 else { return false }
         let c = typedNS.character(at: 0)
+        guard autoPairOpeners.contains(Self.straightOpener(of: c)) else { return false }
         let sel = selectedRange()
 
         // With Substitutions ▸ Smart Quotes on, quotes pair as curly ones. Inserting the straight
@@ -1066,6 +1138,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         if deleteBackwardAroundDone() { return }
         // Past a collapsed line's ellipsis, Backspace deletes from the end of what it hides.
         openSectionPastEllipsis()
+        if deleteInMathDeclaration(forward: false) { return }
         let sel = selectedRange()
         dashBulletCaret = nil
         if sel.length == 0, selectedRanges.count == 1, !hasMarkedText() {
@@ -1097,6 +1170,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
            let section = collapsedSection(endingAt: selectedRange().location) {
             openSection(section, caretAtEnd: false)
         }
+        if deleteInMathDeclaration(forward: true) { return }
         let sel = selectedRange()
         if sel.length == 0, selectedRanges.count == 1, !hasMarkedText() {
             let prefix = linePrefix(containing: sel.location)
@@ -1131,8 +1205,9 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         }
         if pendingFoldReveal {
             // After an edit: whatever the selection lands on is shown, not skipped over.
+            // (Not after undo, which selects what it put back: what was collapsed stays so.)
             pendingFoldReveal = false
-            revealFolds(containing: adjusted.map(\.rangeValue))
+            if !isChangingHistory { revealFolds(containing: adjusted.map(\.rangeValue)) }
         }
         adjusted = adjustingForFolds(adjusted, from: selectedRange())
         if !stillSelecting || isTrackingClick {
@@ -1261,13 +1336,71 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         return box.insetBy(dx: -4, dy: -4).contains(p) ? prefix : nil
     }
 
+    @objc private func menuSentAction(_ notification: Notification) { flushChecklistTidy() }
+
     @objc private func undoneOrRedone(_ notification: Notification) {
-        if let manager = notification.object as? UndoManager, manager === undoManager { tagMakingPaused = true }
+        guard let manager = notification.object as? UndoManager, manager === undoManager else { return }
+        tagMakingPaused = true
+        // What was left alone while the undo was under way, now it's done; and what it put
+        // back stays collapsed if it was.
+        pendingFoldReveal = false
+        refreshFolds()
     }
 
     public override func keyDown(with event: NSEvent) {
         tagMakingPaused = false
+        // ⌥⌘⌫ deletes the lines with the caret, and everything nested under them.
+        if event.keyCode == 51, event.modifierFlags.intersection(.deviceIndependentFlagsMask) == [.command, .option], isEditable {
+            deleteLinesWithChildren(nil)
+            return
+        }
         super.keyDown(with: event)
+    }
+
+    /// Deletes every line the selection touches, with the lines nested under each, leaving
+    /// the caret at the start of the line after them (or at the end of the line before, at
+    /// the end of the note).
+    @objc public func deleteLinesWithChildren(_ sender: Any?) {
+        guard ns.length > 0 else { return }
+        // Each selection's lines (with several cursors, each cursor's), merged where they meet.
+        var spans: [NSRange] = []
+        for selection in cursorsWithPrimary().cursors.map(\.range) {
+            let lines = LineParser.paragraphStarts(ns, covering: selection).map { LineParser.parse(ns, paragraphContaining: $0) }
+            guard let first = lines.first, let last = lines.last else { continue }
+            var end = NSMaxRange(last.paragraphRange)
+            for line in lines {
+                if let deepest = descendants(of: line).last { end = max(end, NSMaxRange(deepest.paragraphRange)) }
+            }
+            spans.append(NSRange(location: first.paragraphRange.location, length: end - first.paragraphRange.location))
+        }
+        spans.sort { $0.location < $1.location }
+        var merged: [NSRange] = []
+        for span in spans {
+            if let previous = merged.last, span.location <= NSMaxRange(previous) {
+                merged[merged.count - 1] = NSUnionRange(previous, span)
+            } else {
+                merged.append(span)
+            }
+        }
+        guard var last = merged.last else { return }
+        // The last lines of the note take the line break before them along, so no empty line
+        // is left behind.
+        if NSMaxRange(last) == ns.length, last.location > 0, !LineParser.isNewline(ns.character(at: ns.length - 1)) {
+            last = NSRange(location: last.location - 1, length: last.length + 1)
+            merged[merged.count - 1] = last
+        }
+        // A caret where each run of lines was.
+        var removed = 0
+        let carets = merged.map { span -> TextCursor in
+            defer { removed += span.length }
+            return .caret(span.location - removed)
+        }
+        let hadExtras = hasExtraCursors
+        clearExtraCursors()
+        asSeparateUndoStep {
+            applyEdits(merged.map { ($0, "") }, selection: NSRange(location: carets[0].head, length: 0), actionName: "Delete Lines")
+        }
+        if hadExtras, carets.count > 1 { setCursors(carets, primary: 0) }
     }
 
     public override func mouseDown(with event: NSEvent) {

@@ -44,6 +44,74 @@ enum ImageCrop {
         return NSRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
     }
 
+    /// `crop` after dragging its `edge` by `delta` points the way a window is resized on the
+    /// Mac: with `keepAspect` (⇧) it keeps its shape, and with `fromCenter` (⌥) its center
+    /// stays put, the opposite edge moving the other way. Kept inside the image and no smaller
+    /// than `minSize`.
+    static func dragged(_ crop: NSRect, edge: ImageEdge, by delta: NSPoint, in full: NSRect,
+                        keepAspect: Bool, fromCenter: Bool) -> NSRect {
+        guard keepAspect || fromCenter else { return dragged(crop, edge: edge, by: delta, in: full) }
+        guard full.width > 0, full.height > 0 else { return crop }
+        let r = rect(of: crop, in: full)
+        guard r.width > 0, r.height > 0 else { return crop }
+        let factor: CGFloat = fromCenter ? 2 : 1
+        var w = edge.horizontal == 0 ? r.width : r.width + CGFloat(edge.horizontal) * delta.x * factor
+        var h = edge.vertical == 0 ? r.height : r.height + CGFloat(edge.vertical) * delta.y * factor
+        let minW = min(minSize, r.width), minH = min(minSize, r.height)
+        if keepAspect {
+            let aspect = r.width / r.height
+            if edge.horizontal != 0, edge.vertical != 0 {
+                // A corner follows whichever way the pointer has gone further.
+                if w / r.width > h / r.height { h = w / aspect } else { w = h * aspect }
+            } else if edge.horizontal != 0 {
+                h = w / aspect
+            } else {
+                w = h * aspect
+            }
+            let grow = max(1, minW / max(w, 0.0001), minH / max(h, 0.0001))
+            w *= grow
+            h *= grow
+        } else {
+            w = max(w, minW)
+            h = max(h, minH)
+        }
+        // What stays put along each axis: the center (with ⌥, or along the axis an edge
+        // doesn't move, so it grows both ways), or the edge opposite the one dragged.
+        enum Anchor { case low(CGFloat), high(CGFloat), center(CGFloat) }
+        func anchor(_ side: Int, low: CGFloat, high: CGFloat) -> Anchor {
+            if fromCenter || side == 0 { return .center((low + high) / 2) }
+            return side == 1 ? .low(low) : .high(high)
+        }
+        let ax = anchor(edge.horizontal, low: r.minX, high: r.maxX)
+        let ay = anchor(edge.vertical, low: r.minY, high: r.maxY)
+        func room(_ a: Anchor, _ lo: CGFloat, _ hi: CGFloat) -> CGFloat {
+            switch a {
+            case .low(let v): return hi - v
+            case .high(let v): return v - lo
+            case .center(let v): return 2 * min(v - lo, hi - v)
+            }
+        }
+        let maxW = room(ax, full.minX, full.maxX), maxH = room(ay, full.minY, full.maxY)
+        if keepAspect {
+            let shrink = min(1, maxW / w, maxH / h)
+            w *= shrink
+            h *= shrink
+        } else {
+            w = min(w, maxW)
+            h = min(h, maxH)
+        }
+        func start(_ a: Anchor, _ size: CGFloat) -> CGFloat {
+            switch a {
+            case .low(let v): return v
+            case .high(let v): return v - size
+            case .center(let v): return v - size / 2
+            }
+        }
+        let x = start(ax, w), y = start(ay, h)
+        return NSRect(x: (x - full.minX) / full.width, y: (y - full.minY) / full.height,
+                      width: w / full.width, height: h / full.height)
+    }
+
     /// `crop` moved by `delta` points, kept inside the image.
     static func panned(_ crop: NSRect, by delta: NSPoint, in full: NSRect) -> NSRect {
         guard full.width > 0, full.height > 0 else { return crop }
@@ -236,8 +304,11 @@ extension NoteTextView {
             session.isDragging = false
             session.overlay.refresh()
         }
-        while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]), next.type == .leftMouseDragged {
-            let p = convert(next.locationInWindow, from: nil)
+        var lastPoint = origin
+        // Pressing or letting go of ⇧ or ⌥ mid-drag reshapes the crop at once, as with windows.
+        while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp, .flagsChanged]), next.type != .leftMouseUp {
+            if next.type == .leftMouseDragged { lastPoint = convert(next.locationInWindow, from: nil) }
+            let p = lastPoint
             let delta = NSPoint(x: p.x - origin.x, y: p.y - origin.y)
             guard moved || abs(delta.x) > 1 || abs(delta.y) > 1 else { continue }
             moved = true
@@ -245,9 +316,12 @@ extension NoteTextView {
             // The crop stays where the note puts it, so moving it drags the image along under it.
             // (A table's image stays put, so there the crop moves over it instead.)
             let pan = session.isInTable ? delta : NSPoint(x: -delta.x, y: -delta.y)
-            session.crop = edge.map { ImageCrop.dragged(start, edge: $0, by: delta, in: frames.full) }
-                ?? ImageCrop.panned(start, by: pan, in: frames.full)
-            autoscroll(with: next)
+            let flags = next.modifierFlags
+            session.crop = edge.map {
+                ImageCrop.dragged(start, edge: $0, by: delta, in: frames.full,
+                                  keepAspect: flags.contains(.shift), fromCenter: flags.contains(.option))
+            } ?? ImageCrop.panned(start, by: pan, in: frames.full)
+            if next.type == .leftMouseDragged { autoscroll(with: next) }
             window.displayIfNeeded()
         }
         return moved

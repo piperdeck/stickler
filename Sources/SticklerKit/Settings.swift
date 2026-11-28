@@ -21,6 +21,7 @@ public final class Settings: ObservableObject {
             Key.autoPairs: true,
             Key.disableSpellcheck: false,
             Key.smartChecklists: false,
+            Key.codeLineNumbers: true,
         ])
     }
 
@@ -38,6 +39,8 @@ public final class Settings: ObservableObject {
         static let autoPairs = "autoPairs"
         static let disableSpellcheck = "disableSpellcheck"
         static let smartChecklists = "smartChecklists"
+        static let codeLineNumbers = "codeLineNumbers"
+        static let autoPairsOff = "autoPairsOff"
         static let widgetAliases = "widgetAliases"
         static let stampFormat = "stampFormat"
         static let stampCustomDateTime = "stampCustomDateTime"
@@ -208,6 +211,64 @@ public final class Settings: ObservableObject {
     public var autoPairs: Bool {
         get { defaults.bool(forKey: Key.autoPairs) }
         set { set(newValue, Key.autoPairs) }
+    }
+
+    /// The pairs that close themselves while `autoPairs` is on, each of which can be turned
+    /// off on its own.
+    public enum AutoPair: String, CaseIterable {
+        case doubleQuotes, singleQuotes, parentheses, brackets, braces, angleBrackets, backticks
+
+        /// The pair as typed: `""`, `()`…
+        public var display: String {
+            switch self {
+            case .doubleQuotes: return "\"\""
+            case .singleQuotes: return "''"
+            case .parentheses: return "()"
+            case .brackets: return "[]"
+            case .braces: return "{}"
+            case .angleBrackets: return "<>"
+            case .backticks: return "``"
+            }
+        }
+
+        public var displayName: String {
+            switch self {
+            case .doubleQuotes: return "Double quotation marks"
+            case .singleQuotes: return "Single quotation marks"
+            case .parentheses: return "Parentheses"
+            case .brackets: return "Square brackets"
+            case .braces: return "Curly braces"
+            case .angleBrackets: return "Angle brackets"
+            case .backticks: return "Backticks"
+            }
+        }
+
+        /// The character typed to open the pair.
+        public var opener: unichar { (display as NSString).character(at: 0) }
+    }
+
+    /// The pairs turned off one by one (all on unless turned off, so new ones start on).
+    public var autoPairsOff: Set<AutoPair> {
+        get { Set((defaults.stringArray(forKey: Key.autoPairsOff) ?? []).compactMap(AutoPair.init(rawValue:))) }
+        set { set(AutoPair.allCases.filter(newValue.contains).map(\.rawValue), Key.autoPairsOff) }
+    }
+
+    /// Whether `pair` closes itself, as long as `autoPairs` is on.
+    public func autoPairs(_ pair: AutoPair) -> Bool { !autoPairsOff.contains(pair) }
+
+    public func setAutoPairs(_ pair: AutoPair, _ on: Bool) {
+        if on { autoPairsOff.remove(pair) } else { autoPairsOff.insert(pair) }
+    }
+
+    /// The characters that open a pair that closes itself: none while `autoPairs` is off.
+    public var autoPairOpeners: Set<unichar> {
+        autoPairs ? Set(AutoPair.allCases.filter(autoPairs).map(\.opener)) : []
+    }
+
+    /// Code blocks show their line numbers.
+    public var codeLineNumbers: Bool {
+        get { defaults.bool(forKey: Key.codeLineNumbers) }
+        set { set(newValue, Key.codeLineNumbers) }
     }
 
     /// Spelling is checked as you type. (Stored as its opposite, `disableSpellcheck`, which is

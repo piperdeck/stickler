@@ -103,6 +103,7 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
             palette.codeBackground.setFill()
 
             var blocksDrawn = Set<Int>()
+            var numberedLines: [NSRange] = []
             storage.enumerateAttribute(.stCodeBlock, in: charRange, options: []) { value, range, _ in
                 guard value != nil else { return }
                 var block = NSRange()
@@ -119,13 +120,65 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
                 rect.size.height -= lineSpacing / 2 + style.paragraphSpacing
                 let box = rect.insetBy(dx: 0, dy: -2).offsetBy(dx: origin.x, dy: origin.y)
                 NSBezierPath(roundedRect: box, xRadius: 6, yRadius: 6).fill()
+                if style.codeLineNumbers { numberedLines.append(block) }
             }
+            for block in numberedLines { drawLineNumbers(of: block, container: container, at: origin) }
 
             drawMathTerms(in: charRange, container: container, at: origin)
             drawThreadLines(in: charRange, container: container, at: origin)
             drawQuoteBars(in: charRange, container: container, at: origin)
         }
         super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
+    }
+
+    /// Numbers each line of code in `block` (its fences left out) in the gutter at its left,
+    /// beside the first line fragment of the line, so a line that wraps gets one number.
+    private func drawLineNumbers(of block: NSRange, container: NSTextContainer, at origin: NSPoint) {
+        let attrs: [NSAttributedString.Key: Any] = [.font: style.lineNumberFont, .foregroundColor: Theme.codeDelimiter]
+        let rightEdge = container.lineFragmentPadding + style.codePadding + style.lineNumberDigitsWidth
+        for (index, line, baseline) in lineNumbers(of: block) {
+            let number = String(index) as NSString
+            let width = number.size(withAttributes: attrs).width
+            // On the code's baseline.
+            let point = NSPoint(x: line.minX + rightEdge - width, y: baseline - style.lineNumberFont.ascender)
+            number.draw(at: NSPoint(x: point.x + origin.x, y: point.y + origin.y), withAttributes: attrs)
+        }
+    }
+
+    /// The numbered lines of the code panel `block`, each with its number, line fragment and
+    /// baseline (in the container's coordinates). Blocks that meet share one panel, so the
+    /// numbering starts again at each opening fence, and fences aren't numbered.
+    func lineNumbers(of block: NSRange) -> [(number: Int, line: NSRect, baseline: CGFloat)] {
+        guard let storage = textStorage else { return [] }
+        let ns = storage.string as NSString
+        var numbered: [(NSRange, Int)] = []
+        var number = 0
+        var loc = block.location
+        while loc < NSMaxRange(block) {
+            let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
+            loc = NSMaxRange(para)
+            if CodeParser.isFence(ns, LineParser.parse(ns, paragraphRange: para).droppingQuote) {
+                number = 0
+            } else {
+                number += 1
+                numbered.append((para, number))
+            }
+        }
+        // An empty line's only glyph, its line break, sits below the baseline, so empty lines
+        // use the offset of the block's first line (a fence, in the same font).
+        let first = glyphIndexForCharacter(at: block.location)
+        let usualOffset = first < numberOfGlyphs ? location(forGlyphAt: first).y : nil
+        var result: [(number: Int, line: NSRect, baseline: CGFloat)] = []
+        for (para, index) in numbered {
+            let glyph = glyphIndexForCharacter(at: para.location)
+            guard glyph < numberOfGlyphs else { continue }
+            let line = lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+            guard line.height > 0, !isFolded(para.location) else { continue }
+            let isEmpty = para.length == 0 || LineParser.isNewline(ns.character(at: para.location))
+            let offset = isEmpty ? usualOffset ?? location(forGlyphAt: glyph).y : location(forGlyphAt: glyph).y
+            result.append((index, line, line.minY + offset))
+        }
+        return result
     }
 
     /// The rounded backgrounds behind inline code, the highlights, and numbers seen by sums, in `rect` (the text view's

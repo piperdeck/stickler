@@ -219,9 +219,9 @@ enum Snapshots {
         :sum ↑
         :end
         :math
-        people = 4
-        per head = 14.45 / people =
-        tip = 15% * 14.45 =
+        people := 4
+        per head := 14.45 / people =
+        tip := 15% * 14.45 =
         (3 + 4) × 2 =
         sqrt(□) + □ =
         :wc ↑
