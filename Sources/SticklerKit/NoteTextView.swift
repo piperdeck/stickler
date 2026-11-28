@@ -560,8 +560,12 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             if hasMarkedText() { return commitMarkedTextAtCursors(string, typed: typed, replacementRange: replacementRange) }
             clearExtraCursors()
         }
-        // Typed past a collapsed line's ellipsis, it goes at the end of what's hidden, shown.
-        if replacementRange.location == NSNotFound, !hasMarkedText() { openSectionPastEllipsis() }
+        // Typed past a collapsed line's ellipsis, it goes at the end of what's hidden, shown;
+        // a line break there is Return, which starts a line after what's hidden.
+        if replacementRange.location == NSNotFound, !hasMarkedText(), sectionPastEllipsis != nil {
+            if typed == "\n" || typed == "\r" { return insertNewline(nil) }
+            openSectionPastEllipsis()
+        }
         if replacementRange.location == NSNotFound, !hasMarkedText(), filterOperations(typing: typed) { return }
         if replacementRange.location == NSNotFound, !hasMarkedText(), completeWidget(onTyping: typed) { return }
         if replacementRange.location == NSNotFound, !hasMarkedText() { keepTypingOffWidgetLines() }

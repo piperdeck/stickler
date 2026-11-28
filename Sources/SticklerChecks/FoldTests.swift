@@ -157,6 +157,23 @@ struct FoldTests {
         expect(e.view.ellipsisSections.count == 1)
     }
 
+    func returnPastTheEllipsisAddsALineAfterWhatsHidden() {
+        let e = Editor()
+        e.load("• A\n\t• a1\n• B")
+        e.view.toggleFold(atParagraph: 0)
+        e.select(3)
+        e.press(#selector(NSResponder.moveRight(_:)))
+        e.returnKey()
+        expect(e.text == "• A\n\t• a1\n• \n• B" && e.caret == 12 && e.view.collapsedParagraphs == [0])
+        // A line break typed as text does the same.
+        e.load("• A\n\t• a1\n• B")
+        e.view.toggleFold(atParagraph: 0)
+        e.select(3)
+        e.press(#selector(NSResponder.moveRight(_:)))
+        e.event { e.view.insertText("\n", replacementRange: NSRange(location: NSNotFound, length: 0)) }
+        expect(e.text == "• A\n\t• a1\n• \n• B" && e.view.collapsedParagraphs == [0])
+    }
+
     func deletingTheEllipsisDeletesWhatsUnderIt() {
         let e = Editor()
         e.load("• A\n\t• a1\n\t\t• a2\n• B")
@@ -291,6 +308,7 @@ let foldChecks: [(String, () throws -> Void)] = [
     ("FoldTests.returnAtEndOfCollapsedLineAddsLineAfterSection", { FoldTests().returnAtEndOfCollapsedLineAddsLineAfterSection() }),
     ("FoldTests.ellipsisStandsForWhatsHidden", { try FoldTests().ellipsisStandsForWhatsHidden() }),
     ("FoldTests.typingPastTheEllipsisGoesAtTheEndOfWhatsHidden", { FoldTests().typingPastTheEllipsisGoesAtTheEndOfWhatsHidden() }),
+    ("FoldTests.returnPastTheEllipsisAddsALineAfterWhatsHidden", { FoldTests().returnPastTheEllipsisAddsALineAfterWhatsHidden() }),
     ("FoldTests.deletingTheEllipsisDeletesWhatsUnderIt", { FoldTests().deletingTheEllipsisDeletesWhatsUnderIt() }),
     ("FoldTests.movingCollapsedLineTakesSection", { FoldTests().movingCollapsedLineTakesSection() }),
     ("FoldTests.movingPastCollapsedSiblingHopsOverIt", { FoldTests().movingPastCollapsedSiblingHopsOverIt() }),
