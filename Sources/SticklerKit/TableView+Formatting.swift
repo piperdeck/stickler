@@ -69,7 +69,7 @@ extension TableCellEditor {
     /// Turns `key` on or off for the selected text (skipping code, which is never bold or
     /// italic), or for what's typed next.
     func toggleFormat(_ key: NSAttributedString.Key, actionName: String) {
-        guard isEditable, let textStorage else { return }
+        guard isEditable, textStorage != nil else { return }
         let sel = selectedRange()
         if sel.length == 0 {
             if isCaretInCode { return NSSound.beep() }

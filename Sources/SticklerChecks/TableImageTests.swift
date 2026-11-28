@@ -147,7 +147,7 @@ struct TableImageTests {
         let table = try require(e.table)
         e.event { table.activate(e.cell(0, 1)) }
         let data = ImageTests.png(width: 40, height: 20)
-        try withClipboard([(.png, data)]) { pb in
+        withClipboard([(.png, data)]) { pb in
             expect(table.editor.validateUserInterfaceItem(menuItem(#selector(NSText.paste(_:)))))
             e.event { table.editor.paste(nil) }
         }
@@ -187,7 +187,7 @@ struct TableImageTests {
     func imagesCopiedFromANoteKeepTheirCrop() throws {
         let source = Editor()
         let data = ImageTests.png(width: 30, height: 30)
-        try withClipboard([(.png, data)]) { _ in source.event { _ = source.view.pasteImages(from: NoteTextView.imagePasteboard) } }
+        withClipboard([(.png, data)]) { _ in source.event { _ = source.view.pasteImages(from: NoteTextView.imagePasteboard) } }
         source.event {
             source.view.updateImage(at: 0, actionName: "Crop") { $0.crop = NSRect(x: 0, y: 0, width: 0.5, height: 0.5); $0.background = .white }
         }
@@ -242,7 +242,7 @@ struct TableImageTests {
         let e = Editor()
         e.loadWithTable("@table", cells: [["a", "b"]]) { $0.setImage(image, row: 0, column: 1) }
         let table = try require(e.table)
-        try withClipboard([]) { pb in
+        withClipboard([]) { pb in
             // ⌘C in the cell copies the image, as does ⌘C with just its cell selected.
             e.event { table.activate(e.cell(0, 1)) }
             expect(table.editor.validateUserInterfaceItem(menuItem(#selector(NSText.copy(_:)))))

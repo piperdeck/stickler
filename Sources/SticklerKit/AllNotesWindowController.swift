@@ -1386,9 +1386,9 @@ final class AllNotesCollectionView: NSCollectionView {
     override func keyDown(with event: NSEvent) {
         let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.numericPad, .function])
         switch event.keyCode {
-        case 36, 76 where mods.isEmpty:             // Return, Enter
+        case 36 where mods.isEmpty, 76 where mods.isEmpty:  // Return, Enter
             controller?.openSelectedNotes(nil)
-        case 51, 117 where mods.isEmpty || mods == .command:  // Delete, Forward Delete, ⌘⌫
+        case 51 where mods.isEmpty || mods == .command, 117 where mods.isEmpty || mods == .command:  // Delete, Forward Delete, ⌘⌫
             controller?.moveToTrash(nil)
         default:
             super.keyDown(with: event)

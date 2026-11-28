@@ -168,8 +168,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
 
     /// The note's title as its text stands: its own title, or its first line.
     var liveTitle: String {
-        var probe = Note(text: textView.plainText, links: textView.links, images: textView.images,
-                         widgets: textView.widgets, tables: textView.tables, stamps: textView.stamps)
+        var probe = NoteDocument.content(of: textView.storedForm)
         probe.customTitle = note.customTitle
         return probe.title
     }
@@ -1846,18 +1845,19 @@ extension Note {
     /// Takes the text and everything in it (formatting, links, images, widgets, tables…) from
     /// a text view showing the note.
     mutating func takeContent(from textView: NoteTextView) {
-        text = textView.plainText
-        bold = textView.boldSpans
-        italic = textView.italicSpans
-        strikethrough = textView.strikethroughSpans
-        highlights = textView.highlightSpans
-        links = textView.links
-        images = textView.images
-        widgets = textView.widgets
-        tables = textView.tables
-        stamps = textView.stamps
-        collapsed = textView.collapsedParagraphs
-        anchors = textView.anchors
-        checklist = textView.checklistMarks
+        let content = textView.savedContent
+        text = content.text
+        bold = content.bold
+        italic = content.italic
+        strikethrough = content.strikethrough
+        highlights = content.highlights
+        links = content.links
+        images = content.images
+        widgets = content.widgets
+        tables = content.tables
+        stamps = content.stamps
+        collapsed = content.collapsed
+        anchors = content.anchors
+        checklist = content.checklist
     }
 }

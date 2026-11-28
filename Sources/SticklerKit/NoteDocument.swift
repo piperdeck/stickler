@@ -329,12 +329,16 @@ enum NoteDocument {
     static let readableTypes: [NSPasteboard.PasteboardType] = [noteFragmentType, .rtf, .rtfd, .string]
 
     static func fragmentData(for s: NSAttributedString) -> Data? {
-        let note = Note(text: s.string, bold: spans(of: .stBold, in: s), italic: spans(of: .stItalic, in: s),
-                        strikethrough: spans(of: .stStrikethrough, in: s),
-                        highlights: highlights(in: s),
-                        links: links(in: s), images: images(in: s), widgets: widgets(in: s), tables: tables(in: s), stamps: stamps(in: s),
-                        anchors: HeadingLinks.anchors(in: s), checklist: SmartChecklists.marks(in: s))
-        return try? JSONEncoder().encode(note)
+        try? JSONEncoder().encode(content(of: s))
+    }
+
+    /// A note holding what `s` holds: its text, formatting, and every object in it, each at
+    /// its place in `s`. (Everything but what's collapsed, which the editor keeps track of.)
+    static func content(of s: NSAttributedString) -> Note {
+        Note(text: s.string, bold: spans(of: .stBold, in: s), italic: spans(of: .stItalic, in: s),
+             strikethrough: spans(of: .stStrikethrough, in: s), highlights: highlights(in: s),
+             links: links(in: s), images: images(in: s), widgets: widgets(in: s), tables: tables(in: s), stamps: stamps(in: s),
+             anchors: HeadingLinks.anchors(in: s), checklist: SmartChecklists.marks(in: s))
     }
 
     /// Replaces each chip with what other apps should see: its Markdown, or its bare address
@@ -454,7 +458,6 @@ enum NoteDocument {
                             marks: [(NSAttributedString.Key, String)] = [(.stHighlight, "=="), (.stBold, "**"), (.stItalic, "*"),
                                                                   (.stStrikethrough, "~~")])
         -> NSAttributedString {
-        let none = [Bool](repeating: false, count: marks.count)
         let ns = s.string as NSString
         var inserts: [(Int, String)] = []
         var loc = 0

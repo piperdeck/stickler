@@ -344,9 +344,6 @@ extension NoteTextView {
         return found
     }
 
-    /// The anchors to save, in the note's saved coordinates.
-    var anchors: [NoteAnchor] { HeadingLinks.anchors(in: storedForm) }
-
     /// The anchor of the paragraph starting at `location`, given it one if it has none yet.
     func ensureAnchor(forParagraphAt location: Int) -> String? {
         guard location < ns.length else { return nil }

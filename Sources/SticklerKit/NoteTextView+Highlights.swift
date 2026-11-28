@@ -26,8 +26,6 @@ extension NoteTextView {
         set { highlightDefaults.set(newValue.rawValue, forKey: highlightColorKey) }
     }
 
-    var highlightSpans: [Highlight] { NoteDocument.highlights(in: ownedStorage) }
-
     // MARK: Actions
 
     /// ⇧⌘H: highlights the selection in the current color, or takes the highlight off if it's

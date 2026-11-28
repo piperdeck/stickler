@@ -294,15 +294,13 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     /// The note as it's saved: as it's shown, but with each tag written out as `#name`. What's
     /// saved, and every location in it, is taken from this.
     var storedForm: NSAttributedString { NoteDocument.expandingTags(ownedStorage) }
-    var plainText: String { storedForm.string }
-    var boldSpans: [Span] { NoteDocument.spans(of: .stBold, in: storedForm) }
-    var italicSpans: [Span] { NoteDocument.spans(of: .stItalic, in: storedForm) }
-    var strikethroughSpans: [Span] { NoteDocument.spans(of: .stStrikethrough, in: storedForm) }
-    var links: [NoteLink] { NoteDocument.links(in: storedForm) }
-    var images: [NoteImage] { NoteDocument.images(in: storedForm) }
-    var widgets: [NoteWidget] { NoteDocument.widgets(in: storedForm) }
-    var tables: [NoteTable] { NoteDocument.tables(in: storedForm) }
-    var stamps: [NoteStamp] { NoteDocument.stamps(in: storedForm) }
+    /// The text and everything in it as it's saved, read from one `storedForm`. (Reading each
+    /// part from a `storedForm` of its own would copy the whole note for each one.)
+    var savedContent: Note {
+        var note = NoteDocument.content(of: storedForm)
+        note.collapsed = collapsedParagraphs
+        return note
+    }
 
     /// Called when a chip changes outside of an edit, e.g. when its page's title arrives.
     var onChipChange: (() -> Void)?
