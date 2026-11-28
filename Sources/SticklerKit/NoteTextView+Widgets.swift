@@ -1,7 +1,7 @@
 import AppKit
 
 extension NSAttributedString.Key {
-    /// Display-only: a number seen by one or more sums. The value is the sums' colors, `[Int]`.
+    /// Display-only: a number seen by one or more sums. The value is where the sums are, `[Int]`.
     static let stNumberHighlight = NSAttributedString.Key("app.stickler.numberHighlight")
     /// Display-only: the answer to a math line, drawn after this character. The value is a `String`.
     static let stMathAnswer = NSAttributedString.Key("app.stickler.mathAnswer")
@@ -99,7 +99,7 @@ extension NoteTextView {
         guard !found.isEmpty || hasWidgetDecorations else { return }
         if selectedAnswer != nil { selectedAnswer = nil }
         let results = WidgetEngine.evaluate(ns, widgets: found.map {
-            WidgetEngine.Widget(location: $0.0, kind: $0.1.block.kind, direction: $0.1.block.direction, color: $0.1.block.color,
+            WidgetEngine.Widget(location: $0.0, kind: $0.1.block.kind, direction: $0.1.block.direction,
                                 count: $0.1.block.count, math: $0.1.block.math)
         })
 
@@ -107,10 +107,8 @@ extension NoteTextView {
         for (location, attachment) in found {
             let block = attachment.block
             let value = block.kind == .paste ? pasteStatus(at: location, block: block) : results.values[location] ?? ""
-            let color = block.kind == .sum ? results.colors[location] : nil
-            if block.value != value || block.color != color {
+            if block.value != value {
                 block.value = value
-                block.color = color
                 changed.append(location)
             }
         }
@@ -130,7 +128,7 @@ extension NoteTextView {
             ownedStorage.addAttribute(.stMathTerm, value: term.isPlaceholder, range: term.range)
         }
         for highlight in results.highlights {
-            ownedStorage.addAttribute(.stNumberHighlight, value: highlight.colors, range: highlight.range)
+            ownedStorage.addAttribute(.stNumberHighlight, value: highlight.sums, range: highlight.range)
         }
         for answer in results.answers where answer.location >= 0 && answer.location < ownedStorage.length {
             ownedStorage.addAttribute(.stMathAnswer, value: answer.text, range: NSRange(location: answer.location, length: 1))
@@ -142,6 +140,9 @@ extension NoteTextView {
         isRestyling = false
         hasWidgetDecorations = !found.isEmpty
         widgetResults = results
+        noteLayoutManager.answerSums = results.answerSums
+        // The hovered sum may have moved.
+        noteLayoutManager.hoveredSum = hoveredSum.flatMap { sum in found.first { $0.1.block === sum }?.0 }
         updateSystemMathCompletion()
         updateClipboardWatch()
 
@@ -198,6 +199,14 @@ extension NoteTextView {
         guard prefix.start == sel.location, !(prefix.isContentEmpty && prefix.length == 0) else { return false }
         setSelectedRange(NSRange(location: sel.location - 2, length: 1))
         return true
+    }
+
+    /// Highlights the numbers the sum chip `hit` adds up, while the pointer is on it.
+    func setHoveredSum(_ hit: (index: Int, block: WidgetBlock, rect: NSRect)?) {
+        guard hit?.block !== hoveredSum || noteLayoutManager.hoveredSum != hit?.index else { return }
+        hoveredSum = hit?.block
+        noteLayoutManager.hoveredSum = hit?.index
+        needsDisplay = true
     }
 
     // MARK: Changing direction

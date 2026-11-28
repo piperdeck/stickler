@@ -88,8 +88,6 @@ public struct NoteWidget: Codable, Equatable {
     public var location: Int
     public var kind: Kind
     public var direction: Direction
-    /// Which of `WidgetColors` a sum is drawn in, so every sum in a note gets its own.
-    public var color: Int?
     /// What a `:wc` counts; nil for words.
     public var count: CountOptions?
     /// How a `:math` shows answers; nil for the defaults.
@@ -99,12 +97,11 @@ public struct NoteWidget: Codable, Equatable {
     /// Where a `:numlist` item's count comes from and how it looks; nil for the defaults.
     public var numlist: NumlistOptions?
 
-    public init(location: Int, kind: Kind, direction: Direction = .down, color: Int? = nil, count: CountOptions? = nil,
+    public init(location: Int, kind: Kind, direction: Direction = .down, count: CountOptions? = nil,
                 math: MathOptions? = nil, paste: PasteOptions? = nil, numlist: NumlistOptions? = nil) {
         self.location = location
         self.kind = kind
         self.direction = direction
-        self.color = color
         self.count = count
         self.math = math
         self.paste = paste
@@ -142,7 +139,7 @@ public struct NoteWidget: Codable, Equatable {
     }
 }
 
-/// The colors sums are drawn in. A number seen by a sum is highlighted in the sum's color.
+/// The colors a numbered list's background can be.
 enum WidgetColors {
     static let hues: [(CGFloat, CGFloat, CGFloat)] = [
         (1.00, 0.58, 0.00),  // orange
@@ -160,29 +157,16 @@ enum WidgetColors {
         return NSColor(srgbRed: r, green: g, blue: b, alpha: 1)
     }
 
-    private static var highlights: [Int: NSColor] = [:]
-
-    /// Behind a number a sum has seen.
-    static func highlight(_ index: Int) -> NSColor {
-        let i = ((index % count) + count) % count
-        if let cached = highlights[i] { return cached }
-        let base = base(i)
-        let color = NSColor(name: nil) { Theme.isDark($0) ? base.withAlphaComponent(0.42) : base.withAlphaComponent(0.30) }
-        highlights[i] = color
-        return color
+    /// Behind the numbers a sum adds up, while the pointer is on the sum: the system's accent color.
+    static let sumHighlight = NSColor(name: nil) {
+        NSColor.controlAccentColor.withAlphaComponent(Theme.isDark($0) ? 0.42 : 0.30)
     }
-
-    /// The fill of a sum's chip.
-    static func chipFill(_ index: Int) -> NSColor { highlight(index) }
-
-    static func chipStroke(_ index: Int) -> NSColor { base(index).withAlphaComponent(0.65) }
 }
 
 /// The live state of one widget in the editor. What it shows is worked out after every edit.
 final class WidgetBlock: NSObject {
     let kind: NoteWidget.Kind
     var direction: NoteWidget.Direction
-    var color: Int?
     /// What a `:wc` counts.
     var count: NoteWidget.CountOptions
     /// How a `:math` shows answers.
@@ -192,31 +176,30 @@ final class WidgetBlock: NSObject {
     /// What the chip shows: a sum or a word count.
     var value: String = ""
 
-    init(kind: NoteWidget.Kind, direction: NoteWidget.Direction = .down, color: Int? = nil,
+    init(kind: NoteWidget.Kind, direction: NoteWidget.Direction = .down,
          count: NoteWidget.CountOptions = .words, math: NoteWidget.MathOptions = .init(),
          paste: NoteWidget.PasteOptions = .init()) {
         self.kind = kind
         self.direction = direction
-        self.color = color
         self.count = count
         self.math = math
         self.paste = paste
     }
 
     convenience init(_ widget: NoteWidget) {
-        self.init(kind: widget.kind, direction: widget.direction, color: widget.color, count: widget.count ?? .words,
+        self.init(kind: widget.kind, direction: widget.direction, count: widget.count ?? .words,
                   math: widget.math ?? .init(), paste: widget.paste ?? .init())
     }
 
     func noteWidget(at location: Int) -> NoteWidget {
-        NoteWidget(location: location, kind: kind, direction: direction, color: kind == .sum ? color : nil,
+        NoteWidget(location: location, kind: kind, direction: direction,
                    count: kind == .wc && count != .words ? count : nil,
                    math: kind == .math && math != .init() ? math : nil,
                    paste: kind == .paste && paste != .init() ? paste : nil)
     }
 
     func duplicate() -> WidgetBlock {
-        let copy = WidgetBlock(kind: kind, direction: direction, color: color, count: count, math: math, paste: paste)
+        let copy = WidgetBlock(kind: kind, direction: direction, count: count, math: math, paste: paste)
         copy.value = value
         return copy
     }
@@ -424,15 +407,9 @@ final class WidgetCell: NSTextAttachmentCell {
         let box = rect.insetBy(dx: 0.5, dy: 0.5)
         let radius = min(box.height / 2, font.pointSize * 0.45)
         let shape = NSBezierPath(roundedRect: box, xRadius: radius, yRadius: radius)
-        if block.kind == .sum, let color = block.color {
-            WidgetColors.chipFill(color).setFill()
-            shape.fill()
-            WidgetColors.chipStroke(color).setStroke()
-        } else {
-            NSColor.labelColor.withAlphaComponent(0.07).setFill()
-            shape.fill()
-            NSColor.labelColor.withAlphaComponent(0.16).setStroke()
-        }
+        NSColor.labelColor.withAlphaComponent(0.07).setFill()
+        shape.fill()
+        NSColor.labelColor.withAlphaComponent(0.16).setStroke()
         shape.lineWidth = 1
         shape.stroke()
 

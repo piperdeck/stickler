@@ -93,7 +93,6 @@ enum NoteHTML {
         let tags: [NSRange]
         let answers: [Int: String]
         let widgetValues: [Int: String]
-        let sumColors: [Int: Int]
         let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
 
         init(note: Note) {
@@ -115,11 +114,10 @@ enum NoteHTML {
                 for i in 0..<range.length { found.append((range.location + i, block)) }
             }
             let results = WidgetEngine.evaluate(ns, widgets: found.map {
-                WidgetEngine.Widget(location: $0.0, kind: $0.1.kind, direction: $0.1.direction, color: $0.1.color,
+                WidgetEngine.Widget(location: $0.0, kind: $0.1.kind, direction: $0.1.direction,
                                     count: $0.1.count, math: $0.1.math)
             })
             widgetValues = results.values
-            sumColors = results.colors
             answers = Dictionary(results.answers.map { ($0.location, $0.text) }, uniquingKeysWith: { a, _ in a })
         }
 
@@ -356,8 +354,7 @@ enum NoteHTML {
             case .hr:
                 return "<hr\(indent)>\n"
             case .sum:
-                let color = sumColors[location].map { " data-color=\"\($0)\"" } ?? ""
-                return "<div \(attrs)\(color)\(indent)><span class=\"label\">Sum</span> "
+                return "<div \(attrs)\(indent)><span class=\"label\">Sum</span> "
                     + "<span class=\"value\">\(escape(value.isEmpty ? "0" : value))</span></div>\n"
             case .wc:
                 let count = value.isEmpty ? "0" : value

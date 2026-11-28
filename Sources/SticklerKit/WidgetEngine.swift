@@ -7,7 +7,6 @@ enum WidgetEngine {
         var location: Int
         var kind: NoteWidget.Kind
         var direction: NoteWidget.Direction
-        var color: Int?
         var count: NoteWidget.CountOptions = .words
         var math: NoteWidget.MathOptions = .init()
     }
@@ -15,12 +14,13 @@ enum WidgetEngine {
     struct Results: Equatable {
         /// What each widget shows, by its location.
         var values: [Int: String] = [:]
-        /// The color each sum is drawn in, by its location.
-        var colors: [Int: Int] = [:]
-        /// Numbers sums have seen, each with the colors of every sum that saw it, in order.
+        /// Numbers sums have seen, each with the location of every sum that saw it, in order.
         var highlights: [Highlight] = []
         /// Answers to `… =` lines: the answer and the character it is drawn after.
         var answers: [Answer] = []
+        /// The sums that added each answer up (rather than the numbers in its line), by the
+        /// answer's location.
+        var answerSums: [Int: [Int]] = [:]
         /// Every variable set in a math area, in the order they're set.
         var variables: [Variable] = []
         /// The numbers math works with, and the empty slots waiting for one, in order.
@@ -49,44 +49,65 @@ enum WidgetEngine {
 
     struct Highlight: Equatable {
         var range: NSRange
-        var colors: [Int]
+        /// Where each sum that saw it is.
+        var sums: [Int]
     }
 
     struct Answer: Equatable {
         var location: Int
         var text: String
+        /// What it works out to; nil for `err`.
+        var value: Double? = nil
+        /// The line's content, which a sum that sees the answer adds up as just the answer.
+        var line: NSRange = NSRange(location: NSNotFound, length: 0)
     }
 
     static func evaluate(_ s: NSString, widgets: [Widget]) -> Results {
         var results = Results()
         guard !widgets.isEmpty else { return results }
         let sorted = widgets.sorted { $0.location < $1.location }
-        results.colors = assignColors(sorted)
         let ends = sorted.filter { $0.kind == .end }.map(\.location)
+
+        // Math first, so sums can add up its answers.
+        for widget in sorted where widget.kind == .math {
+            let range = sightline(of: widget, ends: ends, in: s)
+            let area = MathArea.evaluate(s, range: range, options: widget.math)
+            results.mathAreas.append(range)
+            results.answers += area.answers
+            results.variables += area.variables
+            results.terms += area.terms
+        }
+        // Two math areas can see the same line.
+        var answersSeen = Set<Int>()
+        let answered = results.answers.filter { $0.value != nil && answersSeen.insert($0.location).inserted }
 
         var seen: [NSRange: [Int]] = [:]
         for widget in sorted {
             let range = sightline(of: widget, ends: ends, in: s)
             switch widget.kind {
             case .sum:
-                let color = results.colors[widget.location] ?? 0
-                let numbers = Numbers.find(in: s, range: range)
-                for number in numbers { seen[number.range, default: []].append(color) }
+                // A math line with an answer counts as its answer, not the numbers in it.
+                let lines = answered.filter { NSLocationInRange($0.location, range) }
+                var numbers = Numbers.find(in: s, range: range).filter { number in
+                    !lines.contains { NSIntersectionRange($0.line, number.range).length > 0 }
+                }
+                for number in numbers { seen[number.range, default: []].append(widget.location) }
+                for answer in lines {
+                    results.answerSums[answer.location, default: []].append(widget.location)
+                    let value = answer.value ?? 0
+                    let written = Numbers.format(value)
+                    let decimals = written.firstIndex(of: ".").map { written.distance(from: $0, to: written.endIndex) - 1 } ?? 0
+                    numbers.append(Numbers.Found(range: NSRange(location: answer.location, length: 0), value: value, decimals: decimals))
+                }
                 results.values[widget.location] = Numbers.formatSum(numbers)
             case .wc:
                 let count = widget.count.characters ? characterCount(s, range, options: widget.count) : wordCount(s, range)
                 results.values[widget.location] = Numbers.grouped(count)
-            case .math:
-                let area = MathArea.evaluate(s, range: range, options: widget.math)
-                results.mathAreas.append(range)
-                results.answers += area.answers
-                results.variables += area.variables
-                results.terms += area.terms
-            case .end, .hr, .paste, .numlist:
+            case .math, .end, .hr, .paste, .numlist:
                 break
             }
         }
-        results.highlights = seen.map { Highlight(range: $0.key, colors: $0.value) }
+        results.highlights = seen.map { Highlight(range: $0.key, sums: $0.value) }
             .sorted { $0.range.location < $1.range.location }
         results.answers.sort { $0.location < $1.location }
         // Two math areas can see the same line.
@@ -112,29 +133,6 @@ enum WidgetEngine {
                 .map { NSMaxRange(s.paragraphRange(for: NSRange(location: $0, length: 0))) } ?? 0
             return NSRange(location: start, length: max(0, stop - start))
         }
-    }
-
-    /// Gives each sum a color no other sum in the note has, keeping the one it already has
-    /// where it can. With more sums than colors, the least used color is shared.
-    static func assignColors(_ widgets: [Widget]) -> [Int: Int] {
-        var assigned: [Int: Int] = [:]
-        var uses = [Int](repeating: 0, count: WidgetColors.count)
-        let sums = widgets.filter { $0.kind == .sum }
-        var pending: [Widget] = []
-        for sum in sums {
-            if let color = sum.color, (0..<WidgetColors.count).contains(color), uses[color] == 0 {
-                assigned[sum.location] = color
-                uses[color] += 1
-            } else {
-                pending.append(sum)
-            }
-        }
-        for sum in pending {
-            let color = uses.indices.min { uses[$0] < uses[$1] } ?? 0
-            assigned[sum.location] = color
-            uses[color] += 1
-        }
-        return assigned
     }
 
     /// The characters in `range`, leaving out indentation, list markers, heading marks and
@@ -348,7 +346,8 @@ enum MathArea {
             }
             if asks, placeholders.isEmpty {
                 let text = value.map { answer($0, options: options) } ?? "err"
-                result.answers.append(WidgetEngine.Answer(location: prefix.contentEnd - 1, text: text))
+                result.answers.append(WidgetEngine.Answer(location: prefix.contentEnd - 1, text: text, value: value,
+                                                          line: prefix.contentRange))
             }
         }
         return result

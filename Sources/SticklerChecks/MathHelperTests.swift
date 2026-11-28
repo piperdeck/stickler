@@ -13,7 +13,7 @@ struct MathHelperTests {
         let s = NSMutableAttributedString(string: text)
         NoteDocument.makeWidgets(in: s)
         let found = NoteDocument.widgets(in: s).map {
-            WidgetEngine.Widget(location: $0.location, kind: $0.kind, direction: $0.direction, color: $0.color)
+            WidgetEngine.Widget(location: $0.location, kind: $0.kind, direction: $0.direction)
         }
         let ns = s.string as NSString
         let results = WidgetEngine.evaluate(ns, widgets: found)

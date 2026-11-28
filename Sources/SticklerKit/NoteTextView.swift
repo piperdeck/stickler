@@ -36,6 +36,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     var hasWidgetDecorations = false
     /// The date stamp under the pointer, drawn highlighted.
     weak var hoveredStamp: StampAttachment?
+    /// The sum under the pointer, whose numbers are highlighted.
+    weak var hoveredSum: WidgetBlock?
     /// The list of widgets on offer while `:name` is being typed.
     var widgetCompletion: WidgetCompletion?
     /// The list as it was when Escape put it away; it stays away until the line changes.
@@ -1369,6 +1371,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         }
         guard uncoveredRect.contains(point) else {
             setHoveredChip(nil)
+            setHoveredSum(nil)
             setHoveredFold(nil)
             setHoveredDone(nil)
             setHoveredDoneItem(nil)
@@ -1380,6 +1383,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         setHoveredChip(hoveredChip?.0)
         let hoveredStamp = isEditable ? stamp(at: point) : nil
         setHoveredStamp(hoveredStamp?.attachment)
+        setHoveredSum(widgetChip(at: point).flatMap { $0.block.kind == .sum ? $0 : nil })
         setHoveredFold(foldableParagraph(at: point))
         setHoveredDone(hoveredDoneSection(at: point))
         setHoveredDoneItem(isEditable ? doneItem(at: point)?.start : nil)
@@ -1403,6 +1407,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         super.mouseExited(with: event)
         setHoveredChip(nil)
         setHoveredStamp(nil)
+        setHoveredSum(nil)
         setHoveredFold(nil)
         setHoveredDone(nil)
         setHoveredDoneItem(nil)

@@ -352,12 +352,16 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         }
     }
 
-    /// Numbers seen by sums: a rounded patch in the sum's color, or a left-to-right blend of
-    /// the colors of every sum that saw it.
+    /// Where the sum under the pointer is, whose numbers are highlighted.
+    var hoveredSum: Int?
+    /// The sums that add up each math answer, by the answer's location.
+    var answerSums: [Int: [Int]] = [:]
+
+    /// The numbers the sum under the pointer adds up: a rounded patch in the accent color.
     private func drawNumberHighlights(in charRange: NSRange, container: NSTextContainer, at origin: NSPoint) {
-        guard let storage = textStorage else { return }
+        guard let storage = textStorage, let hoveredSum else { return }
         storage.enumerateAttribute(.stNumberHighlight, in: charRange, options: []) { value, range, _ in
-            guard let colors = value as? [Int], !colors.isEmpty, !isFolded(range.location) else { return }
+            guard let sums = value as? [Int], sums.contains(hoveredSum), !isFolded(range.location) else { return }
             let glyphs = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
             enumerateEnclosingRects(forGlyphRange: glyphs, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
                                     in: container) { rect, _ in
@@ -367,13 +371,8 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
                     + self.location(forGlyphAt: glyphs.location).y - font.ascender
                 let box = NSRect(x: rect.minX - 2, y: top - 1, width: rect.width + 4, height: font.ascender - font.descender + 2)
                     .offsetBy(dx: origin.x, dy: origin.y)
-                let path = NSBezierPath(roundedRect: box, xRadius: 3.5, yRadius: 3.5)
-                if colors.count == 1 {
-                    WidgetColors.highlight(colors[0]).setFill()
-                    path.fill()
-                } else {
-                    NSGradient(colors: colors.map(WidgetColors.highlight))?.draw(in: path, angle: 0)
-                }
+                WidgetColors.sumHighlight.setFill()
+                NSBezierPath(roundedRect: box, xRadius: 3.5, yRadius: 3.5).fill()
             }
         }
     }
@@ -469,6 +468,10 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
                 let focused = view?.window?.isKeyWindow == true && view?.window?.firstResponder === view
                 (focused ? NSColor.selectedTextBackgroundColor : NSColor.unemphasizedSelectedTextBackgroundColor).setFill()
                 NSBezierPath(roundedRect: rect.insetBy(dx: -3, dy: -1), xRadius: 4, yRadius: 4).fill()
+            } else if let hoveredSum, answerSums[range.location]?.contains(hoveredSum) == true {
+                // An answer the sum under the pointer adds up, in place of the numbers in its line.
+                WidgetColors.sumHighlight.setFill()
+                NSBezierPath(roundedRect: rect.insetBy(dx: -2, dy: -1), xRadius: 3.5, yRadius: 3.5).fill()
             }
             (layout.text as NSString).draw(with: rect, options: [.usesLineFragmentOrigin], attributes: layout.attributes)
         }
