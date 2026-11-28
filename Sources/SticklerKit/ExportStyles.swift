@@ -261,6 +261,14 @@ enum ExportStyles {
         & .cell-image { display: block; max-width: 100%; }
       }
 
+      /* :toc, a list of links to the headings. */
+      & nav.widget.toc {
+        & ul { list-style: none; margin: 0; padding: 0; }
+        & li.level-2 { padding-left: 1.2em; }
+        & li.level-3 { padding-left: 2.4em; }
+        & a { color: inherit; text-decoration: none; }
+      }
+
       /* Widgets that only mean something in the app. */
       & .widget.math, & .widget.end, & .widget.paste { display: none; }
     }
@@ -628,6 +636,9 @@ enum ExportStyles {
 
         /* :wc, with its word or character count. */
         &.wc { }
+
+        /* :toc, a list of links to the headings. */
+        &.toc { }
 
         /* These do their work in the app, so Stickler hides them. To show one: */
         /* &.end { display: block; } */

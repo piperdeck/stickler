@@ -98,6 +98,7 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …).
   - Show Stylesheet in the export panel reveals it in the Finder, and Settings ▸ Export sets where it lives.
   - Links stay clickable in the PDF, and links to headings jump to them. `@page` sets the margins and `--paper-size` the paper (Letter or A4 for your region unless you pick another).
   - An HTML file holds its styles and images, so it can be opened anywhere on its own.
+- `:toc` makes a table of contents: the note's headings, indented by level, in a chip that fits them. Click one to go to it, and the heading the table of contents sits under is faintly highlighted. In HTML and PDF exports it's a list of links to the headings.
 
 ## 0.3.1 - 2026-11-20
 

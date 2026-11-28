@@ -151,7 +151,7 @@ enum WidgetEngine {
             case .wc:
                 let count = widget.count.characters ? characterCount(s, range, options: widget.count) : wordCount(s, range)
                 results.values[widget.location] = Numbers.grouped(count)
-            case .math, .end, .hr, .paste, .numlist:
+            case .math, .end, .hr, .paste, .numlist, .toc:
                 break
             }
         }

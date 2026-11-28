@@ -233,6 +233,27 @@ enum Snapshots {
         return note
     }
 
+    /// A table of contents under the note's first heading, so that heading is highlighted.
+    static func tocNote() -> Note {
+        let text = """
+        # Trip planning
+        :toc
+        Notes for the weekend away.
+        ## Getting there
+        Train at 9:40.
+        ## Where to stay
+        ### Backup options
+        # Packing
+        :sum
+        Tent 40
+        """
+        let s = NSMutableAttributedString(string: text)
+        NoteDocument.makeWidgets(in: s)
+        var note = Note(text: s.string, widgets: NoteDocument.widgets(in: s))
+        note.frame = NSRect(x: 200, y: 300, width: 300, height: 400)
+        return note
+    }
+
     /// Numbered lists: nested levels, a long list whose labels are wider than a marker, and
     /// lists in other looks.
     static func numlistsNote() -> Note {
@@ -432,6 +453,10 @@ enum Snapshots {
             let widgets = NoteWindowController(note: widgetsNote(), store: store)
             widgets.window?.appearance = NSAppearance(named: appearance)
             try capture(widgets.window!, to: out.appendingPathComponent("note-widgets-\(name).png"))
+
+            let toc = NoteWindowController(note: tocNote(), store: store)
+            toc.window?.appearance = NSAppearance(named: appearance)
+            try capture(toc.window!, to: out.appendingPathComponent("note-toc-\(name).png"))
 
             let quotes = NoteWindowController(note: quotesNote(), store: store)
             quotes.window?.appearance = NSAppearance(named: appearance)
