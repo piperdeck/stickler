@@ -267,14 +267,14 @@ final class NumlistOptionsEditor: NSViewController {
         sequence.target = self
         sequence.action = #selector(sequenceChanged(_:))
         sequence.isEnabled = item.canResume
-        if !item.canResume { sequence.toolTip = "There's no numbered list above this one to carry on from" }
+        if !item.canResume { sequence.toolTip = "There’s no numbered list above this one to carry on from" }
         for control in [styles, punctuation, background, backgroundColor] as [NSControl] {
             control.target = self
             control.action = #selector(formatChanged(_:))
         }
         let sequenceDetail = NSTextField(wrappingLabelWithString: item.canResume
             ? "Carry on from the numbered list above, at the same indentation."
-            : "There's no numbered list above this one to carry on from.")
+            : "There’s no numbered list above this one to carry on from.")
         sequenceDetail.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         sequenceDetail.textColor = .secondaryLabelColor
         sequenceDetail.preferredMaxLayoutWidth = 230

@@ -83,7 +83,7 @@ struct SettingsView: View {
             Section("Behavior") {
                 Toggle(isOn: $settings.autoHideTitleBars) {
                     Text("Auto-hide title bars")
-                    Text("Show a note's title bar only when the pointer reaches its top edge.")
+                    Text("Show a note’s title bar only when the pointer reaches its top edge.")
                 }
                 Toggle(isOn: $settings.autoPairs) {
                     Text("Automatically close quotation marks and brackets")
@@ -265,7 +265,7 @@ struct WidgetSettingsView: View {
                 Text("Numbered Lists")
             } footer: {
                 Text("How a :numlist looks at each level of indentation. Deeper levels take turns with these. "
-                    + "A list whose look you've changed by clicking one of its numbers keeps it.")
+                    + "A list whose look you’ve changed by clicking one of its numbers keeps it.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.leading)
@@ -441,7 +441,7 @@ struct ExportSettingsView: View {
             } header: {
                 Text("PDF and HTML Export")
             } footer: {
-                Text("Exported PDFs and HTML pages are styled by this CSS file. If it isn't there, Stickler makes it, "
+                Text("Exported PDFs and HTML pages are styled by this CSS file. If it isn’t there, Stickler makes it, "
                     + "with a style for every part of a note to start from.")
                     .font(.callout)
                     .foregroundStyle(.secondary)

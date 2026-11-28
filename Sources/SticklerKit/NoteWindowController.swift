@@ -1442,7 +1442,7 @@ final class NoteTitleBar: NSView {
         collapseButton.action = #selector(collapseClicked(_:))
         archiveButton.target = self
         archiveButton.action = #selector(archiveClicked(_:))
-        archiveButton.toolTip = "Archive (keep it out of sight in All Notes)"
+        archiveButton.toolTip = "Archive, out of sight in All Notes (⌃⌘A)"
         addSubview(archiveButton)
         addSubview(moreButton)
         addSubview(pinButton)
@@ -1500,10 +1500,10 @@ final class NoteTitleBar: NSView {
     func refresh(pinned: Bool, collapsed: Bool, color: NoteColor) {
         pinButton.setSymbol(pinned ? "pin.fill" : "pin")
         pinButton.isActive = pinned
-        pinButton.toolTip = pinned ? "Unpin (stop floating over other apps)" : "Pin (float over other apps)"
+        pinButton.toolTip = pinned ? "Unpin, to stop floating over other apps (⌥⌘P)" : "Pin, to float over other apps (⌥⌘P)"
         // Down while the note stays open; right while it's collapsed (opening only while the
         // pointer is on it or it's being worked in).
-        collapseButton.toolTip = collapsed ? "Expand (keep the note open)" : "Collapse (down to the title bar)"
+        collapseButton.toolTip = collapsed ? "Expand, to keep the note open (⌃⌘C)" : "Collapse, down to the title bar (⌃⌘C)"
         collapseButton.setSymbol(collapsed ? "chevron.right" : "chevron.down")
         collapseButton.setAccessibilityLabel(collapsed ? "Expand Note" : "Collapse Note")
         button(.color).image = NotePalette.swatch(color, diameter: 13)

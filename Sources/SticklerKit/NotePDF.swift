@@ -14,8 +14,8 @@ final class NotePDF: NSObject, WKNavigationDelegate {
 
         var errorDescription: String? {
             switch self {
-            case .loading(let error): return "The note couldn't be laid out for the PDF." + (error.map { " " + $0.localizedDescription } ?? "")
-            case .printing: return "The PDF couldn't be made."
+            case .loading(let error): return "The note couldn’t be laid out for the PDF." + (error.map { " " + $0.localizedDescription } ?? "")
+            case .printing: return "The PDF couldn’t be made."
             case .timedOut: return "Making the PDF took too long."
             }
         }

@@ -79,7 +79,7 @@ scripts/build.sh install    # also copies it to /Applications
 | Archive a note | The archive box in its title bar, Note ▸ Archive or ⌃⌘A. In All Notes, the archive box on the note, ⌃⌘A, or drag it onto Archive in the sidebar |
 | Star a note, to keep it first in All Notes | The star on it in All Notes, or ⌃⌘S |
 | Move a note to the trash | ⋯ in the title bar ▸ Move to Trash. In All Notes, ⌘⌫ (or Delete), right-click ▸ Move to Trash, or drag it onto Trash. Notes in the trash are deleted for good after 30 days |
-| Get a note back from the archive or trash | In All Notes, double-click it (or Return, or ⌘O) to open it in a window, or right-click it to put it back in Active Notes (or the archive) |
+| Get a note back from the archive or trash | In All Notes, double-click it (or Return, or ⌘O) to open it in a window, or right-click it: Unarchive (⌃⌘A) for an archived note, Put Back in Active Notes (or in Archive) for a trashed one |
 | Export a note as Markdown, PDF or HTML | ⌘E, or Export… in the ⋯ menu. Pick .md, .txt, .pdf, .html or an extension of your own |
 | Show a note's file in the Finder | Show in Finder in the ⋯ menu |
 | Search your notes | The search field in All Notes (⌘F there) |

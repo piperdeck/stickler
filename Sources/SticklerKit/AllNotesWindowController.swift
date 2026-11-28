@@ -1063,7 +1063,7 @@ final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSTo
             add("Move to Trash", #selector(moveToTrash(_:)), "\u{8}", destructive: true)
         case .archive:
             add(plural ? "Open in Windows" : "Open in Window", #selector(openSelectedNotes(_:)), "o")
-            add("Move to Active Notes", #selector(moveToActive(_:)), "a", [.command, .control])
+            add("Unarchive", #selector(moveToActive(_:)), "a", [.command, .control])
             menu.addItem(.separator())
             addTagAndColor()
             menu.addItem(.separator())
@@ -1091,7 +1091,7 @@ final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSTo
             }
             return section == .active && !targets.isEmpty
         case #selector(archiveNote(_:)):
-            if item.menu?.supermenu != nil { item.title = section == .archive ? "Move to Active Notes" : "Archive" }
+            if item.menu?.supermenu != nil { item.title = section == .archive ? "Unarchive" : "Archive" }
             return section != .trash && !targetIDs.isEmpty
         case #selector(addTagToNotes(_:)), #selector(setNotesColor(_:)),
              #selector(openSelectedNotes(_:)), #selector(moveToTrash(_:)), #selector(delete(_:)), #selector(exportNote(_:)),
@@ -1514,7 +1514,7 @@ final class NoteItemButtons: NSStackView {
         star.toolTip = starred ? "Unstar (⌃⌘S)" : "Star, to keep it first (⌃⌘S)"
         star.isHidden = section != .active || !(starred || hovered)
         archive.setSymbol(section == .archive ? "arrow.up.bin" : "archivebox")
-        archive.toolTip = section == .archive ? "Move to Active Notes (⌃⌘A)" : "Archive (⌃⌘A)"
+        archive.toolTip = section == .archive ? "Unarchive, back to Active Notes (⌃⌘A)" : "Archive (⌃⌘A)"
         archive.isHidden = section == .trash || !hovered
     }
 }
