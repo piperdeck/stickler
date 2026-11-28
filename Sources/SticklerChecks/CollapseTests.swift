@@ -65,6 +65,50 @@ struct CollapseTests {
         window.close()
     }
 
+    func opensUpwardsNearTheBottomOfTheScreen() throws {
+        defer { app.cleanUp() }
+        let notes = app.makeNotes()
+        notes.store.load()
+        let controller = notes.newNote()
+        let window = try require(controller.window)
+        let visible = try require((window.screen ?? NSScreen.main)?.visibleFrame)
+        let height = window.frame.height
+        // A strip resting just above the bottom of the screen.
+        window.setFrame(NSRect(x: visible.minX + 40, y: visible.minY + 40, width: 300, height: height), display: false)
+        controller.setCollapsed(true, animated: false)
+        let strip = window.frame
+        expect(strip.maxY == visible.minY + 40 + height)
+        window.setFrame(NSRect(x: strip.minX, y: visible.minY + 10, width: strip.width, height: strip.height), display: false)
+        let low = window.frame
+        controller.setPeeking(true, animated: false)
+        // It opens upwards, just far enough to fit, at its full height.
+        expect(window.frame.height == height && window.frame.minY == visible.minY)
+        expect(window.frame.maxY > low.maxY)
+        // Saved, it's where its strip is.
+        controller.saveNow()
+        expect(app.savedNote(controller.note.id)?.frame?.maxY == low.maxY)
+        // And shuts back down to where the strip was.
+        controller.setPeeking(false, animated: false)
+        expect(window.frame == low)
+
+        // Moved by hand while open, it shuts to where its title bar now is.
+        controller.setPeeking(true, animated: false)
+        window.setFrame(window.frame.offsetBy(dx: 0, dy: 20), display: false)
+        (window as? NoteWindow)?.onUserMove?()
+        let top = window.frame.maxY
+        controller.setPeeking(false, animated: false)
+        expect(window.frame.maxY == top && window.frame.height == controller.collapsedHeight)
+
+        // Kept open after opening upwards, it still collapses back down.
+        window.setFrame(low, display: false)
+        controller.setPeeking(true, animated: false)
+        controller.setCollapsed(false, animated: false)
+        expect(window.frame.minY == visible.minY)
+        controller.setCollapsed(true, animated: false)
+        expect(window.frame == low)
+        window.close()
+    }
+
     func titleBarButtonAndMenuToggle() throws {
         defer { app.cleanUp() }
         let notes = app.makeNotes()
@@ -159,6 +203,7 @@ struct CollapseTests {
 let collapseChecks: [(String, () throws -> Void)] = [
     ("CollapseTests.collapsingKeepsTheTopEdgeAndIsRemembered", { try CollapseTests().collapsingKeepsTheTopEdgeAndIsRemembered() }),
     ("CollapseTests.peekingOpensAndShuts", { try CollapseTests().peekingOpensAndShuts() }),
+    ("CollapseTests.opensUpwardsNearTheBottomOfTheScreen", { try CollapseTests().opensUpwardsNearTheBottomOfTheScreen() }),
     ("CollapseTests.titleBarButtonAndMenuToggle", { try CollapseTests().titleBarButtonAndMenuToggle() }),
     ("CollapseTests.collapsedNoteKeepsAChevronBadge", { try CollapseTests().collapsedNoteKeepsAChevronBadge() }),
     ("CollapseTests.staleExitsDontHideTheBar", { CollapseTests().staleExitsDontHideTheBar() }),

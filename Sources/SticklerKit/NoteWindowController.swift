@@ -96,6 +96,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
             self?.pointerInsideChanged(inside)
         }
         window.onInteraction = { [weak self] in self?.peekInteraction() }
+        window.onUserMove = { [weak self] in self?.stripTop = nil }
         if note.collapsedToBar { applyCollapsed(animated: false) }
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(settingsDidChange(_:)), name: Settings.didChange, object: nil)
@@ -360,9 +361,18 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
     /// The strip's height: the title bar's.
     var collapsedHeight: CGFloat { chrome.barHeight }
 
-    /// The window's frame at full size, keeping its top edge where it is.
+    /// Where the strip's top edge was before the note opened upwards (being too near the
+    /// bottom of the screen to open downwards), so it shuts back down to the same place.
+    /// Forgotten once the note is dragged somewhere else.
+    private(set) var stripTop: CGFloat?
+
+    /// The window's frame at full size, keeping its top edge where it is. A collapsed note
+    /// that opened upwards is saved where its strip sits, so it comes back there.
     private var expandedFrame: NSRect? {
         guard let frame = window?.frame else { return nil }
+        if isCollapsed, let stripTop {
+            return NSRect(x: frame.minX, y: stripTop - expandedHeight, width: frame.width, height: expandedHeight)
+        }
         guard isShowingStrip || isAnimatingFrame else { return frame }
         return NSRect(x: frame.minX, y: frame.maxY - expandedHeight, width: frame.width, height: expandedHeight)
     }
@@ -462,7 +472,10 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         let full = window.frame
         if !isAnimatingFrame { expandedHeight = full.height }
         window.contentMinSize = NSSize(width: Self.minContentSize.width, height: height)
-        let target = NSRect(x: full.minX, y: full.maxY - height, width: full.width, height: height)
+        // A note that opened upwards shuts back down to where its strip was.
+        let top = stripTop ?? full.maxY
+        stripTop = nil
+        let target = NSRect(x: full.minX, y: top - height, width: full.width, height: height)
         // Typing has nowhere to go while the text is hidden.
         if window.firstResponder === textView { window.makeFirstResponder(nil) }
         animateFrame(to: target, animated: animated) { [weak self] in
@@ -478,7 +491,16 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         let top = window.frame.maxY
         window.contentMaxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         chrome.isShowingStrip = false
-        let target = NSRect(x: window.frame.minX, y: top - expandedHeight, width: window.frame.width, height: expandedHeight)
+        var target = NSRect(x: window.frame.minX, y: top - expandedHeight, width: window.frame.width, height: expandedHeight)
+        // Too near the bottom of the screen to open downwards, it opens upwards, as far as
+        // it needs to (but no higher than the top of the screen).
+        if let visible = (window.screen ?? NSScreen.main)?.visibleFrame, target.minY < visible.minY {
+            let raised = min(visible.minY, max(visible.maxY - expandedHeight, target.minY))
+            if raised > target.minY {
+                if stripTop == nil { stripTop = top }
+                target.origin.y = raised
+            }
+        }
         if window.firstResponder === window { window.makeFirstResponder(textView) }
         animateFrame(to: target, animated: animated) { [weak self] in
             guard let self, !self.isShowingStrip else { return }
@@ -1537,6 +1559,14 @@ final class NoteTitleField: NSTextField {
 final class NoteWindow: NSWindow {
     /// Called on each click or key press in the window.
     var onInteraction: (() -> Void)?
+    /// Called when the note is dragged by its title bar.
+    var onUserMove: (() -> Void)?
+
+    override func performDrag(with event: NSEvent) {
+        let start = frame.origin
+        super.performDrag(with: event)
+        if frame.origin != start { onUserMove?() }
+    }
 
     override func sendEvent(_ event: NSEvent) {
         if event.type == .leftMouseDown || event.type == .rightMouseDown || event.type == .keyDown { onInteraction?() }
