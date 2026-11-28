@@ -1135,6 +1135,31 @@ final class TableView: NSView {
     }
 
     @objc override func deleteBackward(_ sender: Any?) { clearSelectedCells() }
+    /// ⌘⌫ deletes the selected rows or columns, when whole ones are selected (and the table
+    /// when all of it is); otherwise it empties the cells, as Delete does.
+    @objc override func deleteToBeginningOfLine(_ sender: Any?) { deleteSelectedLines() }
+
+    func deleteSelectedLines() {
+        guard let selection = cellSelection else { return }
+        let wholeRows = selection.columns == 0...(content.columnCount - 1)
+        let wholeColumns = selection.rows == 0...(content.rowCount - 1)
+        if wholeRows, wholeColumns { return deleteTable(nil) }
+        if wholeRows {
+            let rows = selection.rows
+            update(rows.count == 1 ? "Delete Row" : "Delete Rows") { content in
+                for r in rows.reversed() { content.removeRow(at: r) }
+            }
+            activate(Cell(row: min(rows.lowerBound, content.rowCount - 1), column: 0), caret: .end)
+        } else if wholeColumns {
+            let columns = selection.columns
+            update(columns.count == 1 ? "Delete Column" : "Delete Columns") { content in
+                for c in columns.reversed() { content.removeColumn(at: c) }
+            }
+            activate(Cell(row: 0, column: min(columns.lowerBound, content.columnCount - 1)), caret: .end)
+        } else {
+            clearSelectedCells()
+        }
+    }
     @objc override func deleteForward(_ sender: Any?) { clearSelectedCells() }
     @objc func delete(_ sender: Any?) { clearSelectedCells() }
     @objc override func cancelOperation(_ sender: Any?) { textView?.selectTable(self) }

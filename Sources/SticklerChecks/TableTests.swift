@@ -660,6 +660,31 @@ struct TableSelectionTests {
         expect(e.cells == [["a", "b", "c"], ["d", "e", "f"], ["g", "h", "i"]])
     }
 
+    func commandDeleteDeletesSelectedRowsAndColumns() throws {
+        let e = Editor()
+        e.loadWithTable("@table", cells: [["a", "b", "c"], ["d", "e", "f"], ["g", "h", "i"]])
+        let table = try require(e.table)
+        let commandDelete = #selector(NSResponder.deleteToBeginningOfLine(_:))
+        // Two whole rows.
+        table.selectCells(Range(anchor: e.cell(0, 0), head: e.cell(1, 2)))
+        e.event { table.doCommand(by: commandDelete) }
+        expect(e.cells == [["g", "h", "i"]])
+        e.undo.undo()
+        expect(e.cells == [["a", "b", "c"], ["d", "e", "f"], ["g", "h", "i"]])
+        // A whole column.
+        table.selectCells(Range(anchor: e.cell(0, 1), head: e.cell(2, 1)))
+        e.event { table.doCommand(by: commandDelete) }
+        expect(e.cells == [["a", "c"], ["d", "f"], ["g", "i"]])
+        // Part of a row only empties the cells.
+        table.selectCells(Range(anchor: e.cell(0, 0), head: e.cell(0, 0)))
+        e.event { table.doCommand(by: commandDelete) }
+        expect(e.cells == [["", "c"], ["d", "f"], ["g", "i"]])
+        // All of it deletes the table.
+        table.selectCells(Range(anchor: e.cell(0, 0), head: e.cell(2, 1)))
+        e.event { table.doCommand(by: commandDelete) }
+        expect(e.table == nil)
+    }
+
     func shiftArrowsSelectFromACell() throws {
         let e = Editor()
         e.loadWithTable("@table", cells: [["a", "b"], ["c", "d"]])
@@ -777,6 +802,7 @@ let tableChecks: [(String, () throws -> Void)] = [
     ("TableEditorTests.returnGoesBackToTheStartingColumn", { try TableEditorTests().returnGoesBackToTheStartingColumn() }),
     ("TableEditorTests.pastedTabsAndLinesFillCells", { try TableEditorTests().pastedTabsAndLinesFillCells() }),
     ("TableSelectionTests.deleteClearsSelectedCells", { try TableSelectionTests().deleteClearsSelectedCells() }),
+    ("TableSelectionTests.commandDeleteDeletesSelectedRowsAndColumns", { try TableSelectionTests().commandDeleteDeletesSelectedRowsAndColumns() }),
     ("TableSelectionTests.shiftArrowsSelectFromACell", { try TableSelectionTests().shiftArrowsSelectFromACell() }),
     ("TableSelectionTests.rowsAndColumnsSelectWhole", { try TableSelectionTests().rowsAndColumnsSelectWhole() }),
     ("TableSelectionTests.typingReplacesTheFirstCell", { try TableSelectionTests().typingReplacesTheFirstCell() }),
