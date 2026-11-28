@@ -84,14 +84,11 @@ enum FoldParser {
         var lastStart = -1
         storage.enumerateAttribute(.stCollapsed, in: NSRange(location: 0, length: storage.length), options: []) { value, range, _ in
             guard value != nil else { return }
-            var loc = range.location
-            while loc < NSMaxRange(range) {
-                let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
+            for para in ns.paragraphs(in: range) {
                 if para.location != lastStart, let hidden = hiddenRange(ofParagraph: para, in: storage) {
                     result.append((para, hidden))
                 }
                 lastStart = para.location
-                loc = NSMaxRange(para)
             }
         }
         return result
@@ -195,14 +192,11 @@ extension NoteTextView {
         var lastStart = -1
         ownedStorage.enumerateAttribute(.stCollapsed, in: all, options: []) { value, range, _ in
             guard value != nil else { return }
-            var loc = range.location
-            while loc < NSMaxRange(range) {
-                let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
+            for para in ns.paragraphs(in: range) {
                 if para.location != lastStart, FoldParser.hiddenRange(ofParagraph: para, in: ownedStorage) == nil {
                     stale.append(para)
                 }
                 lastStart = para.location
-                loc = NSMaxRange(para)
             }
         }
         // A collapsed line can have nothing under it for a moment: halfway through an undo,
@@ -244,12 +238,8 @@ extension NoteTextView {
         guard let hidden = FoldParser.hiddenRange(ofParagraph: para, in: ownedStorage) else { return }
         var paragraphs = [para]
         if recursive {
-            var loc = hidden.location
-            while loc < NSMaxRange(hidden) {
-                let inner = ns.paragraphRange(for: NSRange(location: loc, length: 0))
-                guard inner.length > 0 else { break }
+            for inner in ns.paragraphs(in: hidden) {
                 if FoldParser.hiddenRange(ofParagraph: inner, in: ownedStorage) != nil { paragraphs.append(inner) }
-                loc = NSMaxRange(inner)
             }
         }
         setCollapsed(!isCollapsed(para), paragraphs)

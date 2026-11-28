@@ -75,14 +75,11 @@ enum NoteDocument {
     static func makeTables(in s: NSMutableAttributedString) {
         let ns = s.string as NSString
         var lines: [(range: NSRange, content: NSRange, text: String)] = []
-        var loc = 0
-        while loc < ns.length {
-            let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
+        for para in ns.paragraphs() {
             let prefix = LineParser.parse(ns, paragraphRange: para)
             // Chips already made of the links in it are read as the Markdown links they were.
             lines.append((para, NSRange(location: para.location, length: prefix.contentEnd - para.location),
                           chipsAsMarkdown(s.attributedSubstring(from: prefix.contentRange))))
-            loc = NSMaxRange(para)
         }
         var found: [(NSRange, TableContent)] = []
         var i = 0
@@ -129,16 +126,13 @@ enum NoteDocument {
         let ns = s.string as NSString
         var found: [(NSRange, NoteWidget.Kind, NoteWidget.Direction)] = []
         let code = CodeParser.fencedBlocks(ns)
-        var loc = 0
-        while loc < ns.length {
-            let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
+        for para in ns.paragraphs() {
             let prefix = LineParser.parse(ns, paragraphRange: para)
             if prefix.marker == nil, !code.contains(where: { NSLocationInRange(para.location, $0) }),
                let (kind, direction) = NoteWidget.parse(ns.substring(with: prefix.contentRange)),
                kind != .numlist {
                 found.append((NSRange(location: para.location, length: prefix.contentEnd - para.location), kind, direction))
             }
-            loc = NSMaxRange(para)
         }
         for (range, kind, direction) in found.reversed() {
             let attrs = s.attributes(at: range.location, effectiveRange: nil)
@@ -331,9 +325,7 @@ enum NoteDocument {
                 edits.append((range, String(repeating: Marker.quote.text, count: line.indent - run.base + 1)))
             }
         }
-        var loc = 0
-        while loc < ns.length {
-            let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
+        for para in ns.paragraphs() {
             let prefix = LineParser.parse(ns, paragraphRange: para)
             if let marker = prefix.marker, let range = prefix.markerRange {
                 switch marker {
@@ -346,7 +338,6 @@ enum NoteDocument {
                     edits.append((range, "\(max(1, number ?? 1)). "))
                 }
             }
-            loc = NSMaxRange(para)
         }
         edits.sort { $0.0.location < $1.0.location }
         for (range, text) in edits.reversed() {
@@ -390,10 +381,7 @@ enum NoteDocument {
         -> NSAttributedString {
         let ns = s.string as NSString
         var inserts: [(Int, String)] = []
-        var loc = 0
-        while loc < ns.length {
-            let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
-            loc = NSMaxRange(para)
+        for para in ns.paragraphs() {
             let prefix = LineParser.parse(ns, paragraphRange: para)
             var start = prefix.contentStart
             if let marks = HeadingParser.marksRange(ns, prefix) { start = NSMaxRange(marks) }
@@ -547,7 +535,7 @@ enum NoteDocument {
     /// Code is left as it is.
     static func makeHighlights(in s: NSMutableAttributedString) {
         let ns = s.string as NSString
-        let code = CodeParser.fencedBlocks(ns) + paragraphs(of: ns).flatMap {
+        let code = CodeParser.fencedBlocks(ns) + ns.paragraphs().flatMap {
             CodeParser.inlineSpans(ns, in: LineParser.parse(ns, paragraphRange: $0).contentRange)
         }
         let matches = highlightPattern.matches(in: s.string, range: NSRange(location: 0, length: ns.length))
@@ -557,17 +545,6 @@ enum NoteDocument {
             s.deleteCharacters(in: NSRange(location: NSMaxRange(inner), length: 2))
             s.deleteCharacters(in: NSRange(location: match.range.location, length: 2))
         }
-    }
-
-    private static func paragraphs(of ns: NSString) -> [NSRange] {
-        var result: [NSRange] = []
-        var loc = 0
-        while loc < ns.length {
-            let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
-            result.append(para)
-            loc = NSMaxRange(para)
-        }
-        return result
     }
 
     /// Turns pasted web addresses into chips: a paste that is only an address, and any

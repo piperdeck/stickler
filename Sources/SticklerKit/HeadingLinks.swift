@@ -132,10 +132,7 @@ enum HeadingLinks {
     static func headings(_ ns: NSString, anchor: (NSRange) -> String?, attachmentText: (Int) -> String) -> [NoteHeading] {
         let code = CodeParser.fencedBlocks(ns)
         var result: [NoteHeading] = []
-        var loc = 0
-        while loc < ns.length {
-            let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
-            defer { loc = NSMaxRange(para) }
+        for para in ns.paragraphs() {
             guard !code.contains(where: { NSLocationInRange(para.location, $0) }) else { continue }
             let prefix = LineParser.parse(ns, paragraphRange: para)
             let level = HeadingParser.level(ns, prefix)
@@ -266,11 +263,8 @@ enum HeadingLinks {
         var paragraphs: [(range: NSRange, id: String)] = []
         s.enumerateAttribute(.stAnchor, in: NSRange(location: 0, length: s.length), options: []) { value, range, _ in
             guard let id = value as? String else { return }
-            var loc = range.location
-            while loc < NSMaxRange(range) {
-                let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
+            for para in ns.paragraphs(in: range) {
                 if paragraphs.last?.range.location != para.location { paragraphs.append((para, id)) }
-                loc = NSMaxRange(para)
             }
         }
         guard !paragraphs.isEmpty else { return false }

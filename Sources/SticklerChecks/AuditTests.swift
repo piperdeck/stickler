@@ -19,9 +19,21 @@ struct AuditTests {
         let highlight = try require(note.highlights.first)
         expect(saved.substring(with: highlight.range) == "hello")
     }
+
+    /// Paragraphs come one after the other, from the one a range starts in, with their line breaks.
+    func paragraphsWalkInOrder() {
+        let ns = "a\nbb\nc" as NSString
+        expect(Array(ns.paragraphs()) == [NSRange(location: 0, length: 2), NSRange(location: 2, length: 3), NSRange(location: 5, length: 1)])
+        expect(Array(ns.paragraphs(in: NSRange(location: 3, length: 1))) == [NSRange(location: 2, length: 3)])
+        expect(Array(ns.paragraphs(in: NSRange(location: 1, length: 2))) == [NSRange(location: 0, length: 2), NSRange(location: 2, length: 3)])
+        // A range running past the end stops at the end.
+        expect(Array(ns.paragraphs(in: NSRange(location: 5, length: 9))) == [NSRange(location: 5, length: 1)])
+        expect(Array(("" as NSString).paragraphs()).isEmpty)
+    }
 }
 
 @MainActor
 let auditChecks: [(String, () throws -> Void)] = [
     ("Audit: highlights after tags keep their place", { try AuditTests().highlightsAfterTagsKeepTheirPlace() }),
+    ("Audit: paragraphs walk in order", { AuditTests().paragraphsWalkInOrder() }),
 ]

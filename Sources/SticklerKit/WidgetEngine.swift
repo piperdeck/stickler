@@ -104,11 +104,7 @@ enum WidgetEngine {
             case .sum:
                 let options = widget.sum
                 var numbers: [Numbers.Found] = []
-                var loc = range.location
-                while loc < NSMaxRange(range) {
-                    let para = s.paragraphRange(for: NSRange(location: loc, length: 0))
-                    guard para.length > 0 else { break }
-                    loc = NSMaxRange(para)
+                for para in s.paragraphs(in: range) {
                     if options.ignoreCode, codeBlocks.contains(where: { NSLocationInRange(para.location, $0) }) { continue }
                     let prefix = LineParser.parse(s, paragraphRange: para)
                     // A math answer is a number at the end of its line, like any other.
@@ -238,10 +234,7 @@ enum WidgetEngine {
     static func characterCount(_ s: NSString, _ range: NSRange, options: NoteWidget.CountOptions) -> Int {
         guard range.length > 0 else { return 0 }
         var count = 0
-        var loc = range.location
-        while loc < NSMaxRange(range) {
-            let para = s.paragraphRange(for: NSRange(location: loc, length: 0))
-            loc = NSMaxRange(para)
+        for para in s.paragraphs(in: range) {
             let prefix = LineParser.parse(s, paragraphRange: para)
             var start = max(prefix.contentStart, range.location)
             if let marks = HeadingParser.marksRange(s, prefix) { start = max(start, NSMaxRange(marks)) }
@@ -477,11 +470,7 @@ enum MathArea {
     static func evaluate(_ s: NSString, range: NSRange, options: NoteWidget.MathOptions = .init()) -> Result {
         var result = Result()
         var variables: [String: Double] = [:]
-        var loc = range.location
-        while loc < NSMaxRange(range) {
-            let para = s.paragraphRange(for: NSRange(location: loc, length: 0))
-            guard para.length > 0 else { break }
-            loc = NSMaxRange(para)
+        for para in s.paragraphs(in: range) {
             let prefix = LineParser.parse(s, paragraphRange: para)
             guard !prefix.isContentEmpty else { continue }
             let placeholders = placeholderRanges(s, in: prefix.contentRange)

@@ -74,11 +74,7 @@ public enum TagParser {
         let start = min(range.location, ns.length)
         let all = ns.paragraphRange(for: NSRange(location: start, length: min(range.length, ns.length - start)))
         var found: [NSRange] = []
-        var loc = all.location
-        while loc < NSMaxRange(all) {
-            let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
-            guard para.length > 0 else { break }
-            loc = NSMaxRange(para)
+        for para in ns.paragraphs(in: all) {
             guard !inCodeBlock(para) else { continue }
             let prefix = LineParser.parse(ns, paragraphRange: para)
             found += spans(ns, in: prefix.contentRange, skipping: CodeParser.inlineSpans(ns, in: prefix.contentRange), isTag: isTag)

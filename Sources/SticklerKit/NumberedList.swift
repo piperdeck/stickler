@@ -204,10 +204,7 @@ enum NumberedLists {
         // lines since; and the last item seen at each indentation, for resuming.
         var open: [Int: Item] = [:]
         var last: [Int: Item] = [:]
-        var loc = 0
-        while loc < s.length {
-            let para = s.paragraphRange(for: NSRange(location: loc, length: 0))
-            loc = NSMaxRange(para)
+        for para in s.paragraphs() {
             if endLines.contains(para.location) {
                 open.removeAll()
                 last.removeAll()
@@ -282,10 +279,7 @@ enum NumberedLists {
         let ns = s.string as NSString
         var made = false
         var open: [Int: NumlistBlock] = [:]
-        var loc = 0
-        while loc < ns.length {
-            let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
-            loc = NSMaxRange(para)
+        for para in ns.paragraphs() {
             let prefix = LineParser.parse(ns, paragraphRange: para)
             guard prefix.marker == .numbered else {
                 open = open.filter { $0.key < prefix.indent }

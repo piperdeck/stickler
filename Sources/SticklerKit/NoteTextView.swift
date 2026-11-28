@@ -2606,16 +2606,13 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         let origin = textContainerOrigin
         var slots: [DropSlot] = []
         var previousBottom: CGFloat?
-        var loc = 0
-        while loc < ns.length {
-            let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
+        for para in ns.paragraphs() {
             let first = layout.glyphIndexForCharacter(at: para.location)
             let last = layout.glyphIndexForCharacter(at: NSMaxRange(para) - 1)
             let top = layout.lineFragmentRect(forGlyphAt: first, effectiveRange: nil).minY
             let bottom = layout.lineFragmentUsedRect(forGlyphAt: last, effectiveRange: nil).maxY
             slots.append(DropSlot(index: para.location, y: ((previousBottom ?? top) + top) / 2 + origin.y))
             previousBottom = bottom
-            loc = NSMaxRange(para)
         }
         if ns.length == 0 {
             slots.append(DropSlot(index: 0, y: origin.y))

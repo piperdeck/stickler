@@ -148,13 +148,34 @@ public enum LineParser {
     public static func contentLines(of text: String) -> [String] {
         let ns = text as NSString
         var lines: [String] = []
-        var loc = 0
-        while loc < ns.length {
-            let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
+        for para in ns.paragraphs() {
             let prefix = parse(ns, paragraphRange: para)
             lines.append(ns.substring(with: prefix.contentRange))
-            loc = NSMaxRange(para)
         }
         return lines
+    }
+}
+
+extension NSString {
+    /// The paragraphs from the one `range` starts in up to the end of `range` (all of the
+    /// string by default), each with its line break, in order.
+    func paragraphs(in range: NSRange? = nil) -> ParagraphRanges {
+        let range = range ?? NSRange(location: 0, length: length)
+        return ParagraphRanges(string: self, location: range.location, end: min(NSMaxRange(range), length))
+    }
+}
+
+/// The paragraphs of a stretch of text, one after the other. See `NSString.paragraphs(in:)`.
+struct ParagraphRanges: Sequence, IteratorProtocol {
+    let string: NSString
+    var location: Int
+    let end: Int
+
+    mutating func next() -> NSRange? {
+        guard location < end else { return nil }
+        let para = string.paragraphRange(for: NSRange(location: location, length: 0))
+        guard NSMaxRange(para) > location else { return nil }
+        location = NSMaxRange(para)
+        return para
     }
 }

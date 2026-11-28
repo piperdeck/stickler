@@ -230,11 +230,7 @@ extension NoteTextView {
                 if MathExpression.variableName(ns.substring(with: range)) == key { found.append(range) }
             }
         }
-        var loc = variable.area.location
-        while loc < NSMaxRange(variable.area) {
-            let lineRange = ns.paragraphRange(for: NSRange(location: loc, length: 0))
-            guard lineRange.length > 0 else { break }
-            loc = NSMaxRange(lineRange)
+        for lineRange in ns.paragraphs(in: variable.area) {
             let prefix = LineParser.parse(ns, paragraphRange: lineRange)
             let line = MathLine(ns, prefix)
             if line.isDeclaration {

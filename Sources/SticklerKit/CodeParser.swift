@@ -17,9 +17,7 @@ public enum CodeParser {
     public static func fencedBlocks(_ s: NSString) -> [NSRange] {
         var blocks: [NSRange] = []
         var open: Int?
-        var loc = 0
-        while loc < s.length {
-            let para = s.paragraphRange(for: NSRange(location: loc, length: 0))
+        for para in s.paragraphs() {
             if isFence(s, LineParser.parse(s, paragraphRange: para)) {
                 if let start = open {
                     blocks.append(NSRange(location: start, length: NSMaxRange(para) - start))
@@ -28,7 +26,6 @@ public enum CodeParser {
                     open = para.location
                 }
             }
-            loc = NSMaxRange(para)
         }
         return blocks
     }

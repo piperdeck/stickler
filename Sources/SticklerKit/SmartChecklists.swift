@@ -283,10 +283,7 @@ enum SmartChecklists {
         let ns = s.string as NSString
         let code = CodeParser.fencedBlocks(ns)
         var lines: [Line] = []
-        var loc = 0
-        while loc < ns.length {
-            let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
-            guard para.length > 0 else { break }
+        for para in ns.paragraphs() {
             let prefix = LineParser.parse(ns, paragraphRange: para)
             let content = prefix.contentRange
             let first = content.length > 0 ? s.attribute(.attachment, at: content.location, effectiveRange: nil) : nil
@@ -296,7 +293,6 @@ enum SmartChecklists {
                 && ns.substring(with: content).trimmingCharacters(in: .whitespaces).isEmpty
             lines.append(Line(range: para, prefix: prefix, isHeader: isHeader, copyID: copyID,
                               inCode: code.contains { NSLocationInRange(para.location, $0) }, isBlank: blank))
-            loc = NSMaxRange(para)
         }
         return lines
     }
