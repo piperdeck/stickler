@@ -387,6 +387,8 @@ struct Bugs7Tests {
         check(5)
         let before = view.string
         expect(SmartChecklists.doneSections(in: view.textStorage!).count == 2)
+        let collapsedBefore = view.foldedRanges
+        expect(collapsedBefore.count == 2)
         // Deleting the blank line between the groups joins them, Done sections and all.
         view.setSelectedRange(NSRange(location: lineStart(3), length: 1))
         view.doCommand(by: #selector(NSResponder.deleteBackward(_:)))
@@ -397,6 +399,8 @@ struct Bugs7Tests {
         undo.undo()
         app.wait(0.05)
         expect(view.string == before)
+        // Collapsed as they were.
+        expect(view.foldedRanges == collapsedBefore)
         let sections = SmartChecklists.doneSections(in: view.textStorage!)
         expect(sections.count == 2)
         // Every line outside the Done sections can be edited.

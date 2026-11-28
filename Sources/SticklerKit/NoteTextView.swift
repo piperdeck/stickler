@@ -1203,8 +1203,9 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         }
         if pendingFoldReveal {
             // After an edit: whatever the selection lands on is shown, not skipped over.
+            // (Not after undo, which selects what it put back: what was collapsed stays so.)
             pendingFoldReveal = false
-            revealFolds(containing: adjusted.map(\.rangeValue))
+            if !isChangingHistory { revealFolds(containing: adjusted.map(\.rangeValue)) }
         }
         adjusted = adjustingForFolds(adjusted, from: selectedRange())
         if !stillSelecting || isTrackingClick {
@@ -1334,7 +1335,12 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     }
 
     @objc private func undoneOrRedone(_ notification: Notification) {
-        if let manager = notification.object as? UndoManager, manager === undoManager { tagMakingPaused = true }
+        guard let manager = notification.object as? UndoManager, manager === undoManager else { return }
+        tagMakingPaused = true
+        // What was left alone while the undo was under way, now it's done; and what it put
+        // back stays collapsed if it was.
+        pendingFoldReveal = false
+        refreshFolds()
     }
 
     public override func keyDown(with event: NSEvent) {

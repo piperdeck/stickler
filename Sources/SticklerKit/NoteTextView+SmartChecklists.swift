@@ -81,6 +81,8 @@ extension NoteTextView {
         tidyChecklists()
         breakUndoCoalescing()
         if opened { undo?.endUndoGrouping() }
+        // Collapsed lines left alone while the tidy was waiting are seen to now.
+        refreshFolds()
     }
 
     /// Copies follow their items, and headers count their items.
