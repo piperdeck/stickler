@@ -153,12 +153,14 @@ public struct Note: Codable, Identifiable, Equatable {
     public var isOpen: Bool
     /// Starred notes come first in All Notes. Only active notes can be starred.
     public var starred: Bool
+    /// Smart checklists turned on or off for this note alone; nil goes by Settings.
+    public var smartChecklists: Bool?
 
     public init(id: UUID = UUID(), text: String = "", bold: [Span] = [], italic: [Span] = [], strikethrough: [Span] = [], highlights: [Highlight] = [], links: [NoteLink] = [],
                 images: [NoteImage] = [], widgets: [NoteWidget] = [], tables: [NoteTable] = [], stamps: [NoteStamp] = [], collapsed: [Int] = [], anchors: [NoteAnchor] = [], checklist: [ChecklistMark] = [], fontSize: Double = Note.defaultFontSize, frame: CGRect? = nil, pinned: Bool = false, collapsedToBar: Bool = false,
                 color: NoteColor = .yellow, font: NoteFont = .sans, customTitle: String = "",
                 createdAt: Date = Date(), modifiedAt: Date = Date(), archivedAt: Date? = nil, trashedAt: Date? = nil,
-                isOpen: Bool? = nil, starred: Bool = false) {
+                isOpen: Bool? = nil, starred: Bool = false, smartChecklists: Bool? = nil) {
         self.id = id
         self.text = text
         self.bold = bold
@@ -186,6 +188,7 @@ public struct Note: Codable, Identifiable, Equatable {
         self.trashedAt = trashedAt
         self.isOpen = isOpen ?? (archivedAt == nil && trashedAt == nil)
         self.starred = starred
+        self.smartChecklists = smartChecklists
     }
 
     public init(from decoder: Decoder) throws {
@@ -222,11 +225,12 @@ public struct Note: Codable, Identifiable, Equatable {
         let starred = try c.decodeIfPresent(Bool.self, forKey: .starred) ?? false
         isOpen = archivedAt == nil && trashedAt == nil && !closed
         self.starred = archivedAt == nil && trashedAt == nil && starred
+        smartChecklists = try? c.decodeIfPresent(Bool.self, forKey: .smartChecklists)
     }
 
     enum CodingKeys: String, CodingKey {
         case id, text, bold, italic, strikethrough, highlights, links, images, widgets, tables, stamps, collapsed, anchors, checklist, fontSize, frame, pinned, floating, collapsedToBar, color, font, customTitle
-        case createdAt, modifiedAt, archivedAt, trashedAt, closed, starred
+        case createdAt, modifiedAt, archivedAt, trashedAt, closed, starred, smartChecklists
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -258,6 +262,7 @@ public struct Note: Codable, Identifiable, Equatable {
         try c.encodeIfPresent(trashedAt, forKey: .trashedAt)
         if state == .active { try c.encode(true, forKey: .closed) }
         if starred { try c.encode(true, forKey: .starred) }
+        try c.encodeIfPresent(smartChecklists, forKey: .smartChecklists)
     }
 
     /// How long a note stays in the trash before it's deleted for good.

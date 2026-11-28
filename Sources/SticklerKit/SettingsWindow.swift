@@ -89,11 +89,23 @@ struct SettingsView: View {
                     Text("Automatically close quotation marks and brackets")
                     Text("Quotation marks, brackets and backticks close themselves as you type.")
                 }
+                if settings.autoPairs {
+                    ForEach(Settings.AutoPair.allCases, id: \.self) { pair in
+                        Toggle(isOn: Binding(get: { settings.autoPairs(pair) }, set: { settings.setAutoPairs(pair, $0) })) {
+                            HStack(spacing: 8) {
+                                Text(pair.display).font(.body.monospaced()).frame(minWidth: 22, alignment: .leading)
+                                Text(pair.displayName)
+                            }
+                        }
+                        .padding(.leading, 20)
+                    }
+                }
                 Toggle("Allow spell checking", isOn: $settings.allowSpellcheck)
                 Toggle(isOn: $settings.smartChecklists) {
                     Text("Smart checklists")
                     Text("Checking an item checks everything under it, and moves it all to a Done section at the end of its checklist.")
                 }
+                Toggle("Show line numbers in code blocks", isOn: $settings.codeLineNumbers)
             }
         }
     }

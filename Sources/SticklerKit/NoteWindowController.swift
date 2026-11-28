@@ -593,12 +593,14 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
 
     // MARK: Settings
 
-    /// The font families the style was built with, so a settings change only restyles when they change.
+    /// The font families (and whether code is numbered) the style was built with, so a
+    /// settings change only restyles when they change.
     private var fontSignature: [String?] = []
 
     private static var currentFontSignature: [String?] {
         let settings = Settings.shared
-        return [settings.sansFamily, settings.serifFamily, settings.monoFamily, settings.codeFamily]
+        return [settings.sansFamily, settings.serifFamily, settings.monoFamily, settings.codeFamily,
+                settings.codeLineNumbers ? "numbered" : nil]
     }
 
     @objc private func settingsDidChange(_ notification: Notification) { applySettings() }
@@ -612,7 +614,8 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
             if !firstTime { textView.style = NoteStyle(fontSize: textView.style.fontSize, family: textView.style.family) }
         }
         textView.autoPairsEnabled = settings.autoPairs
-        textView.smartChecklistsEnabled = settings.smartChecklists
+        textView.autoPairOpeners = settings.autoPairOpeners
+        textView.smartChecklistsEnabled = note.smartChecklists ?? settings.smartChecklists
         // Numbered lists left as they come take their look from Settings.
         textView.refreshNumlists()
         textView.isContinuousSpellCheckingEnabled = settings.allowSpellcheck
@@ -808,6 +811,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
             entry.target = self
             menu.addItem(entry)
         }
+        menu.addItem(submenuItem(smartChecklistsMenu()))
         menu.addItem(.separator())
         let archive = NSMenuItem(title: "Archive", action: #selector(archiveNote(_:)), keyEquivalent: "")
         archive.target = self
@@ -820,6 +824,35 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         ])
         menu.addItem(trash)
         return menu
+    }
+
+    /// The ⋯ menu's Smart Checklists: whether this note goes by Settings or has them on or off.
+    func smartChecklistsMenu() -> NSMenu {
+        let menu = NSMenu(title: "Smart Checklists")
+        let global = Settings.shared.smartChecklists ? "On" : "Off"
+        for (title, tag, choice) in [("Use Global Setting (\(global))", 0, nil), ("On", 1, true), ("Off", 2, false)] as [(String, Int, Bool?)] {
+            let item = NSMenuItem(title: title, action: #selector(chooseSmartChecklists(_:)), keyEquivalent: "")
+            item.tag = tag
+            item.target = self
+            item.state = note.smartChecklists == choice ? .on : .off
+            menu.addItem(item)
+            if tag == 0 { menu.addItem(.separator()) }
+        }
+        return menu
+    }
+
+    /// Menu action; the item's tag is 0 for Settings' choice, 1 for on and 2 for off.
+    @objc func chooseSmartChecklists(_ sender: Any?) {
+        guard let tag = (sender as? NSMenuItem)?.tag else { return }
+        setSmartChecklists(tag == 0 ? nil : tag == 1)
+    }
+
+    /// Turns smart checklists on or off for this note alone, or (nil) back to Settings' choice.
+    func setSmartChecklists(_ choice: Bool?) {
+        guard note.smartChecklists != choice else { return }
+        note.smartChecklists = choice
+        textView.smartChecklistsEnabled = choice ?? Settings.shared.smartChecklists
+        scheduleSave()
     }
 
     /// The Archive button, Note ▸ Archive or ⌃⌘A: closes the window and keeps the note out of

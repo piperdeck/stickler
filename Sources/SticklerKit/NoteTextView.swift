@@ -12,6 +12,9 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     private var isReplacingContent = false
     /// Whether typing an opening bracket, quote or backtick also inserts its closer.
     public var autoPairsEnabled = true
+    /// The straight characters whose pairs close themselves, while `autoPairsEnabled` is on
+    /// (curly quotes go by the straight ones they're typed with).
+    public var autoPairOpeners: Set<unichar> = Set(Settings.AutoPair.allCases.map(\.opener))
     /// Whether checked items move to a Done section at the end of their checklist. Turning it
     /// on puts the note's checked items away; turning it off takes its Done sections apart.
     public var smartChecklistsEnabled = false {
@@ -638,10 +641,20 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     // MARK: Brackets and quotes
 
     static let pairs: [unichar: unichar] = Dictionary(uniqueKeysWithValues: [
-        ("(", ")"), ("[", "]"), ("{", "}"), ("\"", "\""), ("'", "'"), ("`", "`"), ("“", "”"), ("‘", "’"),
+        ("(", ")"), ("[", "]"), ("{", "}"), ("<", ">"), ("\"", "\""), ("'", "'"), ("`", "`"), ("“", "”"), ("‘", "’"),
     ].map { (($0.0 as NSString).character(at: 0), ($0.1 as NSString).character(at: 0)) })
 
     private static func isQuote(_ c: unichar) -> Bool { pairs[c] == c }
+
+    /// The character a pair's setting goes by: the straight quote for a curly one, and the
+    /// opener for a closer (so stepping over a closer follows its pair's setting too).
+    private static func straightOpener(of c: unichar) -> unichar {
+        switch c {
+        case 0x201C, 0x201D: return 0x22  // “ ”
+        case 0x2018, 0x2019: return 0x27  // ‘ ’
+        default: return pairs.first { $0.value == c && $0.key != c }?.key ?? c
+        }
+    }
 
     private static func isWordCharacter(_ c: unichar) -> Bool {
         guard let scalar = Unicode.Scalar(c) else { return true }  // half of a surrogate pair
@@ -655,6 +668,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         let typedNS = typed as NSString
         guard typedNS.length == 1 else { return false }
         let c = typedNS.character(at: 0)
+        guard autoPairOpeners.contains(Self.straightOpener(of: c)) else { return false }
         let sel = selectedRange()
 
         // With Substitutions ▸ Smart Quotes on, quotes pair as curly ones. Inserting the straight

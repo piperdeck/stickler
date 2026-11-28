@@ -226,6 +226,10 @@ public final class NoteStyle {
     }
     /// Height of one line of regular text, before line spacing.
     let textLineHeight: CGFloat
+    /// Whether code blocks number their lines, as set in Settings.
+    let codeLineNumbers: Bool
+    /// The face of code blocks' line numbers: smaller than the code itself.
+    let lineNumberFont: NSFont
     private var paragraphStyles: [Int: NSParagraphStyle] = [:]
     private var kerns: [Marker: CGFloat] = [:]
     private var headingFonts: [Int: NSFont] = [:]
@@ -253,6 +257,8 @@ public final class NoteStyle {
         lineSpacing = (size * 0.22).rounded()
         paragraphSpacing = (size * 0.35).rounded()
         textLineHeight = NSLayoutManager().defaultLineHeight(for: regular)
+        codeLineNumbers = Settings.shared.codeLineNumbers
+        lineNumberFont = NSFont.monospacedDigitSystemFont(ofSize: (monoSize * 0.85).rounded(), weight: .regular)
     }
 
     /// The note family's face, from the family chosen in Settings if there is one, otherwise
@@ -313,6 +319,16 @@ public final class NoteStyle {
     /// Inset of code from the edges of its block's background.
     var codePadding: CGFloat { (fontSize * 0.6).rounded() }
 
+    /// Width of the column of line numbers in a code block, room enough for two digits (a
+    /// third reaches into the block's padding), with a gap after them. None while code
+    /// blocks aren't numbered.
+    var codeGutter: CGFloat { codeLineNumbers ? (lineNumberDigitsWidth + codePadding).rounded() : 0 }
+
+    /// Width of two digits of `lineNumberFont`.
+    var lineNumberDigitsWidth: CGFloat {
+        ("00" as NSString).size(withAttributes: [.font: lineNumberFont]).width
+    }
+
     func paragraphStyle(indent: Int, hasMarker: Bool, inCodeBlock: Bool = false, heading: Int = 0,
                         endsCodeBlock: Bool = false) -> NSParagraphStyle {
         let key = ((indent * 4 + (hasMarker ? 1 : 0) + (inCodeBlock ? 2 : 0)) * 8 + heading) * 2 + (endsCodeBlock ? 1 : 0)
@@ -328,8 +344,9 @@ public final class NoteStyle {
         // Inline code is set in a smaller monospaced face, so a line holding nothing else
         // would otherwise come out shorter than its neighbours.
         if !inCodeBlock && heading == 0 { style.minimumLineHeight = textLineHeight }
-        style.firstLineHeadIndent = pad
-        style.headIndent = CGFloat(indent) * indentWidth + (hasMarker ? markerWidth : 0) + pad
+        let gutter = inCodeBlock ? codeGutter : 0
+        style.firstLineHeadIndent = pad + gutter
+        style.headIndent = CGFloat(indent) * indentWidth + (hasMarker ? markerWidth : 0) + pad + gutter
         style.tailIndent = -pad
         style.lineBreakMode = .byWordWrapping
         paragraphStyles[key] = style
