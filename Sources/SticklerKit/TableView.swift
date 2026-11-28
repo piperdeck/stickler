@@ -454,9 +454,29 @@ final class TableView: NSView {
                 (attachment.attachmentCell as? LinkChipCell)?.isHovered = true
             }
         }
+        drawSumHighlights(in: Cell(row: element.row, column: element.column), text: styled,
+                          width: element.rect.width - 2 * m.padX, origin: origin)
         drawExtraSelections(in: Cell(row: element.row, column: element.column), text: styled,
                             width: element.rect.width - 2 * m.padX, origin: origin)
         CellText.draw(styled, width: element.rect.width - 2 * m.padX, at: origin, codeBackground: textView?.palette.codeBackground)
+    }
+
+    /// The numbers in a cell that the sum under the pointer adds up, highlighted as they are
+    /// in the note's text.
+    private func drawSumHighlights(in cell: Cell, text: NSAttributedString, width: CGFloat, origin: NSPoint) {
+        guard let textView, let sum = textView.noteLayoutManager.hoveredSum, let location = textView.location(of: block) else { return }
+        let font = text.length > 0 ? text.attribute(.font, at: 0, effectiveRange: nil) as? NSFont : nil
+        WidgetColors.sumHighlight.setFill()
+        for (spot, sums) in textView.widgetResults.tableHighlights
+        where spot.table == location && spot.row == cell.row && spot.column == cell.column && sums.contains(sum) {
+            for rect in CellText.selectionRects(in: text, width: width, range: spot.range) {
+                var box = rect.offsetBy(dx: origin.x, dy: origin.y).insetBy(dx: -2, dy: 0)
+                if let font, box.height > font.ascender - font.descender + 2 {
+                    box.size.height = (font.ascender - font.descender + 2).rounded()
+                }
+                NSBezierPath(roundedRect: box, xRadius: 3.5, yRadius: 3.5).fill()
+            }
+        }
     }
 
     /// A cell's image, across the cell's width, cut off where the row is set shorter than it.

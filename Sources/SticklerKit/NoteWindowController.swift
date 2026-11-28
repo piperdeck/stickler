@@ -98,6 +98,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         }
         window.onInteraction = { [weak self] in self?.peekInteraction() }
         window.onDragStart = { [weak self] in self?.userDragBegan() }
+        window.shutsWhenDragged = { [weak self] in self?.isCollapsed == true && self?.isPeeking == true }
         window.onDragEnd = { [weak self] moved in self?.userDragEnded(moved: moved) }
         if note.collapsedToBar { applyCollapsed(animated: false) }
         let center = NotificationCenter.default
@@ -439,9 +440,14 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
 
     /// A collapsed note doesn't open while it's dragged about (a pause on the way would
     /// otherwise open it, and the rest of the drag would move the open note).
-    private func userDragBegan() {
+    func userDragBegan() {
         isBeingDragged = true
         cancelPendingPeek()
+        // Open, it shuts to its strip where its title bar is now, under the pointer.
+        if isCollapsed, isPeeking {
+            stripTop = nil
+            setPeeking(false, animated: false)
+        }
     }
 
     /// Put down somewhere new, a note's title bar is where it now sits: a strip stays there,
@@ -1752,11 +1758,36 @@ final class NoteWindow: NSWindow {
     var onDragStart: (() -> Void)?
     var onDragEnd: ((Bool) -> Void)?
 
+    /// Whether a drag should first shut the note down to its strip (a collapsed note that's open).
+    var shutsWhenDragged: (() -> Bool)?
+
     override func performDrag(with event: NSEvent) {
         let start = frame.origin
-        onDragStart?()
-        super.performDrag(with: event)
-        onDragEnd?(frame.origin != start)
+        guard shutsWhenDragged?() == true else {
+            onDragStart?()
+            super.performDrag(with: event)
+            onDragEnd?(frame.origin != start)
+            return
+        }
+        // An open collapsed note shuts to its strip as soon as it starts to move, and stays
+        // shut while it's dragged. The window follows the pointer itself here, since it
+        // changes size as the drag starts.
+        let down = NSEvent.mouseLocation
+        var shut = false
+        var anchor = (mouse: down, origin: start)
+        while let next = nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
+            let mouse = NSEvent.mouseLocation
+            if next.type == .leftMouseUp { break }
+            if !shut {
+                guard hypot(mouse.x - down.x, mouse.y - down.y) >= 3 else { continue }
+                shut = true
+                onDragStart?()
+                // The strip keeps the top edge, which is where the pointer is.
+                anchor = (down, frame.origin)
+            }
+            setFrameOrigin(NSPoint(x: anchor.origin.x + mouse.x - anchor.mouse.x, y: anchor.origin.y + mouse.y - anchor.mouse.y))
+        }
+        onDragEnd?(shut && frame.origin != start)
     }
 
     override func sendEvent(_ event: NSEvent) {

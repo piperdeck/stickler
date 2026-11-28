@@ -99,6 +99,18 @@ struct CollapseTests {
         controller.setPeeking(false, animated: false)
         expect(window.frame.maxY == top && window.frame.height == controller.collapsedHeight)
 
+        // Dragged while open, it shuts at once to a strip where its title bar is, and stays
+        // shut until the drag is over and the pointer has left it.
+        window.setFrame(low, display: false)
+        controller.setPeeking(true, animated: false)
+        let openTop = window.frame.maxY
+        expect((window as? NoteWindow)?.shutsWhenDragged?() == true)
+        controller.userDragBegan()
+        expect(controller.isShowingStrip && window.frame.maxY == openTop && controller.stripTop == nil)
+        expect(controller.isBeingDragged)
+        controller.userDragEnded(moved: true)
+        expect(!controller.isBeingDragged && controller.isShowingStrip)
+
         // Kept open after opening upwards, it still collapses back down.
         window.setFrame(low, display: false)
         controller.setPeeking(true, animated: false)

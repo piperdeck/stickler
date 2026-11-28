@@ -101,7 +101,7 @@ extension NoteTextView {
         let results = WidgetEngine.evaluate(ns, widgets: found.map {
             WidgetEngine.Widget(location: $0.0, kind: $0.1.block.kind, direction: $0.1.block.direction,
                                 count: $0.1.block.count, math: $0.1.block.math, sum: $0.1.block.sum)
-        }, tables: Dictionary(tableAttachments.map { ($0.0, $0.1.block.content.cells.flatMap { $0 }) },
+        }, tables: Dictionary(tableAttachments.map { ($0.0, $0.1.block.content.cells) },
                               uniquingKeysWith: { a, _ in a }))
 
         var changed: [Int] = []
@@ -263,6 +263,8 @@ extension NoteTextView {
         hoveredSum = hit?.block
         noteLayoutManager.hoveredSum = hit?.index
         needsDisplay = true
+        // Numbers in tables are highlighted by their tables.
+        for (_, attachment) in tableAttachments { tableView(for: attachment.block)?.needsDisplay = true }
     }
 
     // MARK: Changing direction
@@ -991,7 +993,7 @@ final class CountOptionsEditor: NSViewController, NSPopoverDelegate {
 final class SumOptionsEditor: NSViewController, NSPopoverDelegate {
     private var options: NoteWidget.SumOptions
     private let onChange: (NoteWidget.SumOptions) -> Void
-    private let endOfLine = NSButton(radioButtonWithTitle: "End of the line", target: nil, action: nil)
+    private let endOfLine = NSButton(radioButtonWithTitle: "End of line", target: nil, action: nil)
     private let everything = NSButton(radioButtonWithTitle: "Everything", target: nil, action: nil)
     private let tables = NSButton(checkboxWithTitle: "Ignore numbers in tables", target: nil, action: nil)
     private let code = NSButton(checkboxWithTitle: "Ignore numbers in backticks", target: nil, action: nil)

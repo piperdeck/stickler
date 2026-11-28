@@ -96,11 +96,11 @@ enum NoteHTML {
         let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
 
         /// Each table's cell text, by where the table is, for sums that look in tables.
-        static func tableCells(in s: NSAttributedString) -> [Int: [String]] {
-            var cells: [Int: [String]] = [:]
+        static func tableCells(in s: NSAttributedString) -> [Int: [[String]]] {
+            var cells: [Int: [[String]]] = [:]
             s.enumerateAttribute(.attachment, in: NSRange(location: 0, length: s.length), options: []) { value, range, _ in
                 guard let table = value as? TableAttachment else { return }
-                cells[range.location] = table.block.content.cells.flatMap { $0 }
+                cells[range.location] = table.block.content.cells
             }
             return cells
         }

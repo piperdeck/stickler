@@ -59,26 +59,33 @@ struct WidgetEngineTests {
         expect(five?.sums == [sums[0], sums[2]])
     }
 
-    func sumsAddUpMathAnswersNotTheirTerms() {
-        let (s, found) = widgets(":sum\n:math\n2 + 3 =\n10\n4 / 0 =\n1 + □ =\nx = 6\n7 * 2 =")
-        let results = WidgetEngine.evaluate(s, widgets: found)
-        // 5 (the answer, not 2 and 3), 10, 4 and 0 (whose line is err), 1 (still waiting for a
-        // number), 6, and 14.
-        expect(results.values[found[0].location] == "40")
+    func sumsCountMathAnswersAsNumbers() {
+        func evaluate(_ text: String, _ options: NoteWidget.SumOptions = .init()) -> (NSString, [WidgetEngine.Widget], WidgetEngine.Results) {
+            let (s, found) = widgets(text)
+            let withOptions = found.map { w -> WidgetEngine.Widget in var w = w; if w.kind == .sum { w.sum = options }; return w }
+            return (s, withOptions, WidgetEngine.evaluate(s, widgets: withOptions))
+        }
+        let text = ":sum\n:math\n2 + 3 =\n10\n4 / 0 =\n1 + □ =\nx = 6\n7 * 2 ="
+        // Everything: every number on each line, answers included: 2 + 3 + 5, 10, 4 + 0 (err), 1, 6, 7 + 2 + 14.
+        let (s, found, results) = evaluate(text)
+        expect(results.values[found[0].location] == "54")
         let numbers = results.highlights.map { s.substring(with: $0.range) }
-        expect(!numbers.contains("2") && !numbers.contains("3") && numbers.contains("10"))
+        expect(numbers.contains("2") && numbers.contains("3") && numbers.contains("10"))
         let answer = results.answers.first { $0.text == "5" }
         expect(answer.map { results.answerSums[$0.location] == [found[0].location] } == true)
-        // A sum that doesn't see the math adds up the numbers as written.
-        let (t, others) = widgets("2 + 3 =\n:sum ↑")
-        expect(WidgetEngine.evaluate(t, widgets: others).values[others[0].location] == "5")
-        let (u, plain) = widgets("2.5 + 3 =\n:sum ↑\n:math ↑")
-        let plainResults = WidgetEngine.evaluate(u, widgets: plain)
-        expect(plainResults.values[plain[0].location] == "5.5" && plainResults.highlights.isEmpty)
+        // End of line: an answer ends its line, so it's what counts there: 5, 10, 6, 14.
+        let (_, endFound, endResults) = evaluate(text, .init(endOfLine: true))
+        expect(endResults.values[endFound[0].location] == "35")
+        // Answers count wherever the sum sees them, whichever way the math looks.
+        let (_, plain, plainResults) = evaluate("2.5 + 3 =\n:sum ↑\n:math ↑", .init(endOfLine: true))
+        expect(plainResults.values[plain[0].location] == "5.5")
+        // Without math there are no answers, just the numbers as written.
+        let (_, others, otherResults) = evaluate("2 + 3 =\n:sum ↑")
+        expect(otherResults.values[others[0].location] == "5")
     }
 
     func sumOptionsChooseWhatCounts() {
-        func total(_ text: String, _ options: NoteWidget.SumOptions = .init(), tables: [Int: [String]] = [:]) -> String? {
+        func total(_ text: String, _ options: NoteWidget.SumOptions = .init(), tables: [Int: [[String]]] = [:]) -> String? {
             let s = NSMutableAttributedString(string: text)
             NoteDocument.makeWidgets(in: s)
             let found = NoteDocument.widgets(in: s).map {
@@ -97,17 +104,25 @@ struct WidgetEngineTests {
         expect(total(":sum\nitem 4 `9`", .init(endOfLine: true)) == "0")
         // Tables, by their cells' text, when asked.
         let table = ":sum\n1\n\u{FFFC}"
-        let cells = [4: ["10", "x 20", "`30`"]]
+        let cells = [4: [["10", "x 20"], ["`30`", ""]]]
         expect(total(table, tables: cells) == "1")
         expect(total(table, .init(ignoreTables: false), tables: cells) == "31")
         expect(total(table, .init(endOfLine: true, ignoreTables: false), tables: cells) == "31")
+        // Where they are in their cells, for highlighting.
+        let s = NSMutableAttributedString(string: table)
+        NoteDocument.makeWidgets(in: s)
+        let sum = WidgetEngine.Widget(location: 0, kind: .sum, direction: .down, sum: .init(ignoreTables: false))
+        let spots = WidgetEngine.evaluate(s.string as NSString, widgets: [sum], tables: cells).tableHighlights
+        expect(spots[.init(table: 4, row: 0, column: 0, range: NSRange(location: 0, length: 2))] == [0])
+        expect(spots[.init(table: 4, row: 0, column: 1, range: NSRange(location: 2, length: 2))] == [0])
+        expect(spots.count == 2)
     }
 
     func sumsLeaveOutCodeBlocks() {
         let (s, found) = widgets(":sum\n1\n```\n20\n```\n300 `4`")
         expect(WidgetEngine.evaluate(s, widgets: found).values[found[0].location] == "301")
         let (t, math) = widgets(":sum\n:math\n1 + 1 =\n```\n2 + 2 =\n```")
-        expect(WidgetEngine.evaluate(t, widgets: math).values[math[0].location] == "2")
+        expect(WidgetEngine.evaluate(t, widgets: math).values[math[0].location] == "4")
     }
 
     func countsWords() {
@@ -607,7 +622,7 @@ let widgetChecks: [(String, () throws -> Void)] = [
     ("WidgetEngineTests.numbersKnowWhichSumsSawThem", { WidgetEngineTests().numbersKnowWhichSumsSawThem() }),
     ("WidgetEngineTests.sumOptionsChooseWhatCounts", { WidgetEngineTests().sumOptionsChooseWhatCounts() }),
     ("WidgetEngineTests.sumsLeaveOutCodeBlocks", { WidgetEngineTests().sumsLeaveOutCodeBlocks() }),
-    ("WidgetEngineTests.sumsAddUpMathAnswersNotTheirTerms", { WidgetEngineTests().sumsAddUpMathAnswersNotTheirTerms() }),
+    ("WidgetEngineTests.sumsCountMathAnswersAsNumbers", { WidgetEngineTests().sumsCountMathAnswersAsNumbers() }),
     ("WidgetEngineTests.countsWords", { WidgetEngineTests().countsWords() }),
     ("WidgetEngineTests.evaluatesExpressions", { WidgetEngineTests().evaluatesExpressions() }),
     ("WidgetEngineTests.mathAreaAnswersAndAssigns", { WidgetEngineTests().mathAreaAnswersAndAssigns() }),

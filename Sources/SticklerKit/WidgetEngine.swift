@@ -17,6 +17,8 @@ enum WidgetEngine {
         var values: [Int: String] = [:]
         /// Numbers sums have seen, each with the location of every sum that saw it, in order.
         var highlights: [Highlight] = []
+        /// Numbers in tables' cells that sums have seen, with the location of every sum that saw each.
+        var tableHighlights: [TableSpot: [Int]] = [:]
         /// Answers to `… =` lines: the answer and the character it is drawn after.
         var answers: [Answer] = []
         /// The sums that added each answer up (rather than the numbers in its line), by the
@@ -48,6 +50,14 @@ enum WidgetEngine {
         var key: String { name.lowercased() }
     }
 
+    /// A number in a table's cell: the table's location, the cell, and where in its text.
+    struct TableSpot: Hashable {
+        var table: Int
+        var row: Int
+        var column: Int
+        var range: NSRange
+    }
+
     struct Highlight: Equatable {
         var range: NSRange
         /// Where each sum that saw it is.
@@ -65,7 +75,7 @@ enum WidgetEngine {
 
     /// `tables` holds the text of each table's cells, by the table's location, for sums that
     /// look in tables.
-    static func evaluate(_ s: NSString, widgets: [Widget], tables: [Int: [String]] = [:]) -> Results {
+    static func evaluate(_ s: NSString, widgets: [Widget], tables: [Int: [[String]]] = [:]) -> Results {
         var results = Results()
         guard !widgets.isEmpty else { return results }
         let sorted = widgets.sorted { $0.location < $1.location }
@@ -87,54 +97,55 @@ enum WidgetEngine {
         let codeBlocks = sorted.contains { $0.kind == .sum } ? CodeParser.fencedBlocks(s) : []
 
         var seen: [NSRange: [Int]] = [:]
+        var tableSeen: [TableSpot: [Int]] = [:]
         for widget in sorted {
             let range = sightline(of: widget, ends: ends, in: s)
             switch widget.kind {
             case .sum:
                 let options = widget.sum
-                let lines = answered.filter { answer in
-                    NSLocationInRange(answer.location, range)
-                        && !(options.ignoreCode && codeBlocks.contains { NSLocationInRange(answer.location, $0) })
-                }
-                // Each line's numbers, as the sum's options say; a math line with an answer
-                // counts as its answer, not the numbers in it.
                 var numbers: [Numbers.Found] = []
                 var loc = range.location
                 while loc < NSMaxRange(range) {
                     let para = s.paragraphRange(for: NSRange(location: loc, length: 0))
                     guard para.length > 0 else { break }
                     loc = NSMaxRange(para)
-                    if lines.contains(where: { NSIntersectionRange($0.line, para).length > 0 }) { continue }
                     if options.ignoreCode, codeBlocks.contains(where: { NSLocationInRange(para.location, $0) }) { continue }
                     let prefix = LineParser.parse(s, paragraphRange: para)
-                    numbers += sumNumbers(in: s, line: prefix.contentRange, options: options)
+                    // A math answer is a number at the end of its line, like any other.
+                    let answer = answered.first { NSLocationInRange($0.location, para) }
+                    var found = sumNumbers(in: s, line: prefix.contentRange, options: options, endsWithNumber: answer != nil)
+                    for number in found { seen[number.range, default: []].append(widget.location) }
+                    if let answer {
+                        results.answerSums[answer.location, default: []].append(widget.location)
+                        let value = answer.value ?? 0
+                        let written = Numbers.format(value)
+                        let decimals = written.firstIndex(of: ".").map { written.distance(from: $0, to: written.endIndex) - 1 } ?? 0
+                        found.append(Numbers.Found(range: NSRange(location: answer.location, length: 0), value: value, decimals: decimals))
+                    }
+                    numbers += found
                 }
-                for number in numbers where number.range.location != NSNotFound { seen[number.range, default: []].append(widget.location) }
                 // Tables' cells, when the sum looks in them.
                 if !options.ignoreTables {
-                    for (location, cells) in tables where NSLocationInRange(location, range) {
-                        for cell in cells {
-                            let text = cell as NSString
-                            var at = 0
-                            while at < text.length {
-                                let line = text.lineRange(for: NSRange(location: at, length: 0))
-                                at = NSMaxRange(line)
-                                var content = line
-                                while content.length > 0, let last = text.substring(with: NSRange(location: NSMaxRange(content) - 1, length: 1)).unicodeScalars.first,
-                                      CharacterSet.newlines.contains(last) || last == "\u{2028}" { content.length -= 1 }
-                                numbers += sumNumbers(in: text, line: content, options: options).map {
-                                    Numbers.Found(range: NSRange(location: NSNotFound, length: 0), value: $0.value, decimals: $0.decimals)
+                    for (location, rows) in tables where NSLocationInRange(location, range) {
+                        for (r, row) in rows.enumerated() {
+                            for (c, cell) in row.enumerated() {
+                                let text = cell as NSString
+                                var at = 0
+                                while at < text.length {
+                                    let line = text.lineRange(for: NSRange(location: at, length: 0))
+                                    at = NSMaxRange(line)
+                                    var content = line
+                                    while content.length > 0, let last = UnicodeScalar(text.character(at: NSMaxRange(content) - 1)),
+                                          CharacterSet.newlines.contains(last) || last.value == 0x2028 { content.length -= 1 }
+                                    for number in sumNumbers(in: text, line: content, options: options) {
+                                        numbers.append(number)
+                                        tableSeen[TableSpot(table: location, row: r, column: c, range: number.range), default: []]
+                                            .append(widget.location)
+                                    }
                                 }
                             }
                         }
                     }
-                }
-                for answer in lines {
-                    results.answerSums[answer.location, default: []].append(widget.location)
-                    let value = answer.value ?? 0
-                    let written = Numbers.format(value)
-                    let decimals = written.firstIndex(of: ".").map { written.distance(from: $0, to: written.endIndex) - 1 } ?? 0
-                    numbers.append(Numbers.Found(range: NSRange(location: answer.location, length: 0), value: value, decimals: decimals))
                 }
                 results.values[widget.location] = Numbers.formatSum(numbers)
             case .wc:
@@ -146,6 +157,7 @@ enum WidgetEngine {
         }
         results.highlights = seen.map { Highlight(range: $0.key, sums: $0.value) }
             .sorted { $0.range.location < $1.range.location }
+        results.tableHighlights = tableSeen
         results.answers.sort { $0.location < $1.location }
         // Two math areas can see the same line.
         var termsSeen = Set<Int>()
@@ -156,9 +168,12 @@ enum WidgetEngine {
 
     /// The numbers a sum adds up in one line's text (`line`): all of them, or only the one
     /// that ends the line, leaving out any in backticks or quotation marks as `options` say.
-    static func sumNumbers(in s: NSString, line: NSRange, options: NoteWidget.SumOptions) -> [Numbers.Found] {
+    /// `endsWithNumber` says something after the text (a math answer) ends the line instead.
+    static func sumNumbers(in s: NSString, line: NSRange, options: NoteWidget.SumOptions,
+                           endsWithNumber: Bool = false) -> [Numbers.Found] {
         var found = Numbers.find(in: s, range: line)
         if options.endOfLine {
+            if endsWithNumber { return [] }
             // Only a number with nothing after it but spaces or closing punctuation.
             guard let last = found.last else { return [] }
             let rest = s.substring(with: NSRange(location: NSMaxRange(last.range), length: NSMaxRange(line) - NSMaxRange(last.range)))
