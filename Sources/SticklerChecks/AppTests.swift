@@ -716,6 +716,12 @@ struct AppTests {
         all.window?.layoutIfNeeded()
         all.collectionView.layoutSubtreeIfNeeded()
         let row = try! require(all.collectionView.visibleItems().first?.view as? ListRowView)
+        // Clicks on a row's text are the note's, not the text's.
+        expect(!row.snippetLabel.isSelectable && !row.titleLabel.isSelectable)
+        let textPoint = row.convert(NSPoint(x: row.snippetLabel.frame.midX, y: row.snippetLabel.frame.midY), to: row.superview)
+        expect(row.hitTest(textPoint) === row)
+        let buttonPoint = row.convert(NSPoint(x: row.buttons.frame.midX, y: row.buttons.frame.midY), to: row.superview)
+        expect(row.hitTest(buttonPoint).map { $0 is NSButton || $0 === row } ?? false)
         row.mouseEntered(with: NSEvent())
         expect(row.isHovered)
         // The pointer isn't over it any more (this window isn't even the key one).

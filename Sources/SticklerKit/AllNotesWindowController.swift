@@ -1574,6 +1574,23 @@ class HoverView: NSView {
 
     /// A view reused for another note starts out without the pointer.
     func resetHover() { setPointerInside(false) }
+
+    /// Only buttons take clicks themselves; anywhere else, the click is the note's, so it
+    /// selects, drags or opens it.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let hit = super.hitTest(point) else { return nil }
+        var view: NSView? = hit
+        while let v = view, v !== self {
+            if v is NSButton { return hit }
+            view = v.superview
+        }
+        return self
+    }
+
+    /// The pointer stays an arrow over a note, text and all.
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .arrow)
+    }
 }
 
 /// A note as a card in the grid: the top of the note as it looks, on its own paper.
@@ -1866,6 +1883,8 @@ final class ListRowView: HoverView {
         titleLabel.lineBreakMode = .byTruncatingTail
         snippetLabel.font = .systemFont(ofSize: 12)
         snippetLabel.textColor = .secondaryLabelColor
+        // Text in a row can't be selected: a click anywhere on it selects the note.
+        snippetLabel.isSelectable = false
         snippetLabel.lineBreakMode = .byWordWrapping
         snippetLabel.cell?.wraps = true
         snippetLabel.cell?.truncatesLastVisibleLine = true
