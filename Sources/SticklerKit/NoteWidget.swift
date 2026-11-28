@@ -252,7 +252,7 @@ final class WidgetBlock: NSObject {
 // MARK: - Attachment and drawing
 
 /// The attachment behind each widget character. Its cell draws the widget.
-final class WidgetAttachment: NSTextAttachment {
+final class WidgetAttachment: NSTextAttachment, BlockAttachment {
     let block: WidgetBlock
 
     init(_ block: WidgetBlock) {
@@ -262,16 +262,6 @@ final class WidgetAttachment: NSTextAttachment {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    static func string(for block: WidgetBlock, attributes: [NSAttributedString.Key: Any] = [:]) -> NSMutableAttributedString {
-        let s = NSMutableAttributedString(attachment: WidgetAttachment(block))
-        if !attributes.isEmpty {
-            var attrs = attributes
-            attrs[.attachment] = s.attribute(.attachment, at: 0, effectiveRange: nil)
-            s.setAttributes(attrs, range: NSRange(location: 0, length: s.length))
-        }
-        return s
-    }
 }
 
 /// Draws a widget: a chip holding its label, what it has worked out, and an arrow showing

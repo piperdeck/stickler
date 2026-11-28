@@ -339,7 +339,7 @@ final class NumlistBlock: NSObject {
 }
 
 /// The attachment behind a numbered item's marker. Its cell draws the label.
-final class NumlistAttachment: NSTextAttachment {
+final class NumlistAttachment: NSTextAttachment, BlockAttachment {
     let block: NumlistBlock
 
     init(_ block: NumlistBlock) {

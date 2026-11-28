@@ -164,16 +164,8 @@ extension NoteTextView {
 extension NoteTextView {
     /// The tag drawn under `point` (in view coordinates), with its character index.
     func tag(at point: NSPoint) -> (Int, TagAttachment)? {
-        guard ownedStorage.length > 0, let container = textContainer else { return nil }
-        let p = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
-        let glyph = noteLayoutManager.glyphIndex(for: p, in: container, fractionOfDistanceThroughGlyph: nil)
-        guard glyph < noteLayoutManager.numberOfGlyphs else { return nil }
-        let index = noteLayoutManager.characterIndexForGlyph(at: glyph)
-        guard index < ownedStorage.length,
-              let attachment = ownedStorage.attribute(.attachment, at: index, effectiveRange: nil) as? TagAttachment
-        else { return nil }
-        let rect = noteLayoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container)
-        return rect.contains(p) ? (index, attachment) : nil
+        guard let hit = attachment(TagAttachment.self, at: point), hit.rect.contains(point) else { return nil }
+        return (hit.index, hit.attachment)
     }
 
     /// Where each tag with the key `key` is, last first.

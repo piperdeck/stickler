@@ -83,15 +83,7 @@ extension NoteTextView {
     // MARK: Working out what widgets show
 
     /// Every widget in the note, with its location.
-    var widgetAttachments: [(Int, WidgetAttachment)] {
-        var found: [(Int, WidgetAttachment)] = []
-        ownedStorage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: ownedStorage.length),
-                                        options: []) { value, range, _ in
-            guard let attachment = value as? WidgetAttachment else { return }
-            for i in 0..<range.length { found.append((range.location + i, attachment)) }
-        }
-        return found
-    }
+    var widgetAttachments: [(location: Int, attachment: WidgetAttachment)] { ownedStorage.attachments(WidgetAttachment.self) }
 
     /// Recomputes sums, word counts and answers, and the highlights on the numbers sums see.
     /// Runs after every edit, since a widget can see the whole note.
@@ -278,37 +270,23 @@ extension NoteTextView {
 
     /// The widget whose direction arrow is under `point` (view coordinates), if there is one.
     func widgetArrow(at point: NSPoint) -> Int? {
-        guard ownedStorage.length > 0, let container = textContainer else { return nil }
-        let p = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
-        let glyph = noteLayoutManager.glyphIndex(for: p, in: container, fractionOfDistanceThroughGlyph: nil)
-        guard glyph < noteLayoutManager.numberOfGlyphs else { return nil }
-        let index = noteLayoutManager.characterIndexForGlyph(at: glyph)
-        guard index < ownedStorage.length,
-              let attachment = ownedStorage.attribute(.attachment, at: index, effectiveRange: nil) as? WidgetAttachment,
-              let cell = attachment.attachmentCell as? WidgetCell else { return nil }
-        let line = rect(forCharacterAt: index)
-        let size = noteLayoutManager.attachmentSize(forGlyphAt: glyph)
-        let font = WidgetCell.font(at: index, in: noteLayoutManager)
+        guard let hit = attachment(WidgetAttachment.self, at: point),
+              let cell = hit.attachment.attachmentCell as? WidgetCell else { return nil }
+        let line = hit.rect
+        let size = noteLayoutManager.attachmentSize(forGlyphAt: hit.glyph)
+        let font = WidgetCell.font(at: hit.index, in: noteLayoutManager)
         let chip = NSRect(x: line.minX, y: line.minY, width: size.width, height: line.height)
         guard let arrow = cell.arrowRect(inCell: chip, font: font) else { return nil }
         let target = NSRect(x: arrow.minX - 4, y: line.minY, width: chip.maxX - arrow.minX + 4, height: line.height)
-        return target.contains(point) ? index : nil
+        return target.contains(point) ? hit.index : nil
     }
 
     /// The widget chip under `point` (view coordinates), with the chip's rect, if there is one.
     func widgetChip(at point: NSPoint) -> (index: Int, block: WidgetBlock, rect: NSRect)? {
-        guard ownedStorage.length > 0, let container = textContainer else { return nil }
-        let p = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
-        let glyph = noteLayoutManager.glyphIndex(for: p, in: container, fractionOfDistanceThroughGlyph: nil)
-        guard glyph < noteLayoutManager.numberOfGlyphs else { return nil }
-        let index = noteLayoutManager.characterIndexForGlyph(at: glyph)
-        guard index < ownedStorage.length,
-              let attachment = ownedStorage.attribute(.attachment, at: index, effectiveRange: nil) as? WidgetAttachment
-        else { return nil }
-        let line = rect(forCharacterAt: index)
-        let size = noteLayoutManager.attachmentSize(forGlyphAt: glyph)
-        let chip = NSRect(x: line.minX, y: line.minY, width: size.width, height: line.height)
-        return chip.contains(point) ? (index, attachment.block, chip) : nil
+        guard let hit = attachment(WidgetAttachment.self, at: point) else { return nil }
+        let size = noteLayoutManager.attachmentSize(forGlyphAt: hit.glyph)
+        let chip = NSRect(x: hit.rect.minX, y: hit.rect.minY, width: size.width, height: hit.rect.height)
+        return chip.contains(point) ? (hit.index, hit.attachment.block, chip) : nil
     }
 
     /// Where the `:toc` at `index` is drawn, in view coordinates. (An attachment glyph's

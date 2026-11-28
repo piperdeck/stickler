@@ -4,15 +4,7 @@ extension NoteTextView {
     // MARK: Finding tables
 
     /// Every table in the note, with its location.
-    var tableAttachments: [(Int, TableAttachment)] {
-        var found: [(Int, TableAttachment)] = []
-        ownedStorage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: ownedStorage.length),
-                                        options: []) { value, range, _ in
-            guard let attachment = value as? TableAttachment else { return }
-            for i in 0..<range.length { found.append((range.location + i, attachment)) }
-        }
-        return found
-    }
+    var tableAttachments: [(location: Int, attachment: TableAttachment)] { ownedStorage.attachments(TableAttachment.self) }
 
     func location(of block: TableBlock) -> Int? {
         tableAttachments.first { $0.1.block === block }?.0

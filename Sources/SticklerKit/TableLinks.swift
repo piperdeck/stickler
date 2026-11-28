@@ -353,14 +353,7 @@ extension TableCellEditor {
     }
 
     /// The character index of `chip`, if it's still in the cell's text.
-    func location(of chip: LinkChip) -> Int? {
-        guard let storage = textStorage else { return nil }
-        var found: Int?
-        storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length), options: []) { value, range, stop in
-            if (value as? LinkChipAttachment)?.chip === chip { found = range.location; stop.pointee = true }
-        }
-        return found
-    }
+    func location(of chip: LinkChip) -> Int? { textStorage?.location(of: LinkChipAttachment.self) { $0.chip === chip } }
 
     /// The chip under `point` (in the editor's coordinates), with its character index.
     func chip(at point: NSPoint) -> (Int, LinkChipAttachment)? {

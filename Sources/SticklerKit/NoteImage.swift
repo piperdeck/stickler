@@ -519,7 +519,7 @@ final class ImageAnimation {
 
 /// The attachment behind each image character. Its cell draws the image as a block across
 /// the whole line, so the image never shares a line with text.
-final class ImageAttachment: NSTextAttachment {
+final class ImageAttachment: NSTextAttachment, BlockAttachment {
     let block: ImageBlock
 
     init(_ block: ImageBlock) {
@@ -529,16 +529,6 @@ final class ImageAttachment: NSTextAttachment {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    static func string(for block: ImageBlock, attributes: [NSAttributedString.Key: Any] = [:]) -> NSMutableAttributedString {
-        let s = NSMutableAttributedString(attachment: ImageAttachment(block))
-        if !attributes.isEmpty {
-            var attrs = attributes
-            attrs[.attachment] = s.attribute(.attachment, at: 0, effectiveRange: nil)
-            s.setAttributes(attrs, range: NSRange(location: 0, length: s.length))
-        }
-        return s
-    }
 }
 
 final class ImageCell: NSTextAttachmentCell {

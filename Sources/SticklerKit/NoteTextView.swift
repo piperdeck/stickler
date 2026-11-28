@@ -2302,18 +2302,26 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         return sel.length == 0 ? isCaretInCode : !codeRanges(overlapping: sel).isEmpty
     }
 
-    /// The chip drawn under `point` (in view coordinates), with its character index.
-    func chip(at point: NSPoint) -> (Int, LinkChipAttachment)? {
+    /// The attachment of type `A` whose character is under `point` (view coordinates): its
+    /// character and glyph index, and the rect of its glyph, in view coordinates. It may be
+    /// smaller than that rect: callers check what's really been hit.
+    func attachment<A: NSTextAttachment>(_: A.Type, at point: NSPoint) -> (index: Int, glyph: Int, attachment: A, rect: NSRect)? {
         guard ownedStorage.length > 0, let container = textContainer else { return nil }
         let p = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
         let glyph = noteLayoutManager.glyphIndex(for: p, in: container, fractionOfDistanceThroughGlyph: nil)
         guard glyph < noteLayoutManager.numberOfGlyphs else { return nil }
         let index = noteLayoutManager.characterIndexForGlyph(at: glyph)
         guard index < ownedStorage.length,
-              let attachment = ownedStorage.attribute(.attachment, at: index, effectiveRange: nil) as? LinkChipAttachment
-        else { return nil }
+              let attachment = ownedStorage.attribute(.attachment, at: index, effectiveRange: nil) as? A else { return nil }
         let rect = noteLayoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container)
-        return rect.contains(p) ? (index, attachment) : nil
+            .offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
+        return (index, glyph, attachment, rect)
+    }
+
+    /// The chip drawn under `point` (in view coordinates), with its character index.
+    func chip(at point: NSPoint) -> (Int, LinkChipAttachment)? {
+        guard let hit = attachment(LinkChipAttachment.self, at: point), hit.rect.contains(point) else { return nil }
+        return (hit.index, hit.attachment)
     }
 
     /// Where the character at `index` is drawn, in view coordinates.
@@ -2325,14 +2333,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     }
 
     /// The character index of `chip`, if it's still in the text.
-    func location(of chip: LinkChip) -> Int? {
-        var found: Int?
-        ownedStorage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: ownedStorage.length),
-                                        options: []) { value, range, stop in
-            if (value as? LinkChipAttachment)?.chip === chip { found = range.location; stop.pointee = true }
-        }
-        return found
-    }
+    func location(of chip: LinkChip) -> Int? { ownedStorage.location(of: LinkChipAttachment.self) { $0.chip === chip } }
 
     private func redraw(_ chip: LinkChip, relayout: Bool) {
         guard let index = location(of: chip) else { return }
@@ -2522,19 +2523,11 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
     /// The image (or the edge of one) under `point`, in view coordinates.
     func image(at point: NSPoint) -> ImageHit? {
-        guard ownedStorage.length > 0, let container = textContainer else { return nil }
-        let p = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
-        let glyph = noteLayoutManager.glyphIndex(for: p, in: container, fractionOfDistanceThroughGlyph: nil)
-        guard glyph < noteLayoutManager.numberOfGlyphs else { return nil }
-        let index = noteLayoutManager.characterIndexForGlyph(at: glyph)
-        guard index < ownedStorage.length,
-              let attachment = ownedStorage.attribute(.attachment, at: index, effectiveRange: nil) as? ImageAttachment
-        else { return nil }
-        let cell = rect(forCharacterAt: index)
-        let rect = attachment.block.imageRect(inCell: cell)
+        guard let hit = attachment(ImageAttachment.self, at: point) else { return nil }
+        let rect = hit.attachment.block.imageRect(inCell: hit.rect)
         let edge = ImageEdge.at(point, of: rect)
         guard edge != nil || rect.contains(point) else { return nil }
-        return ImageHit(index: index, attachment: attachment, rect: rect, cell: cell, edge: edge)
+        return ImageHit(index: hit.index, attachment: hit.attachment, rect: rect, cell: hit.rect, edge: edge)
     }
 
     /// The image that is the whole selection, if one is.
@@ -2546,14 +2539,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         return (sel.location, attachment)
     }
 
-    func location(of attachment: ImageAttachment) -> Int? {
-        var found: Int?
-        ownedStorage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: ownedStorage.length),
-                                        options: []) { value, range, stop in
-            if value as? ImageAttachment === attachment { found = range.location; stop.pointee = true }
-        }
-        return found
-    }
+    func location(of attachment: ImageAttachment) -> Int? { ownedStorage.location(of: attachment) }
 
     /// A click on an image selects it, a double-click makes it fill the note's width, and
     /// dragging an edge or corner sets its maximum width.
@@ -2821,14 +2807,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     }
 
     /// The images in `s`, in order.
-    static func imageBlocks(in s: NSAttributedString) -> [ImageBlock] {
-        var blocks: [ImageBlock] = []
-        s.enumerateAttribute(.attachment, in: NSRange(location: 0, length: s.length), options: []) { value, range, _ in
-            guard let block = (value as? ImageAttachment)?.block else { return }
-            blocks.append(contentsOf: Array(repeating: block, count: range.length))
-        }
-        return blocks
-    }
+    static func imageBlocks(in s: NSAttributedString) -> [ImageBlock] { s.attachments(ImageAttachment.self).map(\.attachment.block) }
 
     /// Whether `s` is images and nothing else but whitespace.
     static func isOnlyImages(_ s: NSAttributedString) -> Bool {
@@ -2887,15 +2866,10 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         }
     }
 
-    /// Whether `s` holds images or tables, which sit on lines of their own.
-    private func containsImages(_ s: NSAttributedString) -> Bool {
-        !NoteDocument.images(in: s).isEmpty || !NoteDocument.tables(in: s).isEmpty
-    }
-
     /// What to take away when `range` is moved somewhere else. Lines of images go whole: a
     /// selection of whole lines takes its line break too (the one before it, on the last line).
     private func removalRange(for range: NSRange) -> NSRange {
-        guard containsImages(ownedStorage.attributedSubstring(from: range)) else { return range }
+        guard ownedStorage.attributedSubstring(from: range).holdsLineObjects else { return range }
         let end = NSMaxRange(range)
         let startsLine = range.location == 0 || ns.character(at: range.location - 1) == 0x0A
         guard startsLine, end == ns.length || ns.character(at: end) == 0x0A || ns.character(at: end - 1) == 0x0A else {
@@ -2910,7 +2884,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     /// paragraphs (`target` is the start of one), as whole lines.
     private func insertDropped(_ fragment: NSMutableAttributedString, at target: Int, actionName: String) {
         let target = min(target, ns.length)
-        if containsImages(fragment) {
+        if fragment.holdsLineObjects {
             let attrs = attributesForInsertion(at: NSRange(location: target, length: 0))
             if !fragment.string.hasSuffix("\n") { fragment.append(NSAttributedString(string: "\n", attributes: attrs)) }
             if target == ns.length, ns.length > 0, ns.character(at: ns.length - 1) != 0x0A {
@@ -3131,7 +3105,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         guard isEditable else { return nil }
         let point = convert(info.draggingLocation, from: nil)
         if let fragment = draggedFragment(info) {
-            if containsImages(fragment) { return dropSlot(at: point).map(DropTarget.gap) }
+            if fragment.holdsLineObjects { return dropSlot(at: point).map(DropTarget.gap) }
             let index = characterIndexForInsertion(at: point)
             if info.draggingSource as? NoteTextView === self, let original = dragSource,
                index > original.range.location, index < NSMaxRange(original.range) {

@@ -49,7 +49,7 @@ final class DoneBlock: NSObject {
 }
 
 /// The attachment behind a Done section's header line.
-final class DoneAttachment: NSTextAttachment {
+final class DoneAttachment: NSTextAttachment, BlockAttachment {
     let block: DoneBlock
 
     init(_ block: DoneBlock = DoneBlock()) {
@@ -59,12 +59,6 @@ final class DoneAttachment: NSTextAttachment {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    static func string(for block: DoneBlock = DoneBlock(), attributes: [NSAttributedString.Key: Any] = [:]) -> NSMutableAttributedString {
-        var attrs = attributes
-        attrs[.attachment] = DoneAttachment(block)
-        return NSMutableAttributedString(string: "\u{FFFC}", attributes: attrs)
-    }
 }
 
 /// Draws a Done section's header across its line: "Done" and how many items it holds, and,
@@ -185,7 +179,7 @@ final class CopyBlock: NSObject {
     }
 }
 
-final class CopyAttachment: NSTextAttachment {
+final class CopyAttachment: NSTextAttachment, BlockAttachment {
     let block: CopyBlock
 
     init(_ block: CopyBlock) {
@@ -195,12 +189,6 @@ final class CopyAttachment: NSTextAttachment {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    static func string(for block: CopyBlock, attributes: [NSAttributedString.Key: Any] = [:]) -> NSMutableAttributedString {
-        var attrs = attributes
-        attrs[.attachment] = CopyAttachment(block)
-        return NSMutableAttributedString(string: "\u{FFFC}", attributes: attrs)
-    }
 }
 
 /// Draws a copy's text, faded like a checked item's, wrapping onto more lines as its item does.
@@ -514,7 +502,7 @@ enum SmartChecklists {
 
     static func headerLine(indent: Int, attributes attrs: [NSAttributedString.Key: Any]) -> NSMutableAttributedString {
         let s = NSMutableAttributedString(string: String(repeating: "\t", count: indent), attributes: attrs)
-        s.append(DoneAttachment.string(attributes: attrs))
+        s.append(DoneAttachment.string(for: DoneBlock(), attributes: attrs))
         s.append(NSAttributedString(string: "\n", attributes: attrs))
         // A new Done section starts collapsed.
         s.addAttribute(.stCollapsed, value: true, range: NSRange(location: 0, length: s.length))

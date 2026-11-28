@@ -582,14 +582,7 @@ extension NoteTextView {
     @discardableResult
     func pasteAtCursors(from pboard: NSPasteboard) -> Bool {
         guard isEditable, let (incoming, firstChips) = pastedText(from: pboard) else { return false }
-        let hasBlocks = { (s: NSAttributedString) -> Bool in
-            var found = false
-            s.enumerateAttribute(.attachment, in: NSRange(location: 0, length: s.length)) { value, _, stop in
-                if value is ImageAttachment || value is TableAttachment { found = true; stop.pointee = true }
-            }
-            return found
-        }
-        guard !hasBlocks(incoming) else { return false }
+        guard !incoming.holdsLineObjects else { return false }
         let (cursors, primary) = cursorsWithPrimary()
         let text = incoming.string as NSString
         // The lines, without a final line break.

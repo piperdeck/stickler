@@ -184,7 +184,7 @@ final class StampBlock: NSObject {
 // MARK: - Attachment and drawing
 
 /// The attachment behind each stamp character. Its cell draws the stamp.
-final class StampAttachment: NSTextAttachment {
+final class StampAttachment: NSTextAttachment, BlockAttachment {
     let block: StampBlock
 
     init(_ block: StampBlock) {
@@ -194,16 +194,6 @@ final class StampAttachment: NSTextAttachment {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    static func string(for block: StampBlock, attributes: [NSAttributedString.Key: Any] = [:]) -> NSMutableAttributedString {
-        let s = NSMutableAttributedString(attachment: StampAttachment(block))
-        if !attributes.isEmpty {
-            var attrs = attributes
-            attrs[.attachment] = s.attribute(.attachment, at: 0, effectiveRange: nil)
-            s.setAttributes(attrs, range: NSRange(location: 0, length: s.length))
-        }
-        return s
-    }
 }
 
 /// Draws a stamp: a rounded chip holding a clock or calendar and the date, sized to the text

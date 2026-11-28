@@ -186,8 +186,9 @@ enum LinkMetadata {
 // MARK: - Attachment and drawing
 
 /// The attachment behind each chip character. Its cell draws the chip.
-final class LinkChipAttachment: NSTextAttachment {
+final class LinkChipAttachment: NSTextAttachment, BlockAttachment {
     let chip: LinkChip
+    var block: LinkChip { chip }
 
     init(_ chip: LinkChip) {
         self.chip = chip
@@ -199,16 +200,6 @@ final class LinkChipAttachment: NSTextAttachment {
 
     /// A fresh attachment with a copy of this chip, so edits can be undone.
     func copyOfChip() -> LinkChip { LinkChip(url: chip.url, title: chip.title, icon: chip.icon) }
-
-    static func string(for chip: LinkChip, attributes: [NSAttributedString.Key: Any] = [:]) -> NSMutableAttributedString {
-        let s = NSMutableAttributedString(attachment: LinkChipAttachment(chip))
-        if !attributes.isEmpty {
-            var attrs = attributes
-            attrs[.attachment] = s.attribute(.attachment, at: 0, effectiveRange: nil)
-            s.setAttributes(attrs, range: NSRange(location: 0, length: s.length))
-        }
-        return s
-    }
 }
 
 /// Draws a chip — a rounded button holding the icon and the title — sized to the text around it.

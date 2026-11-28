@@ -132,16 +132,10 @@ extension NoteTextView {
 
     /// The numbered item whose label is under `point` (view coordinates), with the label's rect.
     func numlistLabel(at point: NSPoint) -> (index: Int, rect: NSRect)? {
-        guard ownedStorage.length > 0, let container = textContainer else { return nil }
-        let p = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
-        let glyph = noteLayoutManager.glyphIndex(for: p, in: container, fractionOfDistanceThroughGlyph: nil)
-        guard glyph < noteLayoutManager.numberOfGlyphs else { return nil }
-        let index = noteLayoutManager.characterIndexForGlyph(at: glyph)
-        guard index < ownedStorage.length, !noteLayoutManager.isFolded(index),
-              let attachment = ownedStorage.attribute(.attachment, at: index, effectiveRange: nil) as? NumlistAttachment,
-              let cell = attachment.attachmentCell as? NumlistCell,
-              let box = numlistBox(at: index, cell: cell) else { return nil }
-        return box.insetBy(dx: -3, dy: -3).contains(point) ? (index, box) : nil
+        guard let hit = attachment(NumlistAttachment.self, at: point), !noteLayoutManager.isFolded(hit.index),
+              let cell = hit.attachment.attachmentCell as? NumlistCell,
+              let box = numlistBox(at: hit.index, cell: cell) else { return nil }
+        return box.insetBy(dx: -3, dy: -3).contains(point) ? (hit.index, box) : nil
     }
 
     /// The label's box of the numbered item at `index`, in view coordinates.

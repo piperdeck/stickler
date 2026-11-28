@@ -118,11 +118,7 @@ enum NoteHTML {
             headings = Dictionary(headingList.map { ($0.location, $0) }, uniquingKeysWith: { a, _ in a })
             tags = TagParser.allSpans(ns)
 
-            var found: [(Int, WidgetBlock)] = []
-            s.enumerateAttribute(.attachment, in: NSRange(location: 0, length: s.length), options: []) { value, range, _ in
-                guard let block = (value as? WidgetAttachment)?.block else { return }
-                for i in 0..<range.length { found.append((range.location + i, block)) }
-            }
+            let found = s.attachments(WidgetAttachment.self).map { ($0.location, $0.attachment.block) }
             let results = WidgetEngine.evaluate(ns, widgets: found.map {
                 WidgetEngine.Widget(location: $0.0, kind: $0.1.kind, direction: $0.1.direction,
                                     count: $0.1.count, math: $0.1.math, sum: $0.1.sum)

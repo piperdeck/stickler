@@ -333,10 +333,7 @@ extension NoteTextView {
         attrs[.stItalic] = nil
         attrs[.attachment] = nil
         let newline = NSAttributedString(string: "\n", attributes: attrs)
-        var hasBlocks = false
-        entry.enumerateAttribute(.attachment, in: NSRange(location: 0, length: entry.length), options: []) { value, _, stop in
-            if value is ImageAttachment || value is TableAttachment { hasBlocks = true; stop.pointee = true }
-        }
+        let hasBlocks = entry.holdsLineObjects
 
         let range: NSRange
         let replacement = NSMutableAttributedString()
