@@ -2,7 +2,8 @@ import Foundation
 
 /// Finds `#tags` in text: a `#` straight after the start of a line, a space or an opening
 /// bracket or quote, followed by letters, digits, `_` and `-`, with at least one letter
-/// (so `#1` and `issue #42` aren't tags). `# ` with a space is a heading, never a tag, and
+/// (so `#1` and `issue #42` aren't tags). Tags can also sit right next to each other with
+/// nothing between them: `#one#two` is two tags. `# ` with a space is a heading, never a tag, and
 /// nothing in code is a tag. In a saved note a tag is this text; in the editor it's a single
 /// object (`TagAttachment`), made from the text as it's loaded, pasted or typed.
 public enum TagParser {
@@ -25,9 +26,11 @@ public enum TagParser {
         return location == lineStart || canPrecede(s.character(at: location - 1))
     }
 
-    /// The tag whose `#` is at `location`, or nil. A trailing `-` isn't part of it.
-    static func tag(_ s: NSString, at location: Int, lineStart: Int, end: Int) -> NSRange? {
-        guard canStart(s, at: location, lineStart: lineStart) else { return nil }
+    /// The tag whose `#` is at `location`, or nil. A trailing `-` isn't part of it. A `#` that
+    /// comes straight `afterTag` can start one whatever it follows.
+    static func tag(_ s: NSString, at location: Int, lineStart: Int, end: Int, afterTag: Bool = false) -> NSRange? {
+        guard afterTag ? (location < s.length && s.character(at: location) == 0x23) : canStart(s, at: location, lineStart: lineStart)
+        else { return nil }
         var i = location + 1
         while i < end, isNameCharacter(s.character(at: i)) { i += 1 }
         while i > location + 1, s.character(at: i - 1) == 0x2D { i -= 1 }
@@ -37,9 +40,12 @@ public enum TagParser {
     }
 
     /// The tags in `range` (one paragraph's text, not in a code block), `#` included,
-    /// skipping inline code spans.
-    public static func spans(_ s: NSString, in range: NSRange, skipping code: [NSRange] = []) -> [NSRange] {
+    /// skipping inline code spans. `isTag` says whether the character at an index is already
+    /// a tag (in the editor, where a tag is one character), so a `#` right after it starts another.
+    public static func spans(_ s: NSString, in range: NSRange, skipping code: [NSRange] = [],
+                             isTag: ((Int) -> Bool)? = nil) -> [NSRange] {
         var spans: [NSRange] = []
+        var lastEnd = -1
         var i = range.location
         let end = NSMaxRange(range)
         while i < end {
@@ -47,10 +53,12 @@ public enum TagParser {
                 i = NSMaxRange(span)
                 continue
             }
-            if let tag = tag(s, at: i, lineStart: range.location, end: end),
+            let afterTag = i == lastEnd || (i > range.location && isTag?(i - 1) == true)
+            if let tag = tag(s, at: i, lineStart: range.location, end: end, afterTag: afterTag),
                !code.contains(where: { NSIntersectionRange($0, tag).length > 0 }) {
                 spans.append(tag)
                 i = NSMaxRange(tag)
+                lastEnd = i
             } else {
                 i += 1
             }
@@ -60,7 +68,8 @@ public enum TagParser {
 
     /// The tags in the paragraphs `range` touches, `#` included, skipping inline code and any
     /// paragraph `inCodeBlock` says is in a code block.
-    static func spans(_ ns: NSString, inParagraphsOf range: NSRange, inCodeBlock: (NSRange) -> Bool) -> [NSRange] {
+    static func spans(_ ns: NSString, inParagraphsOf range: NSRange, isTag: ((Int) -> Bool)? = nil,
+                      inCodeBlock: (NSRange) -> Bool) -> [NSRange] {
         guard ns.length > 0 else { return [] }
         let start = min(range.location, ns.length)
         let all = ns.paragraphRange(for: NSRange(location: start, length: min(range.length, ns.length - start)))
@@ -72,7 +81,7 @@ public enum TagParser {
             loc = NSMaxRange(para)
             guard !inCodeBlock(para) else { continue }
             let prefix = LineParser.parse(ns, paragraphRange: para)
-            found += spans(ns, in: prefix.contentRange, skipping: CodeParser.inlineSpans(ns, in: prefix.contentRange))
+            found += spans(ns, in: prefix.contentRange, skipping: CodeParser.inlineSpans(ns, in: prefix.contentRange), isTag: isTag)
         }
         return found
     }
@@ -146,7 +155,7 @@ extension NoteStore {
     /// per note, most recently changed first.
     public func tagLists(excluding excluded: UUID? = nil, archivedOnly: Bool = false) -> [[String]] {
         notes.values
-            .filter { $0.id != excluded && (!archivedOnly || $0.isArchived) }
+            .filter { $0.id != excluded && !$0.isTrashed && (!archivedOnly || $0.isArchived) }
             .sorted { $0.modifiedAt > $1.modifiedAt }
             .map(\.tags)
             .filter { !$0.isEmpty }

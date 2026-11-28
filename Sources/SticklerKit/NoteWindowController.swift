@@ -180,19 +180,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
 
     /// Copies the live editor and window state into the note.
     private func syncNote() {
-        note.text = textView.plainText
-        note.bold = textView.boldSpans
-        note.italic = textView.italicSpans
-        note.strikethrough = textView.strikethroughSpans
-        note.highlights = textView.highlightSpans
-        note.links = textView.links
-        note.images = textView.images
-        note.widgets = textView.widgets
-        note.tables = textView.tables
-        note.stamps = textView.stamps
-        note.collapsed = textView.collapsedParagraphs
-        note.anchors = textView.anchors
-        note.checklist = textView.checklistMarks
+        note.takeContent(from: textView)
         note.fontSize = Double(textView.style.fontSize)
         note.font = textView.style.family
         note.frame = expandedFrame ?? note.frame
@@ -262,8 +250,9 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
 
     // MARK: Window delegate
 
+    /// Closing a note keeps it active, listed in All Notes.
     public func windowShouldClose(_ sender: NSWindow) -> Bool {
-        notes?.archive(self)
+        notes?.close(self)
         return true
     }
 
@@ -741,36 +730,45 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
             menu.addItem(entry)
         }
         menu.addItem(.separator())
-        let delete = NSMenuItem(title: "Delete Note…", action: #selector(deleteNote(_:)), keyEquivalent: "")
-        delete.target = self
+        let archive = NSMenuItem(title: "Archive", action: #selector(archiveNote(_:)), keyEquivalent: "")
+        archive.target = self
+        menu.addItem(archive)
+        let trash = NSMenuItem(title: "Move to Trash", action: #selector(moveToTrash(_:)), keyEquivalent: "")
+        trash.target = self
         // Red, like other destructive actions, in the menu's own font.
-        delete.attributedTitle = NSAttributedString(string: delete.title, attributes: [
+        trash.attributedTitle = NSAttributedString(string: trash.title, attributes: [
             .foregroundColor: NSColor.systemRed, .font: NSFont.menuFont(ofSize: 0),
         ])
-        menu.addItem(delete)
+        menu.addItem(trash)
         return menu
     }
 
-    /// The ⋯ menu's Delete Note…: asks first, then deletes the note for good (it doesn't go to the archive).
-    @objc func deleteNote(_ sender: Any?) {
-        guard let window else { return }
+    /// The Archive button, Note ▸ Archive or ⌃⌘A: closes the window and keeps the note out of
+    /// sight in the archive.
+    @objc func archiveNote(_ sender: Any?) {
         if chrome.titleField.isEditing { commitTitleEdit() }
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        let title = currentNote().title
-        alert.messageText = title.isEmpty ? "Delete this note?" : "Delete “\(String(title.prefix(40)))”?"
-        alert.informativeText = "It won’t go to the archive. This can’t be undone."
-        alert.addButton(withTitle: "Delete").hasDestructiveAction = true
-        alert.addButton(withTitle: "Cancel")
-        alert.beginSheetModal(for: window) { [weak self] response in
-            if response == .alertFirstButtonReturn { self?.deleteNotePermanently() }
-        }
+        notes?.archive([note.id])
+    }
+
+    /// The ⋯ menu's Move to Trash: closes the window and puts the note in the trash, where
+    /// it stays for 30 days.
+    @objc func moveToTrash(_ sender: Any?) {
+        if chrome.titleField.isEditing { commitTitleEdit() }
+        notes?.trash([note.id])
     }
 
     /// Deletes the note without asking: closes its window and removes its file.
     func deleteNotePermanently() {
         _ = finalNote() // cancels a pending autosave, which would otherwise write the note back
         notes?.deletePermanently([note.id])
+    }
+
+    /// Stars or unstars the note, from All Notes.
+    func setStarred(_ starred: Bool) {
+        guard note.starred != starred else { return }
+        note.starred = starred
+        syncNote()
+        if store.save(note) { isDirty = false }
     }
 
     /// Copies a link to this note, which pasted into a note becomes a chip.
@@ -1224,6 +1222,8 @@ final class NoteTitleBar: NSView {
     private var buttons: [Item: BarButton] = [:]
     let moreButton = BarButton(symbol: "ellipsis", label: "More")
     let pinButton = BarButton(symbol: "pin", label: "Pin")
+    /// Archives the note: just left of the ⋯ menu, and never moved into it.
+    let archiveButton = BarButton(symbol: "archivebox", label: "Archive")
     /// Collapses the note, or opens it for good: right of the close button, before the title,
     /// and never moved into the ⋯ menu.
     let collapseButton = BarButton(symbol: "chevron.down", label: "Collapse Note")
@@ -1254,6 +1254,10 @@ final class NoteTitleBar: NSView {
         pinButton.action = #selector(pinClicked(_:))
         collapseButton.target = self
         collapseButton.action = #selector(collapseClicked(_:))
+        archiveButton.target = self
+        archiveButton.action = #selector(archiveClicked(_:))
+        archiveButton.toolTip = "Archive (keep it out of sight in All Notes)"
+        addSubview(archiveButton)
         addSubview(moreButton)
         addSubview(pinButton)
         addSubview(collapseButton)
@@ -1286,10 +1290,14 @@ final class NoteTitleBar: NSView {
         collapseButton.frame = NSRect(x: Self.collapseButtonX, y: y, width: size.width, height: size.height)
         let dragStart = collapseButton.frame.maxX + Self.spacing
         let room = moreButton.frame.minX - Self.spacing - 4 - dragStart - Self.minimumDragWidth
-        let count = max(0, min(Item.allCases.count, Int(floor(room / step))))
+        // The archive button goes after the color button, and before the rest (it's in the ⋯ menu too).
+        let slots = max(0, Int(floor(room / step)))
+        archiveButton.isHidden = slots < 2
+        let count = max(0, min(Item.allCases.count, slots - (archiveButton.isHidden ? 0 : 1)))
         let shown = Set(Item.priority.prefix(count))
         hiddenItems = Item.visualOrder.filter { !shown.contains($0) }
-        var x = moreButton.frame.minX - Self.spacing - 4
+        archiveButton.frame = moreButton.frame.offsetBy(dx: -step, dy: 0)
+        var x = (archiveButton.isHidden ? moreButton.frame.minX : archiveButton.frame.minX) - Self.spacing - 4
         for item in Item.visualOrder.reversed() {
             let button = buttons[item]!
             button.isHidden = !shown.contains(item)
@@ -1298,7 +1306,8 @@ final class NoteTitleBar: NSView {
             button.frame = NSRect(x: x, y: y, width: size.width, height: size.height)
             x -= Self.spacing
         }
-        let freeEnd = (visibleItems.first.map { buttons[$0]!.frame.minX } ?? moreButton.frame.minX) - Self.spacing
+        let lastFixed = archiveButton.isHidden ? moreButton : archiveButton
+        let freeEnd = (visibleItems.first.map { buttons[$0]!.frame.minX } ?? lastFixed.frame.minX) - Self.spacing
         dragRegion = NSRect(x: dragStart, y: 0, width: max(0, freeEnd - dragStart), height: bounds.height)
     }
 
@@ -1362,6 +1371,10 @@ final class NoteTitleBar: NSView {
             window.makeKeyAndOrderFront(nil)
         }
         controller?.toggleCollapsed(sender)
+    }
+
+    @objc private func archiveClicked(_ sender: BarButton) {
+        controller?.archiveNote(sender)
     }
 
     @objc private func pinClicked(_ sender: BarButton) {
@@ -1538,5 +1551,25 @@ final class NoteWindow: NSWindow {
     override func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(performClose(_:)) { return true }
         return super.validateMenuItem(item)
+    }
+}
+
+extension Note {
+    /// Takes the text and everything in it (formatting, links, images, widgets, tables…) from
+    /// a text view showing the note.
+    mutating func takeContent(from textView: NoteTextView) {
+        text = textView.plainText
+        bold = textView.boldSpans
+        italic = textView.italicSpans
+        strikethrough = textView.strikethroughSpans
+        highlights = textView.highlightSpans
+        links = textView.links
+        images = textView.images
+        widgets = textView.widgets
+        tables = textView.tables
+        stamps = textView.stamps
+        collapsed = textView.collapsedParagraphs
+        anchors = textView.anchors
+        checklist = textView.checklistMarks
     }
 }

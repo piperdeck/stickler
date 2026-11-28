@@ -146,8 +146,7 @@ struct TagTests {
         expect(e.view.tagCompletion == nil)
     }
 
-    /// A `#` typed straight after a tag offers tags too, and the one chosen stays a tag of
-    /// its own once saved.
+    /// A `#` typed straight after a tag offers tags too, and the one chosen sits right next to it.
     func hashAfterATagOffersTags() {
         let e = Editor()
         e.view.otherNotesTags = { [["work", "weekend"], ["work"]] }
@@ -158,8 +157,99 @@ struct TagTests {
         expect(e.view.tagCompletion?.matches.map(\.name) == ["work", "weekend"])
         e.returnKey()
         expect(tagNames(e) == ["home", "work"])
-        expect(e.view.plainText == "a #home #work")
+        expect(e.view.plainText == "a #home#work")
         expect(TagParser.tags(in: e.view.plainText) == ["home", "work"])
+    }
+
+    /// Tags sit right next to each other: a run of them typed without spaces makes each one,
+    /// new tags included.
+    func tagsTypedBackToBack() {
+        expect(TagParser.tags(in: "#one#two#three") == ["one", "two", "three"])
+        expect(TagParser.tags(in: "a#b #1#two") == [])
+        let e = Editor()
+        e.type("#one#two#brandnew ")
+        expect(tagNames(e) == ["one", "two", "brandnew"])
+        expect(e.view.plainText == "#one#two#brandnew ")
+        // Loaded again, they're tags again.
+        let f = Editor()
+        f.view.setContent(NoteDocument.attributedString(Note(text: "#a#b end")))
+        expect(tagNames(f) == ["a", "b"])
+    }
+
+    /// Adding a tag puts it after the tags on the first line, or on a new first line.
+    func addingATagGoesOnTheFirstLine() {
+        let e = Editor()
+        e.view.setContent(NoteDocument.attributedString(Note(text: "Title #a#b\nbody")))
+        expect(e.view.addTag("new"))
+        expect(e.view.plainText == "Title #a#b#new\nbody")
+        expect(!e.view.addTag("NEW"))  // it has it already
+        let f = Editor()
+        f.view.setContent(NoteDocument.attributedString(Note(text: "# Heading\n**body** #later", bold: [Span(12, 4)])))
+        expect(f.view.addTag("new"))
+        expect(f.view.plainText == "#new\n# Heading\n**body** #later")
+        // Formatting further on moves along with the text.
+        expect(f.view.boldSpans == [Span(17, 4)])
+    }
+
+    /// Renaming or deleting a tag changes it everywhere it's used, tidying up after itself.
+    func renamingAndDeletingTags() {
+        let e = Editor()
+        e.view.setContent(NoteDocument.attributedString(Note(text: "#old\nsome #old text #Old\nend #keep #old")))
+        expect(e.view.renameTag("old", to: "fresh"))
+        expect(e.view.plainText == "#fresh\nsome #fresh text #fresh\nend #keep #fresh")
+        expect(e.view.removeTag("fresh"))
+        expect(e.view.plainText == "some text\nend #keep")
+        expect(!e.view.removeTag("nothere"))
+        // Renaming to a tag the note has already just drops the old one.
+        let f = Editor()
+        f.view.setContent(NoteDocument.attributedString(Note(text: "#a#b")))
+        expect(f.view.renameTag("a", to: "b"))
+        expect(f.view.plainText == "#b")
+    }
+
+    /// From All Notes: a tag is added to closed notes, renamed or deleted in every note, and
+    /// notes change color, open or not.
+    func allNotesTagAndColorActions() {
+        let app = AppTests()
+        defer { app.cleanUp() }
+        let notes = app.makeNotes()
+        notes.store.load()
+        let closed = Note(text: "Shopping\n• eggs #food", isOpen: false)
+        let archived = Note(text: "#food#old\nsoup", archivedAt: Date())
+        notes.store.save(closed)
+        notes.store.save(archived)
+        let open = notes.newNote()
+        app.type("Open one", into: open.textView)
+        expect(notes.addTag("todo", to: [closed.id, open.note.id]) == [closed.id, open.note.id])
+        expect(app.savedNote(closed.id)?.text == "#todo\nShopping\n• eggs #food")
+        expect(app.savedNote(open.note.id)?.text == "#todo\nOpen one")
+        // The title skips a line of nothing but tags.
+        expect(app.savedNote(closed.id)?.title == "Shopping")
+        notes.renameTag("food", to: "groceries")
+        expect(app.savedNote(closed.id)?.text == "#todo\nShopping\n• eggs #groceries")
+        expect(app.savedNote(archived.id)?.text == "#groceries#old\nsoup")
+        notes.deleteTag("todo")
+        expect(app.savedNote(closed.id)?.text == "Shopping\n• eggs #groceries")
+        expect(app.savedNote(open.note.id)?.text == "Open one")
+        notes.setColor([closed.id, open.note.id], .mint)
+        expect(app.savedNote(closed.id)?.color == .mint && app.savedNote(open.note.id)?.color == .mint)
+        expect(AllNotesWindowController.tagName("#Good-one") == "Good-one")
+        expect(AllNotesWindowController.tagName("two words") == nil && AllNotesWindowController.tagName("#42") == nil)
+    }
+
+    /// A tag's color is kept by name, ignoring case, and follows the tag when it's renamed.
+    func tagColorsFollowTheirTag() {
+        let keep = TagColors.all
+        defer { for (k, _) in TagColors.all { TagColors.set(nil, for: k) }; for (k, v) in keep { TagColors.set(v, for: k) } }
+        TagColors.set(.green, for: "Garden")
+        expect(TagColors.color(for: "garden") == .green)
+        TagColors.rename("garden", to: "yard")
+        expect(TagColors.color(for: "garden") == nil && TagColors.color(for: "YARD") == .green)
+        let menu = TagColors.menu(for: "yard")
+        func raw(_ item: NSMenuItem) -> String? { (item.representedObject as? [String])?.last }
+        expect(menu.items.first { $0.state == .on }.flatMap(raw) == "green")
+        TagColorPicker.shared.pick(menu.items.first { raw($0) == "" }!)
+        expect(TagColors.color(for: "yard") == nil)
     }
 
     func tagsInThisNoteAreOfferedToo() {
@@ -244,25 +334,6 @@ struct TagTests {
         expect(f.view.tagCompletion == nil)
     }
 
-    /// The archive's Tags menu is greyed out until an archived note has a tag.
-    func archiveTagsMenuNeedsTags() {
-        let app = AppTests()
-        defer { app.cleanUp() }
-        let notes = app.makeNotes()
-        notes.store.load()
-        notes.store.save(Note(text: "no tags here", archivedAt: Date()))
-        notes.store.save(Note(text: "open, with #work"))
-        let archive = ArchiveWindowController(store: notes.store, notes: notes)
-        archive.window?.orderFront(nil)
-        expect(!archive.isTagsMenuEnabled)
-        let tagged = Note(text: "Trip #travel", archivedAt: Date())
-        notes.store.save(tagged)
-        expect(archive.isTagsMenuEnabled)
-        notes.store.delete(tagged.id)
-        expect(!archive.isTagsMenuEnabled)
-        archive.window?.close()
-    }
-
     func storeListsTagsOfOtherNotes() {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("stickler-tags-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -298,5 +369,9 @@ let tagChecks: [(String, () throws -> Void)] = [
     ("TagTests.tagsCopyAndExportAsPlainText", { TagTests().tagsCopyAndExportAsPlainText() }),
     ("TagTests.storeListsTagsOfOtherNotes", { TagTests().storeListsTagsOfOtherNotes() }),
     ("TagTests.bareHashOffersEveryTag", { TagTests().bareHashOffersEveryTag() }),
-    ("TagTests.archiveTagsMenuNeedsTags", { TagTests().archiveTagsMenuNeedsTags() }),
+    ("TagTests.tagsTypedBackToBack", { TagTests().tagsTypedBackToBack() }),
+    ("TagTests.addingATagGoesOnTheFirstLine", { TagTests().addingATagGoesOnTheFirstLine() }),
+    ("TagTests.renamingAndDeletingTags", { TagTests().renamingAndDeletingTags() }),
+    ("TagTests.allNotesTagAndColorActions", { TagTests().allNotesTagAndColorActions() }),
+    ("TagTests.tagColorsFollowTheirTag", { TagTests().tagColorsFollowTheirTag() }),
 ]

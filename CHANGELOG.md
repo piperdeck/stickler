@@ -26,9 +26,18 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …).
 
 - A collapse chevron on an indented line sits on its thread line, the tip of an open one on the line, and the thread line leaves the same room above and below it.
 - The right-click menu starts with Format, which now holds Highlight, with its colors (and Remove Highlight) under Highlight Color just below it. Right-clicking a highlight without selecting it still recolors or removes all of it, from Format ▸ Highlight Color.
+- Closing a note (⌘W) keeps it active, listed in All Notes, rather than archiving it. The ⋯ menu's Delete Note… is now Move to Trash, and notes have an archive button in their title bar.
+- Tags sit right next to each other: `#one#two` is two tags, and a run of them can be typed without spaces. A line of nothing but tags is no longer a note's title.
 
 ### Features
 
+- The All Notes window, Stickler's new home, in place of the archive (⇧⌘A, or click Stickler in the Dock):
+  - Notes are in a window, active (closed, but listed in All Notes), archived, or in the trash, which deletes them after 30 days.
+  - A sidebar picks Active Notes, Archive or Trash, and lists their tags: click one to show only its notes (it slides to the top). Sort tags alphabetically, by most notes, by last used, or by dragging; right-click one to rename it or delete it in every note, or give it a color.
+  - A list (title with its tags beside it, as much text as fits, image thumbnails) or a grid (the top of each note as it looks, with its title and date beneath), sorted by date last modified, created or stamped, with starred notes first.
+  - Star (⌃⌘S), archive (⌃⌘A) and trash (⌘⌫) the selected notes, or drag them onto the sidebar; double-click or Return opens a note in a window. Right-click for Add Tag… (new or existing, on the note's first line) and Color. In the trash, put notes back or delete them for good.
+  - A settings cog in the sidebar's corner opens Settings.
+- Tags can have colors: click a tag in a note to pick one.
 - Highlighting, in yellow, green, blue, pink or purple, each readable on every note color in light and dark mode:
   - ⇧⌘H, Format ▸ Highlight Color, or the highlighter in the title bar (right-click it to pick a color). The last color picked is used next time.
   - Right-click anywhere in highlighted text to recolor or remove the whole highlight, without selecting it first.

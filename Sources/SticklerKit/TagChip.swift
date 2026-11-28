@@ -117,7 +117,7 @@ final class TagCell: NSTextAttachmentCell {
         let m = Self.metrics(for: font)
         let fill = rect.insetBy(dx: m.margin, dy: 0)
         let radius = min(fill.height / 2, font.pointSize * 0.4)
-        Theme.tagFill.setFill()
+        TagColors.fill(for: name).setFill()
         NSBezierPath(roundedRect: fill, xRadius: radius, yRadius: radius).fill()
 
         let label = NSMutableAttributedString(string: text, attributes: [.font: m.labelFont, .foregroundColor: textColor])

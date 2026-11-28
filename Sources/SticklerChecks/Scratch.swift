@@ -211,20 +211,43 @@ enum Scratch {
             archived("Short note\nline two\nline three", size: 16, minutesAgo: 1)
             archived((1...20).map { "long note line \($0)" }.joined(separator: "\n"), size: 14, minutesAgo: 2)
             }
-            notes.showArchive(); wait(0.8)
-            let aw = NSApp.windows.first { $0.title == "Archive" }!
-            func find(_ v: NSView) -> ArchiveTableView? { (v as? ArchiveTableView) ?? v.subviews.lazy.compactMap(find).first }
-            let table = find(aw.contentView!)!
+            notes.showAllNotes(); wait(0.8)
+            let aw = NSApp.windows.first { $0.title == "All Notes" }!
+            notes.allNotes?.setSection(.archive); wait(0.6)
             if args.contains("small") { aw.setContentSize(NSSize(width: 700, height: 360)) }
-            table.selectRowIndexes([1], byExtendingSelection: false); wait(0.6)
-            if args.contains("scroll") {
-                func findTV(_ v: NSView) -> NoteTextView? { (v as? NoteTextView) ?? v.subviews.lazy.compactMap(findTV).first }
-                let tv = findTV(aw.contentView!)!
-                tv.scrollToEndOfDocument(nil); wait(0.6)
-                shot(aw, out + "/archive-before.png")
-            }
-            table.selectRowIndexes([0], byExtendingSelection: false); wait(0.6)
             shot(aw, out + "/archive.png")
+        case "allnotes":
+            c.window?.close()
+            let now = Date()
+            let samples: [(String, NoteColor, Bool, Double)] = [
+                ("# Groceries #home\n• eggs\n• flour\n• oat milk\n[ ] call the bakery", .yellow, true, 1),
+                ("Trip to Lisbon #travel\nFlights booked for March. Hotel near Alfama.\n[x] passport\n[ ] adapters", .mint, false, 5),
+                ("Book list #reading #home\n• The Overstory\n• Piranesi\n• Klara and the Sun", .blossom, false, 30),
+                ("Standup notes #work\nShipped the export pipeline. Next: All Notes window.", .fog, true, 90),
+                ("Wifi password\nguest network: lakehouse-2024", .peach, false, 600),
+                ("Ideas\n## Garden #garden\nTomatoes along the south fence\n## Kitchen\nNew shelf", .sage, false, 3000),
+                ("#home#work#urgent\nPay the electricity bill before Friday, and ask about the new tariff. The old one ends this month and the letter said something about smart meters too.", .coral, false, 4000),
+            ]
+            for (text, color, starred, minutes) in samples {
+                notes.store.save(Note(text: text, color: color, modifiedAt: now.addingTimeInterval(-minutes * 60), isOpen: false, starred: starred))
+            }
+            TagColors.set(.green, for: "home"); TagColors.set(.orange, for: "urgent")
+            defer { TagColors.set(nil, for: "home"); TagColors.set(nil, for: "urgent") }
+            if let appearance = args.dropFirst(2).first, appearance == "dark" { NSApp.appearance = NSAppearance(named: .darkAqua) }
+            notes.showAllNotes(); wait(1.0)
+            let aw = NSApp.windows.first { $0.title == "All Notes" }!
+            aw.setContentSize(NSSize(width: 960, height: 620)); wait(0.5)
+            notes.allNotes?.setLayout(.grid); wait(0.6)
+            shot(aw, out + "/allnotes-grid.png")
+            notes.allNotes?.setLayout(.list); wait(0.6)
+            shot(aw, out + "/allnotes-list.png")
+            notes.allNotes?.selectTag("home"); wait(0.6)
+            shot(aw, out + "/allnotes-tag.png")
+            notes.allNotes?.selectTag(nil)
+            notes.allNotes?.setSection(.trash); wait(0.6)
+            shot(aw, out + "/allnotes-trash.png")
+            notes.allNotes?.setSection(.active)
+            notes.allNotes?.setLayout(.grid)
         case "redraw":
             NSApp.mainMenu = MainMenu.build()
             func key(_ code: UInt16, _ chars: String, _ flags: NSEvent.ModifierFlags) {

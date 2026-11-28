@@ -63,8 +63,35 @@ public final class NoteStore {
         }
     }
 
+    /// Notes with a window of their own, oldest change first.
     public var openNotes: [Note] {
-        notes.values.filter { !$0.isArchived }.sorted { $0.modifiedAt < $1.modifiedAt }
+        notes.values.filter { $0.state == .windowed }.sorted { $0.modifiedAt < $1.modifiedAt }
+    }
+
+    /// Active notes, with a window or without one, most recently changed first.
+    public var activeNotes: [Note] {
+        notes.values.filter(\.isActive).sorted { $0.modifiedAt > $1.modifiedAt }
+    }
+
+    public var trashedNotes: [Note] {
+        notes.values.filter(\.isTrashed).sorted { ($0.trashedAt ?? .distantPast) > ($1.trashedAt ?? .distantPast) }
+    }
+
+    /// Notes in `state`; `.active` includes the windowed ones.
+    public func notes(in state: Note.State) -> [Note] {
+        switch state {
+        case .windowed, .active: return activeNotes
+        case .archived: return archivedNotes
+        case .trashed: return trashedNotes
+        }
+    }
+
+    /// Deletes the notes that have been in the trash for `Note.trashDays` days. Returns their ids.
+    @discardableResult
+    public func purgeTrash(now: Date = Date()) -> [UUID] {
+        let expired = notes.values.filter { ($0.purgeDate ?? .distantFuture) <= now }.map(\.id)
+        expired.forEach(delete)
+        return expired
     }
 
     public var archivedNotes: [Note] {

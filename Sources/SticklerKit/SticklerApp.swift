@@ -45,8 +45,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
+    /// Clicking the Dock icon brings back All Notes if it isn't showing, note windows or not.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !notes.hasOpenNotes { notes.newNote() }
+        notes.reopenFromDock()
         return true
     }
 
@@ -63,7 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
         let menu = NSMenu()
         menu.addItem(withTitle: "New Note", action: #selector(newNote(_:)), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "Show Archive", action: #selector(showArchive(_:)), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "All Notes", action: #selector(showAllNotes(_:)), keyEquivalent: "").target = self
         return menu
     }
 
@@ -79,8 +80,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate()
     }
 
-    @objc func showArchive(_ sender: Any?) {
-        notes.showArchive()
+    @objc func showAllNotes(_ sender: Any?) {
+        notes.showAllNotes()
         NSApp.activate()
     }
 
@@ -130,7 +131,8 @@ enum MainMenu {
     private static func fileMenu() -> NSMenu {
         let menu = NSMenu(title: "File")
         menu.addItem(item("New Note", #selector(AppDelegate.newNote(_:)), "n"))
-        menu.addItem(item("Show Archive", #selector(AppDelegate.showArchive(_:)), "a", [.command, .shift]))
+        menu.addItem(item("All Notes", #selector(AppDelegate.showAllNotes(_:)), "a", [.command, .shift]))
+        menu.addItem(item("Open in Window", #selector(AllNotesWindowController.openSelectedNotes(_:)), "o"))
         menu.addItem(.separator())
         menu.addItem(item("Close", #selector(NSWindow.performClose(_:)), "w"))
         menu.addItem(item("Save", #selector(NoteWindowController.saveNote(_:)), "s"))
@@ -300,6 +302,10 @@ enum MainMenu {
         menu.addItem(.separator())
         menu.addItem(item("Pin on Top", #selector(NoteWindowController.togglePinned(_:)), "p", [.command, .option]))
         menu.addItem(item("Collapse Note", #selector(NoteWindowController.toggleCollapsed(_:)), "c", [.command, .control]))
+        menu.addItem(.separator())
+        menu.addItem(item("Star", #selector(AllNotesWindowController.toggleStarred(_:)), "s", [.command, .control]))
+        menu.addItem(item("Archive", #selector(NoteWindowController.archiveNote(_:)), "a", [.command, .control]))
+        menu.addItem(item("Move to Trash", #selector(NoteWindowController.moveToTrash(_:))))
         return menu
     }
 
