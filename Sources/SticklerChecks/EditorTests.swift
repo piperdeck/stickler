@@ -619,7 +619,7 @@ struct ModelTests {
     func titlesSkipMarkersAndBlankLines() {
         let note = Note(text: "\n\t• Groceries\n[ ] milk\n[x] eggs")
         expect(note.title == "Groceries")
-        expect(note.snippet == "milk  eggs")
+        expect(note.previewText == "Groceries  milk  eggs")
         expect(Note(text: "• \n\t\n").isBlank)
     }
 

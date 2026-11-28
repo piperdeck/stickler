@@ -142,16 +142,6 @@ extension TableContent {
         return NoteDocument.emphasizedCell(s)
     }
 
-    /// A cell's text with its chips written as Markdown links, `[title](address)`.
-    func markdownText(row: Int, column: Int) -> String {
-        guard hasLinks(row: row, column: column) else { return cells[row][column] }
-        let out = NSMutableString(string: cells[row][column])
-        for link in links[row][column].reversed() {
-            out.replaceCharacters(in: NSRange(location: link.location, length: 1), with: "[\(link.displayTitle)](\(link.url))")
-        }
-        return out as String
-    }
-
     /// A cell's text as archive search sees it: chips as their titles and addresses.
     func searchText(row: Int, column: Int) -> String {
         guard hasLinks(row: row, column: column) else { return cells[row][column] }

@@ -1396,8 +1396,6 @@ final class NoteTitleBar: NSView {
         }
     }
 
-    /// Room on the left for the close button.
-    static let leadingInset: CGFloat = 30
     /// Where the collapse button sits, just right of the close button.
     static let collapseButtonX: CGFloat = 24
     /// Empty bar that is always left free for dragging the note.

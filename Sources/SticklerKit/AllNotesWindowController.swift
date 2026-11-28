@@ -1832,9 +1832,7 @@ final class NoteListItem: NSCollectionViewItem {
         row.buttons.onArchive = { [weak controller] in controller?.toggleArchived(id) }
     }
 
-    var titleText: String? { row.titleLabel.isHidden ? nil : row.titleLabel.stringValue }
     var tagNames: [String] { row.tagPills.tags }
-    var snippetLines: Int { row.snippetLabel.maximumNumberOfLines }
 
     override var isSelected: Bool {
         didSet { row.isSelected = isSelected }

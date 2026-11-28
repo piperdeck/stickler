@@ -70,21 +70,7 @@ public struct Highlight: Codable, Equatable {
 public enum NoteColor: String, Codable, CaseIterable {
     case yellow, coral, peach, mint, sage, fog, storm, dusk, blossom, clay, chalk
 
-    public var displayName: String {
-        switch self {
-        case .yellow: return "Yellow"
-        case .coral: return "Coral"
-        case .peach: return "Peach"
-        case .mint: return "Mint"
-        case .sage: return "Sage"
-        case .fog: return "Fog"
-        case .storm: return "Storm"
-        case .dusk: return "Dusk"
-        case .blossom: return "Blossom"
-        case .clay: return "Clay"
-        case .chalk: return "Chalk"
-        }
-    }
+    public var displayName: String { rawValue.capitalized }
 }
 
 /// The typeface family a note is set in.
@@ -354,12 +340,6 @@ public struct Note: Codable, Identifiable, Equatable {
         // A note of nothing but tags is titled by them.
         return displayLines.first ?? LineParser.contentLines(of: displayText)
             .map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty } ?? ""
-    }
-
-    /// The text after the title line (all of it, for a note with a custom title), flattened
-    /// for previews.
-    public var snippet: String {
-        (trimmedCustomTitle.isEmpty ? displayLines.dropFirst() : displayLines[...]).joined(separator: "  ")
     }
 
     /// The note's lines without list markers or heading marks, leaving out empty lines and

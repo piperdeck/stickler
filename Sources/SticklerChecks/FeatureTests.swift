@@ -203,7 +203,7 @@ struct HeadingTests {
         expect(Note(text: "#hashtag").title == "#hashtag")
         let titled = Note(text: "milk\neggs", customTitle: "Shopping")
         expect(titled.title == "Shopping")
-        expect(titled.snippet == "milk  eggs")
+        expect(titled.previewText == "milk  eggs")
     }
 }
 

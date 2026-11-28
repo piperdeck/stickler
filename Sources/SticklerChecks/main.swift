@@ -47,7 +47,6 @@ MainActor.assumeIsolated {
             exit(1)
         }
     }
-    if CommandLine.arguments.dropFirst().first == "scratch" { Scratch.run(Array(CommandLine.arguments.dropFirst(2))); exit(0) }
     let filter = CommandLine.arguments.dropFirst().first
     var ran = 0
     LinkChipTests.stubLookups()  // Checks never look pages up on the network.

@@ -96,14 +96,6 @@ public final class Settings: ObservableObject {
         }
     }
 
-    public func setFamily(_ family: String?, for font: NoteFont) {
-        switch font {
-        case .sans: sansFamily = family
-        case .serif: serifFamily = family
-        case .mono: monoFamily = family
-        }
-    }
-
     // MARK: New notes
 
     public var defaultFontSize: Double {
