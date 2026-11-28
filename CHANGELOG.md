@@ -20,6 +20,8 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …).
 - Return at the end of a Done header starts a new line below the section, collapsed or not, instead of doing nothing.
 - Indenting the line right after a Done section no longer pulls it into the section: an empty line goes between them.
 - Clicking an item in a Done section no longer shows the caret on it for a moment.
+- Shift and an arrow in a table cell carry on into the next cell, selecting cells, once the cell's text can be selected no further, wherever the selection started.
+- Code never keeps bold, italic, strikethrough or highlighting, so none comes back when its backticks are taken away.
 
 ### Tweaks
 
@@ -31,8 +33,17 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …).
 - The right-click menu starts with Format, which now holds Highlight, with its colors (and Remove Highlight) under Highlight Color just below it. Right-clicking a highlight without selecting it still recolors or removes all of it, from Format ▸ Highlight Color.
 - Closing a note (⌘W) keeps it active, listed in All Notes, rather than archiving it. The ⋯ menu's Delete Note… is now Move to Trash, and notes have an archive button in their title bar.
 - Tags sit right next to each other: `#one#two` is two tags, and a run of them can be typed without spaces. A line of nothing but tags is no longer a note's title.
+- A collapsed note opens one edge at a time: its bottom edge goes down, as far as the bottom of the screen, then its top edge goes up the rest of the way. It shuts in reverse, back to where its strip was put. Dragging an open collapsed note shuts it to its strip straight away, for the rest of the drag.
+- Sums are grey like word counts, and highlight the numbers they add up (in tables too) in the accent color while the pointer is on them. Click one to choose **Everything** or **End of line**, and whether to ignore numbers in tables, backticks and quotation marks. A math answer counts as a number at the end of its line.
+- Collapsed lines end in a faint ⋯ standing for what they hide, with room kept for it. Click it to open the section; → stops just past it, where typing or Backspace opens the section and carries on at the end of its last line, and Return starts a line after it. Selecting the ⋯ and deleting deletes what it hides.
+- Turning bold, italic, strikethrough or highlighting on turns inline code off: selected code loses its backticks, and a caret in code steps out of it.
+- Formatting that's on at the caret keeps a faint badge of its button while the title bar is hidden, as the pin and collapse chevron do; on a note without a title the badges sit on small islands of the title bar's color. The highlighter, while on, sits on its highlight's color.
+- Holding ⌥ over a checkbox, chevron or other clickable thing leaves the pointer a hand.
 
 ### Features
+
+- Selecting a variable's name on the line that sets it selects it everywhere in its math area, with a cursor at each, to rename it in one go.
+- ⌘⌫ deletes the selected rows or columns of a table (or the table, when all of it is selected), and Backspace in a table that's down to one empty cell deletes the table.
 
 - The All Notes window, Stickler's new home, in place of the archive (⇧⌘A, or click Stickler in the Dock):
   - Notes are in a window, active (closed, but listed in All Notes), archived, or in the trash, which deletes them after 30 days.
