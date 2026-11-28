@@ -127,7 +127,7 @@ struct ExportTests {
         let html = NoteHTML.body(for: note)
         expect(html.contains("<ol class=\"list numbered\">\n<li class=\"numbered-item\" value=\"1\"><span class=\"marker\">1.</span><span class=\"item-text\">one</span></li>"))
         expect(html.contains("<li class=\"numbered-item\" value=\"2\"><span class=\"marker\">2.</span><span class=\"item-text\">two</span>\n<ol class=\"list numbered\">\n<li class=\"numbered-item\" value=\"1\"><span class=\"marker\">a.</span>"))
-        expect(html.contains("<div class=\"widget sum\" data-direction=\"up\" data-color=\"0\"><span class=\"label\">Sum</span> <span class=\"value\">7</span></div>"))
+        expect(html.contains("<div class=\"widget sum\" data-direction=\"up\"><span class=\"label\">Sum</span> <span class=\"value\">7</span></div>"))
         expect(html.contains("<table class=\"table\">\n<thead>\n<tr><th>a</th><th>b</th></tr>\n</thead>\n<tbody>\n<tr><td>1</td><td><strong>2</strong></td></tr>"))
         expect(html.contains("<p><code>x</code> done</p>"))
     }

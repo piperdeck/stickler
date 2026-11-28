@@ -404,6 +404,9 @@ enum NoteStyler {
         }
     }
 
+    /// What code is never formatted with.
+    static let clearedInCode: [NSAttributedString.Key] = [.stBold, .stItalic, .stStrikethrough, .stHighlight]
+
     private static func styleParagraph(_ storage: NSTextStorage, ns: NSString, paragraph para: NSRange,
                                        style: NoteStyle, inCodeBlock: Bool, endsCodeBlock: Bool) {
         var prefix = LineParser.parse(ns, paragraphRange: para)
@@ -443,10 +446,16 @@ enum NoteStyler {
         for (run, attrs) in runs {
             storage.setAttributes(attrs, range: run)
         }
+        // Code never carries bold, italic, strikethrough or highlighting, so none comes back
+        // when its backticks go.
+        if inCodeBlock {
+            for key in clearedInCode { storage.removeAttribute(key, range: para) }
+        }
 
         if !inCodeBlock {
             let codeSpans = CodeParser.inlineSpans(ns, in: prefix.contentRange)
             for span in codeSpans {
+                for key in clearedInCode { storage.removeAttribute(key, range: span) }
                 storage.addAttribute(.stInlineCode, value: true, range: span)
                 storage.removeAttribute(.strikethroughStyle, range: span)
                 storage.addAttribute(.font, value: style.monoFont(bold: false, italic: false), range: span)

@@ -7,20 +7,23 @@ enum WidgetEngine {
         var location: Int
         var kind: NoteWidget.Kind
         var direction: NoteWidget.Direction
-        var color: Int?
         var count: NoteWidget.CountOptions = .words
         var math: NoteWidget.MathOptions = .init()
+        var sum: NoteWidget.SumOptions = .init()
     }
 
     struct Results: Equatable {
         /// What each widget shows, by its location.
         var values: [Int: String] = [:]
-        /// The color each sum is drawn in, by its location.
-        var colors: [Int: Int] = [:]
-        /// Numbers sums have seen, each with the colors of every sum that saw it, in order.
+        /// Numbers sums have seen, each with the location of every sum that saw it, in order.
         var highlights: [Highlight] = []
+        /// Numbers in tables' cells that sums have seen, with the location of every sum that saw each.
+        var tableHighlights: [TableSpot: [Int]] = [:]
         /// Answers to `… =` lines: the answer and the character it is drawn after.
         var answers: [Answer] = []
+        /// The sums that added each answer up (rather than the numbers in its line), by the
+        /// answer's location.
+        var answerSums: [Int: [Int]] = [:]
         /// Every variable set in a math area, in the order they're set.
         var variables: [Variable] = []
         /// The numbers math works with, and the empty slots waiting for one, in order.
@@ -47,53 +50,168 @@ enum WidgetEngine {
         var key: String { name.lowercased() }
     }
 
+    /// A number in a table's cell: the table's location, the cell, and where in its text.
+    struct TableSpot: Hashable {
+        var table: Int
+        var row: Int
+        var column: Int
+        var range: NSRange
+    }
+
     struct Highlight: Equatable {
         var range: NSRange
-        var colors: [Int]
+        /// Where each sum that saw it is.
+        var sums: [Int]
     }
 
     struct Answer: Equatable {
         var location: Int
         var text: String
+        /// What it works out to; nil for `err`.
+        var value: Double? = nil
+        /// The line's content, which a sum that sees the answer adds up as just the answer.
+        var line: NSRange = NSRange(location: NSNotFound, length: 0)
     }
 
-    static func evaluate(_ s: NSString, widgets: [Widget]) -> Results {
+    /// `tables` holds the text of each table's cells, by the table's location, for sums that
+    /// look in tables.
+    static func evaluate(_ s: NSString, widgets: [Widget], tables: [Int: [[String]]] = [:]) -> Results {
         var results = Results()
         guard !widgets.isEmpty else { return results }
         let sorted = widgets.sorted { $0.location < $1.location }
-        results.colors = assignColors(sorted)
         let ends = sorted.filter { $0.kind == .end }.map(\.location)
 
+        // Math first, so sums can add up its answers.
+        for widget in sorted where widget.kind == .math {
+            let range = sightline(of: widget, ends: ends, in: s)
+            let area = MathArea.evaluate(s, range: range, options: widget.math)
+            results.mathAreas.append(range)
+            results.answers += area.answers
+            results.variables += area.variables
+            results.terms += area.terms
+        }
+        // Two math areas can see the same line.
+        var answersSeen = Set<Int>()
+        let answered = results.answers.filter { $0.value != nil && answersSeen.insert($0.location).inserted }
+
+        let codeBlocks = sorted.contains { $0.kind == .sum } ? CodeParser.fencedBlocks(s) : []
+
         var seen: [NSRange: [Int]] = [:]
+        var tableSeen: [TableSpot: [Int]] = [:]
         for widget in sorted {
             let range = sightline(of: widget, ends: ends, in: s)
             switch widget.kind {
             case .sum:
-                let color = results.colors[widget.location] ?? 0
-                let numbers = Numbers.find(in: s, range: range)
-                for number in numbers { seen[number.range, default: []].append(color) }
+                let options = widget.sum
+                var numbers: [Numbers.Found] = []
+                var loc = range.location
+                while loc < NSMaxRange(range) {
+                    let para = s.paragraphRange(for: NSRange(location: loc, length: 0))
+                    guard para.length > 0 else { break }
+                    loc = NSMaxRange(para)
+                    if options.ignoreCode, codeBlocks.contains(where: { NSLocationInRange(para.location, $0) }) { continue }
+                    let prefix = LineParser.parse(s, paragraphRange: para)
+                    // A math answer is a number at the end of its line, like any other.
+                    let answer = answered.first { NSLocationInRange($0.location, para) }
+                    var found = sumNumbers(in: s, line: prefix.contentRange, options: options, endsWithNumber: answer != nil)
+                    for number in found { seen[number.range, default: []].append(widget.location) }
+                    if let answer {
+                        results.answerSums[answer.location, default: []].append(widget.location)
+                        let value = answer.value ?? 0
+                        let written = Numbers.format(value)
+                        let decimals = written.firstIndex(of: ".").map { written.distance(from: $0, to: written.endIndex) - 1 } ?? 0
+                        found.append(Numbers.Found(range: NSRange(location: answer.location, length: 0), value: value, decimals: decimals))
+                    }
+                    numbers += found
+                }
+                // Tables' cells, when the sum looks in them.
+                if !options.ignoreTables {
+                    for (location, rows) in tables where NSLocationInRange(location, range) {
+                        for (r, row) in rows.enumerated() {
+                            for (c, cell) in row.enumerated() {
+                                let text = cell as NSString
+                                var at = 0
+                                while at < text.length {
+                                    let line = text.lineRange(for: NSRange(location: at, length: 0))
+                                    at = NSMaxRange(line)
+                                    var content = line
+                                    while content.length > 0, let last = UnicodeScalar(text.character(at: NSMaxRange(content) - 1)),
+                                          CharacterSet.newlines.contains(last) || last.value == 0x2028 { content.length -= 1 }
+                                    for number in sumNumbers(in: text, line: content, options: options) {
+                                        numbers.append(number)
+                                        tableSeen[TableSpot(table: location, row: r, column: c, range: number.range), default: []]
+                                            .append(widget.location)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 results.values[widget.location] = Numbers.formatSum(numbers)
             case .wc:
                 let count = widget.count.characters ? characterCount(s, range, options: widget.count) : wordCount(s, range)
                 results.values[widget.location] = Numbers.grouped(count)
-            case .math:
-                let area = MathArea.evaluate(s, range: range, options: widget.math)
-                results.mathAreas.append(range)
-                results.answers += area.answers
-                results.variables += area.variables
-                results.terms += area.terms
-            case .end, .hr, .paste, .numlist:
+            case .math, .end, .hr, .paste, .numlist:
                 break
             }
         }
-        results.highlights = seen.map { Highlight(range: $0.key, colors: $0.value) }
+        results.highlights = seen.map { Highlight(range: $0.key, sums: $0.value) }
             .sorted { $0.range.location < $1.range.location }
+        results.tableHighlights = tableSeen
         results.answers.sort { $0.location < $1.location }
         // Two math areas can see the same line.
         var termsSeen = Set<Int>()
         results.terms = results.terms.sorted { $0.range.location < $1.range.location }
             .filter { termsSeen.insert($0.range.location).inserted }
         return results
+    }
+
+    /// The numbers a sum adds up in one line's text (`line`): all of them, or only the one
+    /// that ends the line, leaving out any in backticks or quotation marks as `options` say.
+    /// `endsWithNumber` says something after the text (a math answer) ends the line instead.
+    static func sumNumbers(in s: NSString, line: NSRange, options: NoteWidget.SumOptions,
+                           endsWithNumber: Bool = false) -> [Numbers.Found] {
+        var found = Numbers.find(in: s, range: line)
+        if options.endOfLine {
+            if endsWithNumber { return [] }
+            // Only a number with nothing after it but spaces or closing punctuation.
+            guard let last = found.last else { return [] }
+            let rest = s.substring(with: NSRange(location: NSMaxRange(last.range), length: NSMaxRange(line) - NSMaxRange(last.range)))
+            guard rest.allSatisfy({ $0.isWhitespace || ".,;:!?)]}%\"”'’`".contains($0) }) else { return [] }
+            found = [last]
+        }
+        var excluded: [NSRange] = []
+        if options.ignoreCode { excluded += CodeParser.inlineSpans(s, in: line) }
+        if options.ignoreQuotes { excluded += quotedSpans(s, in: line) }
+        return found.filter { number in !excluded.contains { NSIntersectionRange($0, number.range).length > 0 } }
+    }
+
+    /// The stretches of `range` in double quotation marks, straight or curly, marks included.
+    static func quotedSpans(_ s: NSString, in range: NSRange) -> [NSRange] {
+        var spans: [NSRange] = []
+        var open: Int?
+        var curly = false
+        for i in range.location..<NSMaxRange(range) {
+            switch s.character(at: i) {
+            case 0x22:  // "
+                if let start = open, !curly {
+                    spans.append(NSRange(location: start, length: i + 1 - start))
+                    open = nil
+                } else if open == nil {
+                    open = i
+                    curly = false
+                }
+            case 0x201C:  // “
+                if open == nil { open = i; curly = true }
+            case 0x201D:  // ”
+                if let start = open, curly {
+                    spans.append(NSRange(location: start, length: i + 1 - start))
+                    open = nil
+                }
+            default: break
+            }
+        }
+        return spans
     }
 
     /// The text a widget can see: whole paragraphs, from beside it to the end of the note or
@@ -112,29 +230,6 @@ enum WidgetEngine {
                 .map { NSMaxRange(s.paragraphRange(for: NSRange(location: $0, length: 0))) } ?? 0
             return NSRange(location: start, length: max(0, stop - start))
         }
-    }
-
-    /// Gives each sum a color no other sum in the note has, keeping the one it already has
-    /// where it can. With more sums than colors, the least used color is shared.
-    static func assignColors(_ widgets: [Widget]) -> [Int: Int] {
-        var assigned: [Int: Int] = [:]
-        var uses = [Int](repeating: 0, count: WidgetColors.count)
-        let sums = widgets.filter { $0.kind == .sum }
-        var pending: [Widget] = []
-        for sum in sums {
-            if let color = sum.color, (0..<WidgetColors.count).contains(color), uses[color] == 0 {
-                assigned[sum.location] = color
-                uses[color] += 1
-            } else {
-                pending.append(sum)
-            }
-        }
-        for sum in pending {
-            let color = uses.indices.min { uses[$0] < uses[$1] } ?? 0
-            assigned[sum.location] = color
-            uses[color] += 1
-        }
-        return assigned
     }
 
     /// The characters in `range`, leaving out indentation, list markers, heading marks and
@@ -348,7 +443,8 @@ enum MathArea {
             }
             if asks, placeholders.isEmpty {
                 let text = value.map { answer($0, options: options) } ?? "err"
-                result.answers.append(WidgetEngine.Answer(location: prefix.contentEnd - 1, text: text))
+                result.answers.append(WidgetEngine.Answer(location: prefix.contentEnd - 1, text: text, value: value,
+                                                          line: prefix.contentRange))
             }
         }
         return result

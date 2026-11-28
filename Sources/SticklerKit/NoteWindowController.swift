@@ -77,6 +77,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         textView.setContent(NoteDocument.attributedString(note))
         textView.onFoldChange = { [weak self] in self?.scheduleSave() }
         textView.onAnchorChange = { [weak self] in self?.scheduleSave() }
+        textView.onTypingAttributesChange = { [weak self] in self?.chrome.bar.refreshFormatting() }
         let id = note.id
         textView.otherNotesTags = { [weak store] in store?.tagLists(excluding: id) ?? [] }
         textView.onChipChange = { [weak self] in
@@ -96,6 +97,9 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
             self?.pointerInsideChanged(inside)
         }
         window.onInteraction = { [weak self] in self?.peekInteraction() }
+        window.onDragStart = { [weak self] in self?.userDragBegan() }
+        window.shutsWhenDragged = { [weak self] in self?.isCollapsed == true && self?.isPeeking == true }
+        window.onDragEnd = { [weak self] moved in self?.userDragEnded(moved: moved) }
         if note.collapsedToBar { applyCollapsed(animated: false) }
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(settingsDidChange(_:)), name: Settings.didChange, object: nil)
@@ -242,6 +246,8 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         note.modifiedAt = Date()
         updateTitle()
         scheduleSave()
+        // Formatting can change without the selection moving (a highlight recolored, say).
+        chrome.bar.refreshFormatting()
     }
 
     public func textViewDidChangeSelection(_ notification: Notification) {
@@ -360,9 +366,18 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
     /// The strip's height: the title bar's.
     var collapsedHeight: CGFloat { chrome.barHeight }
 
-    /// The window's frame at full size, keeping its top edge where it is.
+    /// Where the strip's top edge was before the note opened upwards (being too near the
+    /// bottom of the screen to open downwards), so it shuts back down to the same place.
+    /// Forgotten once the note is dragged somewhere else.
+    private(set) var stripTop: CGFloat?
+
+    /// The window's frame at full size, keeping its top edge where it is. A collapsed note
+    /// that opened upwards is saved where its strip sits, so it comes back there.
     private var expandedFrame: NSRect? {
         guard let frame = window?.frame else { return nil }
+        if isCollapsed, let stripTop {
+            return NSRect(x: frame.minX, y: stripTop - expandedHeight, width: frame.width, height: expandedHeight)
+        }
         guard isShowingStrip || isAnimatingFrame else { return frame }
         return NSRect(x: frame.minX, y: frame.maxY - expandedHeight, width: frame.width, height: expandedHeight)
     }
@@ -420,8 +435,32 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         }
     }
 
+    /// Whether the note is being dragged by its title bar (or strip) right now.
+    private(set) var isBeingDragged = false
+
+    /// A collapsed note doesn't open while it's dragged about (a pause on the way would
+    /// otherwise open it, and the rest of the drag would move the open note).
+    func userDragBegan() {
+        isBeingDragged = true
+        cancelPendingPeek()
+        // Open, it shuts to its strip where its title bar is now, under the pointer.
+        if isCollapsed, isPeeking {
+            stripTop = nil
+            setPeeking(false, animated: false)
+        }
+    }
+
+    /// Put down somewhere new, a note's title bar is where it now sits: a strip stays there,
+    /// shut, until the pointer leaves it and comes back.
+    func userDragEnded(moved: Bool) {
+        isBeingDragged = false
+        guard moved else { return }
+        stripTop = nil
+        if isShowingStrip { peekSuppressed = chrome.isPointerInside }
+    }
+
     @objc private func openIfPointerRests() {
-        guard chrome.isPointerInside, !peekSuppressed else { return }
+        guard chrome.isPointerInside, !peekSuppressed, !isBeingDragged else { return }
         setPeeking(true)
     }
 
@@ -462,32 +501,57 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         let full = window.frame
         if !isAnimatingFrame { expandedHeight = full.height }
         window.contentMinSize = NSSize(width: Self.minContentSize.width, height: height)
-        let target = NSRect(x: full.minX, y: full.maxY - height, width: full.width, height: height)
+        // A note that opened upwards shuts back down to where its strip was: first its top
+        // edge comes down to there, then its bottom edge comes up to the strip. Otherwise only
+        // the bottom edge moves.
+        let top = min(stripTop ?? full.maxY, full.maxY)
+        stripTop = nil
+        var steps: [NSRect] = []
+        if top < full.maxY {
+            let stepHeight = max(top - full.minY, height)
+            steps.append(NSRect(x: full.minX, y: top - stepHeight, width: full.width, height: stepHeight))
+        }
+        steps.append(NSRect(x: full.minX, y: top - height, width: full.width, height: height))
         // Typing has nowhere to go while the text is hidden.
         if window.firstResponder === textView { window.makeFirstResponder(nil) }
-        animateFrame(to: target, animated: animated) { [weak self] in
+        animateFrames(steps, animated: animated) { [weak self] in
             guard let self, self.isShowingStrip else { return }
             self.window?.contentMaxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: height)
             self.chrome.isShowingStrip = true
         }
     }
 
-    /// Brings the window back to its full height, top edge staying put.
+    /// Brings the window back to its full height: its bottom edge goes down, as far as the
+    /// bottom of the screen; then, if that isn't room enough, its top edge goes up the rest of
+    /// the way (no higher than the top of the screen), and the strip's place is remembered so
+    /// it shuts back down to it.
     private func applyExpanded(animated: Bool) {
         guard let window else { return }
-        let top = window.frame.maxY
+        let start = window.frame
+        let top = start.maxY
         window.contentMaxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         chrome.isShowingStrip = false
-        let target = NSRect(x: window.frame.minX, y: top - expandedHeight, width: window.frame.width, height: expandedHeight)
+        var steps = [NSRect(x: start.minX, y: top - expandedHeight, width: start.width, height: expandedHeight)]
+        if let visible = (window.screen ?? NSScreen.main)?.visibleFrame, top - expandedHeight < visible.minY {
+            let bottom = min(max(visible.minY, top - expandedHeight), start.minY)
+            let raised = min(visible.minY, max(visible.maxY - expandedHeight, top - expandedHeight))
+            if raised > top - expandedHeight {
+                if stripTop == nil { stripTop = top }
+                steps = [NSRect(x: start.minX, y: bottom, width: start.width, height: top - bottom),
+                         NSRect(x: start.minX, y: raised, width: start.width, height: expandedHeight)]
+            }
+        }
         if window.firstResponder === window { window.makeFirstResponder(textView) }
-        animateFrame(to: target, animated: animated) { [weak self] in
+        animateFrames(steps, animated: animated) { [weak self] in
             guard let self, !self.isShowingStrip else { return }
             self.window?.contentMinSize = Self.minContentSize
         }
     }
 
-    private func animateFrame(to target: NSRect, animated: Bool, completion: @escaping () -> Void) {
-        guard let window else { return }
+    /// Moves the window through `steps` in turn, each edge on its own, taking time in
+    /// proportion to how far each step goes.
+    private func animateFrames(_ steps: [NSRect], animated: Bool, completion: @escaping () -> Void) {
+        guard let window, let target = steps.last else { return }
         isAnimatingFrame = true
         frameAnimation += 1
         let id = frameAnimation
@@ -505,11 +569,26 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
             done()
             return
         }
-        NSAnimationContext.runAnimationGroup({ context in
-            context.duration = 0.16
-            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            window.animator().setFrame(target, display: true)
-        }, completionHandler: { MainActor.assumeIsolated { done() } })
+        var previous = window.frame
+        let moves = steps.compactMap { step -> (NSRect, CGFloat)? in
+            defer { previous = step }
+            let distance = abs(step.minY - previous.minY) + abs(step.maxY - previous.maxY)
+            return distance > 0.5 ? (step, distance) : nil
+        }
+        let total = max(moves.reduce(0) { $0 + $1.1 }, 1)
+        let duration: TimeInterval = moves.count > 1 ? 0.24 : 0.16
+        func run(_ index: Int) {
+            guard id == frameAnimation else { return }
+            guard index < moves.count else { return done() }
+            let (step, distance) = moves[index]
+            NSAnimationContext.runAnimationGroup({ context in
+                context.duration = duration * Double(distance / total)
+                context.timingFunction = CAMediaTimingFunction(name: moves.count == 1 ? .easeInEaseOut
+                                                               : index == 0 ? .easeIn : .easeOut)
+                window.animator().setFrame(step, display: true)
+            }, completionHandler: { MainActor.assumeIsolated { run(index + 1) } })
+        }
+        run(0)
     }
 
     // MARK: Settings
@@ -842,10 +921,10 @@ final class NoteChromeView: NSView {
     /// The note's title as worked out from its text, shown in a collapsed note's strip when
     /// it has no title of its own.
     let stripLabel = NSTextField(labelWithString: "")
-    /// While the bar is hidden, a faint pin stays where the pin button is on a pinned note, and
-    /// a faint chevron where the collapse button is on a collapsed one.
-    private let pinBadge = NSImageView()
-    private let collapseBadge = NSImageView()
+    /// While the bar is hidden, a faint copy of a button stays where it is when it's on: the
+    /// pin on a pinned note, the chevron on a collapsed one, and the formatting that applies at
+    /// the caret. One badge per button, all made and drawn the same way.
+    private var badges: [ObjectIdentifier: BadgeView] = [:]
     private var hasTitle = false
     private var scroll: NSScrollView?
     private var areas: [NSTrackingArea] = []
@@ -855,8 +934,14 @@ final class NoteChromeView: NSView {
     private var collapsed = false
 
     var palette = NotePalette.of(.yellow) {
-        didSet { bar.palette = palette }
+        didSet {
+            bar.palette = palette
+            islands.forEach { $0.color = palette.titleBar }
+        }
     }
+    /// On an open note without a title, its text runs right up under the bar, so the badges sit
+    /// on little islands of the bar's color: one for each run of them side by side.
+    private var islands: [BadgeIsland] = []
 
     /// The strip that brings up the bar: the top edge, or the whole title strip when the note
     /// has a title, since there's no editable text there to keep clickable.
@@ -885,15 +970,46 @@ final class NoteChromeView: NSView {
         stripLabel.isHidden = true
         addSubview(stripLabel)
 
-        for (badge, symbol, label) in [(pinBadge, "pin.fill", "Pinned"), (collapseBadge, "chevron.right", "Collapsed")] {
-            badge.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)?
-                .withSymbolConfiguration(.init(pointSize: 11, weight: .regular))
-            badge.contentTintColor = .secondaryLabelColor
-            badge.alphaValue = Self.badgeAlpha
+        for button in badgeButtons {
+            let badge = BadgeView()
             badge.isHidden = true
+            badges[ObjectIdentifier(button)] = badge
             addSubview(badge)
         }
         needsLayout = true
+    }
+
+    /// The bar buttons that leave a badge behind while they're on.
+    private var badgeButtons: [BarButton] {
+        [bar.pinButton, bar.collapseButton] + NoteTitleBar.Item.formatting.map(bar.button)
+    }
+
+    private func badge(for button: BarButton) -> BadgeView? { badges[ObjectIdentifier(button)] }
+
+    /// Whether `button`'s badge belongs in the note while the bar is hidden.
+    private func wantsBadge(_ button: BarButton) -> Bool {
+        if button === bar.pinButton { return pinned }
+        if button === bar.collapseButton { return collapsed }
+        return button.isActive && !button.isHidden
+    }
+
+    /// Whether the badges need islands under them: the note is open and has no title, so its
+    /// text is where they sit.
+    private var badgesNeedIslands: Bool { !hasTitle && !isShowingStrip }
+
+    /// The islands for the badges showing: each run of neighbouring buttons gets one, as tall
+    /// as the buttons, so there's a little room between it and the note's top edge.
+    private func islandFrames(for buttons: [BarButton]) -> [NSRect] {
+        let spots = buttons.map { convert($0.frame, from: bar) }.sorted { $0.minX < $1.minX }
+        var runs: [NSRect] = []
+        for spot in spots {
+            if let last = runs.last, spot.minX - last.maxX <= NoteTitleBar.spacing + 5 {
+                runs[runs.count - 1] = last.union(spot)
+            } else {
+                runs.append(spot)
+            }
+        }
+        return runs
     }
 
     override func layout() {
@@ -906,12 +1022,13 @@ final class NoteChromeView: NSView {
         }
         layoutTitle()
         layoutToast()
-        for (badge, button) in [(pinBadge, bar.pinButton), (collapseBadge, bar.collapseButton)] {
-            let spot = convert(button.frame, from: bar)
-            let size = badge.image?.size ?? NSSize(width: 12, height: 12)
-            badge.frame = NSRect(x: (spot.midX - size.width / 2).rounded(), y: (spot.midY - size.height / 2).rounded(),
-                                 width: size.width, height: size.height)
-        }
+        // Narrowing the note can move a formatting button into the ⋯ menu.
+        refreshBadges()
+    }
+
+    /// Each badge sits exactly over its button, with the button's image in the same place.
+    private func placeBadge(_ badge: BadgeView, for button: BarButton) {
+        badge.frame = convert(button.frame, from: bar)
     }
 
     /// The title starts beside the close button. With the bar up it keeps to the bar's free
@@ -970,13 +1087,18 @@ final class NoteChromeView: NSView {
     /// The badges show while the bar, which has the real buttons, is hidden.
     /// They crossfade with the bar's buttons, faint copy in as the button goes out and back,
     /// rather than one vanishing before the other appears, which flashed.
-    private func refreshBadges(animated: Bool = false) {
-        // An open note without a title has its text right under the bar, where the chevron
-        // would sit on top of it; there it shows only while the note is down to its strip.
-        let chevron = collapsed && (hasTitle || isShowingStrip)
-        for (badge, wanted) in [(pinBadge, pinned), (collapseBadge, chevron)] {
-            let show = wanted
-            let alpha: CGFloat = isBarVisible ? 0 : Self.badgeAlpha
+    func refreshBadges(animated: Bool = false) {
+        refreshIslands(animated: animated)
+        for button in badgeButtons {
+            guard let badge = badge(for: button) else { continue }
+            let show = wantsBadge(button)
+            if show {
+                // The button's own symbol, as the button draws it (a filled pin, a right chevron).
+                if badge.image !== button.image { badge.image = button.image }
+                badge.fill = button.isActive ? button.activeFill : nil
+                placeBadge(badge, for: button)
+            }
+            let alpha: CGFloat = isBarVisible ? 0 : 1
             if show && badge.isHidden {
                 // Coming in from nothing: start from clear.
                 badge.alphaValue = animated ? 0 : alpha
@@ -991,10 +1113,42 @@ final class NoteChromeView: NSView {
 
     static let badgeAlpha: CGFloat = 0.45
 
-    /// Whether the faint chevron is showing (or fading in).
-    var isCollapseBadgeShowing: Bool {
-        collapsed && (hasTitle || isShowingStrip) && !isBarVisible && !collapseBadge.isHidden
+    private func refreshIslands(animated: Bool) {
+        let frames = badgesNeedIslands ? islandFrames(for: badgeButtons.filter(wantsBadge)) : []
+        while islands.count < frames.count {
+            let island = BadgeIsland()
+            island.color = palette.titleBar
+            island.isHidden = true
+            // Under every badge.
+            if let lowest = subviews.first(where: { view in badges.values.contains { $0 === view } }) {
+                addSubview(island, positioned: .below, relativeTo: lowest)
+            } else {
+                addSubview(island)
+            }
+            islands.append(island)
+        }
+        let alpha: CGFloat = isBarVisible ? 0 : 1
+        for (i, island) in islands.enumerated() {
+            guard i < frames.count else { island.isHidden = true; continue }
+            island.frame = frames[i]
+            if island.isHidden {
+                island.alphaValue = animated ? 0 : alpha
+                island.isHidden = false
+            }
+            if animated { island.animator().alphaValue = alpha } else { island.alphaValue = alpha }
+        }
     }
+
+    /// How many badge islands are showing, for checks.
+    var visibleIslandFrames: [NSRect] { islands.filter { !$0.isHidden && $0.alphaValue > 0 }.map(\.frame) }
+
+    /// Whether `button`'s faint badge is showing (or fading in).
+    func isBadgeShowing(for button: BarButton) -> Bool {
+        wantsBadge(button) && !isBarVisible && badge(for: button)?.isHidden == false
+    }
+
+    /// Whether the faint chevron is showing (or fading in).
+    var isCollapseBadgeShowing: Bool { isBadgeShowing(for: bar.collapseButton) }
 
     func setBarVisible(_ visible: Bool, animated: Bool) {
         guard visible != isBarVisible else { return }
@@ -1163,6 +1317,8 @@ final class NoteTitleBar: NSView {
     enum Item: CaseIterable {
         case undo, bold, italic, strikethrough, code, highlight, textStyle, font, color
 
+        /// The ones that are on while they apply at the caret, and leave a badge while the bar is hidden.
+        static let formatting: [Item] = [.bold, .italic, .strikethrough, .code, .highlight, .textStyle]
         /// Left to right, as shown.
         static let visualOrder: [Item] = [.undo, .bold, .italic, .strikethrough, .code, .highlight, .textStyle, .font, .color]
         /// Most important first: the last ones move into the ⋯ menu first as the note narrows.
@@ -1327,7 +1483,8 @@ final class NoteTitleBar: NSView {
     /// Bold, italic, code and highlight light up when they apply to the selection; undo is available
     /// when there's something to undo.
     func refreshFormatting() {
-        guard let controller, !isHidden else { return }
+        // Kept up to date while the bar is hidden too, for the badges of what's on.
+        guard let controller else { return }
         let textView = controller.textView
         let undo = button(.undo)
         undo.isEnabled = controller.canUndo
@@ -1336,12 +1493,15 @@ final class NoteTitleBar: NSView {
         button(.italic).isActive = textView.isActive(.stItalic)
         button(.strikethrough).isActive = textView.isActive(.stStrikethrough)
         button(.highlight).isActive = textView.isActive(.stHighlight)
+        // The highlighter, while on, sits on the color it's highlighting in.
+        button(.highlight).activeFill = textView.activeHighlightColor?.fill
         button(.code).isActive = textView.isSelectionCode
         button(.textStyle).isActive = textView.currentHeadingLevel > 0
         button(.bold).isEnabled = textView.canStyleSelection
         button(.italic).isEnabled = textView.canStyleSelection
         button(.strikethrough).isEnabled = textView.canStyleSelection
         button(.highlight).isEnabled = textView.canStyleSelection
+        (superview as? NoteChromeView)?.refreshBadges()
     }
 
     @objc private func itemClicked(_ sender: BarButton) {
@@ -1395,8 +1555,56 @@ final class NoteTitleBar: NSView {
     }
 }
 
+/// A badge: a faint copy of a bar button's image where the button is, left while the bar is
+/// hidden. On a color (the highlighter's), the image is drawn stronger, to stand out from it.
+final class BadgeView: NSView {
+    var image: NSImage? { didSet { needsDisplay = true } }
+    var fill: NSColor? { didSet { if fill != oldValue { needsDisplay = true } } }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        if let fill {
+            fill.setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: 5, yRadius: 5).fill()
+        }
+        guard let image else { return }
+        let size = image.size
+        let rect = NSRect(x: (bounds.midX - size.width / 2).rounded(), y: (bounds.midY - size.height / 2).rounded(),
+                          width: size.width, height: size.height)
+        let tint = fill == nil ? NSColor.secondaryLabelColor.withAlphaComponent(NoteChromeView.badgeAlpha)
+            : NSColor.labelColor.withAlphaComponent(0.85)
+        let tinted = NSImage(size: size, flipped: false) { r in
+            image.draw(in: r)
+            tint.set()
+            r.fill(using: .sourceAtop)
+            return true
+        }
+        tinted.draw(in: rect)
+    }
+}
+
+/// The rounded patch of title bar color under a run of badges on a note without a title.
+final class BadgeIsland: NSView {
+    var color: NSColor = .clear { didSet { needsDisplay = true } }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        color.setFill()
+        let radius = bounds.height / 2
+        NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
+    }
+}
+
 /// A small borderless symbol button for the title bar.
 final class BarButton: NSButton {
+    /// While on, the button sits on this color instead of the usual faint grey (the
+    /// highlighter, on its highlight's color).
+    var activeFill: NSColor? {
+        didSet { if activeFill != oldValue { needsDisplay = true } }
+    }
+
     var isActive = false {
         didSet {
             guard isActive != oldValue else { return }
@@ -1476,6 +1684,15 @@ final class BarButton: NSButton {
     }
 
     override func draw(_ dirtyRect: NSRect) {
+        if isActive, let activeFill {
+            activeFill.setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: 5, yRadius: 5).fill()
+            if isHighlighted || isHovered {
+                NSColor.labelColor.withAlphaComponent(isHighlighted ? 0.12 : 0.06).setFill()
+                NSBezierPath(roundedRect: bounds, xRadius: 5, yRadius: 5).fill()
+            }
+            return super.draw(dirtyRect)
+        }
         let alpha: CGFloat = isHighlighted ? 0.16 : isActive && isHovered ? 0.13 : isActive ? 0.09 : isHovered ? 0.07 : 0
         if alpha > 0 {
             NSColor.labelColor.withAlphaComponent(alpha).setFill()
@@ -1537,6 +1754,41 @@ final class NoteTitleField: NSTextField {
 final class NoteWindow: NSWindow {
     /// Called on each click or key press in the window.
     var onInteraction: (() -> Void)?
+    /// Called when a drag by the title bar starts, and when it ends, with whether the note moved.
+    var onDragStart: (() -> Void)?
+    var onDragEnd: ((Bool) -> Void)?
+
+    /// Whether a drag should first shut the note down to its strip (a collapsed note that's open).
+    var shutsWhenDragged: (() -> Bool)?
+
+    override func performDrag(with event: NSEvent) {
+        let start = frame.origin
+        guard shutsWhenDragged?() == true else {
+            onDragStart?()
+            super.performDrag(with: event)
+            onDragEnd?(frame.origin != start)
+            return
+        }
+        // An open collapsed note shuts to its strip as soon as it starts to move, and stays
+        // shut while it's dragged. The window follows the pointer itself here, since it
+        // changes size as the drag starts.
+        let down = NSEvent.mouseLocation
+        var shut = false
+        var anchor = (mouse: down, origin: start)
+        while let next = nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
+            let mouse = NSEvent.mouseLocation
+            if next.type == .leftMouseUp { break }
+            if !shut {
+                guard hypot(mouse.x - down.x, mouse.y - down.y) >= 3 else { continue }
+                shut = true
+                onDragStart?()
+                // The strip keeps the top edge, which is where the pointer is.
+                anchor = (down, frame.origin)
+            }
+            setFrameOrigin(NSPoint(x: anchor.origin.x + mouse.x - anchor.mouse.x, y: anchor.origin.y + mouse.y - anchor.mouse.y))
+        }
+        onDragEnd?(shut && frame.origin != start)
+    }
 
     override func sendEvent(_ event: NSEvent) {
         if event.type == .leftMouseDown || event.type == .rightMouseDown || event.type == .keyDown { onInteraction?() }

@@ -454,9 +454,29 @@ final class TableView: NSView {
                 (attachment.attachmentCell as? LinkChipCell)?.isHovered = true
             }
         }
+        drawSumHighlights(in: Cell(row: element.row, column: element.column), text: styled,
+                          width: element.rect.width - 2 * m.padX, origin: origin)
         drawExtraSelections(in: Cell(row: element.row, column: element.column), text: styled,
                             width: element.rect.width - 2 * m.padX, origin: origin)
         CellText.draw(styled, width: element.rect.width - 2 * m.padX, at: origin, codeBackground: textView?.palette.codeBackground)
+    }
+
+    /// The numbers in a cell that the sum under the pointer adds up, highlighted as they are
+    /// in the note's text.
+    private func drawSumHighlights(in cell: Cell, text: NSAttributedString, width: CGFloat, origin: NSPoint) {
+        guard let textView, let sum = textView.noteLayoutManager.hoveredSum, let location = textView.location(of: block) else { return }
+        let font = text.length > 0 ? text.attribute(.font, at: 0, effectiveRange: nil) as? NSFont : nil
+        WidgetColors.sumHighlight.setFill()
+        for (spot, sums) in textView.widgetResults.tableHighlights
+        where spot.table == location && spot.row == cell.row && spot.column == cell.column && sums.contains(sum) {
+            for rect in CellText.selectionRects(in: text, width: width, range: spot.range) {
+                var box = rect.offsetBy(dx: origin.x, dy: origin.y).insetBy(dx: -2, dy: 0)
+                if let font, box.height > font.ascender - font.descender + 2 {
+                    box.size.height = (font.ascender - font.descender + 2).rounded()
+                }
+                NSBezierPath(roundedRect: box, xRadius: 3.5, yRadius: 3.5).fill()
+            }
+        }
     }
 
     /// A cell's image, across the cell's width, cut off where the row is set shorter than it.
@@ -958,9 +978,21 @@ final class TableView: NSView {
             case []: return arrowOutOfText(direction)
             case [.shift]:
                 // With all of a cell's text selected (as when it's entered), Shift and an arrow
-                // select cells instead of text.
-                guard let cell = active, editor.selectedRange() == NSRange(location: 0, length: (editor.string as NSString).length)
-                else { return false }
+                // select cells instead of text. Otherwise they select the cell's text until it
+                // can go no further that way, and then carry on into the next cell, selecting cells.
+                guard let cell = active else { return false }
+                let before = editor.selectedRange()
+                if before != NSRange(location: 0, length: (editor.string as NSString).length) {
+                    let extend: Selector
+                    switch direction {
+                    case .up: extend = #selector(NSResponder.moveUpAndModifySelection(_:))
+                    case .down: extend = #selector(NSResponder.moveDownAndModifySelection(_:))
+                    case .left: extend = #selector(NSResponder.moveLeftAndModifySelection(_:))
+                    case .right: extend = #selector(NSResponder.moveRightAndModifySelection(_:))
+                    }
+                    editor.doCommand(by: extend)
+                    guard editor.selectedRange() == before else { return true }
+                }
                 extendCellSelection(from: CellRange(anchor: cell, head: cell), direction)
             case [.command]: navigate(direction, via: .arrow)
             case [.control, .option, .command]: moveActive(direction)
@@ -1135,6 +1167,31 @@ final class TableView: NSView {
     }
 
     @objc override func deleteBackward(_ sender: Any?) { clearSelectedCells() }
+    /// ⌘⌫ deletes the selected rows or columns, when whole ones are selected (and the table
+    /// when all of it is); otherwise it empties the cells, as Delete does.
+    @objc override func deleteToBeginningOfLine(_ sender: Any?) { deleteSelectedLines() }
+
+    func deleteSelectedLines() {
+        guard let selection = cellSelection else { return }
+        let wholeRows = selection.columns == 0...(content.columnCount - 1)
+        let wholeColumns = selection.rows == 0...(content.rowCount - 1)
+        if wholeRows, wholeColumns { return deleteTable(nil) }
+        if wholeRows {
+            let rows = selection.rows
+            update(rows.count == 1 ? "Delete Row" : "Delete Rows") { content in
+                for r in rows.reversed() { content.removeRow(at: r) }
+            }
+            activate(Cell(row: min(rows.lowerBound, content.rowCount - 1), column: 0), caret: .end)
+        } else if wholeColumns {
+            let columns = selection.columns
+            update(columns.count == 1 ? "Delete Column" : "Delete Columns") { content in
+                for c in columns.reversed() { content.removeColumn(at: c) }
+            }
+            activate(Cell(row: 0, column: min(columns.lowerBound, content.columnCount - 1)), caret: .end)
+        } else {
+            clearSelectedCells()
+        }
+    }
     @objc override func deleteForward(_ sender: Any?) { clearSelectedCells() }
     @objc func delete(_ sender: Any?) { clearSelectedCells() }
     @objc override func cancelOperation(_ sender: Any?) { textView?.selectTable(self) }
@@ -2127,6 +2184,10 @@ final class TableCellEditor: NSTextView {
         case _ where table.activeImage != nil && NSStringFromSelector(selector).hasPrefix("delete"):
             // Backspace, Delete and the like take out the cell's image.
             table.removeActiveImage()
+        case _ where NSStringFromSelector(selector).hasPrefix("delete") && string.isEmpty
+            && table.content.rowCount == 1 && table.content.columnCount == 1:
+            // A table that's down to one empty cell goes altogether.
+            table.deleteTable(nil)
         default:
             super.doCommand(by: selector)
         }

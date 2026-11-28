@@ -52,10 +52,14 @@ struct FoldTests {
         e.load("• A\n\t• a1\n• B")
         e.view.toggleFold(atParagraph: 0)
         e.select(3)
+        // The first → stops past the ellipsis at the end of the line.
+        e.press(#selector(NSResponder.moveRight(_:)))
+        expect(e.caret == 3)
         e.press(#selector(NSResponder.moveRight(_:)))
         expect(e.caret == 12)
         e.press(#selector(NSResponder.moveLeft(_:)))
-        expect(e.caret == 3)
+        e.press(#selector(NSResponder.moveLeft(_:)))
+        expect(e.caret == 3 && e.view.sectionPastEllipsis == nil)
     }
 
     func collapsingMovesHiddenCaretToParent() {
@@ -97,6 +101,102 @@ struct FoldTests {
         expect(e.text == "• A\n\t• a1\n• \n• B")
         expect(e.caret == 12)
         expect(e.view.collapsedParagraphs == [0])
+    }
+
+    func ellipsisStandsForWhatsHidden() throws {
+        let e = Editor()
+        e.load("• A\n\t• a1\n\t\t• a2\n• B")
+        e.view.toggleFold(atParagraph: 4)
+        e.view.toggleFold(atParagraph: 0)
+        e.view.layoutManager!.ensureLayout(for: e.view.textContainer!)
+        // One ellipsis, on A's line, just after its text.
+        expect(e.view.ellipsisSections.map(\.paragraph.location) == [0])
+        let rect = try require(e.view.ellipsisRect(forParagraph: NSRange(location: 0, length: 4)))
+        // In the room kept for it after the line's last character, so the line wraps with it.
+        let room = try require(e.attribute(.stEllipsisRoom, at: 2) as? CGFloat)
+        expect(e.attribute(.kern, at: 2) as? CGFloat == room)
+        let lineEnd = e.view.caretRect(at: 3)
+        expect(rect.maxX < lineEnd.minX && rect.minX > lineEnd.minX - room)
+        expect(rect.midY > lineEnd.minY && rect.midY < lineEnd.maxY)
+        // Opened, the room goes.
+        e.view.toggleFold(atParagraph: 0)
+        expect(e.attribute(.stEllipsisRoom, at: 2) == nil && e.attribute(.kern, at: 2) == nil)
+        e.view.toggleFold(atParagraph: 0)
+        expect(e.view.isOverClickable(NSPoint(x: rect.midX, y: rect.midY)))
+
+        // → from the end of A's text stops past the ellipsis; the caret's place is still the end of the line.
+        e.select(3)
+        e.press(#selector(NSResponder.moveRight(_:)))
+        expect(e.caret == 3 && e.view.sectionPastEllipsis != nil)
+        // ← goes back before it, and → twice goes on to B.
+        e.press(#selector(NSResponder.moveLeft(_:)))
+        expect(e.caret == 3 && e.view.sectionPastEllipsis == nil)
+        e.press(#selector(NSResponder.moveRight(_:)))
+        e.press(#selector(NSResponder.moveRight(_:)))
+        expect(e.caret == 19 && e.view.sectionPastEllipsis == nil)
+        // ← from the start of B comes back to just past it.
+        e.press(#selector(NSResponder.moveLeft(_:)))
+        expect(e.caret == 3 && e.view.sectionPastEllipsis != nil)
+
+        // Before the ellipsis, Backspace deletes from A's own text.
+        e.view.placeCaretBeforeEllipsis()
+        e.backspace()
+        expect(e.text == "• \n\t• a1\n\t\t• a2\n• B" && !e.view.foldedRanges.isEmpty)
+        e.undo.undo()
+        // Past it, Backspace opens everything and deletes the last letter of the last line.
+        e.select(3)
+        e.press(#selector(NSResponder.moveRight(_:)))
+        e.backspace()
+        expect(e.text == "• A\n\t• a1\n\t\t• a\n• B")
+        expect(e.view.foldedRanges.isEmpty && e.caret == 15)
+    }
+
+    func typingPastTheEllipsisGoesAtTheEndOfWhatsHidden() {
+        let e = Editor()
+        e.load("# Top\nbody\n# Next")
+        e.view.toggleFold(atParagraph: 0)
+        e.select(5)
+        e.press(#selector(NSResponder.moveRight(_:)))
+        e.type("!")
+        expect(e.text == "# Top\nbody!\n# Next" && e.view.foldedRanges.isEmpty)
+        // Clicking the ellipsis opens the section too.
+        e.view.toggleFold(atParagraph: 0)
+        e.view.layoutManager!.ensureLayout(for: e.view.textContainer!)
+        expect(e.view.ellipsisSections.count == 1)
+    }
+
+    func returnPastTheEllipsisAddsALineAfterWhatsHidden() {
+        let e = Editor()
+        e.load("• A\n\t• a1\n• B")
+        e.view.toggleFold(atParagraph: 0)
+        e.select(3)
+        e.press(#selector(NSResponder.moveRight(_:)))
+        e.returnKey()
+        expect(e.text == "• A\n\t• a1\n• \n• B" && e.caret == 12 && e.view.collapsedParagraphs == [0])
+        // A line break typed as text does the same.
+        e.load("• A\n\t• a1\n• B")
+        e.view.toggleFold(atParagraph: 0)
+        e.select(3)
+        e.press(#selector(NSResponder.moveRight(_:)))
+        e.event { e.view.insertText("\n", replacementRange: NSRange(location: NSNotFound, length: 0)) }
+        expect(e.text == "• A\n\t• a1\n• \n• B" && e.view.collapsedParagraphs == [0])
+    }
+
+    func deletingTheEllipsisDeletesWhatsUnderIt() {
+        let e = Editor()
+        e.load("• A\n\t• a1\n\t\t• a2\n• B")
+        e.view.toggleFold(atParagraph: 0)
+        // Just the line's text: what's hidden stays, still collapsed.
+        e.select(2, 1)
+        e.backspace()
+        expect(e.text == "• \n\t• a1\n\t\t• a2\n• B" && e.view.collapsedParagraphs == [0])
+        e.undo.undo()
+        // The ellipsis too (the line's break): it all goes.
+        e.select(2, 2)
+        expect(e.view.selectedRange() == NSRange(location: 2, length: 15))
+        expect(e.view.isEllipsisSelected(e.view.ellipsisSections[0]))
+        e.backspace()
+        expect(e.text == "• • B")
     }
 
     func movingCollapsedLineTakesSection() {
@@ -214,6 +314,10 @@ let foldChecks: [(String, () throws -> Void)] = [
     ("FoldTests.selectingHiddenTextExpands", { FoldTests().selectingHiddenTextExpands() }),
     ("FoldTests.collapsedStateIsSaved", { try FoldTests().collapsedStateIsSaved() }),
     ("FoldTests.returnAtEndOfCollapsedLineAddsLineAfterSection", { FoldTests().returnAtEndOfCollapsedLineAddsLineAfterSection() }),
+    ("FoldTests.ellipsisStandsForWhatsHidden", { try FoldTests().ellipsisStandsForWhatsHidden() }),
+    ("FoldTests.typingPastTheEllipsisGoesAtTheEndOfWhatsHidden", { FoldTests().typingPastTheEllipsisGoesAtTheEndOfWhatsHidden() }),
+    ("FoldTests.returnPastTheEllipsisAddsALineAfterWhatsHidden", { FoldTests().returnPastTheEllipsisAddsALineAfterWhatsHidden() }),
+    ("FoldTests.deletingTheEllipsisDeletesWhatsUnderIt", { FoldTests().deletingTheEllipsisDeletesWhatsUnderIt() }),
     ("FoldTests.movingCollapsedLineTakesSection", { FoldTests().movingCollapsedLineTakesSection() }),
     ("FoldTests.movingPastCollapsedSiblingHopsOverIt", { FoldTests().movingPastCollapsedSiblingHopsOverIt() }),
     ("FoldTests.movingIntoCollapsedSectionExpandsIt", { FoldTests().movingIntoCollapsedSectionExpandsIt() }),

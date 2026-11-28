@@ -1,7 +1,7 @@
 import AppKit
 
 extension NSAttributedString.Key {
-    /// Display-only: a number seen by one or more sums. The value is the sums' colors, `[Int]`.
+    /// Display-only: a number seen by one or more sums. The value is where the sums are, `[Int]`.
     static let stNumberHighlight = NSAttributedString.Key("app.stickler.numberHighlight")
     /// Display-only: the answer to a math line, drawn after this character. The value is a `String`.
     static let stMathAnswer = NSAttributedString.Key("app.stickler.mathAnswer")
@@ -99,18 +99,17 @@ extension NoteTextView {
         guard !found.isEmpty || hasWidgetDecorations else { return }
         if selectedAnswer != nil { selectedAnswer = nil }
         let results = WidgetEngine.evaluate(ns, widgets: found.map {
-            WidgetEngine.Widget(location: $0.0, kind: $0.1.block.kind, direction: $0.1.block.direction, color: $0.1.block.color,
-                                count: $0.1.block.count, math: $0.1.block.math)
-        })
+            WidgetEngine.Widget(location: $0.0, kind: $0.1.block.kind, direction: $0.1.block.direction,
+                                count: $0.1.block.count, math: $0.1.block.math, sum: $0.1.block.sum)
+        }, tables: Dictionary(tableAttachments.map { ($0.0, $0.1.block.content.cells) },
+                              uniquingKeysWith: { a, _ in a }))
 
         var changed: [Int] = []
         for (location, attachment) in found {
             let block = attachment.block
             let value = block.kind == .paste ? pasteStatus(at: location, block: block) : results.values[location] ?? ""
-            let color = block.kind == .sum ? results.colors[location] : nil
-            if block.value != value || block.color != color {
+            if block.value != value {
                 block.value = value
-                block.color = color
                 changed.append(location)
             }
         }
@@ -130,7 +129,7 @@ extension NoteTextView {
             ownedStorage.addAttribute(.stMathTerm, value: term.isPlaceholder, range: term.range)
         }
         for highlight in results.highlights {
-            ownedStorage.addAttribute(.stNumberHighlight, value: highlight.colors, range: highlight.range)
+            ownedStorage.addAttribute(.stNumberHighlight, value: highlight.sums, range: highlight.range)
         }
         for answer in results.answers where answer.location >= 0 && answer.location < ownedStorage.length {
             ownedStorage.addAttribute(.stMathAnswer, value: answer.text, range: NSRange(location: answer.location, length: 1))
@@ -142,6 +141,9 @@ extension NoteTextView {
         isRestyling = false
         hasWidgetDecorations = !found.isEmpty
         widgetResults = results
+        noteLayoutManager.answerSums = results.answerSums
+        // The hovered sum may have moved.
+        noteLayoutManager.hoveredSum = hoveredSum.flatMap { sum in found.first { $0.1.block === sum }?.0 }
         updateSystemMathCompletion()
         updateClipboardWatch()
 
@@ -200,6 +202,71 @@ extension NoteTextView {
         return true
     }
 
+    /// Where the variable whose name is selected on the line that sets it appears in its math
+    /// area: that name, then every other place it's set or used, in order. Nil unless exactly
+    /// the name of a variable being set is selected.
+    func variableAppearances(of selection: NSRange) -> [NSRange]? {
+        guard selection.length > 0, NSMaxRange(selection) <= ns.length else { return nil }
+        let para = ns.paragraphRange(for: NSRange(location: selection.location, length: 0))
+        guard let variable = widgetResults.variables.first(where: { $0.line == para.location }),
+              setNameRange(inParagraph: para).map({ $0 == selection }) == true else { return nil }
+        let key = variable.key
+        // Every variable in the area, so a longer name (`unit price`) isn't taken for a shorter one.
+        var known: [String: Double] = [:]
+        for v in widgetResults.variables where v.area == variable.area { known[v.key] = v.value }
+        var found: [NSRange] = []
+        var loc = variable.area.location
+        while loc < NSMaxRange(variable.area) {
+            let line = ns.paragraphRange(for: NSRange(location: loc, length: 0))
+            guard line.length > 0 else { break }
+            loc = NSMaxRange(line)
+            let prefix = LineParser.parse(ns, paragraphRange: line)
+            var expression = prefix.contentRange
+            if let name = setNameRange(inParagraph: line) {
+                if MathExpression.variableName(ns.substring(with: name)) == key { found.append(name) }
+                expression = NSRange(location: NSMaxRange(name), length: prefix.contentEnd - NSMaxRange(name))
+            }
+            for term in MathExpression.termRanges(in: ns.substring(with: expression), variables: known) {
+                let range = NSRange(location: expression.location + term.location, length: term.length)
+                if MathExpression.variableName(ns.substring(with: range)) == key { found.append(range) }
+            }
+        }
+        return found.count > 1 ? found : nil
+    }
+
+    /// The name before the `=` on a line of the form `name = …`, without the spaces around it.
+    private func setNameRange(inParagraph para: NSRange) -> NSRange? {
+        let prefix = LineParser.parse(ns, paragraphRange: para)
+        let equals = ns.range(of: "=", options: .literal, range: prefix.contentRange)
+        guard equals.location != NSNotFound else { return nil }
+        var start = prefix.contentStart, end = equals.location
+        // A heading's marks aren't part of the name.
+        if let marks = HeadingParser.marksRange(ns, prefix) { start = max(start, NSMaxRange(marks)) }
+        while start < end, ns.character(at: start) == 0x20 || ns.character(at: start) == 0x09 { start += 1 }
+        while end > start, ns.character(at: end - 1) == 0x20 || ns.character(at: end - 1) == 0x09 { end -= 1 }
+        let range = NSRange(location: start, length: end - start)
+        return range.length > 0 && MathExpression.variableName(ns.substring(with: range)) != nil ? range : nil
+    }
+
+    /// Selecting a variable's name on the line that sets it selects it everywhere else in its
+    /// math area too, with a cursor at each, so it can be renamed in one go.
+    func selectVariableEverywhere() {
+        guard isEditable, !hasExtraCursors, selectedRanges.count == 1,
+              let found = variableAppearances(of: selectedRange()) else { return }
+        let primary = found.firstIndex(of: selectedRange()) ?? 0
+        setCursors(found.map { TextCursor($0) }, primary: primary)
+    }
+
+    /// Highlights the numbers the sum chip `hit` adds up, while the pointer is on it.
+    func setHoveredSum(_ hit: (index: Int, block: WidgetBlock, rect: NSRect)?) {
+        guard hit?.block !== hoveredSum || noteLayoutManager.hoveredSum != hit?.index else { return }
+        hoveredSum = hit?.block
+        noteLayoutManager.hoveredSum = hit?.index
+        needsDisplay = true
+        // Numbers in tables are highlighted by their tables.
+        for (_, attachment) in tableAttachments { tableView(for: attachment.block)?.needsDisplay = true }
+    }
+
     // MARK: Changing direction
 
     /// The widget whose direction arrow is under `point` (view coordinates), if there is one.
@@ -240,7 +307,7 @@ extension NoteTextView {
     /// The `:wc`, `:math` or `:paste` chip under `point` (but not its arrow), which opens its options when clicked.
     func optionsChip(at point: NSPoint) -> (index: Int, kind: NoteWidget.Kind, rect: NSRect)? {
         guard isEditable, widgetArrow(at: point) == nil, let hit = widgetChip(at: point),
-              [.wc, .math, .paste].contains(hit.block.kind) else { return nil }
+              [.wc, .math, .paste, .sum].contains(hit.block.kind) else { return nil }
         return (hit.index, hit.block.kind, hit.rect)
     }
 
@@ -261,7 +328,26 @@ extension NoteTextView {
                 self?.setMathOptions(options, forWidgetAt: index)
             }
         case .paste: showPasteOptions(at: index, rect: rect)
+        case .sum:
+            Self.presentSumOptions(self, attachment.block.sum, rect) { [weak self] options in
+                self?.setSumOptions(options, forWidgetAt: index)
+            }
         default: break
+        }
+    }
+
+    /// Shows the sum options popover. Checks swap it out so no popover appears.
+    nonisolated(unsafe) static var presentSumOptions: (NoteTextView, NoteWidget.SumOptions, NSRect,
+                                                       @escaping (NoteWidget.SumOptions) -> Void) -> Void = { view, options, rect, change in
+        SumOptionsEditor.show(options, relativeTo: rect, of: view, onChange: change)
+    }
+
+    /// Changes what the `:sum` at `index` adds up, as one undoable step.
+    func setSumOptions(_ options: NoteWidget.SumOptions, forWidgetAt index: Int) {
+        replaceWidget(at: index, actionName: "Change Sum") { block in
+            guard block.kind == .sum, block.sum != options else { return false }
+            block.sum = options
+            return true
         }
     }
 
@@ -897,6 +983,101 @@ final class CountOptionsEditor: NSViewController, NSPopoverDelegate {
         options.characters = mode.selectedSegment == 1
         options.whitespace = whitespace.state == .on
         options.widgets = widgets.state == .on
+        refresh()
+        onChange(options)
+    }
+}
+
+/// The popover for a `:sum`: every number on a line or only the one that ends it, and
+/// what to leave out.
+final class SumOptionsEditor: NSViewController, NSPopoverDelegate {
+    private var options: NoteWidget.SumOptions
+    private let onChange: (NoteWidget.SumOptions) -> Void
+    private let endOfLine = NSButton(radioButtonWithTitle: "End of line", target: nil, action: nil)
+    private let everything = NSButton(radioButtonWithTitle: "Everything", target: nil, action: nil)
+    private let tables = NSButton(checkboxWithTitle: "Ignore numbers in tables", target: nil, action: nil)
+    private let code = NSButton(checkboxWithTitle: "Ignore numbers in backticks", target: nil, action: nil)
+    private let quotes = NSButton(checkboxWithTitle: "Ignore numbers in quotation marks", target: nil, action: nil)
+
+    init(options: NoteWidget.SumOptions, onChange: @escaping (NoteWidget.SumOptions) -> Void) {
+        self.options = options
+        self.onChange = onChange
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    static func show(_ options: NoteWidget.SumOptions, relativeTo rect: NSRect, of view: NSView,
+                     onChange: @escaping (NoteWidget.SumOptions) -> Void) {
+        let editor = SumOptionsEditor(options: options, onChange: onChange)
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentViewController = editor
+        popover.delegate = editor
+        popover.show(relativeTo: rect, of: view, preferredEdge: .maxY)
+    }
+
+    private func detail(_ text: String) -> NSTextField {
+        let label = NSTextField(wrappingLabelWithString: text)
+        label.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        label.textColor = .secondaryLabelColor
+        label.preferredMaxLayoutWidth = 240
+        return label
+    }
+
+    override func loadView() {
+        for control in [endOfLine, everything, tables, code, quotes] {
+            control.target = self
+            control.action = #selector(changed(_:))
+        }
+        let endDetail = detail("Only a number that ends its line")
+        let everythingDetail = detail("Every number anywhere in a line")
+        let modes = NSStackView(views: [endOfLine, endDetail, everything, everythingDetail])
+        modes.orientation = .vertical
+        modes.alignment = .leading
+        modes.spacing = 3
+        modes.setCustomSpacing(10, after: endDetail)
+        let ignores = NSStackView(views: [tables, code, quotes])
+        ignores.orientation = .vertical
+        ignores.alignment = .leading
+        ignores.spacing = 6
+        let stack = NSStackView(views: [modes, ignores])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 14
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        for label in [endDetail, everythingDetail] {
+            label.leadingAnchor.constraint(equalTo: modes.leadingAnchor, constant: 20).isActive = true
+        }
+        let container = NSView()
+        container.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: container.topAnchor, constant: 16),
+            stack.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -16),
+            stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 18),
+            stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -18),
+        ])
+        view = container
+        refresh()
+        container.layoutSubtreeIfNeeded()
+        preferredContentSize = container.fittingSize
+        container.setFrameSize(container.fittingSize)
+    }
+
+    private func refresh() {
+        endOfLine.state = options.endOfLine ? .on : .off
+        everything.state = options.endOfLine ? .off : .on
+        tables.state = options.ignoreTables ? .on : .off
+        code.state = options.ignoreCode ? .on : .off
+        quotes.state = options.ignoreQuotes ? .on : .off
+    }
+
+    @objc private func changed(_ sender: Any?) {
+        if sender as? NSButton === endOfLine { options.endOfLine = true }
+        if sender as? NSButton === everything { options.endOfLine = false }
+        options.ignoreTables = tables.state == .on
+        options.ignoreCode = code.state == .on
+        options.ignoreQuotes = quotes.state == .on
         refresh()
         onChange(options)
     }

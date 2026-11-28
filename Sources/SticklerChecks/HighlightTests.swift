@@ -53,12 +53,12 @@ struct HighlightTests {
         expect(e.view.highlightSpans.isEmpty)
         e.undo.undo()
         expect(e.view.highlightSpans.count == 1)
-        // Code is left alone.
+        // Inline code turns back into text, highlighted with the rest.
         let f = Editor()
         f.type("a `b` c")
         f.select(0, f.text.utf16.count)
         f.event { f.view.toggleHighlight(nil) }
-        expect(f.view.highlightSpans == [Highlight(0, 2), Highlight(5, 2)])
+        expect(f.text == "a b c" && f.view.highlightSpans == [Highlight(0, 5)])
     }
 
     func typingCarriesOnAndNewLinesStartPlain() {
