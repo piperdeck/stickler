@@ -167,6 +167,39 @@ struct Bugs7Tests {
         expect(abs(half - clip.bounds.height / 2) < 2)
     }
 
+    func cropKeepsShapeAndCenterWithModifiers() {
+        let full = NSRect(x: 0, y: 0, width: 400, height: 200)
+        let crop = NSRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5)  // 200 × 100 points, centered
+        func points(_ c: NSRect) -> NSRect { ImageCrop.rect(of: c, in: full) }
+        func near(_ a: NSRect, _ b: NSRect) -> Bool {
+            abs(a.minX - b.minX) < 0.01 && abs(a.minY - b.minY) < 0.01 && abs(a.width - b.width) < 0.01 && abs(a.height - b.height) < 0.01
+        }
+        let corner = ImageEdge(horizontal: 1, vertical: 1), right = ImageEdge(horizontal: 1, vertical: 0)
+        // Neither: as before.
+        expect(ImageCrop.dragged(crop, edge: corner, by: NSPoint(x: 20, y: 30), in: full, keepAspect: false, fromCenter: false)
+               == ImageCrop.dragged(crop, edge: corner, by: NSPoint(x: 20, y: 30), in: full))
+        // ⇧: the shape stays 2:1, following the axis the pointer went further along.
+        let shifted = points(ImageCrop.dragged(crop, edge: corner, by: NSPoint(x: 40, y: 5), in: full, keepAspect: true, fromCenter: false))
+        expect(near(shifted, NSRect(x: 100, y: 50, width: 240, height: 120)))
+        // An edge with ⇧ grows the other way on both sides.
+        let side = points(ImageCrop.dragged(crop, edge: right, by: NSPoint(x: 20, y: 0), in: full, keepAspect: true, fromCenter: false))
+        expect(near(side, NSRect(x: 100, y: 45, width: 220, height: 110)))
+        // ⌥: the center stays put, the opposite edge moving the other way.
+        let centered = points(ImageCrop.dragged(crop, edge: corner, by: NSPoint(x: 20, y: 10), in: full, keepAspect: false, fromCenter: true))
+        expect(near(centered, NSRect(x: 80, y: 40, width: 240, height: 120)))
+        // Both: centered and still 2:1.
+        let both = points(ImageCrop.dragged(crop, edge: corner, by: NSPoint(x: 20, y: 0), in: full, keepAspect: true, fromCenter: true))
+        expect(near(both, NSRect(x: 80, y: 40, width: 240, height: 120)))
+        // It never leaves the image: with ⌥ it stops when the nearest edge reaches the image's.
+        let big = points(ImageCrop.dragged(crop, edge: corner, by: NSPoint(x: 500, y: 500), in: full, keepAspect: true, fromCenter: true))
+        expect(near(big, NSRect(x: 0, y: 0, width: 400, height: 200)))
+        let wide = points(ImageCrop.dragged(crop, edge: right, by: NSPoint(x: 500, y: 0), in: full, keepAspect: false, fromCenter: true))
+        expect(near(wide, NSRect(x: 0, y: 50, width: 400, height: 100)))
+        // Nor gets smaller than the smallest crop.
+        let tiny = points(ImageCrop.dragged(crop, edge: corner, by: NSPoint(x: -500, y: -500), in: full, keepAspect: true, fromCenter: false))
+        expect(tiny.height >= ImageCrop.minSize - 0.01 && abs(tiny.width / tiny.height - 2) < 0.01)
+    }
+
     func smartChecklistsForOneNote() {
         defer { settings.smartChecklists = false; app.cleanUp() }
         let notes = app.makeNotes()
@@ -210,5 +243,6 @@ let bugs7Checks: [(String, () throws -> Void)] = [
     ("Bugs7Tests.mathSetsSeveralVariablesAtOnce", { Bugs7Tests().mathSetsSeveralVariablesAtOnce() }),
     ("Bugs7Tests.optionCommandDeleteTakesLineAndChildren", { Bugs7Tests().optionCommandDeleteTakesLineAndChildren() }),
     ("Bugs7Tests.notesScrollPastTheirEnd", { Bugs7Tests().notesScrollPastTheirEnd() }),
+    ("Bugs7Tests.cropKeepsShapeAndCenterWithModifiers", { Bugs7Tests().cropKeepsShapeAndCenterWithModifiers() }),
     ("Bugs7Tests.smartChecklistsForOneNote", { Bugs7Tests().smartChecklistsForOneNote() }),
 ]
