@@ -138,22 +138,29 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         let ns = storage.string as NSString
         let attrs: [NSAttributedString.Key: Any] = [.font: style.lineNumberFont, .foregroundColor: Theme.codeDelimiter]
         let rightEdge = container.lineFragmentPadding + style.codePadding + style.lineNumberDigitsWidth
-        var paragraphs: [NSRange] = []
+        // Blocks that meet share one panel, so the numbering starts again at each opening fence,
+        // and fences aren't numbered.
+        var numbered: [(NSRange, Int)] = []
+        var number = 0
         var loc = block.location
         while loc < NSMaxRange(block) {
             let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
-            paragraphs.append(para)
             loc = NSMaxRange(para)
+            if CodeParser.isFence(ns, LineParser.parse(ns, paragraphRange: para).droppingQuote) {
+                number = 0
+            } else {
+                number += 1
+                numbered.append((para, number))
+            }
         }
-        guard paragraphs.count > 2 else { return }
         let numberFont = style.lineNumberFont
-        for (index, para) in paragraphs.dropFirst().dropLast().enumerated() {
+        for (para, index) in numbered {
             let glyph = glyphIndexForCharacter(at: para.location)
             guard glyph < numberOfGlyphs else { continue }
             let line = lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
             guard line.height > 0, !isFolded(para.location) else { continue }
             let baseline = line.minY + location(forGlyphAt: glyph).y
-            let number = String(index + 1) as NSString
+            let number = String(index) as NSString
             let width = number.size(withAttributes: attrs).width
             // On the code's baseline.
             let point = NSPoint(x: line.minX + rightEdge - width, y: baseline - numberFont.ascender)
