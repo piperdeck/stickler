@@ -12,6 +12,7 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …).
 
 - Date stamps in table cells: `:now` and `:today` work in a cell as in a note's text, clicked to pick another day and right-clicked for their menu.
 - `:paste` in table cells: typed in an empty cell, it steps through cells in any of four directions (click its arrow to turn it), inserting a row or column for each copy or overwriting the next cell, and adding rows or columns at the table's edge. Frozen rows and columns count as the edge unless it starts in one, and a copy of several lines goes a line to a cell, across its way.
+- A table's `:paste` can go back and forth: it overwrites along the row as many cells as you pick in its options, then goes back to the column it started in, a row down, adding rows and columns at the table's edge. Once it has started, Reset Position starts the count again from where it is.
 
 ## 0.4 - 2026-11-28
 

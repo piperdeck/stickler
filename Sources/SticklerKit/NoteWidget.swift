@@ -140,10 +140,25 @@ public struct NoteWidget: Codable, Equatable {
     public struct PasteOptions: Codable, Equatable {
         /// Each copy replaces the next line, rather than going on a new line of its own.
         public var overwrite: Bool
+        /// In a table cell, back and forth: overwriting across the row this many cells, then
+        /// back to the column it started in, a row down. (Overwriting is on too.) Nil when not.
+        public var backAndForth: Int?
+        /// Going back and forth, how many cells it has written in this row so far; nil for none.
+        public var crossed: Int?
 
-        public init(overwrite: Bool = false) {
-            self.overwrite = overwrite
+        public init(overwrite: Bool = false, backAndForth: Int? = nil, crossed: Int? = nil) {
+            self.overwrite = overwrite || backAndForth != nil
+            self.backAndForth = backAndForth.map { max(1, $0) }
+            self.crossed = backAndForth == nil || crossed == 0 ? nil : crossed
         }
+
+        /// The cells a back-and-forth widget writes in a row, when the mode is first picked.
+        public static let defaultBackAndForth = 3
+        /// The most a back-and-forth widget can be set to write in a row.
+        public static let maxBackAndForth = 99
+
+        /// Going back and forth, how many cells it has written in this row so far.
+        public var crossedCount: Int { crossed ?? 0 }
     }
 
     public var location: Int
@@ -363,7 +378,8 @@ final class WidgetCell: NSTextAttachmentCell {
             break
         case .paste:
             s.append(NSAttributedString(string: "Paste  ", attributes: dim))
-            s.append(NSAttributedString(string: block.value.isEmpty ? (block.paste.overwrite ? "overwrite" : "insert") : block.value,
+            let mode = block.paste.backAndForth != nil ? "back and forth" : block.paste.overwrite ? "overwrite" : "insert"
+            s.append(NSAttributedString(string: block.value.isEmpty ? mode : block.value,
                                         attributes: strong))
         case .numlist, .toc:
             break

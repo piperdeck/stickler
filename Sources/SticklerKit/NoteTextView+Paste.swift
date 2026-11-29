@@ -433,7 +433,8 @@ extension NoteTextView {
 }
 
 /// The popover for a `:paste`: whether what's copied goes on new lines or overwrites the
-/// lines in the widget's way. Changes apply as they're made.
+/// lines in the widget's way, and in a table cell, whether it goes back and forth across rows,
+/// and how many cells to a row. Changes apply as they're made.
 final class PasteOptionsEditor: NSViewController {
     private var options: NoteWidget.PasteOptions
     private let onChange: (NoteWidget.PasteOptions) -> Void
@@ -441,12 +442,19 @@ final class PasteOptionsEditor: NSViewController {
     private let inTable: Bool
     private let mode: NSSegmentedControl
     private let detail = NSTextField(wrappingLabelWithString: "")
+    /// Going back and forth, how many cells to a row, until it has started.
+    private let countRow = NSStackView()
+    private let countField = NSTextField()
+    private let countStepper = NSStepper()
+    /// Going back and forth, once it has started: starts the count again where it is.
+    private let resetButton = NSButton(title: "Reset Position", target: nil, action: nil)
 
     init(options: NoteWidget.PasteOptions, inTable: Bool = false, onChange: @escaping (NoteWidget.PasteOptions) -> Void) {
         self.options = options
         self.inTable = inTable
         self.onChange = onChange
-        mode = NSSegmentedControl(labels: inTable ? ["Insert cells", "Overwrite cells"] : ["Insert lines", "Overwrite lines"],
+        mode = NSSegmentedControl(labels: inTable ? ["Insert cells", "Overwrite cells", "Back and forth"]
+                                                  : ["Insert lines", "Overwrite lines"],
                                   trackingMode: .selectOne, target: nil, action: nil)
         super.init(nibName: nil, bundle: nil)
     }
@@ -461,6 +469,9 @@ final class PasteOptionsEditor: NSViewController {
 
     static func explanation(_ options: NoteWidget.PasteOptions, inTable: Bool = false) -> String {
         if inTable {
+            if options.backAndForth != nil {
+                return "Each thing you copy replaces the next cell along the row. After so many cells it goes back to the column it started in, a row down. At the table's edge it adds a row or column."
+            }
             return options.overwrite
                 ? "Each thing you copy replaces the next cell the arrow points at, and the widget moves past it. At the table's edge, or its frozen rows and columns, it adds a row or column."
                 : "Each thing you copy goes in a new row (or column, pointing sideways) where the widget is, and the widget moves on the way the arrow points."
@@ -476,29 +487,105 @@ final class PasteOptionsEditor: NSViewController {
         detail.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         detail.textColor = .secondaryLabelColor
         detail.preferredMaxLayoutWidth = 240
-        let (container, _) = Self.popoverContent([mode, detail], spacing: 10)
+
+        let max = NoteWidget.PasteOptions.maxBackAndForth
+        let formatter = NumberFormatter()
+        formatter.allowsFloats = false
+        formatter.minimum = 1
+        formatter.maximum = NSNumber(value: max)
+        countField.formatter = formatter
+        countField.alignment = .right
+        countField.cell?.sendsActionOnEndEditing = true
+        countField.target = self
+        countField.action = #selector(countTyped(_:))
+        countStepper.minValue = 1
+        countStepper.maxValue = Double(max)
+        countStepper.increment = 1
+        countStepper.valueWraps = false
+        countStepper.target = self
+        countStepper.action = #selector(countStepped(_:))
+        let label = NSTextField(labelWithString: "Cells in a row:")
+        countRow.orientation = .horizontal
+        countRow.spacing = 6
+        for view in [label, countField, countStepper] { countRow.addArrangedSubview(view) }
+        countField.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        resetButton.bezelStyle = .rounded
+        resetButton.target = self
+        resetButton.action = #selector(reset(_:))
+
+        let views: [NSView] = inTable ? [mode, countRow, resetButton, detail] : [mode, detail]
+        let (container, _) = Self.popoverContent(views, spacing: 10)
         NSLayoutConstraint.activate([
             detail.widthAnchor.constraint(equalToConstant: 240),
         ])
         view = container
-        refresh()
-        // Sized for the longer explanation, so the popover doesn't jump when the mode changes.
-        detail.stringValue = [true, false].map { Self.explanation(.init(overwrite: $0), inTable: inTable) }
-            .max { $0.count < $1.count } ?? ""
+        // The explanation keeps the height of the longest, so the popover doesn't jump as the
+        // mode changes; only the count or the reset button showing or not changes its size.
+        let all: [NoteWidget.PasteOptions] = [.init(), .init(overwrite: true), .init(backAndForth: 1)]
+        detail.stringValue = all.map { Self.explanation($0, inTable: inTable) }.max { $0.count < $1.count } ?? ""
         container.layoutSubtreeIfNeeded()
-        preferredContentSize = container.fittingSize
-        container.setFrameSize(container.fittingSize)
+        detail.heightAnchor.constraint(equalToConstant: detail.fittingSize.height).isActive = true
         refresh()
     }
 
     private func refresh() {
-        mode.selectedSegment = options.overwrite ? 1 : 0
+        mode.selectedSegment = options.backAndForth != nil ? 2 : options.overwrite ? 1 : 0
+        let across = options.backAndForth
+        countRow.isHidden = across == nil || options.crossedCount > 0
+        resetButton.isHidden = across == nil || options.crossedCount == 0
+        if let across {
+            countField.integerValue = across
+            countStepper.integerValue = across
+        }
         detail.stringValue = Self.explanation(options, inTable: inTable)
+        fitToContent()
+    }
+
+    /// Sizes the popover to what's showing.
+    private func fitToContent() {
+        view.layoutSubtreeIfNeeded()
+        let size = view.fittingSize
+        preferredContentSize = size
+        view.setFrameSize(size)
     }
 
     @objc private func changed(_ sender: Any?) {
-        options.overwrite = mode.selectedSegment == 1
+        switch mode.selectedSegment {
+        case 2:
+            guard options.backAndForth == nil else { return }
+            options = .init(backAndForth: NoteWidget.PasteOptions.defaultBackAndForth)
+        case 1: options = .init(overwrite: true)
+        default: options = .init()
+        }
         refresh()
         onChange(options)
+    }
+
+    private func setCount(_ count: Int) {
+        let count = min(max(1, count), NoteWidget.PasteOptions.maxBackAndForth)
+        guard options.backAndForth != nil, options.backAndForth != count else { return refresh() }
+        options.backAndForth = count
+        refresh()
+        onChange(options)
+    }
+
+    @objc private func countTyped(_ sender: Any?) { setCount(countField.integerValue) }
+
+    override func viewWillDisappear() {
+        super.viewWillDisappear()
+        // A number typed but not yet entered still counts.
+        if countField.currentEditor() != nil, !countRow.isHidden {
+            countField.validateEditing()
+            setCount(countField.integerValue)
+        }
+    }
+    @objc private func countStepped(_ sender: Any?) { setCount(countStepper.integerValue) }
+
+    @objc private func reset(_ sender: Any?) {
+        guard options.crossedCount > 0 else { return }
+        options.crossed = nil
+        refresh()
+        onChange(options)
+        view.window?.makeFirstResponder(countField)
     }
 }

@@ -144,7 +144,8 @@ extension TableView {
     /// Turns the widget at `index` in `cell` to point the next way round, clockwise.
     func turnWidget(in cell: Cell, at index: Int) {
         guard let widget = widget(in: cell, at: index), widget.kind.hasDirection else { return }
-        let next = widget.direction.clockwise
+        // Going back and forth, it only goes along the row: right or left.
+        let next = widget.paste?.backAndForth != nil ? (widget.direction == .right ? .left : .right) : widget.direction.clockwise
         changeWidget(in: cell, at: index, actionName: "Look " + next.title) { $0.direction = next }
     }
 
@@ -157,14 +158,30 @@ extension TableView {
         }
     }
 
-    /// Shows whether the `:paste` at `index` in `cell` inserts or overwrites.
+    /// Shows whether the `:paste` at `index` in `cell` inserts, overwrites or goes back and forth.
     func showPasteOptions(in cell: Cell, at index: Int, rect: NSRect) {
         guard let textView, let widget = widget(in: cell, at: index), widget.kind == .paste else { return }
         NoteTextView.presentCellPasteOptions(textView, widget.paste ?? .init(), textView.convert(rect, from: self)) { [weak self] options in
-            guard let self, self.widget(in: cell, at: index)?.paste ?? .init() != options else { return }
-            self.changeWidget(in: cell, at: index, actionName: options.overwrite ? "Overwrite Cells" : "Insert Cells") {
-                $0.paste = options == .init() ? nil : options
-            }
+            self?.setPasteOptions(options, in: cell, at: index)
+        }
+    }
+
+    /// Changes how the `:paste` at `index` in `cell` writes, as one undoable step. Going back
+    /// and forth, one pointing up or down turns to point right.
+    func setPasteOptions(_ options: NoteWidget.PasteOptions, in cell: Cell, at index: Int) {
+        guard let old = widget(in: cell, at: index), old.kind == .paste, old.paste ?? .init() != options else { return }
+        let was = old.paste ?? .init()
+        let actionName: String
+        if let across = options.backAndForth {
+            actionName = was.backAndForth == nil ? "Paste Back and Forth"
+                : was.crossedCount > 0 && options.crossedCount == 0 ? "Reset Paste Position"
+                : "Paste \(across) Cells to a Row"
+        } else {
+            actionName = options.overwrite ? "Overwrite Cells" : "Insert Cells"
+        }
+        changeWidget(in: cell, at: index, actionName: actionName) {
+            $0.paste = options == .init() ? nil : options
+            if options.backAndForth != nil, ![.left, .right].contains($0.direction) { $0.direction = .right }
         }
     }
 
