@@ -161,7 +161,8 @@ struct HeadingTests {
         expect(e.caret == 4)
         let font = e.attribute(.font, at: 3) as! NSFont
         expect(font.pointSize == 21 && font.fontDescriptor.symbolicTraits.contains(.bold))
-        expect(e.attribute(.foregroundColor, at: 0) as? NSColor == Theme.headingMark)
+        expect(e.attribute(.stHeadingMarks, at: 0) != nil && e.attribute(.stHeadingMarks, at: 1) != nil)
+        expect(e.attribute(.stHeadingMarks, at: 2) == nil)
         expect(e.view.currentHeadingLevel == 1)
         e.event { e.view.applyHeading(level: 2) }
         expect(e.text == "## Hello\nworld")
@@ -169,6 +170,99 @@ struct HeadingTests {
         expect(e.text == "Hello\nworld")
         let body = e.attribute(.font, at: 1) as! NSFont
         expect(body.pointSize == 14)
+    }
+
+    func headingMarksAreHidden() {
+        let e = Editor()
+        e.load("## Title\nbody")
+        let layout = e.view.layoutManager!
+        layout.ensureLayout(for: e.view.textContainer!)
+        for i in 0..<3 { expect(layout.propertyForGlyph(at: layout.glyphIndexForCharacter(at: i)) == .null) }
+        expect(layout.propertyForGlyph(at: layout.glyphIndexForCharacter(at: 3)) != .null)
+        // The text starts where body text does.
+        let title = layout.location(forGlyphAt: layout.glyphIndexForCharacter(at: 3)).x
+        let body = layout.location(forGlyphAt: layout.glyphIndexForCharacter(at: 9)).x
+        expect(abs(title - body) < 0.5)
+    }
+
+    func typingHashesStillMakesAHeading() {
+        let e = Editor()
+        e.type("## Title")
+        expect(e.text == "## Title")
+        expect(e.view.currentHeadingLevel == 2)
+        expect(e.attribute(.stHeadingMarks, at: 0) != nil)
+        // At the start of a heading's text, typed marks set its level.
+        // Typed in front of a line's text, they make it a heading (not a tag).
+        let body = Editor()
+        body.load("Title")
+        body.select(0)
+        body.type("## ")
+        expect(body.text == "## Title")
+        expect(body.caret == 3)
+        e.select(3)
+        e.type("# ")
+        expect(e.text == "# Title")
+        expect(e.caret == 2)
+        e.type("### ")
+        expect(e.text == "### Title")
+        expect(e.caret == 4)
+    }
+
+    func caretStaysOutOfHeadingMarks() {
+        let e = Editor()
+        e.load("ab\n## Title")
+        e.select(3)
+        expect(e.caret == 6)
+        e.select(4)
+        expect(e.caret == 6)
+        e.press(#selector(NSResponder.moveLeft(_:)))
+        expect(e.caret == 2)
+        e.press(#selector(NSResponder.moveRight(_:)))
+        expect(e.caret == 6)
+    }
+
+    func backspaceAtHeadingStartMakesBodyText() {
+        let e = Editor()
+        e.load("ab\n## Title")
+        e.select(6)
+        e.backspace()
+        expect(e.text == "ab\nTitle")
+        expect(e.caret == 3)
+        e.backspace()
+        expect(e.text == "abTitle")
+    }
+
+    func forwardDeleteJoinsAHeadingWithoutMarks() {
+        let e = Editor()
+        e.load("ab\n# Title")
+        e.select(2)
+        e.press(#selector(NSResponder.deleteForward(_:)))
+        expect(e.text == "abTitle")
+    }
+
+    func copiedHeadingKeepsItsMarks() {
+        let e = Editor()
+        e.load("ab\n## Title\nbody")
+        // From the start of the heading's text to its end: the marks go too.
+        e.view.setSelectedRange(NSRange(location: 6, length: 5))
+        expect(e.view.selectedFragment.string == "## Title")
+        e.view.setSelectedRange(NSRange(location: 6, length: 10))
+        expect(e.view.selectedFragment.string == "## Title\nbody")
+        // Part of the heading's text is just text.
+        e.view.setSelectedRange(NSRange(location: 6, length: 3))
+        expect(e.view.selectedFragment.string == "Tit")
+        // Pasted back as Markdown, it's a heading again.
+        let pb = NSPasteboard(name: NSPasteboard.Name("stickler-test-\(UUID().uuidString)"))
+        e.view.setSelectedRange(NSRange(location: 6, length: 5))
+        pb.clearContents()
+        _ = e.view.writeSelection(to: pb, types: [.string])
+        expect(pb.string(forType: .string) == "## Title")
+        let f = Editor()
+        f.load("x\n")
+        f.select(2)
+        f.event { _ = f.view.readSelection(from: pb, type: .string) }
+        expect(f.text == "x\n## Title")
+        expect(f.attribute(.stHeadingMarks, at: 2) != nil)
     }
 
     func headingReplacesListMarker() {
@@ -635,6 +729,12 @@ let featureChecks: [(String, () throws -> Void)] = [
     ("CodeFormattingTests.typingInCodeIsNeverBold", { CodeFormattingTests().typingInCodeIsNeverBold() }),
     ("HeadingTests.headingLevelsApplyAndToggle", { HeadingTests().headingLevelsApplyAndToggle() }),
     ("HeadingTests.headingReplacesListMarker", { HeadingTests().headingReplacesListMarker() }),
+    ("HeadingTests.headingMarksAreHidden", { HeadingTests().headingMarksAreHidden() }),
+    ("HeadingTests.typingHashesStillMakesAHeading", { HeadingTests().typingHashesStillMakesAHeading() }),
+    ("HeadingTests.caretStaysOutOfHeadingMarks", { HeadingTests().caretStaysOutOfHeadingMarks() }),
+    ("HeadingTests.backspaceAtHeadingStartMakesBodyText", { HeadingTests().backspaceAtHeadingStartMakesBodyText() }),
+    ("HeadingTests.forwardDeleteJoinsAHeadingWithoutMarks", { HeadingTests().forwardDeleteJoinsAHeadingWithoutMarks() }),
+    ("HeadingTests.copiedHeadingKeepsItsMarks", { HeadingTests().copiedHeadingKeepsItsMarks() }),
     ("HeadingTests.typedHashMakesHeading", { HeadingTests().typedHashMakesHeading() }),
     ("HeadingTests.hashInCodeBlockIsNotHeading", { HeadingTests().hashInCodeBlockIsNotHeading() }),
     ("HeadingTests.titleIgnoresHeadingMarks", { HeadingTests().titleIgnoresHeadingMarks() }),

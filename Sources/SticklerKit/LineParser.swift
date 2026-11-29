@@ -11,6 +11,8 @@ extension NSAttributedString.Key {
     static let stStrikethrough = NSAttributedString.Key("app.stickler.strikethrough")
     /// Display-only: marks the glyphs of a list marker that the layout manager draws itself.
     static let stMarker = NSAttributedString.Key("app.stickler.marker")
+    /// Display-only: a heading's "#… " marks, which take no room and are never drawn.
+    static let stHeadingMarks = NSAttributedString.Key("app.stickler.headingMarks")
     /// Display-only: the paragraph is part of a fenced ``` code block (fence lines included).
     static let stCodeBlock = NSAttributedString.Key("app.stickler.codeBlock")
     /// Display-only: inline `code`, backticks included.

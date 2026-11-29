@@ -69,9 +69,9 @@ struct HeadingLinkTests {
         expect(e.text.hasPrefix("# Food\n"))
         expect(e.view.anchors == [NoteAnchor(location: 0, id: id)])
         expect(e.view.headings.first?.anchor == id)
-        // Changing its level too.
-        e.select(0)
-        e.type("#")
+        // Changing its level too, by typing marks at the start of its text.
+        e.select(2)
+        e.type("## ")
         expect(e.view.anchors == [NoteAnchor(location: 0, id: id)])
         expect(e.view.headings.first?.level == 2 && e.view.headings.first?.anchor == id)
         // What's typed on a new line after it isn't part of it.

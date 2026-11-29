@@ -511,7 +511,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     static func withoutDerivedKeys(_ attrs: [NSAttributedString.Key: Any]) -> [NSAttributedString.Key: Any] {
         var attrs = attrs
         for key in [NSAttributedString.Key.stMarker, .stCodeBlock, .stInlineCode, .stAutoCloser, .attachment,
-                    .stNumberHighlight, .stMathAnswer, .stMathAnswerRoom, .stEllipsisRoom, .stMathTerm, .stCollapsed, .stFolded, .kern, .stChecklistID, .stSelectionMark] { attrs[key] = nil }
+                    .stNumberHighlight, .stMathAnswer, .stMathAnswerRoom, .stEllipsisRoom, .stMathTerm, .stCollapsed, .stFolded, .stHeadingMarks, .kern, .stChecklistID, .stSelectionMark] { attrs[key] = nil }
         return attrs
     }
 
@@ -640,8 +640,9 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         if replacementRange.location == NSNotFound, !hasMarkedText() { keepTypingOffWidgetLines() }
         if replacementRange.location == NSNotFound, !hasMarkedText(), typeInMathDeclaration(typed) { return }
         // A character that can't be part of a tag finishes the one before the caret.
+        // (Not "#"s or a space typed as heading marks at the start of a line's text.)
         if replacementRange.location == NSNotFound, !hasMarkedText(), let first = typed.utf16.first,
-           !TagParser.isNameCharacter(first) {
+           !TagParser.isNameCharacter(first), !isTypingHeadingMarks(typed) {
             makeTypedTags(around: selectedRange(), finishing: true)
         }
         if replacementRange.location == NSNotFound, !hasMarkedText(), insertPair(typed, dashBullet: dashBullet) { return }
@@ -662,6 +663,27 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         return prefix.isQuote && isInCodeBlock(prefix) ? prefix.droppingQuote : prefix
     }
 
+    /// Whether `typed` adds to "#"s at the start of a line's text (or of a heading's text):
+    /// another "#", or the space that makes them a heading.
+    private func isTypingHeadingMarks(_ typed: String) -> Bool {
+        guard typed == " " || typed == "#" else { return false }
+        let caret = selectedRange()
+        guard caret.length == 0, selectedRanges.count == 1 else { return false }
+        let prefix = linePrefix(containing: caret.location)
+        guard prefix.marker == nil, !isInCodeBlock(prefix) else { return false }
+        let start = HeadingParser.marksRange(ns, prefix).map(NSMaxRange) ?? prefix.contentStart
+        let count = caret.location - start
+        guard typed == " " ? (1...HeadingParser.maxLevel).contains(count) : (0..<HeadingParser.maxLevel).contains(count)
+        else { return false }
+        return (start..<caret.location).allSatisfy { ns.character(at: $0) == 0x23 }
+    }
+
+    /// The hidden "#… " marks of the heading on the line holding `location`, if it is one.
+    func headingMarks(containing location: Int) -> NSRange? {
+        let prefix = linePrefix(containing: location)
+        return isInCodeBlock(prefix) ? nil : HeadingParser.marksRange(ns, prefix)
+    }
+
     private func applyListShortcut(after typed: String, dashBullet: Int?) {
         let caret = selectedRange()
         guard caret.length == 0, selectedRanges.count == 1 else { return }
@@ -669,6 +691,17 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         guard caret.location >= prefix.contentStart, !isInCodeBlock(prefix) else { return }
         let lead = ns.substring(with: NSRange(location: prefix.contentStart, length: caret.location - prefix.contentStart))
         if typed == " ", applyNumlistShortcut(lead: lead, prefix: prefix, caret: caret.location) { return }
+        // A heading's marks are hidden, so "## " typed at the start of its text sets its level.
+        if typed == " ", let marks = HeadingParser.marksRange(ns, prefix) {
+            let typedMarks = ns.substring(with: NSRange(location: NSMaxRange(marks), length: caret.location - NSMaxRange(marks)))
+            let level = HeadingParser.level(typedMarks as NSString, at: 0, end: (typedMarks as NSString).length)
+            if level > 0, (typedMarks as NSString).length == level + 1 {
+                asSeparateUndoStep {
+                    applyEdits([(marks, "")], selection: NSRange(location: prefix.contentStart + level + 1, length: 0))
+                }
+                return
+            }
+        }
 
         var marker: Marker?
         switch lead {
@@ -1159,6 +1192,11 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
                 return super.deleteBackward(sender)
             }
             if selectWidgetBeforeLine() { return }
+            // At the start of a heading's text, Backspace takes away its hidden marks.
+            if let marks = headingMarks(containing: sel.location), sel.location == NSMaxRange(marks) {
+                applyEdits([(marks, "")], selection: NSRange(location: marks.location, length: 0))
+                return
+            }
             let prefix = linePrefix(containing: sel.location)
             if prefix.length > 0, sel.location == prefix.contentStart {
                 if let range = prefix.markerRange {
@@ -1186,8 +1224,9 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             let paraEnd = NSMaxRange(prefix.paragraphRange)
             if sel.location == prefix.contentEnd, paraEnd > prefix.contentEnd, paraEnd < ns.length {
                 let next = linePrefix(containing: paraEnd)
-                if next.length > 0 {
-                    let range = NSRange(location: sel.location, length: paraEnd - sel.location + next.length)
+                let marks = headingMarks(containing: paraEnd).map(\.length) ?? 0
+                if next.length + marks > 0 {
+                    let range = NSRange(location: sel.location, length: paraEnd - sel.location + next.length + marks)
                     applyEdits([(range, "")], selection: NSRange(location: sel.location, length: 0))
                     return
                 }
@@ -1227,6 +1266,14 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             if prefix.length > 0, r.location >= prefix.start, r.location < prefix.contentStart {
                 adjusted = [NSValue(range: NSRange(location: prefix.contentStart, length: 0))]
             }
+            let caret = adjusted[0].rangeValue.location
+            if let marks = headingMarks(containing: caret), caret >= marks.location, caret < NSMaxRange(marks) {
+                adjusted = [NSValue(range: NSRange(location: NSMaxRange(marks), length: 0))]
+            }
+        } else if adjusted.count == 1, let r = adjusted.first?.rangeValue, r.length > 0,
+                  let marks = headingMarks(containing: r.location), r.location > marks.location, r.location < NSMaxRange(marks) {
+            // A selection reaching into a heading's hidden marks takes them all.
+            adjusted = [NSValue(range: NSRange(location: marks.location, length: NSMaxRange(r) - marks.location))]
         }
         if !isSelectingAnswer { selectedAnswer = nil }
         // A moved caret is drawn afresh where it lands.
@@ -1252,7 +1299,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         let sel = selectedRange()
         guard sel.length == 0, selectedRanges.count == 1 else { return false }
         let prefix = linePrefix(containing: sel.location)
-        guard prefix.length > 0, sel.location == prefix.contentStart else { return false }
+        let atHeadingText = headingMarks(containing: sel.location).map { sel.location == NSMaxRange($0) } ?? false
+        guard atHeadingText || (prefix.length > 0 && sel.location == prefix.contentStart) else { return false }
         if prefix.start > 0 {
             setSelectedRange(NSRange(location: prefix.start - 1, length: 0))
         }
@@ -2510,9 +2558,18 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         let joined = NSMutableAttributedString()
         for (i, range) in copyRanges.enumerated() {
             if i > 0 { joined.append(NSAttributedString(string: "\n")) }
-            joined.append(ownedStorage.attributedSubstring(from: range))
+            joined.append(ownedStorage.attributedSubstring(from: takingHeadingMarks(range)))
         }
         return joined
+    }
+
+    /// A copy from the start of a heading's text to the end of it (or beyond) takes the
+    /// heading's hidden marks too, so it's still a heading when pasted.
+    func takingHeadingMarks(_ range: NSRange) -> NSRange {
+        guard range.length > 0, let marks = headingMarks(containing: range.location),
+              range.location == NSMaxRange(marks),
+              NSMaxRange(range) >= linePrefix(containing: range.location).contentEnd else { return range }
+        return NSRange(location: marks.location, length: NSMaxRange(range) - marks.location)
     }
 
     public override func writeSelection(to pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
@@ -2605,9 +2662,15 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     }
 
     func insertPasted(_ incoming: NSMutableAttributedString) {
-        let range = rangeForUserTextChange
+        var range = rangeForUserTextChange
         guard range.location != NSNotFound else { return }
         let prefix = LineParser.parse(ns, paragraphContaining: range.location)
+        // Whole lines pasted at the start of a heading's text go in above it, in front of
+        // its hidden marks, rather than into the heading.
+        if range.length == 0, incoming.string.hasSuffix("\n"), let marks = headingMarks(containing: range.location),
+           range.location == NSMaxRange(marks) {
+            range.location = prefix.start
+        }
         let mode: NoteDocument.FirstLineMode
         if range.location == prefix.start {
             mode = .convert

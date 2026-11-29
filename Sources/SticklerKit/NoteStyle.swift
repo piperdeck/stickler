@@ -34,10 +34,6 @@ enum Theme {
     }
     /// Backticks and ``` fence lines.
     static let codeDelimiter = NSColor.tertiaryLabelColor
-    /// The `#` marks of headings: strongly faded.
-    static let headingMark = NSColor(name: "SticklerHeadingMark") { appearance in
-        isDark(appearance) ? NSColor(white: 1, alpha: 0.10) : NSColor(white: 0, alpha: 0.10)
-    }
     /// Answers worked out by a math widget: the accent color chosen in System Settings.
     static var mathAnswer: NSColor { .controlAccentColor }
     /// Behind a tag: the accent color chosen in System Settings, lightened so the dark text
@@ -500,9 +496,10 @@ enum NoteStyler {
         }
 
         if heading > 0 {
-            storage.addAttribute(.foregroundColor, value: Theme.headingMark,
-                                 range: NSRange(location: prefix.contentStart, length: heading))
-            storage.removeAttribute(.strikethroughStyle, range: NSRange(location: prefix.contentStart, length: heading + 1))
+            // The marks stay in the text, as Markdown writes them, but aren't shown.
+            let marks = NSRange(location: prefix.contentStart, length: heading + 1)
+            storage.addAttribute(.stHeadingMarks, value: heading, range: marks)
+            storage.removeAttribute(.strikethroughStyle, range: marks)
         }
 
         guard prefix.length > 0 else { return }
