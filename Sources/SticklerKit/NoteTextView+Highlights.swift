@@ -37,7 +37,7 @@ extension NoteTextView {
         if let table = editingTable { return table.toggleHighlight() }
         // Highlighting turns code off, as bold does.
         if isTurningOn(.stHighlight) { leaveInlineCode() }
-        let selected = selectedRanges.map(\.rangeValue).filter { $0.length > 0 }
+        let selected = allSelectedRanges.filter { $0.length > 0 }
         if selected.isEmpty {
             if isCaretInCode { NSSound.beep(); return }
             var attrs = typingAttributes
@@ -99,7 +99,7 @@ extension NoteTextView {
     /// What the Format menu's highlight colors apply to: the selection outside code, or with
     /// only a caret, the highlight it's in.
     var highlightTargets: [NSRange] {
-        let selected = selectedRanges.map(\.rangeValue).filter { $0.length > 0 }
+        let selected = allSelectedRanges.filter { $0.length > 0 }
         if !selected.isEmpty { return selected.flatMap(textOutsideCode) }
         let caret = selectedRange().location
         // In a highlight, or right at its end.
@@ -162,7 +162,7 @@ extension NoteTextView {
     var activeHighlightColor: HighlightColor? {
         guard isActive(.stHighlight) else { return nil }
         if editingTable != nil { return Self.highlightColor }
-        let selected = selectedRanges.map(\.rangeValue).filter { $0.length > 0 }.flatMap(textOutsideCode)
+        let selected = allSelectedRanges.filter { $0.length > 0 }.flatMap(textOutsideCode)
         if selected.isEmpty { return typingHighlight }
         for range in selected {
             var found: HighlightColor?
@@ -275,7 +275,7 @@ extension NoteTextView {
         guard isEditable, editingTable == nil else { return [] }
         let point = convert(event.locationInWindow, from: nil)
         let index = character(at: point)
-        let selected = selectedRanges.map(\.rangeValue).filter { $0.length > 0 }
+        let selected = allSelectedRanges.filter { $0.length > 0 }
         if !selected.isEmpty, index == nil || selected.contains(where: { NSLocationInRange(index!, $0) }) {
             return selected.flatMap(textOutsideCode)
         } else if let index, let run = highlightRun(at: index) {

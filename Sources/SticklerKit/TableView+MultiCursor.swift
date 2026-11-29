@@ -122,6 +122,7 @@ extension TableView: ExtraCaretsHost {
         let point = convert(event.locationInWindow, from: nil)
         guard case .cell(let cell)? = hit(at: point), content.image(row: cell.row, column: cell.column) == nil else { return }
         let start = insertionIndex(in: cell, at: point)
+        if event.clickCount >= 2 { return addCellUnitCursor(in: cell, with: event, at: start) }
         let (before, isNewCell) = commandClick(in: cell, at: start)
         var dragged = false
         while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
@@ -134,6 +135,45 @@ extension TableView: ExtraCaretsHost {
         }
         cellEditRun = nil
         if !dragged, !isNewCell, event.clickCount == 1 { toggleOffCellCursor(CellCursor(cell, .caret(start)), in: before) }
+    }
+
+    /// ⌘-double-click in a cell adds the word clicked on as a selection, and ⌘-triple-click
+    /// the line; dragging on adds whole words or lines, within the cell.
+    private func addCellUnitCursor(in cell: Cell, with event: NSEvent, at start: Int) {
+        guard let window, let textView else { return }
+        let clicks = event.clickCount
+        let before = Self.removingSelection(at: CellCursor(cell, .caret(start)), from: cellCursorsWithPrimary())
+        let unit = { (point: NSPoint) in self.text(of: cell).clickUnit(at: self.characterIndex(in: cell, at: point), clickCount: clicks) }
+        let first = unit(convert(event.locationInWindow, from: nil))
+        setCellCursors(before.cursors + [CellCursor(cell, TextCursor(first))], primary: before.cursors.count)
+        while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
+            if next.type == .leftMouseUp { break }
+            textView.autoscroll(with: next)
+            let cursor = TextCursor(spanning: first, unit(convert(next.locationInWindow, from: nil)))
+            setCellCursors(before.cursors + [CellCursor(cell, cursor)], primary: before.cursors.count)
+        }
+        cellEditRun = nil
+    }
+
+    /// A cell's text, as the editor holds it if it's the cell being edited.
+    private func text(of cell: Cell) -> NSAttributedString {
+        if cell == active, let storage = editor.textStorage { return storage }
+        return layout.styledCells[cell.row][cell.column]
+    }
+
+    /// The character of `cell`'s text drawn under `point` (in the table), or the nearest one.
+    func characterIndex(in cell: Cell, at point: NSPoint) -> Int {
+        if cell == active, let layoutManager = editor.layoutManager, let container = editor.textContainer {
+            guard layoutManager.numberOfGlyphs > 0 else { return 0 }
+            let p = editor.convert(point, from: self)
+            let glyph = layoutManager.glyphIndex(for: NSPoint(x: p.x - editor.textContainerOrigin.x, y: p.y - editor.textContainerOrigin.y),
+                                                 in: container, fractionOfDistanceThroughGlyph: nil)
+            return layoutManager.characterIndexForGlyph(at: glyph)
+        }
+        let element = element(row: cell.row, column: cell.column)
+        let origin = textOrigin(of: element)
+        return CellText.characterIndex(in: layout.styledCells[cell.row][cell.column], width: element.rect.width - 2 * layout.metrics.padX,
+                                       at: NSPoint(x: point.x - origin.x, y: point.y - origin.y))
     }
 
     /// A ⌘-click at `index` in `cell`: adds a cursor there, which selects all the cell's text
@@ -476,28 +516,76 @@ extension TableView: ExtraCaretsHost {
 
     // MARK: Editing at every cursor
 
-    /// The formatting flags that typing at `cursor` picks up: the primary cursor's from the
-    /// editor (so bold turned on before typing counts), the others' from the text before them.
-    private func typingFlags(at cursor: CellCursor, isPrimary: Bool) -> [NSAttributedString.Key: Any] {
-        let source: [NSAttributedString.Key: Any]
-        if isPrimary {
-            source = editor.typingAttributes
-        } else {
-            let text = content.attributedText(row: cursor.cell.row, column: cursor.cell.column)
-            let at = cursor.range.length > 0 ? cursor.range.location : cursor.range.location - 1
-            guard text.length > 0 else { return [:] }
-            source = text.attributes(at: min(max(at, 0), text.length - 1), effectiveRange: nil)
-        }
+    /// The formatting flags typing at any cursor picks up: the primary cursor's, from the
+    /// editor (so bold turned on before typing counts at every cursor).
+    private var typingFlags: [NSAttributedString.Key: Any] {
         var flags: [NSAttributedString.Key: Any] = [:]
-        for key in CellFormatting.keys where key != .attachment { flags[key] = source[key] }
+        for key in CellFormatting.keys where key != .attachment { flags[key] = editor.typingAttributes[key] }
         return flags
+    }
+
+    /// ⌘E at several cursors: when every one is in inline code, that code turns back into
+    /// text; otherwise each selection not in code becomes code, and each caret gets a pair of
+    /// backticks to type between.
+    func toggleCodeAtCellCursors() {
+        let (cursors, primary) = cellCursorsWithPrimary()
+        func cellText(_ cell: Cell) -> NSAttributedString {
+            cell == active ? (editor.textStorage ?? NSAttributedString()) : content.attributedText(row: cell.row, column: cell.column)
+        }
+        func span(around c: CellCursor) -> NSRange? {
+            let ns = cellText(c.cell).string as NSString
+            return CodeParser.inlineSpans(ns, in: NSRange(location: 0, length: ns.length)).first {
+                c.range.location >= $0.location && NSMaxRange(c.range) <= NSMaxRange($0)
+                    && (c.range.length > 0 || (c.range.location > $0.location && c.range.location < NSMaxRange($0)))
+            }
+        }
+        let spans = cursors.map(span(around:))
+        if spans.allSatisfy({ $0 != nil }) {
+            // Each cursor takes its span's backticks away; cursors sharing a span do it once.
+            var seen = Set<String>()
+            let pieces = cursors.enumerated().map { i, c -> (NSRange, NSAttributedString)? in
+                let span = spans[i]!
+                guard seen.insert("\(c.cell.row),\(c.cell.column),\(span.location)").inserted else { return nil }
+                let text = cellText(c.cell)
+                var ticks = 0
+                while ticks < span.length, (text.string as NSString).character(at: span.location + ticks) == 0x60 { ticks += 1 }
+                return (span, text.attributedSubstring(from: NSRange(location: span.location + ticks, length: span.length - 2 * ticks)))
+            }
+            performCellEdit(pieces, cursors: cursors, primary: primary, kind: .code)
+            return
+        }
+        var inner: [NSRange?] = []
+        let pieces = cursors.enumerated().map { i, c -> (NSRange, NSAttributedString)? in
+            let text = cellText(c.cell)
+            let inCode = spans[i] != nil || CodeParser.inlineSpans(text.string as NSString, in: NSRange(location: 0, length: text.length))
+                .contains { NSIntersectionRange($0, c.range).length > 0 }
+            guard !inCode else { inner.append(nil); return nil }
+            let body = NSMutableAttributedString(attributedString: text.attributedSubstring(from: c.range))
+            NoteTextView.clearableKeys.forEach { body.removeAttribute($0, range: NSRange(location: 0, length: body.length)) }
+            let fence = body.string.contains("`") ? "``" : "`"
+            let wrapped = NSMutableAttributedString(string: fence)
+            wrapped.append(body)
+            wrapped.append(NSAttributedString(string: fence))
+            inner.append(NSRange(location: (fence as NSString).length, length: c.range.length))
+            return (c.range, wrapped)
+        }
+        guard performCellEdit(pieces, cursors: cursors, primary: primary, kind: .code) else { return NSSound.beep() }
+        // What's made code stays selected (a caret goes between the backticks).
+        let after = cursors.enumerated().map { i, c -> CellCursor in
+            guard let (range, _) = pieces[i], let inner = inner[i] else { return c }
+            let start = pieces.indices.compactMap { j -> (NSRange, NSAttributedString)? in
+                cursors[j].cell == c.cell && (pieces[j]?.0.location ?? .max) < range.location ? pieces[j] : nil
+            }.reduce(range.location) { $0 + $1.1.length - $1.0.length }
+            return CellCursor(c.cell, TextCursor(NSRange(location: start + inner.location, length: inner.length)))
+        }
+        setCellCursors(after, primary: primary)
     }
 
     /// Types `text` at every cursor, replacing their selections.
     func insertAtCellCursors(_ text: String) {
         let (cursors, primary) = cellCursorsWithPrimary()
         let pieces = cursors.enumerated().map { i, c -> (NSRange, NSAttributedString)? in
-            (c.range, NSAttributedString(string: text, attributes: typingFlags(at: c, isPrimary: i == primary)))
+            (c.range, NSAttributedString(string: text, attributes: typingFlags))
         }
         performCellEdit(pieces, cursors: cursors, primary: primary, kind: .typing)
     }
@@ -706,7 +794,7 @@ extension TableView: ExtraCaretsHost {
             let clean = NSMutableAttributedString(attributedString: piece)
             let all = NSRange(location: 0, length: clean.length)
             if CellFormatting(of: piece).isEmpty {
-                clean.addAttributes(typingFlags(at: c, isPrimary: i == primary), range: all)
+                clean.addAttributes(typingFlags, range: all)
             }
             out.append((c.range, clean))
         }

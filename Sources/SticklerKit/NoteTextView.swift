@@ -625,7 +625,10 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         let dashBullet = dashBulletCaret
         dashBulletCaret = nil
         if hasExtraCursors {
-            if replacementRange.location == NSNotFound, !hasMarkedText() { return insertAtCursors(typed) }
+            if replacementRange.location == NSNotFound, !hasMarkedText() {
+                if surroundAtCursors(typed: typed) { return }
+                return insertAtCursors(typed)
+            }
             if hasMarkedText() { return commitMarkedTextAtCursors(string, typed: typed, replacementRange: replacementRange) }
             clearExtraCursors()
         }
@@ -748,7 +751,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
     /// The character a pair's setting goes by: the straight quote for a curly one, and the
     /// opener for a closer (so stepping over a closer follows its pair's setting too).
-    private static func straightOpener(of c: unichar) -> unichar {
+    static func straightOpener(of c: unichar) -> unichar {
         switch c {
         case 0x201C, 0x201D: return 0x22  // “ ”
         case 0x2018, 0x2019: return 0x27  // ‘ ’
@@ -789,23 +792,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             return true
         }
 
-        let prefix = LineParser.parse(ns, paragraphContaining: sel.location)
-        if c == 0x5B, sel.location >= prefix.contentStart {  // "[" may be starting a checklist
-            let lead = ns.substring(with: NSRange(location: prefix.contentStart, length: sel.location - prefix.contentStart))
-            if lead == "-" || lead == "- " || (lead.isEmpty && prefix.marker == .bullet && dashBullet == sel.location) {
-                return false
-            }
-        }
-        if sel.location < ns.length {
-            let next = ns.character(at: sel.location)
-            let closers = Set(Self.pairs.values)
-            guard LineParser.isNewline(next) || next == 0x20 || next == 0x09 || closers.contains(next) else { return false }
-        }
-        if Self.isQuote(c), sel.location > 0 {
-            let previous = ns.character(at: sel.location - 1)
-            // An apostrophe (don't), inch marks (5"), or the third backtick of a fence.
-            if Self.isWordCharacter(previous) || previous == c { return false }
-        }
+        guard pairsAtCaret(c, at: sel.location, dashBullet: dashBullet) else { return false }
         // Code keeps its straight quotes, without macOS curling them.
         let substitutes = isAutomaticQuoteSubstitutionEnabled
         isAutomaticQuoteSubstitutionEnabled = false
@@ -816,9 +803,32 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         return true
     }
 
+    /// Whether `c` typed at a caret at `location` gets its closer too: not where it may be
+    /// starting a checklist, nor right before text, nor as an apostrophe or inch mark.
+    func pairsAtCaret(_ c: unichar, at location: Int, dashBullet: Int?) -> Bool {
+        let prefix = LineParser.parse(ns, paragraphContaining: location)
+        if c == 0x5B, location >= prefix.contentStart {  // "[" may be starting a checklist
+            let lead = ns.substring(with: NSRange(location: prefix.contentStart, length: location - prefix.contentStart))
+            if lead == "-" || lead == "- " || (lead.isEmpty && prefix.marker == .bullet && dashBullet == location) {
+                return false
+            }
+        }
+        if location < ns.length {
+            let next = ns.character(at: location)
+            let closers = Set(Self.pairs.values)
+            guard LineParser.isNewline(next) || next == 0x20 || next == 0x09 || closers.contains(next) else { return false }
+        }
+        if Self.isQuote(c), location > 0 {
+            let previous = ns.character(at: location - 1)
+            // An apostrophe (don't), inch marks (5"), or the third backtick of a fence.
+            if Self.isWordCharacter(previous) || previous == c { return false }
+        }
+        return true
+    }
+
     /// The curly quotes a straight quote pairs as, while macOS's Smart Quotes is on (for the
     /// language set in System Settings, as macOS's own substitution uses).
-    private func smartQuotes(for c: unichar) -> (open: unichar, close: unichar)? {
+    func smartQuotes(for c: unichar) -> (open: unichar, close: unichar)? {
         guard isAutomaticQuoteSubstitutionEnabled, c == 0x22 || c == 0x27 else { return nil }
         let locale = Locale.current
         let (open, close) = c == 0x22
@@ -829,12 +839,12 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     }
 
     /// Whether `open` and `close` make a pair, curly quotes for the language included.
-    private func isEmptyPair(_ open: unichar, _ close: unichar) -> Bool {
+    func isEmptyPair(_ open: unichar, _ close: unichar) -> Bool {
         if Self.pairs[open] == close { return true }
         return [0x22, 0x27].contains { quote in smartQuotes(for: quote).map { $0.open == open && $0.close == close } ?? false }
     }
 
-    private func setAutoCloser(_ on: Bool, at location: Int) {
+    func setAutoCloser(_ on: Bool, at location: Int) {
         guard location < ownedStorage.length else { return }
         let range = NSRange(location: location, length: 1)
         isRestyling = true
@@ -849,22 +859,53 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     /// Surrounds the selection, keeping the surrounded text selected. A backtick around
     /// whole lines makes a fenced code block instead.
     private func wrapSelection(_ sel: NSRange, open: String, close: String) {
-        var start = sel.location
-        var end = NSMaxRange(sel)
-        var openText = open
-        var closeText = close
-        if open == "`", ns.substring(with: sel).contains(where: \.isNewline) {
-            start = ns.paragraphRange(for: NSRange(location: start, length: 0)).location
-            let last = LineParser.parse(ns, paragraphContaining: max(start, end - 1))
-            end = max(last.contentEnd, start)
-            openText = "```\n"
-            closeText = "\n```"
-        }
+        let (range, openText, closeText) = surrounding(sel, open: open, close: close)
+        let start = range.location, end = NSMaxRange(range)
         let openLength = (openText as NSString).length
         asSeparateUndoStep {
             applyEdits([(NSRange(location: start, length: 0), openText), (NSRange(location: end, length: 0), closeText)],
                        selection: NSRange(location: start + openLength, length: end - start))
         }
+    }
+
+    /// What surrounding `sel` with `open` and `close` covers and adds: a backtick around
+    /// whole lines makes a fenced code block instead.
+    func surrounding(_ sel: NSRange, open: String, close: String) -> (range: NSRange, open: String, close: String) {
+        guard open == "`", ns.substring(with: sel).contains(where: \.isNewline) else { return (sel, open, close) }
+        let start = ns.paragraphRange(for: NSRange(location: sel.location, length: 0)).location
+        let last = LineParser.parse(ns, paragraphContaining: max(start, NSMaxRange(sel) - 1))
+        return (NSRange(location: start, length: max(last.contentEnd, start) - start), "```\n", "\n```")
+    }
+
+    /// A bracket, quote or backtick typed with several cursors does at each what it does at
+    /// one: surrounds a selection with its pair (when that pair closes itself), gives a caret
+    /// the pair where it would get it alone, and steps over a closer put in automatically.
+    func surroundAtCursors(typed: String) -> Bool {
+        let typedNS = typed as NSString
+        guard autoPairsEnabled, typedNS.length == 1 else { return false }
+        let c = typedNS.character(at: 0)
+        guard autoPairOpeners.contains(Self.straightOpener(of: c)) else { return false }
+        let (cursors, primary) = cursorsWithPrimary()
+        let smartClose = smartQuotes(for: c)?.close
+        // shortcut: steps over only when every caret is before its closer, as when they've all typed the same.
+        if cursors.allSatisfy({ cursor in
+            let loc = cursor.range.location
+            return cursor.range.length == 0 && loc < ns.length && (ns.character(at: loc) == c || ns.character(at: loc) == smartClose)
+                && ownedStorage.attribute(.stAutoCloser, at: loc, effectiveRange: nil) != nil
+        }) {
+            cursors.forEach { setAutoCloser(false, at: $0.range.location) }
+            setCursors(cursors.map { .caret($0.range.location + 1) }, primary: primary)
+            return true
+        }
+        guard let straightClose = Self.pairs[c] else { return false }
+        surroundAtCursors(caretText: typed, kind: .surround) { range in
+            guard range.length > 0 || pairsAtCaret(c, at: range.location, dashBullet: nil) else { return nil }
+            if codeRanges(overlapping: range).isEmpty, let smart = smartQuotes(for: c) {
+                return (String(utf16CodeUnits: [smart.open], count: 1), String(utf16CodeUnits: [smart.close], count: 1))
+            }
+            return (typed, String(utf16CodeUnits: [straightClose], count: 1))
+        }
+        return true
     }
 
     /// While the list of widgets is showing, it gets the arrow keys, Return, Tab and Escape.
@@ -941,6 +982,15 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             return
         }
         let prefix = linePrefix(containing: sel.location)
+
+        // Return at the start of a heading's text moves the heading down a line, rather than
+        // splitting its hidden marks off from its text.
+        if sel.length == 0, let marks = headingMarks(containing: sel.location), sel.location == NSMaxRange(marks),
+           sel.location < prefix.contentEnd {
+            applyEdits([(NSRange(location: prefix.start, length: 0), "\n")],
+                       selection: NSRange(location: sel.location + 1, length: 0))
+            return
+        }
 
         // Return at the end of an opening ``` line adds the closing fence below.
         if sel.length == 0, sel.location == prefix.contentEnd, CodeParser.isFence(ns, prefix),
@@ -1741,8 +1791,10 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         return ranges.dropFirst().reduce(first) { NSUnionRange($0, $1) }
     }
 
+    /// The lines every selection (⌘-clicked ones too) touches, each once, in order.
     private var selectedPrefixes: [LinePrefix] {
-        LineParser.paragraphStarts(ns, covering: unionOfSelection).map { LineParser.parse(ns, paragraphContaining: $0) }
+        let starts = Set(allSelectedRanges.flatMap { LineParser.paragraphStarts(ns, covering: $0) })
+        return starts.sorted().map { LineParser.parse(ns, paragraphContaining: $0) }
     }
 
     /// The lines nested under `parent`: those after it indented deeper, up to the first line
@@ -1812,7 +1864,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     @objc public func clearFormatting(_ sender: Any?) {
         guard isEditable else { return }
         if let table = editingTable { return table.clearFormatting() }
-        let ranges = selectedRanges.map(\.rangeValue).filter { $0.length > 0 }
+        let ranges = allSelectedRanges.filter { $0.length > 0 }
         if ranges.isEmpty { return clearInlineTypingFormatting() }
         guard hasClearableFormatting(in: ranges),
               shouldChangeText(inRanges: ranges.map { NSValue(range: $0) }, replacementStrings: nil) else { return }
@@ -1828,7 +1880,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     /// Whether Clear Formatting has anything to do: in the selection, or for what's typed next.
     var canClearFormatting: Bool {
         if let table = editingTable { return table.hasClearableFormatting }
-        let ranges = selectedRanges.map(\.rangeValue).filter { $0.length > 0 }
+        let ranges = allSelectedRanges.filter { $0.length > 0 }
         if ranges.isEmpty { return Self.clearableKeys.contains { typingAttributes[$0] != nil } }
         return hasClearableFormatting(in: ranges)
     }
@@ -1852,7 +1904,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         // Turning formatting on turns code off: inline code in the selection loses its
         // backticks, and a caret in inline code steps out of it.
         if isTurningOn(key) { leaveInlineCode() }
-        let selected = selectedRanges.map(\.rangeValue).filter { $0.length > 0 }
+        let selected = allSelectedRanges.filter { $0.length > 0 }
         // Code blocks can't be bold, italic or struck through, so those parts of the selection are left alone.
         let ranges = selected.flatMap(textOutsideCode)
         if !selected.isEmpty && ranges.isEmpty { NSSound.beep(); return }
@@ -1907,7 +1959,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
     func isActive(_ key: NSAttributedString.Key) -> Bool {
         if let table = editingTable { return table.isFormatActive(key) }
-        let selected = selectedRanges.map(\.rangeValue).filter { $0.length > 0 }
+        let selected = allSelectedRanges.filter { $0.length > 0 }
         if selected.isEmpty { return !isCaretInCode && typingAttributes[key] != nil }
         let ranges = selected.flatMap(textOutsideCode)
         return !ranges.isEmpty && isApplied(key, in: ranges)
@@ -1917,7 +1969,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     /// code blocks. (Inline code they turn back into text.)
     var canStyleSelection: Bool {
         if let table = editingTable { return table.canFormatSelection }
-        let selected = selectedRanges.map(\.rangeValue).filter { $0.length > 0 }
+        let selected = allSelectedRanges.filter { $0.length > 0 }
         if selected.isEmpty { return !isInCodeBlock(LineParser.parse(ns, paragraphContaining: selectedRange().location)) }
         let blocks = CodeParser.fencedBlocks(ns)
         return selected.contains { range in
@@ -1950,12 +2002,12 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         return pieces
     }
 
-    var hasSelection: Bool { selectedRanges.contains { $0.rangeValue.length > 0 } }
+    var hasSelection: Bool { allSelectedRanges.contains { $0.length > 0 } }
 
     /// Whether toggling `key` now would turn it on: for a caret, always worth making room for;
     /// for a selection, unless all of its text outside code already has it.
     func isTurningOn(_ key: NSAttributedString.Key) -> Bool {
-        let outside = selectedRanges.map(\.rangeValue).filter { $0.length > 0 }.flatMap(textOutsideCode)
+        let outside = allSelectedRanges.filter { $0.length > 0 }.flatMap(textOutsideCode)
         return !hasSelection || outside.isEmpty || !isApplied(key, in: outside)
     }
 
@@ -2034,6 +2086,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     /// inside a fenced block this removes the fences.
     @objc public func toggleCode(_ sender: Any?) {
         if isEditable, let table = editingTable { return table.toggleCode() }
+        if isEditable, hasExtraCursors { return toggleCodeAtCursors() }
         guard isEditable, selectedRanges.count == 1 else { NSSound.beep(); return }
         let sel = selectedRange()
         let prefix = LineParser.parse(ns, paragraphContaining: sel.location)

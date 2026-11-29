@@ -856,6 +856,15 @@ enum CellText {
         return rect.contains(point) ? (index, rect) : nil
     }
 
+    /// The character of `text`, wrapped at `width`, drawn under `point` (relative to where the
+    /// text starts), or the nearest one.
+    static func characterIndex(in text: NSAttributedString, width: CGFloat, at point: NSPoint) -> Int {
+        guard text.length > 0 else { return 0 }
+        _ = set(text, width: width)
+        let glyph = layoutManager.glyphIndex(for: point, in: container, fractionOfDistanceThroughGlyph: nil)
+        return min(layoutManager.characterIndexForGlyph(at: glyph), text.length - 1)
+    }
+
     /// Where a caret goes for a click at `point` (relative to where the text starts) in
     /// `text`, wrapped at `width`.
     static func insertionIndex(in text: NSAttributedString, width: CGFloat, at point: NSPoint) -> Int {
