@@ -13,8 +13,8 @@ struct TagTests {
         expect(TagParser.tags(in: "#work and #home-life, (#x1) #work") == ["work", "home-life", "x1"])
         // A heading has a space after its marks; an address or a word with # inside isn't a tag.
         expect(TagParser.tags(in: "# Heading\n## Sub\nC#sharp a.com/#top") == [])
-        // Numbers alone aren't tags, and a trailing dash isn't part of one.
-        expect(TagParser.tags(in: "issue #42 and #2024plan #todo-") == ["2024plan", "todo"])
+        // Numbers alone aren't tags; a dash can go anywhere in one, the end included.
+        expect(TagParser.tags(in: "issue #42 and #2024plan #todo- #-x") == ["2024plan", "todo-", "-x"])
         // Nothing in code is a tag.
         expect(TagParser.tags(in: "`#notag` #yes\n```\n#code\n```\n• #listed") == ["yes", "listed"])
         // A heading can hold tags.
@@ -38,6 +38,19 @@ struct TagTests {
         // Not in code, and not a heading or a number.
         e.type("`#code` # head #42 ")
         expect(tagNames(e) == ["tag", "x", "y"])
+    }
+
+    /// A dash typed in a tag doesn't finish it: the name goes on past it, and a dash at the
+    /// end is part of the tag.
+    func dashesDontFinishATypedTag() {
+        let e = Editor()
+        e.type("#to-")
+        expect(e.text == "#to-" && tagNames(e).isEmpty)
+        e.type("-do-list ")
+        expect(tagNames(e) == ["to--do-list"])
+        e.type("#later- ")
+        expect(tagNames(e) == ["to--do-list", "later-"])
+        expect(e.view.plainText == "#to--do-list #later- ")
     }
 
     /// A tag never makes its line taller, in body text or a heading.
@@ -370,6 +383,7 @@ let tagChecks: [(String, () throws -> Void)] = [
     ("TagTests.storeListsTagsOfOtherNotes", { TagTests().storeListsTagsOfOtherNotes() }),
     ("TagTests.bareHashOffersEveryTag", { TagTests().bareHashOffersEveryTag() }),
     ("TagTests.tagsTypedBackToBack", { TagTests().tagsTypedBackToBack() }),
+    ("TagTests.dashesDontFinishATypedTag", { TagTests().dashesDontFinishATypedTag() }),
     ("TagTests.addingATagGoesOnTheFirstLine", { TagTests().addingATagGoesOnTheFirstLine() }),
     ("TagTests.renamingAndDeletingTags", { TagTests().renamingAndDeletingTags() }),
     ("TagTests.allNotesTagAndColorActions", { TagTests().allNotesTagAndColorActions() }),

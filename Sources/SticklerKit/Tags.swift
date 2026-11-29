@@ -26,14 +26,13 @@ public enum TagParser {
         return location == lineStart || canPrecede(s.character(at: location - 1))
     }
 
-    /// The tag whose `#` is at `location`, or nil. A trailing `-` isn't part of it. A `#` that
+    /// The tag whose `#` is at `location`, or nil. A `#` that
     /// comes straight `afterTag` can start one whatever it follows.
     static func tag(_ s: NSString, at location: Int, lineStart: Int, end: Int, afterTag: Bool = false) -> NSRange? {
         guard afterTag ? (location < s.length && s.character(at: location) == 0x23) : canStart(s, at: location, lineStart: lineStart)
         else { return nil }
         var i = location + 1
         while i < end, isNameCharacter(s.character(at: i)) { i += 1 }
-        while i > location + 1, s.character(at: i - 1) == 0x2D { i -= 1 }
         let name = NSRange(location: location + 1, length: i - location - 1)
         guard name.length > 0, s.substring(with: name).contains(where: \.isLetter) else { return nil }
         return NSRange(location: location, length: i - location)

@@ -14,6 +14,10 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …).
 - `:paste` in table cells: typed in an empty cell, it steps through cells in any of four directions (click its arrow to turn it), inserting a row or column for each copy or overwriting the next cell, and adding rows or columns at the table's edge. Frozen rows and columns count as the edge unless it starts in one, and a copy of several lines goes a line to a cell, across its way.
 - A table's `:paste` can go back and forth: it overwrites along the row as many cells as you pick in its options, then goes back to the column it started in, a row down, adding rows and columns at the table's edge. Once it has started, Reset Position starts the count again from where it is.
 
+### Tweaks
+
+- Dashes can go anywhere in a tag, the end included (`#to-do`, `#later-`), and typing one no longer finishes the tag.
+
 ## 0.4 - 2026-11-28
 
 ### Bugs
