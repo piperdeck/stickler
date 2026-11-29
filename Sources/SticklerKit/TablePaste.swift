@@ -6,7 +6,8 @@ import AppKit
 // it holds, adding a row or column when it reaches the table's edge. Frozen rows and columns
 // count as the edge, unless the widget is in one of them. Something of several lines goes a
 // line to a cell, across the widget's way: along the row for a widget pointing up or down,
-// down the column for one pointing left or right.
+// down the column for one pointing left or right. Going back and forth, it overwrites across
+// the row so many cells, then goes back to the column it started in, a row down.
 
 /// One thing written into a cell by a `:paste`: text (with its formatting, chips and stamps)
 /// or an image.
@@ -116,6 +117,52 @@ extension TableContent {
             return step
         }
 
+        // Going back and forth, the last cell of the row sends the widget back to the column it
+        // started in, a row down, adding a row at the bottom when there isn't one.
+        if let across = widget.paste?.backAndForth, dr == 0 {
+            let crossed = widget.paste?.crossedCount ?? 0
+            guard crossed + 1 >= across else {
+                let out = overwriteStep(pieces, widgetIn: cell, direction: direction, step: step)
+                setCrossed(crossed + 1, widgetIn: out.widget, index: index)
+                return out
+            }
+            let start = min(max(0, cell.column - crossed * dc), columnCount - 1)
+            let target = TableView.Cell(row: cell.row + 1, column: start)
+            if target.row >= rowCount {
+                insertRow(at: rowCount)
+                step.insertedRow = target.row
+            }
+            let moving = cellValue(row: cell.row, column: cell.column)
+            put(pieces, from: cell, acrossRow: false)
+            put(moving, row: target.row, column: target.column)
+            step.widget = target
+            setCrossed(0, widgetIn: target, index: index)
+            return step
+        }
+        return overwriteStep(pieces, widgetIn: cell, direction: direction, step: step)
+    }
+
+    /// Sets how many cells the back-and-forth `:paste` at `index` in `cell` has written in its row.
+    private mutating func setCrossed(_ crossed: Int, widgetIn cell: TableView.Cell, index: Int) {
+        guard let i = widgets[cell.row][cell.column].firstIndex(where: { $0.location == index && $0.kind == .paste }),
+              var options = widgets[cell.row][cell.column][i].paste else { return }
+        options.crossed = crossed == 0 ? nil : crossed
+        widgets[cell.row][cell.column][i].paste = options
+    }
+
+    /// An overwriting step of the `:paste` in `cell`, pointing `direction`.
+    private mutating func overwriteStep(_ pieces: [CellPastePiece], widgetIn cell: TableView.Cell,
+                                        direction: NoteWidget.Direction, step: CellPasteStep) -> CellPasteStep {
+        var step = step
+        let (dr, dc): (Int, Int) = {
+            switch direction {
+            case .down: return (1, 0)
+            case .up: return (-1, 0)
+            case .right: return (0, 1)
+            case .left: return (0, -1)
+            }
+        }()
+        let acrossRow = dc == 0
         // Overwriting: the next cell the arrow points at, whatever it holds. Frozen rows and
         // columns are the edge, unless the widget is in them already.
         let inFrozenRow = cell.row < frozenRows, inFrozenColumn = cell.column < frozenColumns
