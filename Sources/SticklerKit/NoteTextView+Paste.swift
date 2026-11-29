@@ -495,6 +495,7 @@ final class PasteOptionsEditor: NSViewController {
         formatter.maximum = NSNumber(value: max)
         countField.formatter = formatter
         countField.alignment = .right
+        countField.cell?.sendsActionOnEndEditing = true
         countField.target = self
         countField.action = #selector(countTyped(_:))
         countStepper.minValue = 1
@@ -569,6 +570,15 @@ final class PasteOptionsEditor: NSViewController {
     }
 
     @objc private func countTyped(_ sender: Any?) { setCount(countField.integerValue) }
+
+    override func viewWillDisappear() {
+        super.viewWillDisappear()
+        // A number typed but not yet entered still counts.
+        if countField.currentEditor() != nil, !countRow.isHidden {
+            countField.validateEditing()
+            setCount(countField.integerValue)
+        }
+    }
     @objc private func countStepped(_ sender: Any?) { setCount(countStepper.integerValue) }
 
     @objc private func reset(_ sender: Any?) {

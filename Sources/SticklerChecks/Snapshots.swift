@@ -524,6 +524,18 @@ enum Snapshots {
             }
             try capture(tableWidgets.window!, to: out.appendingPathComponent("note-table-widgets-editing-\(name).png"))
 
+            // A table `:paste`'s options: overwriting, going back and forth, and once it has started.
+            for (state, options) in [("overwrite", NoteWidget.PasteOptions(overwrite: true)),
+                                     ("back-and-forth", .init(backAndForth: 3)),
+                                     ("back-and-forth-started", .init(backAndForth: 3, crossed: 1))] {
+                let editor = PasteOptionsEditor(options: options, inTable: true) { _ in }
+                let window = NSWindow(contentViewController: editor)
+                window.setContentSize(editor.preferredContentSize)
+                window.appearance = NSAppearance(named: appearance)
+                try capture(window, to: out.appendingPathComponent("paste-options-\(state)-\(name).png"))
+                window.close()
+            }
+
             let tables = NoteWindowController(note: tablesNote(), store: store)
             tables.window?.appearance = NSAppearance(named: appearance)
             try capture(tables.window!, to: out.appendingPathComponent("note-tables-\(name).png"))
