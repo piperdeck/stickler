@@ -3,70 +3,91 @@ import AppKit
 // Link chips in table cells. A chip is a U+FFFC in its cell's text, as it is in a note's, and
 // is described in the table's `links`, cell by cell.
 
-/// A link chip saved in a table: the cell it's in, and the link, whose `location` is within
+/// Something that sits on a U+FFFC in a cell's text, at its `location` there: a link chip,
+/// a widget or a date stamp.
+protocol CellPlaced: Codable, Equatable {
+    var location: Int { get }
+}
+
+extension NoteLink: CellPlaced {}
+extension NoteWidget: CellPlaced {}
+extension NoteStamp: CellPlaced {}
+
+/// An object saved in a table: the cell it's in, and the object, whose `location` is within
 /// that cell's text. Saved as one flat object, `{"row": 0, "column": 1, "location": 4, "url": …}`.
-struct CellLink: Codable {
+struct CellObject<Value: CellPlaced>: Codable {
     var row: Int
     var column: Int
-    var link: NoteLink
+    var value: Value
 
     enum CodingKeys: String, CodingKey { case row, column }
 
-    init(row: Int, column: Int, link: NoteLink) {
+    init(row: Int, column: Int, value: Value) {
         self.row = row
         self.column = column
-        self.link = link
+        self.value = value
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         row = try c.decode(Int.self, forKey: .row)
         column = try c.decode(Int.self, forKey: .column)
-        link = try NoteLink(from: decoder)
+        value = try Value(from: decoder)
     }
 
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(row, forKey: .row)
         try c.encode(column, forKey: .column)
-        try link.encode(to: encoder)
+        try value.encode(to: encoder)
     }
 
-    /// Every chip in `links`, cell by cell.
-    static func list(_ links: [[[NoteLink]]]) -> [CellLink] {
-        links.enumerated().flatMap { r, row in
-            row.enumerated().flatMap { c, cell in cell.map { CellLink(row: r, column: c, link: $0) } }
+    /// Every object in `grid`, cell by cell.
+    static func list(_ grid: [[[Value]]]) -> [CellObject] {
+        grid.enumerated().flatMap { r, row in
+            row.enumerated().flatMap { c, cell in cell.map { CellObject(row: r, column: c, value: $0) } }
         }
     }
 
-    /// The chips put back in their cells, for a table with cells shaped like `shape`. Chips in
-    /// cells that aren't there are dropped.
-    static func grid(_ list: [CellLink], shape: [[String]]) -> [[[NoteLink]]] {
-        var grid = shape.map { Array(repeating: [NoteLink](), count: $0.count) }
+    /// The objects put back in their cells, for a table with cells shaped like `shape`.
+    /// Objects in cells that aren't there are dropped.
+    static func grid(_ list: [CellObject], shape: [[String]]) -> [[[Value]]] {
+        var grid = shape.map { Array(repeating: [Value](), count: $0.count) }
         for item in list where grid.indices.contains(item.row) && grid[item.row].indices.contains(item.column) {
-            grid[item.row][item.column].append(item.link)
+            grid[item.row][item.column].append(item.value)
         }
         return grid
     }
 }
 
+typealias CellLink = CellObject<NoteLink>
+
 extension TableContent {
-    /// Gives `links` the cells' shape, and keeps only chips that sit on a U+FFFC in their cell's
-    /// text, in order.
-    mutating func normalizeLinks() {
-        links = cells.indices.map { r in
-            let row = r < links.count ? links[r] : []
-            return cells[r].indices.map { c in
-                guard c < row.count, !row[c].isEmpty else { return [] }
-                let text = cells[r][c] as NSString
-                var seen = Set<Int>()
-                return row[c].filter {
-                    $0.location >= 0 && $0.location < text.length && text.character(at: $0.location) == 0xFFFC
-                        && seen.insert($0.location).inserted
-                }.sorted { $0.location < $1.location }
+    /// Gives `links`, `widgets` and `stamps` the cells' shape, and keeps only objects that sit
+    /// on a U+FFFC in their cell's text, in order, one to a character (links first, then
+    /// widgets, then stamps). Widgets other than `:paste` don't belong in cells.
+    mutating func normalizeObjects() {
+        var claimed = cells.map { $0.map { _ in Set<Int>() } }
+        func normalized<T: CellPlaced>(_ grid: [[[T]]], keep: (T) -> Bool = { _ in true }) -> [[[T]]] {
+            cells.indices.map { r in
+                let row = r < grid.count ? grid[r] : []
+                return cells[r].indices.map { c in
+                    guard c < row.count, !row[c].isEmpty else { return [] }
+                    let text = cells[r][c] as NSString
+                    return row[c].sorted { $0.location < $1.location }.filter {
+                        keep($0) && $0.location >= 0 && $0.location < text.length && text.character(at: $0.location) == 0xFFFC
+                            && claimed[r][c].insert($0.location).inserted
+                    }
+                }
             }
         }
+        links = normalized(links)
+        widgets = normalized(widgets) { Self.cellWidgetKinds.contains($0.kind) }
+        stamps = normalized(stamps)
     }
+
+    /// The widgets a cell can hold.
+    static let cellWidgetKinds: Set<NoteWidget.Kind> = [.paste]
 
     /// Whether the cell holds any link chips.
     func hasLinks(row: Int, column: Int) -> Bool {
@@ -76,16 +97,57 @@ extension TableContent {
     /// Every link chip in the table, row by row.
     public var allLinks: [NoteLink] { links.flatMap { $0.flatMap { $0 } } }
 
-    /// A cell's text with each chip as a `LinkChipAttachment` (fresh ones, so editing them
+    /// Whether the cell holds any widgets.
+    func hasWidgets(row: Int, column: Int) -> Bool {
+        row < widgets.count && column < widgets[row].count && !widgets[row][column].isEmpty
+    }
+
+    /// Whether the cell holds any date stamps.
+    func hasStamps(row: Int, column: Int) -> Bool {
+        row < stamps.count && column < stamps[row].count && !stamps[row][column].isEmpty
+    }
+
+    /// Whether the chips, widgets and stamps in `s` are the ones the cell holds.
+    func objectsMatch(_ s: NSAttributedString, row: Int, column: Int) -> Bool {
+        NoteDocument.links(in: s) == (hasLinks(row: row, column: column) ? links[row][column] : [])
+            && NoteDocument.widgets(in: s) == (hasWidgets(row: row, column: column) ? widgets[row][column] : [])
+            && NoteDocument.stamps(in: s) == (hasStamps(row: row, column: column) ? stamps[row][column] : [])
+    }
+
+    /// Every date stamp in the table, row by row.
+    public var allStamps: [NoteStamp] { stamps.flatMap { $0.flatMap { $0 } } }
+
+    /// A cell's text with each chip as a `LinkChipAttachment`, each widget as a
+    /// `WidgetAttachment` and each stamp as a `StampAttachment` (fresh ones, so editing them
     /// doesn't touch the table), and no fonts.
     func attributedCell(row: Int, column: Int) -> NSMutableAttributedString {
         let s = NSMutableAttributedString(string: cells[row][column])
-        guard hasLinks(row: row, column: column) else { return s }
-        for link in links[row][column] {
-            s.addAttribute(.attachment, value: LinkChipAttachment(LinkChip(cellLink: link)),
-                           range: NSRange(location: link.location, length: 1))
+        if hasLinks(row: row, column: column) {
+            for link in links[row][column] {
+                s.addAttribute(.attachment, value: LinkChipAttachment(LinkChip(cellLink: link)),
+                               range: NSRange(location: link.location, length: 1))
+            }
+        }
+        if hasWidgets(row: row, column: column) {
+            for widget in widgets[row][column] {
+                s.addAttribute(.attachment, value: WidgetAttachment(WidgetBlock(widget)),
+                               range: NSRange(location: widget.location, length: 1))
+            }
+        }
+        if hasStamps(row: row, column: column) {
+            for stamp in stamps[row][column] {
+                s.addAttribute(.attachment, value: StampAttachment(StampBlock(stamp)),
+                               range: NSRange(location: stamp.location, length: 1))
+            }
         }
         return s
+    }
+
+    /// The widgets and stamps in a cell, each as the text it's written as for other apps
+    /// (`:paste`, `[2026-11-19 14:30]`), by location.
+    private func spelledObjects(row: Int, column: Int) -> [(location: Int, text: String)] {
+        (hasWidgets(row: row, column: column) ? widgets[row][column].map { ($0.location, $0.text) } : [])
+            + (hasStamps(row: row, column: column) ? stamps[row][column].map { ($0.location, $0.text) } : [])
     }
 
     /// A cell's text set in its fonts, formatting and chips and all. The chips are fresh ones,
@@ -131,23 +193,29 @@ extension TableContent {
     /// links, `[title](address)`.
     func markdownCell(row: Int, column: Int) -> String {
         let s = NSMutableAttributedString(attributedString: attributedText(row: row, column: column))
+        var objects = spelledObjects(row: row, column: column)
         if hasLinks(row: row, column: column) {
-            for link in links[row][column].reversed() {
-                let range = NSRange(location: link.location, length: 1)
-                var attrs = s.attributes(at: link.location, effectiveRange: nil)
-                attrs[.attachment] = nil
-                s.replaceCharacters(in: range, with: NSAttributedString(string: "[\(link.displayTitle)](\(link.url))", attributes: attrs))
-            }
+            objects += links[row][column].map { ($0.location, "[\($0.displayTitle)](\($0.url))") }
+        }
+        for (location, text) in objects.sorted(by: { $0.location > $1.location }) {
+            var attrs = s.attributes(at: location, effectiveRange: nil)
+            attrs[.attachment] = nil
+            s.replaceCharacters(in: NSRange(location: location, length: 1), with: NSAttributedString(string: text, attributes: attrs))
         }
         return NoteDocument.emphasizedCell(s)
     }
 
-    /// A cell's text as archive search sees it: chips as their titles and addresses.
+    /// A cell's text as archive search sees it: chips as their titles and addresses, and
+    /// widgets and stamps as they're written for other apps.
     func searchText(row: Int, column: Int) -> String {
-        guard hasLinks(row: row, column: column) else { return cells[row][column] }
+        var objects = spelledObjects(row: row, column: column)
+        if hasLinks(row: row, column: column) {
+            objects += links[row][column].map { ($0.location, "\($0.displayTitle) \($0.url)") }
+        }
+        guard !objects.isEmpty else { return cells[row][column] }
         let out = NSMutableString(string: cells[row][column])
-        for link in links[row][column].reversed() {
-            out.replaceCharacters(in: NSRange(location: link.location, length: 1), with: "\(link.displayTitle) \(link.url)")
+        for (location, text) in objects.sorted(by: { $0.location > $1.location }) {
+            out.replaceCharacters(in: NSRange(location: location, length: 1), with: text)
         }
         return out as String
     }
@@ -181,16 +249,8 @@ extension TableView {
     /// The chip drawn under `point` (in the table's coordinates) in a cell that isn't being
     /// edited: its cell, its index in the cell's text, and where it's drawn.
     func chip(at point: NSPoint) -> (cell: Cell, index: Int, rect: NSRect)? {
-        guard case .cell(let cell)? = hit(at: point), cell != active, content.hasLinks(row: cell.row, column: cell.column)
-        else { return nil }
-        let r = rect(of: cell)
-        let m = layout.metrics
-        let origin = NSPoint(x: r.minX + m.padX, y: r.minY + m.padY + contentShift(of: cell))
-        let text = content.displayText(row: cell.row, column: cell.column, fonts: m.fonts)
-        guard let found = CellText.attachment(in: text, width: r.width - 2 * m.padX,
-                                              at: NSPoint(x: point.x - origin.x, y: point.y - origin.y)),
-              found.rect.offsetBy(dx: origin.x, dy: origin.y).intersects(r) else { return nil }
-        return (cell, found.index, found.rect.offsetBy(dx: origin.x, dy: origin.y))
+        guard let found = drawnObject(at: point), found.attachment is LinkChipAttachment else { return nil }
+        return (found.cell, found.index, found.rect)
     }
 
     /// The link of the chip at `index` in a cell's text.
@@ -330,10 +390,16 @@ extension TableView {
 
 extension TableCellEditor {
     /// `text` as it goes into a cell when pasted: an address on its own, or
-    /// each Markdown link `[title](https://…)`, as a chip.
+    /// each Markdown link `[title](https://…)`, as a chip; each date and time in square
+    /// brackets as a stamp; and a cell that's just `:paste` as a paste widget.
     static func chipping(_ text: String) -> NSMutableAttributedString {
+        if let (kind, direction) = NoteWidget.parse(text), TableContent.cellWidgetKinds.contains(kind) {
+            return NSMutableAttributedString(attributedString:
+                WidgetAttachment.string(for: WidgetBlock(kind: kind, direction: direction), attributes: [:]))
+        }
         let s = NSMutableAttributedString(string: text)
         NoteDocument.makeChips(in: s)
+        NoteDocument.makeStamps(in: s)
         return s
     }
 
@@ -408,6 +474,6 @@ extension TableCellEditor {
         let sel = selectedRange()
         guard sel.length > 0, NSMaxRange(sel) <= storage.length else { return false }
         pboard.clearContents()
-        return pboard.setString(NoteDocument.flatteningChips(storage.attributedSubstring(from: sel)).string, forType: .string)
+        return pboard.setString(NoteDocument.flatteningCellObjects(storage.attributedSubstring(from: sel)).string, forType: .string)
     }
 }

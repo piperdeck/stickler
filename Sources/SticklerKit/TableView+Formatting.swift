@@ -590,11 +590,11 @@ enum TableClip {
             return pboard.setData(data, forType: type)
         case .rtf:
             // Other apps get chips as their Markdown (or a lone chip's address).
-            let rich = NoteDocument.flatteningChips(text(of: cells, softBreak: "\n"))
+            let rich = NoteDocument.flatteningCellObjects(text(of: cells, softBreak: "\n"))
             guard let data = NoteDocument.rtfData(for: rich, fontSize: fontSize) else { return false }
             return pboard.setData(data, forType: type)
         case .string:
-            return pboard.setString(NoteDocument.flatteningChips(text(of: cells, softBreak: CellText.softBreak)).string, forType: .string)
+            return pboard.setString(NoteDocument.flatteningCellObjects(text(of: cells, softBreak: CellText.softBreak)).string, forType: .string)
         default:
             return false
         }
@@ -659,6 +659,8 @@ extension TableView {
         return TableContent(cells: rows.map { r in columns.map { content.cells[r][$0] } },
                             formatting: rows.map { r in columns.map { content.formatting[r][$0] } },
                             images: rows.map { r in columns.map { content.image(row: r, column: $0) } },
-                            links: rows.map { r in columns.map { content.hasLinks(row: r, column: $0) ? content.links[r][$0] : [] } })
+                            links: rows.map { r in columns.map { content.hasLinks(row: r, column: $0) ? content.links[r][$0] : [] } },
+                            widgets: rows.map { r in columns.map { content.hasWidgets(row: r, column: $0) ? content.widgets[r][$0] : [] } },
+                            stamps: rows.map { r in columns.map { content.hasStamps(row: r, column: $0) ? content.stamps[r][$0] : [] } })
     }
 }

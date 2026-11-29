@@ -317,6 +317,23 @@ enum Snapshots {
         return note
     }
 
+    /// A table with date stamps in its cells and a `:paste` in one, pointing left, under a
+    /// frozen header row.
+    static func tableWidgetsNote() -> Note {
+        let o = "\u{FFFC}"
+        let date = Date(timeIntervalSince1970: 1_795_000_000)
+        var content = TableContent(cells: [["Copied", "When"], ["Milk", "\(o) shop"], ["Bread", o], [o, "due \(o)"]], frozenRows: 1)
+        content.stamps[1][1] = [NoteStamp(location: 0, kind: .now, date: date)]
+        content.stamps[2][1] = [NoteStamp(location: 0, kind: .today, date: date)]
+        content.stamps[3][1] = [NoteStamp(location: 4, kind: .today, date: date.addingTimeInterval(86_400 * 3))]
+        content.widgets[3][0] = [NoteWidget(location: 0, kind: .paste, direction: .left, paste: .init(overwrite: true))]
+        content.formatting[0] = [CellFormatting(["bold": [Span(0, 6)]]), CellFormatting(["bold": [Span(0, 4)]])]
+        content.normalize()
+        var note = Note(text: "Shopping\n\u{FFFC}\nend", tables: [NoteTable(location: 9, content: content)])
+        note.frame = NSRect(x: 200, y: 300, width: 360, height: 260)
+        return note
+    }
+
     /// One line in each highlight color, plus a highlight running over a line break and a chip.
     static func highlightsNote(_ color: NoteColor) -> Note {
         var lines = ["Highlights on \(color.displayName)"]
@@ -498,6 +515,14 @@ enum Snapshots {
             widgetSettingsWindow.setContentSize(widgetSettings.sizeThatFits(in: NSSize(width: 10_000, height: 10_000)))
             widgetSettingsWindow.appearance = NSAppearance(named: appearance)
             try capture(widgetSettingsWindow, to: out.appendingPathComponent("settings-widgets-\(name).png"))
+
+            let tableWidgets = NoteWindowController(note: tableWidgetsNote(), store: store)
+            tableWidgets.window?.appearance = NSAppearance(named: appearance)
+            try capture(tableWidgets.window!, to: out.appendingPathComponent("note-table-widgets-\(name).png"))
+            if let view = tableWidgets.window?.contentView?.firstDescendant(of: NoteTextView.self) {
+                view.tableView(at: 9)?.activate(TableView.Cell(row: 3, column: 1), caret: .end)
+            }
+            try capture(tableWidgets.window!, to: out.appendingPathComponent("note-table-widgets-editing-\(name).png"))
 
             let tables = NoteWindowController(note: tablesNote(), store: store)
             tables.window?.appearance = NSAppearance(named: appearance)

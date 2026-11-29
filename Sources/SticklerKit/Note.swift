@@ -285,8 +285,11 @@ public struct Note: Codable, Identifiable, Equatable {
         return note
     }
 
+    /// Every date stamp in the note: in its text, and in its tables' cells.
+    public var allStamps: [NoteStamp] { stamps + tables.flatMap(\.content.allStamps) }
+
     /// The latest date stamp in the note, if it has one.
-    public var latestStamp: Date? { stamps.map(\.date).max() }
+    public var latestStamp: Date? { allStamps.map(\.date).max() }
 
     /// The text with each link chip replaced by its title and each date stamp by its date,
     /// and images, widgets and tables left out, for titles, previews and search.

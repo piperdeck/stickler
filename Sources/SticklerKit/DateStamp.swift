@@ -464,7 +464,7 @@ public enum StampFilter: Equatable {
     /// `:today` counts on its day whatever time it keeps.
     public func matches(_ note: Note, now: Date = Date(), calendar: Calendar = .current) -> Bool {
         if self == .any { return true }
-        guard let interval = interval(now: now, calendar: calendar) else { return !note.stamps.isEmpty }
-        return note.stamps.contains { $0.date >= interval.start && $0.date < interval.end }
+        guard let interval = interval(now: now, calendar: calendar) else { return !note.allStamps.isEmpty }
+        return note.allStamps.contains { $0.date >= interval.start && $0.date < interval.end }
     }
 }

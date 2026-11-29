@@ -618,7 +618,7 @@ extension TableView: ExtraCaretsHost {
             if i > 0 { text.append(NSAttributedString(string: "\n")) }
             text.append(content.attributedText(row: c.cell.row, column: c.cell.column).attributedSubstring(from: c.range))
         }
-        let plain = NoteDocument.flatteningChips(text).string.replacingOccurrences(of: CellText.softBreak, with: " ")
+        let plain = NoteDocument.flatteningCellObjects(text).string.replacingOccurrences(of: CellText.softBreak, with: " ")
         pboard.clearContents()
         pboard.declareTypes([.string], owner: nil)
         return pboard.setString(plain, forType: .string)

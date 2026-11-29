@@ -34,8 +34,8 @@ final class ClipboardWatch {
     }
 }
 
-/// Where a `:paste` writes the next thing copied. Body text only for now; a widget in a table
-/// cell would get a `.cell` target of its own (see `pasteTarget(forWidgetAt:)`).
+/// Where a `:paste` in the note's text writes the next thing copied. (One in a table cell
+/// steps through cells instead: see `TableContent.pasteStep`.)
 enum PasteTarget: Equatable {
     /// A new line goes on the widget's far side (before it, looking down; after it, looking up).
     case insert
@@ -56,8 +56,11 @@ extension NoteTextView {
     /// How long a copy with nothing to write yet keeps being looked at.
     static let clipboardRetryTime: TimeInterval = 5
 
-    /// Where each `:paste` in the note is.
+    /// Where each `:paste` in the note's text is.
     var pasteWidgetLocations: [Int] { widgetAttachments.filter { $0.1.block.kind == .paste }.map(\.0) }
+
+    /// How many `:paste` widgets the note holds, in its text and in its tables' cells.
+    var pasteWidgetCount: Int { pasteWidgetLocations.count + cellPasteWidgets.count }
 
     /// How often the pulsing dots on `:paste` widgets are redrawn.
     static let pulseInterval: TimeInterval = 1.0 / 30
@@ -65,7 +68,7 @@ extension NoteTextView {
     /// Starts watching the clipboard while the note is open on screen and holds a `:paste`,
     /// and stops otherwise. What's on the clipboard already when watching starts is never pasted.
     func updateClipboardWatch() {
-        let count = pasteWidgetLocations.count
+        let count = pasteWidgetCount
         let wanted = isEditable && window != nil && count > 0
         PasteMenuBar.shared.report(self, count: wanted ? count : 0)
         guard wanted != clipboardWatch.isRunning else { return }
@@ -120,6 +123,9 @@ extension NoteTextView {
             rect = rect.offsetBy(dx: origin.x, dy: origin.y)
             guard rect.intersects(visible) else { continue }
             setNeedsDisplay(rect)
+        }
+        for (block, cell, _) in cellPasteWidgets {
+            tableView(for: block)?.redrawPulse(in: cell)
         }
     }
 
@@ -190,10 +196,18 @@ extension NoteTextView {
                 for chip in entry.chips { lookUp(chip, title: chip.title.isEmpty, icon: true) }
             }
         }
+        // Then those in tables' cells, which look their chips up themselves.
+        if pasteEntryIntoTables({
+            defer { first = nil }
+            return (first ?? Self.clipboardEntry(from: pboard))?.text
+        }) { wrote = true }
         // A note being worked in keeps its place; one in the background shows what came in.
-        if wrote, window?.isKeyWindow != true,
-           let location = widgetAttachments.first(where: { $0.1.block.kind == .paste })?.0 {
-            scrollRangeToVisible(NSRange(location: location, length: 1))
+        if wrote, window?.isKeyWindow != true {
+            if let location = widgetAttachments.first(where: { $0.1.block.kind == .paste })?.0 {
+                scrollRangeToVisible(NSRange(location: location, length: 1))
+            } else if let (block, cell, _) = cellPasteWidgets.first {
+                tableView(for: block)?.reveal(cell)
+            }
         }
         if wrote { PasteMenuBar.shared.didPaste() }
         return wrote
@@ -247,22 +261,19 @@ extension NoteTextView {
     }
 
     /// Where the `:paste` at `location` writes next.
-    ///
-    /// For tables: a widget in a cell would instead write into its cell and step to the next
-    /// cell in any of four directions, adding a row or column at the table's edge.
     func pasteTarget(forWidgetAt location: Int, block: WidgetBlock) -> PasteTarget {
         guard block.paste.overwrite else { return .insert }
         let own = ns.paragraphRange(for: NSRange(location: location, length: 0))
         var skipped: NSRange?
         var para = own
         while true {
-            switch block.direction {
-            case .down:
+            switch block.direction.vertical {
+            case .down, .right:
                 let next = NSMaxRange(para)
                 // Past the end of the note there's nothing left to overwrite, so a line is added.
                 guard next < ns.length else { return .insert }
                 para = ns.paragraphRange(for: NSRange(location: next, length: 0))
-            case .up:
+            case .up, .left:
                 guard para.location > 0 else { return .insert }
                 para = ns.paragraphRange(for: NSRange(location: para.location - 1, length: 0))
             }
@@ -345,7 +356,7 @@ extension NoteTextView {
             NoteDocument.normalizeLists(entry, firstLine: .convert)
             let line = NSMutableAttributedString(string: String(repeating: "\t", count: own.indent), attributes: attrs)
             line.append(entry)
-            if block.direction == .down {
+            if block.direction.vertical == .down {
                 range = NSRange(location: own.start, length: 0)
                 replacement.append(line)
                 replacement.append(newline)
@@ -369,7 +380,7 @@ extension NoteTextView {
             }
             var lines: [NSAttributedString]
             let between = skipping.map { body(of: $0) }
-            if block.direction == .down {
+            if block.direction.vertical == .down {
                 range = NSUnionRange(own.paragraphRange, target)
                 lines = (between.map { [$0] } ?? []) + [written, ownLine]
             } else {
@@ -426,26 +437,35 @@ extension NoteTextView {
 final class PasteOptionsEditor: NSViewController {
     private var options: NoteWidget.PasteOptions
     private let onChange: (NoteWidget.PasteOptions) -> Void
-    private let mode = NSSegmentedControl(labels: ["Insert lines", "Overwrite lines"], trackingMode: .selectOne,
-                                          target: nil, action: nil)
+    /// For a `:paste` in a table cell, which writes cells rather than lines.
+    private let inTable: Bool
+    private let mode: NSSegmentedControl
     private let detail = NSTextField(wrappingLabelWithString: "")
 
-    init(options: NoteWidget.PasteOptions, onChange: @escaping (NoteWidget.PasteOptions) -> Void) {
+    init(options: NoteWidget.PasteOptions, inTable: Bool = false, onChange: @escaping (NoteWidget.PasteOptions) -> Void) {
         self.options = options
+        self.inTable = inTable
         self.onChange = onChange
+        mode = NSSegmentedControl(labels: inTable ? ["Insert cells", "Overwrite cells"] : ["Insert lines", "Overwrite lines"],
+                                  trackingMode: .selectOne, target: nil, action: nil)
         super.init(nibName: nil, bundle: nil)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    static func show(_ options: NoteWidget.PasteOptions, relativeTo rect: NSRect, of view: NSView,
+    static func show(_ options: NoteWidget.PasteOptions, inTable: Bool = false, relativeTo rect: NSRect, of view: NSView,
                      onChange: @escaping (NoteWidget.PasteOptions) -> Void) {
-        let editor = PasteOptionsEditor(options: options, onChange: onChange)
+        let editor = PasteOptionsEditor(options: options, inTable: inTable, onChange: onChange)
         editor.showInPopover(relativeTo: rect, of: view)
     }
 
-    static func explanation(_ options: NoteWidget.PasteOptions) -> String {
-        options.overwrite
+    static func explanation(_ options: NoteWidget.PasteOptions, inTable: Bool = false) -> String {
+        if inTable {
+            return options.overwrite
+                ? "Each thing you copy replaces the next cell the arrow points at, and the widget moves past it. At the table's edge, or its frozen rows and columns, it adds a row or column."
+                : "Each thing you copy goes in a new row (or column, pointing sideways) where the widget is, and the widget moves on the way the arrow points."
+        }
+        return options.overwrite
             ? "Each thing you copy replaces the next line the arrow points at, and the widget moves past it. At an :end it switches to inserting lines."
             : "Each thing you copy goes on a new line where the widget is, and the widget moves on the way the arrow points."
     }
@@ -463,7 +483,8 @@ final class PasteOptionsEditor: NSViewController {
         view = container
         refresh()
         // Sized for the longer explanation, so the popover doesn't jump when the mode changes.
-        detail.stringValue = Self.explanation(.init(overwrite: true))
+        detail.stringValue = [true, false].map { Self.explanation(.init(overwrite: $0), inTable: inTable) }
+            .max { $0.count < $1.count } ?? ""
         container.layoutSubtreeIfNeeded()
         preferredContentSize = container.fittingSize
         container.setFrameSize(container.fittingSize)
@@ -472,7 +493,7 @@ final class PasteOptionsEditor: NSViewController {
 
     private func refresh() {
         mode.selectedSegment = options.overwrite ? 1 : 0
-        detail.stringValue = Self.explanation(options)
+        detail.stringValue = Self.explanation(options, inTable: inTable)
     }
 
     @objc private func changed(_ sender: Any?) {

@@ -214,13 +214,13 @@ enum WidgetEngine {
     /// the nearest `:end` in its direction.
     static func sightline(of widget: Widget, ends: [Int], in s: NSString) -> NSRange {
         let own = s.paragraphRange(for: NSRange(location: widget.location, length: 0))
-        switch widget.direction {
-        case .down:
+        switch widget.direction.vertical {
+        case .down, .right:
             let start = NSMaxRange(own)
             let stop = ends.first { $0 > widget.location }
                 .map { s.paragraphRange(for: NSRange(location: $0, length: 0)).location } ?? s.length
             return NSRange(location: start, length: max(0, stop - start))
-        case .up:
+        case .up, .left:
             let stop = own.location
             let start = ends.last { $0 < widget.location }
                 .map { NSMaxRange(s.paragraphRange(for: NSRange(location: $0, length: 0))) } ?? 0
