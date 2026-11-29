@@ -156,10 +156,13 @@ struct Bugs8Tests {
         expect(ranges(e) == [NSRange(location: 1, length: 3), NSRange(location: 11, length: 5)])
         e.undo.undo()
         expect(e.text == "one two three")
-        // A backtick makes inline code; a caret just gets the character.
+        // A backtick makes inline code; a caret gets a pair where it would alone.
         place(e, "one two three", [NSRange(location: 0, length: 3), NSRange(location: 7, length: 0)])
         e.type("`")
-        expect(e.text == "`one` two` three")
+        expect(e.text == "`one` two` three")  // after a letter, as alone: no pair
+        place(e, "one two ", [NSRange(location: 0, length: 3), NSRange(location: 8, length: 0)])
+        e.type("(")
+        expect(e.text == "(one) two ()")
         // Only pairs that close themselves surround.
         e.view.autoPairOpeners.remove(0x28)
         place(e, "one two three", [NSRange(location: 0, length: 3), NSRange(location: 8, length: 5)])
@@ -170,6 +173,26 @@ struct Bugs8Tests {
         place(e, "one two three", [NSRange(location: 0, length: 3), NSRange(location: 8, length: 5)])
         e.type("[")
         expect(e.text == "[ two [")
+    }
+
+    func caretsGetFullPairs() {
+        let e = Editor()
+        place(e, "a\nb", [NSRange(location: 1, length: 0), NSRange(location: 3, length: 0)])
+        e.type("(x")
+        expect(e.text == "a(x)\nb(x)")
+        e.type(")")
+        expect(e.text == "a(x)\nb(x)")
+        expect(ranges(e) == [NSRange(location: 4, length: 0), NSRange(location: 9, length: 0)])
+        // Backspace in an empty pair takes both.
+        e.type(" [")
+        expect(e.text == "a(x) []\nb(x) []")
+        e.backspace()
+        expect(e.text == "a(x) \nb(x) ")
+        // A pair turned off in Settings just types.
+        e.view.autoPairOpeners.remove(0x28)
+        e.type("(")
+        expect(e.text == "a(x) (\nb(x) (")
+        e.view.autoPairOpeners.insert(0x28)
     }
 
     func codeTogglesAtEveryCursor() {
@@ -213,6 +236,7 @@ let bugs8Checks: [(String, () throws -> Void)] = [
     ("Bugs8Tests.cellFormattingAppliesAtEveryCursor", { try Bugs8Tests().cellFormattingAppliesAtEveryCursor() }),
     ("Bugs8Tests.extraCaretsTypeLikeThePrimary", { Bugs8Tests().extraCaretsTypeLikeThePrimary() }),
     ("Bugs8Tests.typedPairsSurroundEverySelection", { Bugs8Tests().typedPairsSurroundEverySelection() }),
+    ("Bugs8Tests.caretsGetFullPairs", { Bugs8Tests().caretsGetFullPairs() }),
     ("Bugs8Tests.codeTogglesAtEveryCursor", { Bugs8Tests().codeTogglesAtEveryCursor() }),
     ("Bugs8Tests.cellCaretsTypeLikeThePrimaryAndToggleCode", { try Bugs8Tests().cellCaretsTypeLikeThePrimaryAndToggleCode() }),
 ]

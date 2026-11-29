@@ -792,23 +792,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             return true
         }
 
-        let prefix = LineParser.parse(ns, paragraphContaining: sel.location)
-        if c == 0x5B, sel.location >= prefix.contentStart {  // "[" may be starting a checklist
-            let lead = ns.substring(with: NSRange(location: prefix.contentStart, length: sel.location - prefix.contentStart))
-            if lead == "-" || lead == "- " || (lead.isEmpty && prefix.marker == .bullet && dashBullet == sel.location) {
-                return false
-            }
-        }
-        if sel.location < ns.length {
-            let next = ns.character(at: sel.location)
-            let closers = Set(Self.pairs.values)
-            guard LineParser.isNewline(next) || next == 0x20 || next == 0x09 || closers.contains(next) else { return false }
-        }
-        if Self.isQuote(c), sel.location > 0 {
-            let previous = ns.character(at: sel.location - 1)
-            // An apostrophe (don't), inch marks (5"), or the third backtick of a fence.
-            if Self.isWordCharacter(previous) || previous == c { return false }
-        }
+        guard pairsAtCaret(c, at: sel.location, dashBullet: dashBullet) else { return false }
         // Code keeps its straight quotes, without macOS curling them.
         let substitutes = isAutomaticQuoteSubstitutionEnabled
         isAutomaticQuoteSubstitutionEnabled = false
@@ -816,6 +800,29 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         isAutomaticQuoteSubstitutionEnabled = substitutes
         setAutoCloser(true, at: sel.location + 1)
         setSelectedRange(NSRange(location: sel.location + 1, length: 0))
+        return true
+    }
+
+    /// Whether `c` typed at a caret at `location` gets its closer too: not where it may be
+    /// starting a checklist, nor right before text, nor as an apostrophe or inch mark.
+    func pairsAtCaret(_ c: unichar, at location: Int, dashBullet: Int?) -> Bool {
+        let prefix = LineParser.parse(ns, paragraphContaining: location)
+        if c == 0x5B, location >= prefix.contentStart {  // "[" may be starting a checklist
+            let lead = ns.substring(with: NSRange(location: prefix.contentStart, length: location - prefix.contentStart))
+            if lead == "-" || lead == "- " || (lead.isEmpty && prefix.marker == .bullet && dashBullet == location) {
+                return false
+            }
+        }
+        if location < ns.length {
+            let next = ns.character(at: location)
+            let closers = Set(Self.pairs.values)
+            guard LineParser.isNewline(next) || next == 0x20 || next == 0x09 || closers.contains(next) else { return false }
+        }
+        if Self.isQuote(c), location > 0 {
+            let previous = ns.character(at: location - 1)
+            // An apostrophe (don't), inch marks (5"), or the third backtick of a fence.
+            if Self.isWordCharacter(previous) || previous == c { return false }
+        }
         return true
     }
 
@@ -832,12 +839,12 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     }
 
     /// Whether `open` and `close` make a pair, curly quotes for the language included.
-    private func isEmptyPair(_ open: unichar, _ close: unichar) -> Bool {
+    func isEmptyPair(_ open: unichar, _ close: unichar) -> Bool {
         if Self.pairs[open] == close { return true }
         return [0x22, 0x27].contains { quote in smartQuotes(for: quote).map { $0.open == open && $0.close == close } ?? false }
     }
 
-    private func setAutoCloser(_ on: Bool, at location: Int) {
+    func setAutoCloser(_ on: Bool, at location: Int) {
         guard location < ownedStorage.length else { return }
         let range = NSRange(location: location, length: 1)
         isRestyling = true
@@ -870,15 +877,29 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         return (NSRange(location: start, length: max(last.contentEnd, start) - start), "```\n", "\n```")
     }
 
-    /// A bracket, quote or backtick typed with several cursors surrounds each selection with
-    /// its pair (when that pair closes itself); carets just get the character.
+    /// A bracket, quote or backtick typed with several cursors does at each what it does at
+    /// one: surrounds a selection with its pair (when that pair closes itself), gives a caret
+    /// the pair where it would get it alone, and steps over a closer put in automatically.
     func surroundAtCursors(typed: String) -> Bool {
         let typedNS = typed as NSString
-        guard autoPairsEnabled, typedNS.length == 1, allSelectedRanges.contains(where: { $0.length > 0 }) else { return false }
+        guard autoPairsEnabled, typedNS.length == 1 else { return false }
         let c = typedNS.character(at: 0)
-        guard autoPairOpeners.contains(Self.straightOpener(of: c)), let straightClose = Self.pairs[c] else { return false }
+        guard autoPairOpeners.contains(Self.straightOpener(of: c)) else { return false }
+        let (cursors, primary) = cursorsWithPrimary()
+        let smartClose = smartQuotes(for: c)?.close
+        // shortcut: steps over only when every caret is before its closer, as when they've all typed the same.
+        if cursors.allSatisfy({ cursor in
+            let loc = cursor.range.location
+            return cursor.range.length == 0 && loc < ns.length && (ns.character(at: loc) == c || ns.character(at: loc) == smartClose)
+                && ownedStorage.attribute(.stAutoCloser, at: loc, effectiveRange: nil) != nil
+        }) {
+            cursors.forEach { setAutoCloser(false, at: $0.range.location) }
+            setCursors(cursors.map { .caret($0.range.location + 1) }, primary: primary)
+            return true
+        }
+        guard let straightClose = Self.pairs[c] else { return false }
         surroundAtCursors(caretText: typed, kind: .surround) { range in
-            guard range.length > 0 else { return nil }
+            guard range.length > 0 || pairsAtCaret(c, at: range.location, dashBullet: nil) else { return nil }
             if codeRanges(overlapping: range).isEmpty, let smart = smartQuotes(for: c) {
                 return (String(utf16CodeUnits: [smart.open], count: 1), String(utf16CodeUnits: [smart.close], count: 1))
             }

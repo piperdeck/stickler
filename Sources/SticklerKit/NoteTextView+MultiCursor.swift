@@ -386,6 +386,11 @@ extension NoteTextView {
                 return prefix.markerRange ?? NSRange(location: prefix.start, length: 1)
             }
             guard loc > 0 else { return NSRange(location: 0, length: 0) }
+            // In an empty pair that closed itself, both go.
+            if loc < ns.length, ownedStorage.attribute(.stAutoCloser, at: loc, effectiveRange: nil) != nil,
+               isEmptyPair(ns.character(at: loc - 1), ns.character(at: loc)) {
+                return NSRange(location: loc - 1, length: 2)
+            }
             return ns.rangeOfComposedCharacterSequence(at: loc - 1)
         case #selector(deleteForward(_:)):
             guard loc < ns.length else { return NSRange(location: loc, length: 0) }
@@ -451,6 +456,7 @@ extension NoteTextView {
         // Each cursor's edit, and where its selection goes from the start of what replaces it.
         var pieces: [(NSRange, NSAttributedString)?] = []
         var inner: [NSRange?] = []
+        var paired: Set<Int> = []  // carets given a pair
         for (i, cursor) in cursors.enumerated() {
             let attrs = i == primary ? typingAttributes : typingAttributes(at: cursor.range)
             guard let (open, close) = pair(cursor.range) else {
@@ -475,6 +481,7 @@ extension NoteTextView {
             text.append(NSAttributedString(string: closeText, attributes: edge))
             pieces.append((range, text))
             inner.append(NSRange(location: (openText as NSString).length, length: range.length))
+            if cursor.range.length == 0 { paired.insert(i) }
         }
         let edits = pieces.compactMap { $0 }.sorted { $0.0.location < $1.0.location }
         guard performMultiEdit(pieces, cursors: cursors, primary: primary, kind: kind) else { return NSSound.beep() }
@@ -488,6 +495,8 @@ extension NoteTextView {
             return TextCursor(NSRange(location: start + inner.location, length: inner.length))
         }
         setCursors(after, primary: primary)
+        // A caret given a pair sits before its closer, which typing it steps over.
+        for i in paired { setAutoCloser(true, at: after[i].head) }
     }
 
     /// ⌘E at several cursors: when every one is in inline code, that code turns back into
