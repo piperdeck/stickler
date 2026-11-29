@@ -20,6 +20,27 @@ struct TextCursor: Equatable {
     static func caret(_ location: Int) -> TextCursor { TextCursor(anchor: location, head: location) }
 
     var range: NSRange { NSRange(location: min(anchor, head), length: abs(head - anchor)) }
+
+    /// A selection from the word (or paragraph) a drag started in to the one it's reached,
+    /// its head at the far end of the second.
+    init(spanning start: NSRange, _ reached: NSRange) {
+        if reached.location < start.location {
+            self.init(anchor: NSMaxRange(start), head: reached.location)
+        } else {
+            self.init(anchor: start.location, head: max(NSMaxRange(reached), NSMaxRange(start)))
+        }
+    }
+}
+
+extension NSAttributedString {
+    /// What clicking `clickCount` times on the character at `index` selects: its word for a
+    /// double-click, its paragraph (line break and all) for a triple-click.
+    func clickUnit(at index: Int, clickCount: Int) -> NSRange {
+        guard length > 0 else { return NSRange(location: 0, length: 0) }
+        let index = min(max(index, 0), length - 1)
+        if clickCount >= 3 { return (string as NSString).paragraphRange(for: NSRange(location: index, length: 0)) }
+        return doubleClick(at: index)
+    }
 }
 
 /// The kinds of change made at every cursor at once. Runs of typing (or of deleting) are
@@ -148,6 +169,7 @@ extension NoteTextView {
     func addCursor(with event: NSEvent) {
         guard let window else { return }
         window.makeFirstResponder(self)
+        if event.clickCount >= 2 { return addUnitCursor(with: event) }
         let start = characterIndexForInsertion(at: convert(event.locationInWindow, from: nil))
         let before = Self.removingSelection(at: start, from: cursorsWithPrimary())
         var head = start
@@ -161,6 +183,31 @@ extension NoteTextView {
             addCursor(TextCursor(anchor: start, head: head), to: before)
         }
         if !dragged, event.clickCount == 1 { toggleOffCursor(at: start, in: before) }
+    }
+
+    /// ⌘-double-click adds the word clicked on as a selection, and ⌘-triple-click the
+    /// paragraph; dragging on adds whole words or paragraphs. The caret the click's first
+    /// half added is taken into it.
+    private func addUnitCursor(with event: NSEvent) {
+        guard let window else { return }
+        let clicks = event.clickCount
+        let unit = { (point: NSPoint) in self.ownedStorage.clickUnit(at: self.characterIndex(under: point), clickCount: clicks) }
+        let first = unit(convert(event.locationInWindow, from: nil))
+        let before = cursorsWithPrimary()
+        addCursor(TextCursor(first), to: before)
+        while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
+            if next.type == .leftMouseUp { break }
+            autoscroll(with: next)
+            addCursor(TextCursor(spanning: first, unit(convert(next.locationInWindow, from: nil))), to: before)
+        }
+    }
+
+    /// The character drawn under `point` (in view coordinates), or the nearest one.
+    func characterIndex(under point: NSPoint) -> Int {
+        guard let container = textContainer, noteLayoutManager.numberOfGlyphs > 0 else { return 0 }
+        let p = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
+        let glyph = noteLayoutManager.glyphIndex(for: p, in: container, fractionOfDistanceThroughGlyph: nil)
+        return noteLayoutManager.characterIndexForGlyph(at: glyph)
     }
 
     /// `existing` without the selection that `location` lands in, if it lands in one.
@@ -536,9 +583,12 @@ extension NoteTextView {
     // MARK: Copy and paste
 
     /// What Copy takes: every cursor's selection, in order.
-    var copyRanges: [NSRange] {
-        let ranges = hasExtraCursors ? cursorsWithPrimary().cursors.map(\.range) : selectedRanges.map(\.rangeValue)
-        return ranges.filter { $0.length > 0 }
+    var copyRanges: [NSRange] { allSelectedRanges.filter { $0.length > 0 } }
+
+    /// Every cursor's selection (or caret), the ⌘-clicked ones included, in order: what
+    /// formatting applies to.
+    var allSelectedRanges: [NSRange] {
+        hasExtraCursors ? cursorsWithPrimary().cursors.map(\.range) : selectedRanges.map(\.rangeValue)
     }
 
     /// Copies every cursor's selection, one per line.

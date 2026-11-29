@@ -942,6 +942,15 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         }
         let prefix = linePrefix(containing: sel.location)
 
+        // Return at the start of a heading's text moves the heading down a line, rather than
+        // splitting its hidden marks off from its text.
+        if sel.length == 0, let marks = headingMarks(containing: sel.location), sel.location == NSMaxRange(marks),
+           sel.location < prefix.contentEnd {
+            applyEdits([(NSRange(location: prefix.start, length: 0), "\n")],
+                       selection: NSRange(location: sel.location + 1, length: 0))
+            return
+        }
+
         // Return at the end of an opening ``` line adds the closing fence below.
         if sel.length == 0, sel.location == prefix.contentEnd, CodeParser.isFence(ns, prefix),
            !CodeParser.fencedBlocks(ns).contains(where: { NSLocationInRange(prefix.start, $0) }) {
@@ -1741,8 +1750,10 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         return ranges.dropFirst().reduce(first) { NSUnionRange($0, $1) }
     }
 
+    /// The lines every selection (⌘-clicked ones too) touches, each once, in order.
     private var selectedPrefixes: [LinePrefix] {
-        LineParser.paragraphStarts(ns, covering: unionOfSelection).map { LineParser.parse(ns, paragraphContaining: $0) }
+        let starts = Set(allSelectedRanges.flatMap { LineParser.paragraphStarts(ns, covering: $0) })
+        return starts.sorted().map { LineParser.parse(ns, paragraphContaining: $0) }
     }
 
     /// The lines nested under `parent`: those after it indented deeper, up to the first line
@@ -1812,7 +1823,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     @objc public func clearFormatting(_ sender: Any?) {
         guard isEditable else { return }
         if let table = editingTable { return table.clearFormatting() }
-        let ranges = selectedRanges.map(\.rangeValue).filter { $0.length > 0 }
+        let ranges = allSelectedRanges.filter { $0.length > 0 }
         if ranges.isEmpty { return clearInlineTypingFormatting() }
         guard hasClearableFormatting(in: ranges),
               shouldChangeText(inRanges: ranges.map { NSValue(range: $0) }, replacementStrings: nil) else { return }
@@ -1828,7 +1839,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     /// Whether Clear Formatting has anything to do: in the selection, or for what's typed next.
     var canClearFormatting: Bool {
         if let table = editingTable { return table.hasClearableFormatting }
-        let ranges = selectedRanges.map(\.rangeValue).filter { $0.length > 0 }
+        let ranges = allSelectedRanges.filter { $0.length > 0 }
         if ranges.isEmpty { return Self.clearableKeys.contains { typingAttributes[$0] != nil } }
         return hasClearableFormatting(in: ranges)
     }
@@ -1852,7 +1863,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         // Turning formatting on turns code off: inline code in the selection loses its
         // backticks, and a caret in inline code steps out of it.
         if isTurningOn(key) { leaveInlineCode() }
-        let selected = selectedRanges.map(\.rangeValue).filter { $0.length > 0 }
+        let selected = allSelectedRanges.filter { $0.length > 0 }
         // Code blocks can't be bold, italic or struck through, so those parts of the selection are left alone.
         let ranges = selected.flatMap(textOutsideCode)
         if !selected.isEmpty && ranges.isEmpty { NSSound.beep(); return }
@@ -1907,7 +1918,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
     func isActive(_ key: NSAttributedString.Key) -> Bool {
         if let table = editingTable { return table.isFormatActive(key) }
-        let selected = selectedRanges.map(\.rangeValue).filter { $0.length > 0 }
+        let selected = allSelectedRanges.filter { $0.length > 0 }
         if selected.isEmpty { return !isCaretInCode && typingAttributes[key] != nil }
         let ranges = selected.flatMap(textOutsideCode)
         return !ranges.isEmpty && isApplied(key, in: ranges)
@@ -1917,7 +1928,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     /// code blocks. (Inline code they turn back into text.)
     var canStyleSelection: Bool {
         if let table = editingTable { return table.canFormatSelection }
-        let selected = selectedRanges.map(\.rangeValue).filter { $0.length > 0 }
+        let selected = allSelectedRanges.filter { $0.length > 0 }
         if selected.isEmpty { return !isInCodeBlock(LineParser.parse(ns, paragraphContaining: selectedRange().location)) }
         let blocks = CodeParser.fencedBlocks(ns)
         return selected.contains { range in
@@ -1950,12 +1961,12 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         return pieces
     }
 
-    var hasSelection: Bool { selectedRanges.contains { $0.rangeValue.length > 0 } }
+    var hasSelection: Bool { allSelectedRanges.contains { $0.length > 0 } }
 
     /// Whether toggling `key` now would turn it on: for a caret, always worth making room for;
     /// for a selection, unless all of its text outside code already has it.
     func isTurningOn(_ key: NSAttributedString.Key) -> Bool {
-        let outside = selectedRanges.map(\.rangeValue).filter { $0.length > 0 }.flatMap(textOutsideCode)
+        let outside = allSelectedRanges.filter { $0.length > 0 }.flatMap(textOutsideCode)
         return !hasSelection || outside.isEmpty || !isApplied(key, in: outside)
     }
 

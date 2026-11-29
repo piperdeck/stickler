@@ -122,6 +122,7 @@ extension TableView: ExtraCaretsHost {
         let point = convert(event.locationInWindow, from: nil)
         guard case .cell(let cell)? = hit(at: point), content.image(row: cell.row, column: cell.column) == nil else { return }
         let start = insertionIndex(in: cell, at: point)
+        if event.clickCount >= 2 { return addCellUnitCursor(in: cell, with: event, at: start) }
         let (before, isNewCell) = commandClick(in: cell, at: start)
         var dragged = false
         while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
@@ -134,6 +135,45 @@ extension TableView: ExtraCaretsHost {
         }
         cellEditRun = nil
         if !dragged, !isNewCell, event.clickCount == 1 { toggleOffCellCursor(CellCursor(cell, .caret(start)), in: before) }
+    }
+
+    /// ⌘-double-click in a cell adds the word clicked on as a selection, and ⌘-triple-click
+    /// the line; dragging on adds whole words or lines, within the cell.
+    private func addCellUnitCursor(in cell: Cell, with event: NSEvent, at start: Int) {
+        guard let window, let textView else { return }
+        let clicks = event.clickCount
+        let before = Self.removingSelection(at: CellCursor(cell, .caret(start)), from: cellCursorsWithPrimary())
+        let unit = { (point: NSPoint) in self.text(of: cell).clickUnit(at: self.characterIndex(in: cell, at: point), clickCount: clicks) }
+        let first = unit(convert(event.locationInWindow, from: nil))
+        setCellCursors(before.cursors + [CellCursor(cell, TextCursor(first))], primary: before.cursors.count)
+        while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
+            if next.type == .leftMouseUp { break }
+            textView.autoscroll(with: next)
+            let cursor = TextCursor(spanning: first, unit(convert(next.locationInWindow, from: nil)))
+            setCellCursors(before.cursors + [CellCursor(cell, cursor)], primary: before.cursors.count)
+        }
+        cellEditRun = nil
+    }
+
+    /// A cell's text, as the editor holds it if it's the cell being edited.
+    private func text(of cell: Cell) -> NSAttributedString {
+        if cell == active, let storage = editor.textStorage { return storage }
+        return layout.styledCells[cell.row][cell.column]
+    }
+
+    /// The character of `cell`'s text drawn under `point` (in the table), or the nearest one.
+    func characterIndex(in cell: Cell, at point: NSPoint) -> Int {
+        if cell == active, let layoutManager = editor.layoutManager, let container = editor.textContainer {
+            guard layoutManager.numberOfGlyphs > 0 else { return 0 }
+            let p = editor.convert(point, from: self)
+            let glyph = layoutManager.glyphIndex(for: NSPoint(x: p.x - editor.textContainerOrigin.x, y: p.y - editor.textContainerOrigin.y),
+                                                 in: container, fractionOfDistanceThroughGlyph: nil)
+            return layoutManager.characterIndexForGlyph(at: glyph)
+        }
+        let element = element(row: cell.row, column: cell.column)
+        let origin = textOrigin(of: element)
+        return CellText.characterIndex(in: layout.styledCells[cell.row][cell.column], width: element.rect.width - 2 * layout.metrics.padX,
+                                       at: NSPoint(x: point.x - origin.x, y: point.y - origin.y))
     }
 
     /// A ⌘-click at `index` in `cell`: adds a cursor there, which selects all the cell's text

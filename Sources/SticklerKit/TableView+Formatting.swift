@@ -305,6 +305,12 @@ extension TableView {
     /// Bold, italic or the like on or off: for the selection in the cell being edited (or what's
     /// typed next), or for all the text of the selected cells.
     func toggleFormat(_ key: NSAttributedString.Key, actionName: String) {
+        if let targets = cellCursorTargets() {
+            let turnOn = !isApplied(key, at: targets)
+            return formatAtCellCursors(targets, actionName: actionName) { text, range in
+                if turnOn { text.addAttribute(key, value: true, range: range) } else { text.removeAttribute(key, range: range) }
+            }
+        }
         if active != nil { return editor.toggleFormat(key, actionName: actionName) }
         guard let selection = cellSelection else { return }
         let turnOn = !isFormatActive(key)
@@ -327,6 +333,9 @@ extension TableView {
     /// ⇧⌘H: the highlight on or off, for the selection in the cell being edited (or what's typed
     /// next), or for all the text of the selected cells.
     func toggleHighlight() {
+        if let targets = cellCursorTargets() {
+            return setHighlight(isApplied(.stHighlight, at: targets) ? nil : NoteTextView.highlightColor)
+        }
         if active != nil { return editor.toggleHighlight() }
         setSelectedCellsHighlight(isFormatActive(.stHighlight) ? nil : NoteTextView.highlightColor)
     }
@@ -334,6 +343,11 @@ extension TableView {
     /// Highlights in `color` (nil: takes the highlight off) the selection in the cell being
     /// edited, or all the text of the selected cells.
     func setHighlight(_ color: HighlightColor?) {
+        if let targets = cellCursorTargets() {
+            return formatAtCellCursors(targets, actionName: color == nil ? "Remove Highlight" : "Highlight") { text, range in
+                if let color { text.addAttribute(.stHighlight, value: color.rawValue, range: range) } else { text.removeAttribute(.stHighlight, range: range) }
+            }
+        }
         if active != nil { return editor.setHighlight(color) }
         setSelectedCellsHighlight(color)
     }
@@ -398,6 +412,11 @@ extension TableView {
     /// Clear Formatting: for the selection in the cell being edited (or what's typed next), or
     /// for all the text of the selected cells.
     func clearFormatting() {
+        if let targets = cellCursorTargets() {
+            return formatAtCellCursors(targets, actionName: "Clear Formatting") { text, range in
+                NoteTextView.clearableKeys.forEach { text.removeAttribute($0, range: range) }
+            }
+        }
         if active != nil { return editor.clearFormatting() }
         guard let selection = cellSelection, hasClearableFormatting else { return }
         update("Clear Formatting") { content in
@@ -408,6 +427,53 @@ extension TableView {
                 content.setText(text, row: row, column: column)
             }
         }
+        needsDisplay = true
+    }
+
+    // MARK: Several cursors
+
+    /// With several cursors, the text each one selects, outside code, cell by cell; nil when
+    /// there's just the one cursor, or none of them selects any text.
+    func cellCursorTargets() -> [(cell: Cell, ranges: [NSRange])]? {
+        guard active != nil, hasExtraCursors else { return nil }
+        var targets: [(cell: Cell, ranges: [NSRange])] = []
+        for c in cellCursorsWithPrimary().cursors where c.range.length > 0 {
+            let text = c.cell == active ? editor.string : content.cells[c.cell.row][c.cell.column]
+            let ranges = Self.textOutsideCode(text).map { NSIntersectionRange($0, c.range) }.filter { $0.length > 0 }
+            if ranges.isEmpty { continue }
+            if let i = targets.firstIndex(where: { $0.cell == c.cell }) { targets[i].ranges += ranges } else { targets.append((c.cell, ranges)) }
+        }
+        return targets.isEmpty ? nil : targets
+    }
+
+    /// Whether every character of `targets` has `key`.
+    private func isApplied(_ key: NSAttributedString.Key, at targets: [(cell: Cell, ranges: [NSRange])]) -> Bool {
+        targets.allSatisfy { cell, ranges in
+            let text: NSAttributedString = cell == active ? (editor.textStorage ?? NSAttributedString())
+                                                          : content.attributedText(row: cell.row, column: cell.column)
+            return ranges.allSatisfy { range in
+                var all = true
+                text.enumerateAttribute(key, in: range, options: []) { value, _, stop in
+                    if value == nil { all = false; stop.pointee = true }
+                }
+                return all
+            }
+        }
+    }
+
+    /// Changes the formatting of each of `targets` with `change`, as one undoable step, keeping the cursors.
+    private func formatAtCellCursors(_ targets: [(cell: Cell, ranges: [NSRange])], actionName: String,
+                                     _ change: (NSMutableAttributedString, NSRange) -> Void) {
+        let (cursors, primary) = cellCursorsWithPrimary()
+        update(actionName) { content in
+            for (cell, ranges) in targets {
+                let text = NSMutableAttributedString(attributedString: content.attributedText(row: cell.row, column: cell.column))
+                ranges.forEach { change(text, $0) }
+                content.setText(text, row: cell.row, column: cell.column)
+            }
+        }
+        setCellCursors(cursors, primary: primary)
+        editor.refreshFormattingControls()
         needsDisplay = true
     }
 
@@ -449,6 +515,7 @@ extension TableView {
     }
 
     func isFormatActive(_ key: NSAttributedString.Key) -> Bool {
+        if let targets = cellCursorTargets() { return isApplied(key, at: targets) }
         if active != nil { return editor.isFormatActive(key) }
         guard let selection = cellSelection else { return false }
         var sawText = false
