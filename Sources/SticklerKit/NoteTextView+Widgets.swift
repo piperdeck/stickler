@@ -83,15 +83,7 @@ extension NoteTextView {
     // MARK: Working out what widgets show
 
     /// Every widget in the note, with its location.
-    var widgetAttachments: [(Int, WidgetAttachment)] {
-        var found: [(Int, WidgetAttachment)] = []
-        ownedStorage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: ownedStorage.length),
-                                        options: []) { value, range, _ in
-            guard let attachment = value as? WidgetAttachment else { return }
-            for i in 0..<range.length { found.append((range.location + i, attachment)) }
-        }
-        return found
-    }
+    var widgetAttachments: [(location: Int, attachment: WidgetAttachment)] { ownedStorage.attachments(WidgetAttachment.self) }
 
     /// Recomputes sums, word counts and answers, and the highlights on the numbers sums see.
     /// Runs after every edit, since a widget can see the whole note.
@@ -238,11 +230,7 @@ extension NoteTextView {
                 if MathExpression.variableName(ns.substring(with: range)) == key { found.append(range) }
             }
         }
-        var loc = variable.area.location
-        while loc < NSMaxRange(variable.area) {
-            let lineRange = ns.paragraphRange(for: NSRange(location: loc, length: 0))
-            guard lineRange.length > 0 else { break }
-            loc = NSMaxRange(lineRange)
+        for lineRange in ns.paragraphs(in: variable.area) {
             let prefix = LineParser.parse(ns, paragraphRange: lineRange)
             let line = MathLine(ns, prefix)
             if line.isDeclaration {
@@ -278,37 +266,23 @@ extension NoteTextView {
 
     /// The widget whose direction arrow is under `point` (view coordinates), if there is one.
     func widgetArrow(at point: NSPoint) -> Int? {
-        guard ownedStorage.length > 0, let container = textContainer else { return nil }
-        let p = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
-        let glyph = noteLayoutManager.glyphIndex(for: p, in: container, fractionOfDistanceThroughGlyph: nil)
-        guard glyph < noteLayoutManager.numberOfGlyphs else { return nil }
-        let index = noteLayoutManager.characterIndexForGlyph(at: glyph)
-        guard index < ownedStorage.length,
-              let attachment = ownedStorage.attribute(.attachment, at: index, effectiveRange: nil) as? WidgetAttachment,
-              let cell = attachment.attachmentCell as? WidgetCell else { return nil }
-        let line = rect(forCharacterAt: index)
-        let size = noteLayoutManager.attachmentSize(forGlyphAt: glyph)
-        let font = WidgetCell.font(at: index, in: noteLayoutManager)
+        guard let hit = attachment(WidgetAttachment.self, at: point),
+              let cell = hit.attachment.attachmentCell as? WidgetCell else { return nil }
+        let line = hit.rect
+        let size = noteLayoutManager.attachmentSize(forGlyphAt: hit.glyph)
+        let font = WidgetCell.font(at: hit.index, in: noteLayoutManager)
         let chip = NSRect(x: line.minX, y: line.minY, width: size.width, height: line.height)
         guard let arrow = cell.arrowRect(inCell: chip, font: font) else { return nil }
         let target = NSRect(x: arrow.minX - 4, y: line.minY, width: chip.maxX - arrow.minX + 4, height: line.height)
-        return target.contains(point) ? index : nil
+        return target.contains(point) ? hit.index : nil
     }
 
     /// The widget chip under `point` (view coordinates), with the chip's rect, if there is one.
     func widgetChip(at point: NSPoint) -> (index: Int, block: WidgetBlock, rect: NSRect)? {
-        guard ownedStorage.length > 0, let container = textContainer else { return nil }
-        let p = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
-        let glyph = noteLayoutManager.glyphIndex(for: p, in: container, fractionOfDistanceThroughGlyph: nil)
-        guard glyph < noteLayoutManager.numberOfGlyphs else { return nil }
-        let index = noteLayoutManager.characterIndexForGlyph(at: glyph)
-        guard index < ownedStorage.length,
-              let attachment = ownedStorage.attribute(.attachment, at: index, effectiveRange: nil) as? WidgetAttachment
-        else { return nil }
-        let line = rect(forCharacterAt: index)
-        let size = noteLayoutManager.attachmentSize(forGlyphAt: glyph)
-        let chip = NSRect(x: line.minX, y: line.minY, width: size.width, height: line.height)
-        return chip.contains(point) ? (index, attachment.block, chip) : nil
+        guard let hit = attachment(WidgetAttachment.self, at: point) else { return nil }
+        let size = noteLayoutManager.attachmentSize(forGlyphAt: hit.glyph)
+        let chip = NSRect(x: hit.rect.minX, y: hit.rect.minY, width: size.width, height: hit.rect.height)
+        return chip.contains(point) ? (hit.index, hit.attachment.block, chip) : nil
     }
 
     /// Where the `:toc` at `index` is drawn, in view coordinates. (An attachment glyph's
@@ -954,7 +928,7 @@ private final class CompletionMenuRow: NSView {
 
 /// The popover for a `:wc`: words or characters, and for characters, whether spaces and
 /// widgets count. Changes apply as they're made.
-final class CountOptionsEditor: NSViewController, NSPopoverDelegate {
+final class CountOptionsEditor: NSViewController {
     private var options: NoteWidget.CountOptions
     private let onChange: (NoteWidget.CountOptions) -> Void
     private let mode = NSSegmentedControl(labels: ["Words", "Characters"], trackingMode: .selectOne, target: nil, action: nil)
@@ -972,11 +946,7 @@ final class CountOptionsEditor: NSViewController, NSPopoverDelegate {
     static func show(_ options: NoteWidget.CountOptions, relativeTo rect: NSRect, of view: NSView,
                      onChange: @escaping (NoteWidget.CountOptions) -> Void) {
         let editor = CountOptionsEditor(options: options, onChange: onChange)
-        let popover = NSPopover()
-        popover.behavior = .transient
-        popover.contentViewController = editor
-        popover.delegate = editor
-        popover.show(relativeTo: rect, of: view, preferredEdge: .maxY)
+        editor.showInPopover(relativeTo: rect, of: view)
     }
 
     override func loadView() {
@@ -989,20 +959,8 @@ final class CountOptionsEditor: NSViewController, NSPopoverDelegate {
         options.orientation = .vertical
         options.alignment = .leading
         options.spacing = 6
-        let stack = NSStackView(views: [mode, options])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 12
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        // The controls sit inside a padded container: a stack's own edge insets weren't
-        // counted in the popover's size, so the toggle ran into its edges.
-        let container = NSView()
-        container.addSubview(stack)
+        let (container, _) = Self.popoverContent([mode, options], spacing: 12)
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: container.topAnchor, constant: 16),
-            stack.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -16),
-            stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 18),
-            stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -18),
             mode.widthAnchor.constraint(greaterThanOrEqualToConstant: 180),
         ])
         view = container
@@ -1031,7 +989,7 @@ final class CountOptionsEditor: NSViewController, NSPopoverDelegate {
 
 /// The popover for a `:sum`: every number on a line or only the one that ends it, and
 /// what to leave out.
-final class SumOptionsEditor: NSViewController, NSPopoverDelegate {
+final class SumOptionsEditor: NSViewController {
     private var options: NoteWidget.SumOptions
     private let onChange: (NoteWidget.SumOptions) -> Void
     private let endOfLine = NSButton(radioButtonWithTitle: "End of line", target: nil, action: nil)
@@ -1051,11 +1009,7 @@ final class SumOptionsEditor: NSViewController, NSPopoverDelegate {
     static func show(_ options: NoteWidget.SumOptions, relativeTo rect: NSRect, of view: NSView,
                      onChange: @escaping (NoteWidget.SumOptions) -> Void) {
         let editor = SumOptionsEditor(options: options, onChange: onChange)
-        let popover = NSPopover()
-        popover.behavior = .transient
-        popover.contentViewController = editor
-        popover.delegate = editor
-        popover.show(relativeTo: rect, of: view, preferredEdge: .maxY)
+        editor.showInPopover(relativeTo: rect, of: view)
     }
 
     private func detail(_ text: String) -> NSTextField {
@@ -1082,22 +1036,10 @@ final class SumOptionsEditor: NSViewController, NSPopoverDelegate {
         ignores.orientation = .vertical
         ignores.alignment = .leading
         ignores.spacing = 6
-        let stack = NSStackView(views: [modes, ignores])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 14
-        stack.translatesAutoresizingMaskIntoConstraints = false
+        let (container, _) = Self.popoverContent([modes, ignores], spacing: 14)
         for label in [endDetail, everythingDetail] {
             label.leadingAnchor.constraint(equalTo: modes.leadingAnchor, constant: 20).isActive = true
         }
-        let container = NSView()
-        container.addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: container.topAnchor, constant: 16),
-            stack.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -16),
-            stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 18),
-            stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -18),
-        ])
         view = container
         refresh()
         container.layoutSubtreeIfNeeded()
@@ -1125,7 +1067,7 @@ final class SumOptionsEditor: NSViewController, NSPopoverDelegate {
 }
 
 /// The popover for a `:math`: whether answers that are fractions show as one.
-final class MathOptionsEditor: NSViewController, NSPopoverDelegate {
+final class MathOptionsEditor: NSViewController {
     private var options: NoteWidget.MathOptions
     private let onChange: (NoteWidget.MathOptions) -> Void
     private let fractions = NSButton(checkboxWithTitle: "Show fractions", target: nil, action: nil)
@@ -1141,11 +1083,7 @@ final class MathOptionsEditor: NSViewController, NSPopoverDelegate {
     static func show(_ options: NoteWidget.MathOptions, relativeTo rect: NSRect, of view: NSView,
                      onChange: @escaping (NoteWidget.MathOptions) -> Void) {
         let editor = MathOptionsEditor(options: options, onChange: onChange)
-        let popover = NSPopover()
-        popover.behavior = .transient
-        popover.contentViewController = editor
-        popover.delegate = editor
-        popover.show(relativeTo: rect, of: view, preferredEdge: .maxY)
+        editor.showInPopover(relativeTo: rect, of: view)
     }
 
     override func loadView() {
@@ -1156,18 +1094,8 @@ final class MathOptionsEditor: NSViewController, NSPopoverDelegate {
         detail.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         detail.textColor = .secondaryLabelColor
         detail.preferredMaxLayoutWidth = 220
-        let stack = NSStackView(views: [fractions, detail])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 6
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        let container = NSView()
-        container.addSubview(stack)
+        let (container, _) = Self.popoverContent([fractions, detail], spacing: 6)
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: container.topAnchor, constant: 16),
-            stack.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -16),
-            stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 18),
-            stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -18),
             detail.widthAnchor.constraint(equalToConstant: 220),
         ])
         view = container

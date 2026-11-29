@@ -153,10 +153,7 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         let ns = storage.string as NSString
         var numbered: [(NSRange, Int)] = []
         var number = 0
-        var loc = block.location
-        while loc < NSMaxRange(block) {
-            let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
-            loc = NSMaxRange(para)
+        for para in ns.paragraphs(in: block) {
             if CodeParser.isFence(ns, LineParser.parse(ns, paragraphRange: para).droppingQuote) {
                 number = 0
             } else {

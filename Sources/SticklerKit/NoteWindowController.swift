@@ -168,8 +168,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
 
     /// The note's title as its text stands: its own title, or its first line.
     var liveTitle: String {
-        var probe = Note(text: textView.plainText, links: textView.links, images: textView.images,
-                         widgets: textView.widgets, tables: textView.tables, stamps: textView.stamps)
+        var probe = NoteDocument.content(of: textView.storedForm)
         probe.customTitle = note.customTitle
         return probe.title
     }
@@ -1397,8 +1396,6 @@ final class NoteTitleBar: NSView {
         }
     }
 
-    /// Room on the left for the close button.
-    static let leadingInset: CGFloat = 30
     /// Where the collapse button sits, just right of the close button.
     static let collapseButtonX: CGFloat = 24
     /// Empty bar that is always left free for dragging the note.
@@ -1445,7 +1442,7 @@ final class NoteTitleBar: NSView {
         collapseButton.action = #selector(collapseClicked(_:))
         archiveButton.target = self
         archiveButton.action = #selector(archiveClicked(_:))
-        archiveButton.toolTip = "Archive (keep it out of sight in All Notes)"
+        archiveButton.toolTip = "Archive, out of sight in All Notes (⌃⌘A)"
         addSubview(archiveButton)
         addSubview(moreButton)
         addSubview(pinButton)
@@ -1503,10 +1500,10 @@ final class NoteTitleBar: NSView {
     func refresh(pinned: Bool, collapsed: Bool, color: NoteColor) {
         pinButton.setSymbol(pinned ? "pin.fill" : "pin")
         pinButton.isActive = pinned
-        pinButton.toolTip = pinned ? "Unpin (stop floating over other apps)" : "Pin (float over other apps)"
+        pinButton.toolTip = pinned ? "Unpin, to stop floating over other apps (⌥⌘P)" : "Pin, to float over other apps (⌥⌘P)"
         // Down while the note stays open; right while it's collapsed (opening only while the
         // pointer is on it or it's being worked in).
-        collapseButton.toolTip = collapsed ? "Expand (keep the note open)" : "Collapse (down to the title bar)"
+        collapseButton.toolTip = collapsed ? "Expand, to keep the note open (⌃⌘C)" : "Collapse, down to the title bar (⌃⌘C)"
         collapseButton.setSymbol(collapsed ? "chevron.right" : "chevron.down")
         collapseButton.setAccessibilityLabel(collapsed ? "Expand Note" : "Collapse Note")
         button(.color).image = NotePalette.swatch(color, diameter: 13)
@@ -1846,18 +1843,19 @@ extension Note {
     /// Takes the text and everything in it (formatting, links, images, widgets, tables…) from
     /// a text view showing the note.
     mutating func takeContent(from textView: NoteTextView) {
-        text = textView.plainText
-        bold = textView.boldSpans
-        italic = textView.italicSpans
-        strikethrough = textView.strikethroughSpans
-        highlights = textView.highlightSpans
-        links = textView.links
-        images = textView.images
-        widgets = textView.widgets
-        tables = textView.tables
-        stamps = textView.stamps
-        collapsed = textView.collapsedParagraphs
-        anchors = textView.anchors
-        checklist = textView.checklistMarks
+        let content = textView.savedContent
+        text = content.text
+        bold = content.bold
+        italic = content.italic
+        strikethrough = content.strikethrough
+        highlights = content.highlights
+        links = content.links
+        images = content.images
+        widgets = content.widgets
+        tables = content.tables
+        stamps = content.stamps
+        collapsed = content.collapsed
+        anchors = content.anchors
+        checklist = content.checklist
     }
 }

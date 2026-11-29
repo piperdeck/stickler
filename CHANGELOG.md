@@ -22,6 +22,9 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …).
 - Shift and an arrow in a table cell carry on into the next cell, selecting cells, once the cell's text can be selected no further, wherever the selection started.
 - Code never keeps bold, italic, strikethrough or highlighting, so none comes back when its backticks are taken away.
 - Undoing an edit that joins two checklist groups (deleting the empty line between them) parts them again in one step, with their Done sections collapsed as they were, rather than leaving a Done section in the middle of a group and the lines after it uneditable.
+- A highlight after a tag is saved where it is; it used to come back earlier in the text, by the length of the tags before it.
+- In All Notes, ⌘Return and Delete with ⌥ or ⇧ no longer open or trash the selected notes as Return and Delete do.
+- Images, the frames of animated images and All Notes' pictures of notes no longer pile up in memory the longer Stickler runs.
 
 ### Tweaks
 
@@ -42,6 +45,8 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …).
 - Variables in math are set with `:=` (`price := 4`), and `=` always asks for an answer. Typing `:=` at the end of a line puts in an empty box for each name's value; a comma typed among the names adds a name and a box for its value, and deleting one takes an empty box away. Values that don't match their names one for one show `err`. The names being set are outlined and Tabbed to, with the values.
 - Notes can always be scrolled 100 pt past their last line, and typing past the window's bottom edge scrolls as the arrow keys do: to the same place, eased there the same way.
 - Each kind of quote and bracket can close itself or not, under "Automatically close quotation marks and brackets", and `<` now closes with `>`.
+- Archived notes are put back with Unarchive everywhere in All Notes (the menus said Move to Active Notes), and the archive, pin and collapse buttons' tooltips give their shortcuts.
+- Typing and saving do less work: a note is read once per save rather than once for each kind of thing in it, and other open notes redraw only the chips that link to the one saved.
 
 ### Features
 

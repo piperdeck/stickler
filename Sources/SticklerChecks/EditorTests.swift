@@ -1,6 +1,22 @@
 import AppKit
 @testable import SticklerKit
 
+/// Each part of what an editor saves, for checks. (The app reads them all at once, with `savedContent`.)
+extension NoteTextView {
+    var plainText: String { savedContent.text }
+    var boldSpans: [Span] { savedContent.bold }
+    var italicSpans: [Span] { savedContent.italic }
+    var strikethroughSpans: [Span] { savedContent.strikethrough }
+    var highlightSpans: [Highlight] { savedContent.highlights }
+    var links: [NoteLink] { savedContent.links }
+    var images: [NoteImage] { savedContent.images }
+    var widgets: [NoteWidget] { savedContent.widgets }
+    var tables: [NoteTable] { savedContent.tables }
+    var stamps: [NoteStamp] { savedContent.stamps }
+    var anchors: [NoteAnchor] { savedContent.anchors }
+    var checklistMarks: [ChecklistMark] { savedContent.checklist }
+}
+
 /// Drives a NoteTextView the way the keyboard would, one "event" (undo group) per keystroke.
 @MainActor
 final class Editor: NSObject, NSTextViewDelegate {
@@ -603,7 +619,7 @@ struct ModelTests {
     func titlesSkipMarkersAndBlankLines() {
         let note = Note(text: "\n\t• Groceries\n[ ] milk\n[x] eggs")
         expect(note.title == "Groceries")
-        expect(note.snippet == "milk  eggs")
+        expect(note.previewText == "Groceries  milk  eggs")
         expect(Note(text: "• \n\t\n").isBlank)
     }
 

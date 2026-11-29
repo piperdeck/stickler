@@ -941,7 +941,7 @@ final class CellLayoutManager: NSLayoutManager {
 
 /// The attachment behind each table character. Its cell only takes up the room: the table
 /// itself is a `TableView` laid over it.
-final class TableAttachment: NSTextAttachment {
+final class TableAttachment: NSTextAttachment, BlockAttachment {
     let block: TableBlock
 
     init(_ block: TableBlock) {
@@ -951,16 +951,6 @@ final class TableAttachment: NSTextAttachment {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    static func string(for block: TableBlock, attributes: [NSAttributedString.Key: Any] = [:]) -> NSMutableAttributedString {
-        let s = NSMutableAttributedString(attachment: TableAttachment(block))
-        if !attributes.isEmpty {
-            var attrs = attributes
-            attrs[.attachment] = s.attribute(.attachment, at: 0, effectiveRange: nil)
-            s.setAttributes(attrs, range: NSRange(location: 0, length: s.length))
-        }
-        return s
-    }
 }
 
 final class TableAttachmentCell: NSTextAttachmentCell {

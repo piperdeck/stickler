@@ -142,16 +142,6 @@ extension TableContent {
         return NoteDocument.emphasizedCell(s)
     }
 
-    /// A cell's text with its chips written as Markdown links, `[title](address)`.
-    func markdownText(row: Int, column: Int) -> String {
-        guard hasLinks(row: row, column: column) else { return cells[row][column] }
-        let out = NSMutableString(string: cells[row][column])
-        for link in links[row][column].reversed() {
-            out.replaceCharacters(in: NSRange(location: link.location, length: 1), with: "[\(link.displayTitle)](\(link.url))")
-        }
-        return out as String
-    }
-
     /// A cell's text as archive search sees it: chips as their titles and addresses.
     func searchText(row: Int, column: Int) -> String {
         guard hasLinks(row: row, column: column) else { return cells[row][column] }
@@ -353,14 +343,7 @@ extension TableCellEditor {
     }
 
     /// The character index of `chip`, if it's still in the cell's text.
-    func location(of chip: LinkChip) -> Int? {
-        guard let storage = textStorage else { return nil }
-        var found: Int?
-        storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length), options: []) { value, range, stop in
-            if (value as? LinkChipAttachment)?.chip === chip { found = range.location; stop.pointee = true }
-        }
-        return found
-    }
+    func location(of chip: LinkChip) -> Int? { textStorage?.location(of: LinkChipAttachment.self) { $0.chip === chip } }
 
     /// The chip under `point` (in the editor's coordinates), with its character index.
     func chip(at point: NSPoint) -> (Int, LinkChipAttachment)? {

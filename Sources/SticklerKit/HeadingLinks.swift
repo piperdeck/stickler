@@ -132,10 +132,7 @@ enum HeadingLinks {
     static func headings(_ ns: NSString, anchor: (NSRange) -> String?, attachmentText: (Int) -> String) -> [NoteHeading] {
         let code = CodeParser.fencedBlocks(ns)
         var result: [NoteHeading] = []
-        var loc = 0
-        while loc < ns.length {
-            let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
-            defer { loc = NSMaxRange(para) }
+        for para in ns.paragraphs() {
             guard !code.contains(where: { NSLocationInRange(para.location, $0) }) else { continue }
             let prefix = LineParser.parse(ns, paragraphRange: para)
             let level = HeadingParser.level(ns, prefix)
@@ -266,11 +263,8 @@ enum HeadingLinks {
         var paragraphs: [(range: NSRange, id: String)] = []
         s.enumerateAttribute(.stAnchor, in: NSRange(location: 0, length: s.length), options: []) { value, range, _ in
             guard let id = value as? String else { return }
-            var loc = range.location
-            while loc < NSMaxRange(range) {
-                let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
+            for para in ns.paragraphs(in: range) {
                 if paragraphs.last?.range.location != para.location { paragraphs.append((para, id)) }
-                loc = NSMaxRange(para)
             }
         }
         guard !paragraphs.isEmpty else { return false }
@@ -344,9 +338,6 @@ extension NoteTextView {
         return found
     }
 
-    /// The anchors to save, in the note's saved coordinates.
-    var anchors: [NoteAnchor] { HeadingLinks.anchors(in: storedForm) }
-
     /// The anchor of the paragraph starting at `location`, given it one if it has none yet.
     func ensureAnchor(forParagraphAt location: Int) -> String? {
         guard location < ns.length else { return nil }
@@ -383,10 +374,14 @@ extension NoteTextView {
     /// whether what they link to is still there, may have changed.
     @objc func refreshNoteLinkChips(_ notification: Notification? = nil) {
         guard ownedStorage.length > 0 else { return }
+        // Only chips linking to the note that changed, when it's known which one did: every
+        // note is saved after each pause in typing.
+        let changed = notification?.userInfo?["id"] as? UUID ?? (notification?.object as? NoteTextView)?.noteID
         var ranges: [NSRange] = []
         ownedStorage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: ownedStorage.length), options: []) { value, range, _ in
             // Those with titles of their own too, since they're greyed out once what they link to is gone.
             guard let chip = (value as? LinkChipAttachment)?.chip, chip.isNoteLink else { return }
+            if let changed, NoteLinkTarget(chip.url)?.note != changed { return }
             ranges.append(range)
         }
         for range in ranges {

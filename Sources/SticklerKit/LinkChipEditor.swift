@@ -89,7 +89,7 @@ final class LinkChipEditor: NSViewController, NSTextFieldDelegate, NSPopoverDele
 
         let choose = NSButton(title: "Choose Icon…", target: self, action: #selector(chooseIcon(_:)))
         let reset = NSButton(title: "Use Page Icon", target: self, action: #selector(resetIcon(_:)))
-        reset.toolTip = "Look up the page's own icon again"
+        reset.toolTip = "Look up the page’s own icon again"
         let open = NSButton(title: "Open", target: self, action: #selector(openLink(_:)))
         let done = NSButton(title: "Done", target: self, action: #selector(done(_:)))
         done.keyEquivalent = "\r"
@@ -132,7 +132,7 @@ final class LinkChipEditor: NSViewController, NSTextFieldDelegate, NSPopoverDele
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.image]
         panel.allowsMultipleSelection = false
-        panel.message = "Choose an image for the link's icon"
+        panel.message = "Choose an image for the link’s icon"
         guard let window = view.window else { return }
         panel.beginSheetModal(for: window) { [weak self] response in
             guard response == .OK, let url = panel.url, let image = NSImage(contentsOf: url) else { return }

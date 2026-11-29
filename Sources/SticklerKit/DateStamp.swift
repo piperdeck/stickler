@@ -184,7 +184,7 @@ final class StampBlock: NSObject {
 // MARK: - Attachment and drawing
 
 /// The attachment behind each stamp character. Its cell draws the stamp.
-final class StampAttachment: NSTextAttachment {
+final class StampAttachment: NSTextAttachment, BlockAttachment {
     let block: StampBlock
 
     init(_ block: StampBlock) {
@@ -194,16 +194,6 @@ final class StampAttachment: NSTextAttachment {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    static func string(for block: StampBlock, attributes: [NSAttributedString.Key: Any] = [:]) -> NSMutableAttributedString {
-        let s = NSMutableAttributedString(attachment: StampAttachment(block))
-        if !attributes.isEmpty {
-            var attrs = attributes
-            attrs[.attachment] = s.attribute(.attachment, at: 0, effectiveRange: nil)
-            s.setAttributes(attrs, range: NSRange(location: 0, length: s.length))
-        }
-        return s
-    }
 }
 
 /// Draws a stamp: a rounded chip holding a clock or calendar and the date, sized to the text
@@ -315,7 +305,7 @@ final class StampCell: NSTextAttachmentCell {
 /// The popover for a stamp: a calendar (and a time, for a `:now`), a button that sets it to
 /// the present moment, and a menu that turns a `:now` into a `:today` or back. Changes apply
 /// as they're made.
-final class StampEditor: NSViewController, NSPopoverDelegate {
+final class StampEditor: NSViewController {
     struct Value: Equatable {
         var kind: NoteStamp.Kind
         var date: Date
@@ -338,11 +328,7 @@ final class StampEditor: NSViewController, NSPopoverDelegate {
 
     static func show(_ value: Value, relativeTo rect: NSRect, of view: NSView, onChange: @escaping (Value) -> Void) {
         let editor = StampEditor(value: value, onChange: onChange)
-        let popover = NSPopover()
-        popover.behavior = .transient
-        popover.contentViewController = editor
-        popover.delegate = editor
-        popover.show(relativeTo: rect, of: view, preferredEdge: .maxY)
+        editor.showInPopover(relativeTo: rect, of: view)
     }
 
     override func loadView() {
@@ -370,18 +356,8 @@ final class StampEditor: NSViewController, NSPopoverDelegate {
         let bottom = NSStackView(views: [time, NSView(), nowButton])
         bottom.orientation = .horizontal
         bottom.spacing = 8
-        let stack = NSStackView(views: [kindMenu, calendar, bottom])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 10
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        let container = NSView()
-        container.addSubview(stack)
+        let (container, stack) = Self.popoverContent([kindMenu, calendar, bottom], spacing: 10, padding: (14, 16))
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: container.topAnchor, constant: 14),
-            stack.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -14),
-            stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 16),
-            stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -16),
             bottom.widthAnchor.constraint(equalTo: stack.widthAnchor),
             kindMenu.widthAnchor.constraint(equalTo: stack.widthAnchor),
         ])

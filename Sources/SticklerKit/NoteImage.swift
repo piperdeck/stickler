@@ -118,7 +118,9 @@ public final class ImageStore {
     }
 
     public let directory: URL
-    private var cache: [String: NSImage] = [:]
+    /// Images read lately, which the system can let go of when memory runs short (an image
+    /// a note shows is kept by its block anyway).
+    private let cache = NSCache<NSString, NSImage>()
 
     public init(directory: URL) {
         self.directory = directory
@@ -146,20 +148,25 @@ public final class ImageStore {
 
     public func data(for file: String) -> Data? { try? Data(contentsOf: url(for: file)) }
 
-    private var animations: [String: ImageAnimation?] = [:]
+    /// Whether each image read lately is animated, and its frames if it is.
+    private let animations = NSCache<NSString, AnimationEntry>()
+    private final class AnimationEntry {
+        let animation: ImageAnimation?
+        init(_ animation: ImageAnimation?) { self.animation = animation }
+    }
 
     /// The frames of an animated image (a GIF, say), or nil if it's a still.
     func animation(for file: String) -> ImageAnimation? {
-        if let cached = animations[file] { return cached }
+        if let cached = animations.object(forKey: file as NSString) { return cached.animation }
         let animation = ImageAnimation(url: url(for: file))
-        animations[file] = animation
+        animations.setObject(AnimationEntry(animation), forKey: file as NSString)
         return animation
     }
 
     func image(for file: String) -> NSImage? {
-        if let cached = cache[file] { return cached }
+        if let cached = cache.object(forKey: file as NSString) { return cached }
         guard let image = NSImage(contentsOf: url(for: file)) else { return nil }
-        cache[file] = image
+        cache.setObject(image, forKey: file as NSString)
         return image
     }
 
@@ -173,8 +180,8 @@ public final class ImageStore {
         let files = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
         for file in files where !used.contains(file) && !file.hasPrefix(".") {
             try? FileManager.default.removeItem(at: url(for: file))
-            cache[file] = nil
-            animations[file] = nil
+            cache.removeObject(forKey: file as NSString)
+            animations.removeObject(forKey: file as NSString)
         }
     }
 }
@@ -457,7 +464,13 @@ final class ImageAnimation {
     private let source: CGImageSource
     /// When each frame ends, from the start of a loop.
     private let ends: [CFTimeInterval]
-    private var frames: [Int: NSImage] = [:]
+    /// Frames already decoded. A long animation's frames don't all stay: past the limit, the
+    /// ones least used are decoded again when they next show.
+    private let frames: NSCache<NSNumber, NSImage> = {
+        let cache = NSCache<NSNumber, NSImage>()
+        cache.totalCostLimit = 64 << 20  // bytes of decoded pixels
+        return cache
+    }()
 
     var frameCount: Int { ends.count }
     var duration: CFTimeInterval { ends.last ?? 0 }
@@ -507,10 +520,10 @@ final class ImageAnimation {
     }
 
     func frame(_ i: Int, size: NSSize?) -> NSImage? {
-        if let frame = frames[i] { return frame }
+        if let frame = frames.object(forKey: i as NSNumber) { return frame }
         guard let cg = CGImageSourceCreateImageAtIndex(source, i, nil) else { return nil }
         let frame = NSImage(cgImage: cg, size: size ?? NSSize(width: cg.width, height: cg.height))
-        frames[i] = frame
+        frames.setObject(frame, forKey: i as NSNumber, cost: cg.bytesPerRow * cg.height)
         return frame
     }
 }
@@ -519,7 +532,7 @@ final class ImageAnimation {
 
 /// The attachment behind each image character. Its cell draws the image as a block across
 /// the whole line, so the image never shares a line with text.
-final class ImageAttachment: NSTextAttachment {
+final class ImageAttachment: NSTextAttachment, BlockAttachment {
     let block: ImageBlock
 
     init(_ block: ImageBlock) {
@@ -529,16 +542,6 @@ final class ImageAttachment: NSTextAttachment {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    static func string(for block: ImageBlock, attributes: [NSAttributedString.Key: Any] = [:]) -> NSMutableAttributedString {
-        let s = NSMutableAttributedString(attachment: ImageAttachment(block))
-        if !attributes.isEmpty {
-            var attrs = attributes
-            attrs[.attachment] = s.attribute(.attachment, at: 0, effectiveRange: nil)
-            s.setAttributes(attrs, range: NSRange(location: 0, length: s.length))
-        }
-        return s
-    }
 }
 
 final class ImageCell: NSTextAttachmentCell {

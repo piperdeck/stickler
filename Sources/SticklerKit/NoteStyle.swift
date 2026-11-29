@@ -426,14 +426,10 @@ enum NoteStyler {
             return SyntaxHighlighter.language(ofFence: ns, paragraph: fence).map(SyntaxHighlighter.shared.knows) ?? false
         }
         for block in highlighted { full = NSUnionRange(full, block) }
-        var loc = full.location
-        while loc < NSMaxRange(full) {
-            let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
-            guard para.length > 0 else { break }
+        for para in ns.paragraphs(in: full) {
             let block = blocks.first { NSLocationInRange(para.location, $0) }
             styleParagraph(storage, ns: ns, paragraph: para, style: style, inCodeBlock: block != nil,
                            endsCodeBlock: block.map { NSMaxRange(para) >= NSMaxRange($0) } ?? false)
-            loc = NSMaxRange(para)
         }
         for block in highlighted { SyntaxHighlighter.highlight(storage, block: block) }
     }

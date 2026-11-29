@@ -132,16 +132,10 @@ extension NoteTextView {
 
     /// The numbered item whose label is under `point` (view coordinates), with the label's rect.
     func numlistLabel(at point: NSPoint) -> (index: Int, rect: NSRect)? {
-        guard ownedStorage.length > 0, let container = textContainer else { return nil }
-        let p = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
-        let glyph = noteLayoutManager.glyphIndex(for: p, in: container, fractionOfDistanceThroughGlyph: nil)
-        guard glyph < noteLayoutManager.numberOfGlyphs else { return nil }
-        let index = noteLayoutManager.characterIndexForGlyph(at: glyph)
-        guard index < ownedStorage.length, !noteLayoutManager.isFolded(index),
-              let attachment = ownedStorage.attribute(.attachment, at: index, effectiveRange: nil) as? NumlistAttachment,
-              let cell = attachment.attachmentCell as? NumlistCell,
-              let box = numlistBox(at: index, cell: cell) else { return nil }
-        return box.insetBy(dx: -3, dy: -3).contains(point) ? (index, box) : nil
+        guard let hit = attachment(NumlistAttachment.self, at: point), !noteLayoutManager.isFolded(hit.index),
+              let cell = hit.attachment.attachmentCell as? NumlistCell,
+              let box = numlistBox(at: hit.index, cell: cell) else { return nil }
+        return box.insetBy(dx: -3, dy: -3).contains(point) ? (hit.index, box) : nil
     }
 
     /// The label's box of the numbered item at `index`, in view coordinates.
@@ -232,7 +226,7 @@ extension NoteTextView {
 
 /// The popover for a numbered item: whether it carries on from the list above or starts
 /// over, and how its whole list looks. Changes apply as they're made.
-final class NumlistOptionsEditor: NSViewController, NSPopoverDelegate {
+final class NumlistOptionsEditor: NSViewController {
     enum Change: Equatable {
         case continues(Bool)
         case format(NumlistFormat)
@@ -259,11 +253,7 @@ final class NumlistOptionsEditor: NSViewController, NSPopoverDelegate {
 
     static func show(_ item: NumberedLists.Item, relativeTo rect: NSRect, of view: NSView, onChange: @escaping OnChange) {
         let editor = NumlistOptionsEditor(item: item, onChange: onChange)
-        let popover = NSPopover()
-        popover.behavior = .transient
-        popover.contentViewController = editor
-        popover.delegate = editor
-        popover.show(relativeTo: rect, of: view, preferredEdge: .maxY)
+        editor.showInPopover(relativeTo: rect, of: view)
     }
 
     private static func label(_ text: String) -> NSTextField {
@@ -277,14 +267,14 @@ final class NumlistOptionsEditor: NSViewController, NSPopoverDelegate {
         sequence.target = self
         sequence.action = #selector(sequenceChanged(_:))
         sequence.isEnabled = item.canResume
-        if !item.canResume { sequence.toolTip = "There's no numbered list above this one to carry on from" }
+        if !item.canResume { sequence.toolTip = "There’s no numbered list above this one to carry on from" }
         for control in [styles, punctuation, background, backgroundColor] as [NSControl] {
             control.target = self
             control.action = #selector(formatChanged(_:))
         }
         let sequenceDetail = NSTextField(wrappingLabelWithString: item.canResume
             ? "Carry on from the numbered list above, at the same indentation."
-            : "There's no numbered list above this one to carry on from.")
+            : "There’s no numbered list above this one to carry on from.")
         sequenceDetail.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         sequenceDetail.textColor = .secondaryLabelColor
         sequenceDetail.preferredMaxLayoutWidth = 230
@@ -295,21 +285,12 @@ final class NumlistOptionsEditor: NSViewController, NSPopoverDelegate {
 
         let backgroundRow = NSStackView(views: [background, backgroundColor])
         backgroundRow.spacing = 8
-        let stack = NSStackView(views: [Self.label("Sequence"), sequence, sequenceDetail,
-                                        Self.label("Style"), styles, punctuation, backgroundRow, formatDetail])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 6
+        let (container, stack) = Self.popoverContent([Self.label("Sequence"), sequence, sequenceDetail,
+                                                      Self.label("Style"), styles, punctuation, backgroundRow, formatDetail],
+                                                     spacing: 6)
         stack.setCustomSpacing(14, after: sequenceDetail)
         stack.setCustomSpacing(8, after: backgroundRow)
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        let container = NSView()
-        container.addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: container.topAnchor, constant: 16),
-            stack.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -16),
-            stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 18),
-            stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -18),
             sequenceDetail.widthAnchor.constraint(equalToConstant: 230),
             sequence.widthAnchor.constraint(equalToConstant: 230),
             styles.widthAnchor.constraint(equalToConstant: 230),

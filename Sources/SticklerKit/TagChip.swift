@@ -146,13 +146,8 @@ extension NoteDocument {
     }
 
     /// The tags in `s`, with their locations.
-    static func tagAttachments(in s: NSAttributedString) -> [(Int, TagAttachment)] {
-        var found: [(Int, TagAttachment)] = []
-        s.enumerateAttribute(.attachment, in: NSRange(location: 0, length: s.length), options: []) { value, range, _ in
-            guard let tag = value as? TagAttachment else { return }
-            for i in 0..<range.length { found.append((range.location + i, tag)) }
-        }
-        return found
+    static func tagAttachments(in s: NSAttributedString) -> [(location: Int, attachment: TagAttachment)] {
+        s.attachments(TagAttachment.self)
     }
 
     /// `s` with each tag object written out as its text, `#name`, as it's saved and copied.

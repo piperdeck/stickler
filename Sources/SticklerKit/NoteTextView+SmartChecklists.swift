@@ -3,9 +3,6 @@ import AppKit
 /// Smart checklists in the editor: checking an item moves it (and everything under it) to its
 /// group's Done section, which can be expanded and unchecked from but not otherwise edited.
 extension NoteTextView {
-    /// What to save for the note's Done sections, items and copies.
-    var checklistMarks: [ChecklistMark] { SmartChecklists.marks(in: storedForm) }
-
     var isChangingHistory: Bool { undoManager.map { $0.isUndoing || $0.isRedoing } ?? false }
 
     // MARK: Tidying

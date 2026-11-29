@@ -64,17 +64,8 @@ extension NoteTextView {
 
     /// The stamp drawn under `point` (view coordinates), with its index and rect.
     func stamp(at point: NSPoint) -> (index: Int, attachment: StampAttachment, rect: NSRect)? {
-        guard ownedStorage.length > 0, let container = textContainer else { return nil }
-        let p = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
-        let glyph = noteLayoutManager.glyphIndex(for: p, in: container, fractionOfDistanceThroughGlyph: nil)
-        guard glyph < noteLayoutManager.numberOfGlyphs else { return nil }
-        let index = noteLayoutManager.characterIndexForGlyph(at: glyph)
-        guard index < ownedStorage.length,
-              let attachment = ownedStorage.attribute(.attachment, at: index, effectiveRange: nil) as? StampAttachment
-        else { return nil }
-        let rect = noteLayoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container)
-        guard rect.contains(p) else { return nil }
-        return (index, attachment, rect.offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y))
+        guard let hit = attachment(StampAttachment.self, at: point), hit.rect.contains(point) else { return nil }
+        return (hit.index, hit.attachment, hit.rect)
     }
 
     func setHoveredStamp(_ attachment: StampAttachment?) {
@@ -89,14 +80,7 @@ extension NoteTextView {
         hoveredStamp = attachment
     }
 
-    func location(of attachment: StampAttachment) -> Int? {
-        var found: Int?
-        ownedStorage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: ownedStorage.length),
-                                        options: []) { value, range, stop in
-            if value as? StampAttachment === attachment { found = range.location; stop.pointee = true }
-        }
-        return found
-    }
+    func location(of attachment: StampAttachment) -> Int? { ownedStorage.location(of: attachment) }
 
     // MARK: Changing stamps
 

@@ -47,11 +47,10 @@ MainActor.assumeIsolated {
             exit(1)
         }
     }
-    if CommandLine.arguments.dropFirst().first == "scratch" { Scratch.run(Array(CommandLine.arguments.dropFirst(2))); exit(0) }
     let filter = CommandLine.arguments.dropFirst().first
     var ran = 0
     LinkChipTests.stubLookups()  // Checks never look pages up on the network.
-    for (name, body) in allChecks + appChecks + featureChecks + linkChecks + imageChecks + cropChecks + dragChecks + widgetChecks + pasteChecks + foldChecks + tableChecks + tableFormattingChecks + tableImageChecks + tableLinkChecks + exportChecks + collapseChecks + hrChecks + quoteChecks + tagChecks + mathHelperChecks + highlightChecks + stampChecks + multiCursorChecks + tableMultiCursorChecks + headingLinkChecks + numlistChecks + smartChecklistChecks + formatChecks + tocChecks + bugs7Checks where filter.map({ name.contains($0) }) ?? true {
+    for (name, body) in allChecks + appChecks + featureChecks + linkChecks + imageChecks + cropChecks + dragChecks + widgetChecks + pasteChecks + foldChecks + tableChecks + tableFormattingChecks + tableImageChecks + tableLinkChecks + exportChecks + collapseChecks + hrChecks + quoteChecks + tagChecks + mathHelperChecks + highlightChecks + stampChecks + multiCursorChecks + tableMultiCursorChecks + headingLinkChecks + numlistChecks + smartChecklistChecks + formatChecks + tocChecks + bugs7Checks + auditChecks where filter.map({ name.contains($0) }) ?? true {
         currentCheck = name
         ran += 1
         do { try body() } catch { if !(error is RequireError) { failures.append("\(name) threw \(error)") } }

@@ -375,7 +375,7 @@ extension NotesController: NoteLinkProvider {
     func linkableNotes() -> [LinkableNote] {
         let open = store.activeNotes
             .filter { note in
-                controllers[note.id].map { !$0.textView.plainText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                controllers[note.id].map { !$0.textView.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
                     ?? !note.isBlank
             }
             .compactMap { note -> LinkableNote? in

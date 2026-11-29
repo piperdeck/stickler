@@ -499,7 +499,7 @@ struct ImageTests {
         let note = Note(text: "Title\n\(Self.mark)\nmore", images: [image])
         let decoded = try JSONDecoder().decode(Note.self, from: try JSONEncoder().encode(note))
         expect(decoded.images == [image])
-        expect(decoded.title == "Title" && decoded.snippet == "more")
+        expect(decoded.title == "Title" && decoded.previewText == "Title  more")
         expect(!decoded.matches(["\u{FFFC}"]))
         // A note holding only an image isn't empty.
         expect(!Note(text: Self.mark, images: [NoteImage(location: 0, file: file)]).isBlank)

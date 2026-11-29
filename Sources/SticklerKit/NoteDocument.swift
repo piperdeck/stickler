@@ -29,52 +29,45 @@ enum NoteDocument {
         apply(.stStrikethrough, spans: strikethrough, to: s)
         apply(highlights, to: s)
         let ns = s.string as NSString
-        for link in links where link.location >= 0 && link.location < ns.length && ns.character(at: link.location) == 0xFFFC {
-            s.addAttribute(.attachment, value: LinkChipAttachment(LinkChip(link)), range: NSRange(location: link.location, length: 1))
+        // Each object goes on its U+FFFC character, if it's still there.
+        func attach(_ location: Int, _ attachment: @autoclosure () -> NSTextAttachment) {
+            guard location >= 0, location < ns.length, ns.character(at: location) == 0xFFFC else { return }
+            s.addAttribute(.attachment, value: attachment(), range: NSRange(location: location, length: 1))
         }
-        for image in images where image.location >= 0 && image.location < ns.length && ns.character(at: image.location) == 0xFFFC {
-            s.addAttribute(.attachment, value: ImageAttachment(ImageBlock(image)), range: NSRange(location: image.location, length: 1))
+        for link in links { attach(link.location, LinkChipAttachment(LinkChip(link))) }
+        for image in images { attach(image.location, ImageAttachment(ImageBlock(image))) }
+        for widget in widgets {
+            attach(widget.location, widget.kind == .numlist
+                ? NumlistAttachment(NumlistBlock(options: widget.numlist ?? NumlistOptions())) : WidgetAttachment(WidgetBlock(widget)))
         }
-        for widget in widgets where widget.location >= 0 && widget.location < ns.length && ns.character(at: widget.location) == 0xFFFC {
-            let attachment: NSTextAttachment = widget.kind == .numlist
-                ? NumlistAttachment(NumlistBlock(options: widget.numlist ?? NumlistOptions())) : WidgetAttachment(WidgetBlock(widget))
-            s.addAttribute(.attachment, value: attachment, range: NSRange(location: widget.location, length: 1))
-        }
-        for table in tables where table.location >= 0 && table.location < ns.length && ns.character(at: table.location) == 0xFFFC {
-            s.addAttribute(.attachment, value: TableAttachment(TableBlock(table)), range: NSRange(location: table.location, length: 1))
-        }
-        for stamp in stamps where stamp.location >= 0 && stamp.location < ns.length && ns.character(at: stamp.location) == 0xFFFC {
-            s.addAttribute(.attachment, value: StampAttachment(StampBlock(stamp)), range: NSRange(location: stamp.location, length: 1))
-        }
+        for table in tables { attach(table.location, TableAttachment(TableBlock(table))) }
+        for stamp in stamps { attach(stamp.location, StampAttachment(StampBlock(stamp))) }
         return s
     }
 
     /// The tables in `s`, with their locations.
     static func tables(in s: NSAttributedString) -> [NoteTable] {
-        var tables: [NoteTable] = []
-        s.enumerateAttribute(.attachment, in: NSRange(location: 0, length: s.length), options: []) { value, range, _ in
-            guard let block = (value as? TableAttachment)?.block else { return }
-            for i in 0..<range.length { tables.append(block.noteTable(at: range.location + i)) }
+        s.attachments(TableAttachment.self).map { $0.attachment.block.noteTable(at: $0.location) }
+    }
+
+    /// `s` with each of `objects` (a location and what to write there) written out as text in
+    /// place of its object, keeping the attributes around it less `dropping`.
+    private static func spellingOut(_ s: NSAttributedString, _ objects: [(location: Int, text: String)],
+                                    dropping keys: [NSAttributedString.Key] = []) -> NSAttributedString {
+        guard !objects.isEmpty else { return s }
+        let out = NSMutableAttributedString(attributedString: s)
+        for (location, text) in objects.reversed() {
+            var attrs = out.attributes(at: location, effectiveRange: nil)
+            for key in [.attachment] + keys { attrs[key] = nil }
+            out.replaceCharacters(in: NSRange(location: location, length: 1), with: NSAttributedString(string: text, attributes: attrs))
         }
-        return tables
+        return out
     }
 
     /// Each table spelled out as a Markdown table, for other apps.
     static func flatteningTables(_ s: NSAttributedString) -> NSAttributedString {
-        let tables = tables(in: s)
-        guard !tables.isEmpty else { return s }
-        let out = NSMutableAttributedString(attributedString: s)
-        for table in tables.reversed() {
-            var attrs = out.attributes(at: table.location, effectiveRange: nil)
-            attrs[.attachment] = nil
-            attrs[.stBold] = nil
-            attrs[.stItalic] = nil
-            attrs[.stHighlight] = nil
-            attrs[.stStrikethrough] = nil
-            out.replaceCharacters(in: NSRange(location: table.location, length: 1),
-                                  with: NSAttributedString(string: table.content.markdown, attributes: attrs))
-        }
-        return out
+        spellingOut(s, tables(in: s).map { ($0.location, $0.content.markdown) },
+                    dropping: [.stBold, .stItalic, .stHighlight, .stStrikethrough])
     }
 
     /// Turns Markdown tables (a `| header |` line, a `| --- |` line, then `| … |` rows) back
@@ -82,14 +75,11 @@ enum NoteDocument {
     static func makeTables(in s: NSMutableAttributedString) {
         let ns = s.string as NSString
         var lines: [(range: NSRange, content: NSRange, text: String)] = []
-        var loc = 0
-        while loc < ns.length {
-            let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
+        for para in ns.paragraphs() {
             let prefix = LineParser.parse(ns, paragraphRange: para)
             // Chips already made of the links in it are read as the Markdown links they were.
             lines.append((para, NSRange(location: para.location, length: prefix.contentEnd - para.location),
                           chipsAsMarkdown(s.attributedSubstring(from: prefix.contentRange))))
-            loc = NSMaxRange(para)
         }
         var found: [(NSRange, TableContent)] = []
         var i = 0
@@ -118,30 +108,16 @@ enum NoteDocument {
 
     /// The widgets in `s`, with their locations. Numbered list items are widgets too.
     static func widgets(in s: NSAttributedString) -> [NoteWidget] {
-        var widgets: [NoteWidget] = []
-        s.enumerateAttribute(.attachment, in: NSRange(location: 0, length: s.length), options: []) { value, range, _ in
-            if let block = (value as? WidgetAttachment)?.block {
-                for i in 0..<range.length { widgets.append(block.noteWidget(at: range.location + i)) }
-            } else if let block = (value as? NumlistAttachment)?.block {
-                for i in 0..<range.length { widgets.append(block.noteWidget(at: range.location + i)) }
-            }
+        s.attachments(NSTextAttachment.self).compactMap { location, attachment in
+            (attachment as? WidgetAttachment)?.block.noteWidget(at: location)
+                ?? (attachment as? NumlistAttachment)?.block.noteWidget(at: location)
         }
-        return widgets
     }
 
     /// Each widget spelled out as text (`:sum`), for other apps. Numbered list items are left
     /// for `markdownExport`, which writes them as `1. `.
     static func flatteningWidgets(_ s: NSAttributedString) -> NSAttributedString {
-        let widgets = widgets(in: s).filter { $0.kind != .numlist }
-        guard !widgets.isEmpty else { return s }
-        let out = NSMutableAttributedString(attributedString: s)
-        for widget in widgets.reversed() {
-            var attrs = out.attributes(at: widget.location, effectiveRange: nil)
-            attrs[.attachment] = nil
-            out.replaceCharacters(in: NSRange(location: widget.location, length: 1),
-                                  with: NSAttributedString(string: widget.text, attributes: attrs))
-        }
-        return out
+        spellingOut(s, widgets(in: s).filter { $0.kind != .numlist }.map { ($0.location, $0.text) })
     }
 
     /// Turns lines that spell a widget (`:sum`, `:wc ↑`…, or a Markdown rule like `---`) back
@@ -150,16 +126,13 @@ enum NoteDocument {
         let ns = s.string as NSString
         var found: [(NSRange, NoteWidget.Kind, NoteWidget.Direction)] = []
         let code = CodeParser.fencedBlocks(ns)
-        var loc = 0
-        while loc < ns.length {
-            let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
+        for para in ns.paragraphs() {
             let prefix = LineParser.parse(ns, paragraphRange: para)
             if prefix.marker == nil, !code.contains(where: { NSLocationInRange(para.location, $0) }),
                let (kind, direction) = NoteWidget.parse(ns.substring(with: prefix.contentRange)),
                kind != .numlist {
                 found.append((NSRange(location: para.location, length: prefix.contentEnd - para.location), kind, direction))
             }
-            loc = NSMaxRange(para)
         }
         for (range, kind, direction) in found.reversed() {
             let attrs = s.attributes(at: range.location, effectiveRange: nil)
@@ -170,27 +143,13 @@ enum NoteDocument {
 
     /// The date stamps in `s`, with their locations.
     static func stamps(in s: NSAttributedString) -> [NoteStamp] {
-        var stamps: [NoteStamp] = []
-        s.enumerateAttribute(.attachment, in: NSRange(location: 0, length: s.length), options: []) { value, range, _ in
-            guard let block = (value as? StampAttachment)?.block else { return }
-            for i in 0..<range.length { stamps.append(block.noteStamp(at: range.location + i)) }
-        }
-        return stamps
+        s.attachments(StampAttachment.self).map { $0.attachment.block.noteStamp(at: $0.location) }
     }
 
     /// Each date stamp written out between square brackets (`[2026-11-19 14:30]`), in the
     /// format chosen in Settings, for other apps.
     static func flatteningStamps(_ s: NSAttributedString) -> NSAttributedString {
-        let stamps = stamps(in: s)
-        guard !stamps.isEmpty else { return s }
-        let out = NSMutableAttributedString(attributedString: s)
-        for stamp in stamps.reversed() {
-            var attrs = out.attributes(at: stamp.location, effectiveRange: nil)
-            attrs[.attachment] = nil
-            out.replaceCharacters(in: NSRange(location: stamp.location, length: 1),
-                                  with: NSAttributedString(string: stamp.text, attributes: attrs))
-        }
-        return out
+        spellingOut(s, stamps(in: s).map { ($0.location, $0.text) })
     }
 
     /// Turns dates and times between square brackets (`[2026-11-19 14:30]`, `[2026-11-19]`,
@@ -209,12 +168,7 @@ enum NoteDocument {
 
     /// The images in `s`, with their locations.
     static func images(in s: NSAttributedString) -> [NoteImage] {
-        var images: [NoteImage] = []
-        s.enumerateAttribute(.attachment, in: NSRange(location: 0, length: s.length), options: []) { value, range, _ in
-            guard let block = (value as? ImageAttachment)?.block else { return }
-            for i in 0..<range.length { images.append(block.noteImage(at: range.location + i)) }
-        }
-        return images
+        s.attachments(ImageAttachment.self).map { $0.attachment.block.noteImage(at: $0.location) }
     }
 
     /// `s` without its images, for other apps.
@@ -243,37 +197,7 @@ enum NoteDocument {
 
     /// The link chips in `s`, with their locations.
     static func links(in s: NSAttributedString) -> [NoteLink] {
-        var links: [NoteLink] = []
-        s.enumerateAttribute(.attachment, in: NSRange(location: 0, length: s.length), options: []) { value, range, _ in
-            guard let chip = (value as? LinkChipAttachment)?.chip else { return }
-            for i in 0..<range.length { links.append(chip.noteLink(at: range.location + i)) }
-        }
-        return links
-    }
-
-    /// A copy of `s` whose chips are fresh objects, so editing one copy never changes another.
-    static func detachingChips(_ s: NSAttributedString) -> NSMutableAttributedString {
-        let out = NSMutableAttributedString(attributedString: s)
-        s.enumerateAttribute(.attachment, in: NSRange(location: 0, length: s.length), options: []) { value, range, _ in
-            if let attachment = value as? LinkChipAttachment {
-                out.addAttribute(.attachment, value: LinkChipAttachment(attachment.copyOfChip()), range: range)
-            } else if let attachment = value as? ImageAttachment {
-                out.addAttribute(.attachment, value: ImageAttachment(attachment.block.duplicate()), range: range)
-            } else if let attachment = value as? WidgetAttachment {
-                out.addAttribute(.attachment, value: WidgetAttachment(attachment.block.duplicate()), range: range)
-            } else if let attachment = value as? NumlistAttachment {
-                out.addAttribute(.attachment, value: NumlistAttachment(attachment.block.duplicate()), range: range)
-            } else if let attachment = value as? TableAttachment {
-                out.addAttribute(.attachment, value: TableAttachment(attachment.block.duplicate()), range: range)
-            } else if let attachment = value as? StampAttachment {
-                out.addAttribute(.attachment, value: StampAttachment(attachment.block.duplicate()), range: range)
-            } else if let attachment = value as? DoneAttachment {
-                out.addAttribute(.attachment, value: DoneAttachment(attachment.block.duplicate()), range: range)
-            } else if let attachment = value as? CopyAttachment {
-                out.addAttribute(.attachment, value: CopyAttachment(attachment.block.duplicate()), range: range)
-            }
-        }
-        return out
+        s.attachments(LinkChipAttachment.self).map { $0.attachment.chip.noteLink(at: $0.location) }
     }
 
     private static func apply(_ key: NSAttributedString.Key, spans: [Span], to s: NSMutableAttributedString) {
@@ -329,12 +253,16 @@ enum NoteDocument {
     static let readableTypes: [NSPasteboard.PasteboardType] = [noteFragmentType, .rtf, .rtfd, .string]
 
     static func fragmentData(for s: NSAttributedString) -> Data? {
-        let note = Note(text: s.string, bold: spans(of: .stBold, in: s), italic: spans(of: .stItalic, in: s),
-                        strikethrough: spans(of: .stStrikethrough, in: s),
-                        highlights: highlights(in: s),
-                        links: links(in: s), images: images(in: s), widgets: widgets(in: s), tables: tables(in: s), stamps: stamps(in: s),
-                        anchors: HeadingLinks.anchors(in: s), checklist: SmartChecklists.marks(in: s))
-        return try? JSONEncoder().encode(note)
+        try? JSONEncoder().encode(content(of: s))
+    }
+
+    /// A note holding what `s` holds: its text, formatting, and every object in it, each at
+    /// its place in `s`. (Everything but what's collapsed, which the editor keeps track of.)
+    static func content(of s: NSAttributedString) -> Note {
+        Note(text: s.string, bold: spans(of: .stBold, in: s), italic: spans(of: .stItalic, in: s),
+             strikethrough: spans(of: .stStrikethrough, in: s), highlights: highlights(in: s),
+             links: links(in: s), images: images(in: s), widgets: widgets(in: s), tables: tables(in: s), stamps: stamps(in: s),
+             anchors: HeadingLinks.anchors(in: s), checklist: SmartChecklists.marks(in: s))
     }
 
     /// Replaces each chip with what other apps should see: its Markdown, or its bare address
@@ -397,9 +325,7 @@ enum NoteDocument {
                 edits.append((range, String(repeating: Marker.quote.text, count: line.indent - run.base + 1)))
             }
         }
-        var loc = 0
-        while loc < ns.length {
-            let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
+        for para in ns.paragraphs() {
             let prefix = LineParser.parse(ns, paragraphRange: para)
             if let marker = prefix.marker, let range = prefix.markerRange {
                 switch marker {
@@ -412,7 +338,6 @@ enum NoteDocument {
                     edits.append((range, "\(max(1, number ?? 1)). "))
                 }
             }
-            loc = NSMaxRange(para)
         }
         edits.sort { $0.0.location < $1.0.location }
         for (range, text) in edits.reversed() {
@@ -454,13 +379,9 @@ enum NoteDocument {
                             marks: [(NSAttributedString.Key, String)] = [(.stHighlight, "=="), (.stBold, "**"), (.stItalic, "*"),
                                                                   (.stStrikethrough, "~~")])
         -> NSAttributedString {
-        let none = [Bool](repeating: false, count: marks.count)
         let ns = s.string as NSString
         var inserts: [(Int, String)] = []
-        var loc = 0
-        while loc < ns.length {
-            let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
-            loc = NSMaxRange(para)
+        for para in ns.paragraphs() {
             let prefix = LineParser.parse(ns, paragraphRange: para)
             var start = prefix.contentStart
             if let marks = HeadingParser.marksRange(ns, prefix) { start = NSMaxRange(marks) }
@@ -614,7 +535,7 @@ enum NoteDocument {
     /// Code is left as it is.
     static func makeHighlights(in s: NSMutableAttributedString) {
         let ns = s.string as NSString
-        let code = CodeParser.fencedBlocks(ns) + paragraphs(of: ns).flatMap {
+        let code = CodeParser.fencedBlocks(ns) + ns.paragraphs().flatMap {
             CodeParser.inlineSpans(ns, in: LineParser.parse(ns, paragraphRange: $0).contentRange)
         }
         let matches = highlightPattern.matches(in: s.string, range: NSRange(location: 0, length: ns.length))
@@ -624,17 +545,6 @@ enum NoteDocument {
             s.deleteCharacters(in: NSRange(location: NSMaxRange(inner), length: 2))
             s.deleteCharacters(in: NSRange(location: match.range.location, length: 2))
         }
-    }
-
-    private static func paragraphs(of ns: NSString) -> [NSRange] {
-        var result: [NSRange] = []
-        var loc = 0
-        while loc < ns.length {
-            let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
-            result.append(para)
-            loc = NSMaxRange(para)
-        }
-        return result
     }
 
     /// Turns pasted web addresses into chips: a paste that is only an address, and any
