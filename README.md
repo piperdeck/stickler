@@ -42,7 +42,7 @@ scripts/build.sh install    # also copies it to /Applications
 | Crop an image | Right-click it and choose Crop, drag the crop's edges or corners (or drag inside it to move the image under it), then click Done (or press Return; Escape cancels). As with a window, hold ⇧ while dragging an edge or corner to keep the crop's shape, ⌥ to keep its center where it is, or both. Or hold ⌘ and drag the image's edge or corner to crop it in one go. Remove Crop, or ⌘-double-clicking the image, shows the whole image again |
 | Change an image | Right-click it: maximum width, fill width, crop, alignment, a background color behind transparent images, Copy Image, Save Image… |
 | Add a widget (sum, word count, math, paste, end, rule) | Type `:` at the start of an empty line and pick one from the list (↑/↓ and Return, or click), or type its whole name and a space, like `:sum ` |
-| Stamp the date and time, or just the date | Type `:now` or `:today` and a space, anywhere a word could start (or pick one from the `:` list) |
+| Stamp the date and time, or just the date | Type `:now` or `:today` and a space, anywhere a word could start (or pick one from the `:` list), in the note's text or in a table's cell |
 | Change a date stamp | Click it to pick another day (and time), or press Now / Today to set it to this moment. The menu at the top of the picker, or right-clicking the stamp, turns a `:now` into a `:today` and back |
 | Make a widget look the other way | Click the arrow on its right |
 | Count characters instead of words | Click a `:wc` |
@@ -51,6 +51,7 @@ scripts/build.sh install    # also copies it to /Applications
 | Paste in a math operation | Below a `:math`, type `@` (letters after it narrow the list, like `@sq`) or press ⌘. (then type to narrow it), and pick one. Its numbers start as empty boxes: type one, then Tab to the next |
 | Change a number in a math line | Click it (it's outlined, as are the variables a line uses) to select it whole and type over it. Tab / ⇧Tab go on to the next or previous one |
 | Collect what you copy into a note | Add a `:paste`; click it to choose between inserting new lines and overwriting the lines in its way |
+| Collect what you copy into a table | Type `:paste` and a space in an empty cell (or pick it from the `:` list). Each copy goes in a cell of its own: inserting, it adds a row (or a column, pointing sideways) where the widget is; overwriting, it writes over the next cell the arrow points at, hopping over images and other widgets, and adds a row or column when it reaches the table's edge. Frozen rows and columns count as the edge, unless the widget starts in one. Click its arrow to turn it clockwise: down, left, up, right |
 | Add a table | Type `:table` and a space at the start of an empty line (or pick it from the `:` list) |
 | Move between a table's cells | Tab / ⇧Tab (right, left), Return (down; like a spreadsheet, Return goes back to the column you started tabbing from, which is faintly highlighted), or ⌘ and an arrow. An arrow at the start or end of a cell's text carries on into the next cell |
 | Add a row or column as you go | ⌥Return adds a row below the current one and moves down into it, as Return would; ⌥Tab adds a column to the right and moves into it |
