@@ -125,6 +125,82 @@ struct Bugs8Tests {
         e.undo.undo()
         expect(bold(0).isEmpty && bold(1).isEmpty)
     }
+
+    private func ranges(_ e: Editor) -> [NSRange] { e.view.cursorsWithPrimary().cursors.map(\.range) }
+
+    private func place(_ e: Editor, _ text: String, _ places: [NSRange]) {
+        e.load(text)
+        e.select(places[0].location, places[0].length)
+        for r in places.dropFirst() { e.view.addCursor(TextCursor(r), to: e.view.cursorsWithPrimary()) }
+    }
+
+    func extraCaretsTypeLikeThePrimary() {
+        let e = Editor()
+        place(e, "aaa bbb", [NSRange(location: 3, length: 0), NSRange(location: 7, length: 0)])
+        e.event { e.view.toggleBold(nil) }
+        e.type("X")
+        expect(e.text == "aaaX bbbX")
+        expect(e.view.boldSpans == [Span(3, 1), Span(8, 1)])
+        // And the other way: an extra caret after bold text types plain when the primary does.
+        place(e, "aaa bbb", [NSRange(location: 3, length: 0), NSRange(location: 7, length: 0)])
+        e.view.textStorage?.addAttribute(.stBold, value: true, range: NSRange(location: 4, length: 3))
+        e.type("Y")
+        expect(e.text == "aaaY bbbY" && e.view.boldSpans == [Span(5, 3)])
+    }
+
+    func typedPairsSurroundEverySelection() {
+        let e = Editor()
+        place(e, "one two three", [NSRange(location: 0, length: 3), NSRange(location: 8, length: 5)])
+        e.type("(")
+        expect(e.text == "(one) two (three)")
+        expect(ranges(e) == [NSRange(location: 1, length: 3), NSRange(location: 11, length: 5)])
+        e.undo.undo()
+        expect(e.text == "one two three")
+        // A backtick makes inline code; a caret just gets the character.
+        place(e, "one two three", [NSRange(location: 0, length: 3), NSRange(location: 7, length: 0)])
+        e.type("`")
+        expect(e.text == "`one` two` three")
+        // Only pairs that close themselves surround.
+        e.view.autoPairOpeners.remove(0x28)
+        place(e, "one two three", [NSRange(location: 0, length: 3), NSRange(location: 8, length: 5)])
+        e.type("(")
+        expect(e.text == "( two (")
+        e.view.autoPairOpeners.insert(0x28)
+        e.view.autoPairsEnabled = false
+        place(e, "one two three", [NSRange(location: 0, length: 3), NSRange(location: 8, length: 5)])
+        e.type("[")
+        expect(e.text == "[ two [")
+    }
+
+    func codeTogglesAtEveryCursor() {
+        let e = Editor()
+        place(e, "one two three", [NSRange(location: 0, length: 3), NSRange(location: 8, length: 5)])
+        e.view.textStorage?.addAttribute(.stBold, value: true, range: NSRange(location: 0, length: 3))
+        e.event { e.view.toggleCode(nil) }
+        expect(e.text == "`one` two `three`")
+        expect(e.view.boldSpans.isEmpty)
+        expect(ranges(e) == [NSRange(location: 1, length: 3), NSRange(location: 11, length: 5)])
+        e.event { e.view.toggleCode(nil) }
+        expect(e.text == "one two three")
+        // Carets get backticks to type between.
+        place(e, "ab cd", [NSRange(location: 2, length: 0), NSRange(location: 5, length: 0)])
+        e.event { e.view.toggleCode(nil) }
+        expect(e.text == "ab`` cd``")
+        expect(ranges(e) == [NSRange(location: 3, length: 0), NSRange(location: 8, length: 0)])
+    }
+
+    func cellCaretsTypeLikeThePrimaryAndToggleCode() throws {
+        let e = Editor()
+        e.loadWithTable("Above\n@table\nBelow", cells: [["alpha", "beta"]])
+        let table = try require(e.table)
+        e.event { table.activate(e.cell(0, 0), caret: .start) }
+        table.setCellCursors([CellCursor(e.cell(0, 0), TextCursor(NSRange(location: 0, length: 2))),
+                              CellCursor(e.cell(0, 1), TextCursor(NSRange(location: 1, length: 3)))], primary: 1)
+        e.event { table.toggleCode() }
+        expect(e.cells == [["`al`pha", "b`eta`"]])
+        e.event { table.toggleCode() }
+        expect(e.cells == [["alpha", "beta"]])
+    }
 }
 
 @MainActor
@@ -135,4 +211,8 @@ let bugs8Checks: [(String, () throws -> Void)] = [
     ("Bugs8Tests.formattingAppliesAtEveryCursor", { Bugs8Tests().formattingAppliesAtEveryCursor() }),
     ("Bugs8Tests.listsApplyAtEveryCursorsLines", { Bugs8Tests().listsApplyAtEveryCursorsLines() }),
     ("Bugs8Tests.cellFormattingAppliesAtEveryCursor", { try Bugs8Tests().cellFormattingAppliesAtEveryCursor() }),
+    ("Bugs8Tests.extraCaretsTypeLikeThePrimary", { Bugs8Tests().extraCaretsTypeLikeThePrimary() }),
+    ("Bugs8Tests.typedPairsSurroundEverySelection", { Bugs8Tests().typedPairsSurroundEverySelection() }),
+    ("Bugs8Tests.codeTogglesAtEveryCursor", { Bugs8Tests().codeTogglesAtEveryCursor() }),
+    ("Bugs8Tests.cellCaretsTypeLikeThePrimaryAndToggleCode", { try Bugs8Tests().cellCaretsTypeLikeThePrimaryAndToggleCode() }),
 ]

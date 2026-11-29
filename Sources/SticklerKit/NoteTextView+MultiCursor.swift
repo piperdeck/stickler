@@ -46,7 +46,7 @@ extension NSAttributedString {
 /// The kinds of change made at every cursor at once. Runs of typing (or of deleting) are
 /// undone together, as NSTextView does for a single caret.
 enum MultiEditKind {
-    case typing, deleting, paste, cut, indent, outdent
+    case typing, deleting, paste, cut, indent, outdent, surround, code
 
     var actionName: String {
         switch self {
@@ -56,6 +56,8 @@ enum MultiEditKind {
         case .cut: "Cut"
         case .indent: "Indent"
         case .outdent: "Outdent"
+        case .surround: "Typing"
+        case .code: "Code"
         }
     }
 
@@ -422,10 +424,103 @@ extension NoteTextView {
         guard isEditable else { return }
         let (cursors, primary) = cursorsWithPrimary()
         let pieces = cursors.enumerated().map { i, cursor -> (NSRange, NSAttributedString) in
-            let attrs = i == primary ? typingAttributes : attributesForInsertion(at: cursor.range)
-            return (cursor.range, NSAttributedString(string: text, attributes: attrs))
+            (cursor.range, NSAttributedString(string: text, attributes: i == primary ? typingAttributes : typingAttributes(at: cursor.range)))
         }
         performMultiEdit(pieces, cursors: cursors, primary: primary, kind: .typing)
+    }
+
+    /// What typing at an extra cursor picks up: the text's own attributes there, with the
+    /// primary caret's bold, italic, strikethrough and highlighting (except in code).
+    func typingAttributes(at range: NSRange) -> [NSAttributedString.Key: Any] {
+        var attrs = attributesForInsertion(at: range)
+        let index = range.length > 0 ? range.location : range.location - 1
+        let inCode = index >= 0 && index < ownedStorage.length
+            && (ownedStorage.attribute(.stInlineCode, at: index, effectiveRange: nil) != nil
+                || ownedStorage.attribute(.stCodeBlock, at: index, effectiveRange: nil) != nil)
+        if !inCode { for key in Self.clearableKeys { attrs[key] = typingAttributes[key] } }
+        return attrs
+    }
+
+    /// Surrounds each cursor with the pair `pair` gives for it, keeping what's surrounded
+    /// selected (a caret goes between the two). Where it gives none, a caret gets
+    /// `caretText` typed and a selection is left alone.
+    func surroundAtCursors(caretText: String?, stripFormatting: Bool = false, kind: MultiEditKind,
+                           _ pair: (NSRange) -> (open: String, close: String)?) {
+        guard isEditable else { return }
+        let (cursors, primary) = cursorsWithPrimary()
+        // Each cursor's edit, and where its selection goes from the start of what replaces it.
+        var pieces: [(NSRange, NSAttributedString)?] = []
+        var inner: [NSRange?] = []
+        for (i, cursor) in cursors.enumerated() {
+            let attrs = i == primary ? typingAttributes : typingAttributes(at: cursor.range)
+            guard let (open, close) = pair(cursor.range) else {
+                if cursor.range.length == 0, let caretText {
+                    pieces.append((cursor.range, NSAttributedString(string: caretText, attributes: attrs)))
+                    inner.append(NSRange(location: (caretText as NSString).length, length: 0))
+                } else {
+                    pieces.append(nil)
+                    inner.append(nil)
+                }
+                continue
+            }
+            let (range, openText, closeText) = surrounding(cursor.range, open: open, close: close)
+            let edge = Self.withoutDerivedKeys(attributesForInsertion(at: NSRange(location: range.location, length: 0)))
+            let body = NSMutableAttributedString(attributedString: ownedStorage.attributedSubstring(from: range))
+            let all = NSRange(location: 0, length: body.length)
+            for key in [NSAttributedString.Key.stInlineCode, .stAutoCloser] + (stripFormatting ? Self.clearableKeys : []) {
+                body.removeAttribute(key, range: all)
+            }
+            let text = NSMutableAttributedString(string: openText, attributes: edge)
+            text.append(body)
+            text.append(NSAttributedString(string: closeText, attributes: edge))
+            pieces.append((range, text))
+            inner.append(NSRange(location: (openText as NSString).length, length: range.length))
+        }
+        let edits = pieces.compactMap { $0 }.sorted { $0.0.location < $1.0.location }
+        guard performMultiEdit(pieces, cursors: cursors, primary: primary, kind: kind) else { return NSSound.beep() }
+        let plain = edits.map { ($0.0, $0.1.string) }
+        let after = cursors.enumerated().map { i, cursor -> TextCursor in
+            guard let (range, _) = pieces[i], let inner = inner[i] else {
+                return TextCursor(anchor: Self.map(cursor.anchor, through: plain), head: Self.map(cursor.head, through: plain))
+            }
+            // Where this edit starts once the ones before it are made.
+            let start = edits.prefix { $0.0.location < range.location }.reduce(range.location) { $0 + $1.1.length - $1.0.length }
+            return TextCursor(NSRange(location: start + inner.location, length: inner.length))
+        }
+        setCursors(after, primary: primary)
+    }
+
+    /// ⌘E at several cursors: when every one is in inline code, that code turns back into
+    /// text; otherwise each selection (and caret) not in code is made inline code, or a fenced
+    /// block for whole lines.
+    func toggleCodeAtCursors() {
+        let (cursors, primary) = cursorsWithPrimary()
+        func span(around range: NSRange) -> NSRange? {
+            let prefix = LineParser.parse(ns, paragraphContaining: range.location)
+            guard !isInCodeBlock(prefix) else { return nil }
+            return CodeParser.inlineSpans(ns, in: prefix.contentRange).first {
+                range.location >= $0.location && NSMaxRange(range) <= NSMaxRange($0)
+                    && (range.length > 0 || (range.location > $0.location && range.location < NSMaxRange($0)))
+            }
+        }
+        let spans = cursors.map { span(around: $0.range) }
+        if spans.allSatisfy({ $0 != nil }) {
+            var removed: [(NSRange, NSAttributedString)] = []
+            for span in Set(spans.compactMap { $0.map(NSValue.init(range:)) }).map(\.rangeValue) {
+                var ticks = 0
+                while ticks < span.length, ns.character(at: span.location + ticks) == 0x60 { ticks += 1 }
+                removed += [(NSRange(location: span.location, length: ticks), NSAttributedString()),
+                            (NSRange(location: NSMaxRange(span) - ticks, length: ticks), NSAttributedString())]
+            }
+            performMultiEdit(cursors.map { _ in nil }, others: removed, cursors: cursors, primary: primary, kind: .code)
+            return
+        }
+        surroundAtCursors(caretText: nil, stripFormatting: true, kind: .code) { range in
+            let prefix = LineParser.parse(ns, paragraphContaining: range.location)
+            guard !isInCodeBlock(prefix), codeRanges(overlapping: range).isEmpty, span(around: range) == nil else { return nil }
+            let fence = ns.substring(with: range).contains("`") ? "``" : "`"
+            return (fence, fence)
+        }
     }
 
     /// Return at every cursor. A list item's new line carries on the list, as with one cursor.

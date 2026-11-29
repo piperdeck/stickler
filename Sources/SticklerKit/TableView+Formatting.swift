@@ -490,6 +490,7 @@ extension TableView {
     /// Code on or off: in the cell being edited, as in a note; for selected cells, each cell's
     /// whole text becomes code, or (when all of them already are) stops being code.
     func toggleCode() {
+        if active != nil, hasExtraCursors { return toggleCodeAtCellCursors() }
         if active != nil { return editor.toggleCode() }
         guard let selection = cellSelection else { return }
         let allCode = isSelectionCode

@@ -516,28 +516,76 @@ extension TableView: ExtraCaretsHost {
 
     // MARK: Editing at every cursor
 
-    /// The formatting flags that typing at `cursor` picks up: the primary cursor's from the
-    /// editor (so bold turned on before typing counts), the others' from the text before them.
-    private func typingFlags(at cursor: CellCursor, isPrimary: Bool) -> [NSAttributedString.Key: Any] {
-        let source: [NSAttributedString.Key: Any]
-        if isPrimary {
-            source = editor.typingAttributes
-        } else {
-            let text = content.attributedText(row: cursor.cell.row, column: cursor.cell.column)
-            let at = cursor.range.length > 0 ? cursor.range.location : cursor.range.location - 1
-            guard text.length > 0 else { return [:] }
-            source = text.attributes(at: min(max(at, 0), text.length - 1), effectiveRange: nil)
-        }
+    /// The formatting flags typing at any cursor picks up: the primary cursor's, from the
+    /// editor (so bold turned on before typing counts at every cursor).
+    private var typingFlags: [NSAttributedString.Key: Any] {
         var flags: [NSAttributedString.Key: Any] = [:]
-        for key in CellFormatting.keys where key != .attachment { flags[key] = source[key] }
+        for key in CellFormatting.keys where key != .attachment { flags[key] = editor.typingAttributes[key] }
         return flags
+    }
+
+    /// ⌘E at several cursors: when every one is in inline code, that code turns back into
+    /// text; otherwise each selection not in code becomes code, and each caret gets a pair of
+    /// backticks to type between.
+    func toggleCodeAtCellCursors() {
+        let (cursors, primary) = cellCursorsWithPrimary()
+        func cellText(_ cell: Cell) -> NSAttributedString {
+            cell == active ? (editor.textStorage ?? NSAttributedString()) : content.attributedText(row: cell.row, column: cell.column)
+        }
+        func span(around c: CellCursor) -> NSRange? {
+            let ns = cellText(c.cell).string as NSString
+            return CodeParser.inlineSpans(ns, in: NSRange(location: 0, length: ns.length)).first {
+                c.range.location >= $0.location && NSMaxRange(c.range) <= NSMaxRange($0)
+                    && (c.range.length > 0 || (c.range.location > $0.location && c.range.location < NSMaxRange($0)))
+            }
+        }
+        let spans = cursors.map(span(around:))
+        if spans.allSatisfy({ $0 != nil }) {
+            // Each cursor takes its span's backticks away; cursors sharing a span do it once.
+            var seen = Set<String>()
+            let pieces = cursors.enumerated().map { i, c -> (NSRange, NSAttributedString)? in
+                let span = spans[i]!
+                guard seen.insert("\(c.cell.row),\(c.cell.column),\(span.location)").inserted else { return nil }
+                let text = cellText(c.cell)
+                var ticks = 0
+                while ticks < span.length, (text.string as NSString).character(at: span.location + ticks) == 0x60 { ticks += 1 }
+                return (span, text.attributedSubstring(from: NSRange(location: span.location + ticks, length: span.length - 2 * ticks)))
+            }
+            performCellEdit(pieces, cursors: cursors, primary: primary, kind: .code)
+            return
+        }
+        var inner: [NSRange?] = []
+        let pieces = cursors.enumerated().map { i, c -> (NSRange, NSAttributedString)? in
+            let text = cellText(c.cell)
+            let inCode = spans[i] != nil || CodeParser.inlineSpans(text.string as NSString, in: NSRange(location: 0, length: text.length))
+                .contains { NSIntersectionRange($0, c.range).length > 0 }
+            guard !inCode else { inner.append(nil); return nil }
+            let body = NSMutableAttributedString(attributedString: text.attributedSubstring(from: c.range))
+            NoteTextView.clearableKeys.forEach { body.removeAttribute($0, range: NSRange(location: 0, length: body.length)) }
+            let fence = body.string.contains("`") ? "``" : "`"
+            let wrapped = NSMutableAttributedString(string: fence)
+            wrapped.append(body)
+            wrapped.append(NSAttributedString(string: fence))
+            inner.append(NSRange(location: (fence as NSString).length, length: c.range.length))
+            return (c.range, wrapped)
+        }
+        guard performCellEdit(pieces, cursors: cursors, primary: primary, kind: .code) else { return NSSound.beep() }
+        // What's made code stays selected (a caret goes between the backticks).
+        let after = cursors.enumerated().map { i, c -> CellCursor in
+            guard let (range, _) = pieces[i], let inner = inner[i] else { return c }
+            let start = pieces.indices.compactMap { j -> (NSRange, NSAttributedString)? in
+                cursors[j].cell == c.cell && (pieces[j]?.0.location ?? .max) < range.location ? pieces[j] : nil
+            }.reduce(range.location) { $0 + $1.1.length - $1.0.length }
+            return CellCursor(c.cell, TextCursor(NSRange(location: start + inner.location, length: inner.length)))
+        }
+        setCellCursors(after, primary: primary)
     }
 
     /// Types `text` at every cursor, replacing their selections.
     func insertAtCellCursors(_ text: String) {
         let (cursors, primary) = cellCursorsWithPrimary()
         let pieces = cursors.enumerated().map { i, c -> (NSRange, NSAttributedString)? in
-            (c.range, NSAttributedString(string: text, attributes: typingFlags(at: c, isPrimary: i == primary)))
+            (c.range, NSAttributedString(string: text, attributes: typingFlags))
         }
         performCellEdit(pieces, cursors: cursors, primary: primary, kind: .typing)
     }
@@ -746,7 +794,7 @@ extension TableView: ExtraCaretsHost {
             let clean = NSMutableAttributedString(attributedString: piece)
             let all = NSRange(location: 0, length: clean.length)
             if CellFormatting(of: piece).isEmpty {
-                clean.addAttributes(typingFlags(at: c, isPrimary: i == primary), range: all)
+                clean.addAttributes(typingFlags, range: all)
             }
             out.append((c.range, clean))
         }
