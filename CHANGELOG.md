@@ -8,6 +8,8 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …).
 
 ## Unreleased
 
+## 0.4 - 2026-11-28
+
 ### Bugs
 
 - Color swatches show in the note color and highlight color menus, and the image Background menus, on Macs set to leave images out of menus.
