@@ -769,8 +769,6 @@ extension NoteTextView {
 /// typed. It never takes the keyboard: the note keeps typing, and arrow keys, Return, Tab and
 /// Escape are passed to it by the note.
 final class CompletionMenu: NSViewController {
-    /// Whether a list is showing for `view`.
-    static func isShown(for view: NSView) -> Bool { shown?.view === view }
 
     struct Row: Equatable {
         var title: String

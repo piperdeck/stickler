@@ -542,6 +542,9 @@ enum NoteHTML {
                     .render(NSRange(location: 0, length: source.length))
             case let image as ImageAttachment:
                 return imageTag(image.block, cls: "inline-image")
+            case let widget as WidgetAttachment where widget.block.kind == .paste:
+                // In a table cell, as it is on a line of its own.
+                return "<span class=\"widget paste\" data-direction=\"\(widget.block.direction.rawValue)\"><span class=\"label\">Paste</span></span>"
             case let widget as WidgetAttachment:
                 return "<span class=\"widget \(widget.block.kind.name)\">\(escape(widget.block.value))</span>"
             case is DoneAttachment:

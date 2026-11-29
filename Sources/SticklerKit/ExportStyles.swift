@@ -328,6 +328,7 @@ enum ExportStyles {
      *     <span class="label">Sum</span> <span class="value">42</span>
      *   <div class="widget wc">               <span class="value">120</span> <span class="label">words</span>
      *   <div class="widget math|end|paste">   hidden by Stickler's stylesheet; show with display: block
+     *   <span class="widget paste" data-direction="down|up|left|right">   a :paste in a table cell; hidden likewise
      *   Elements indented without a line above them have data-indent="2" and --indent: 2.
      *
      * Within a line:
