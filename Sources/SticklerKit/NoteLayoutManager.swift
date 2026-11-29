@@ -26,7 +26,13 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         return storage.attribute(.stFolded, at: charIndex, effectiveRange: nil) != nil
     }
 
-    /// Text inside a collapsed section gets no visible glyphs…
+    func isHidden(_ charIndex: Int) -> Bool {
+        guard let storage = textStorage, charIndex >= 0, charIndex < storage.length else { return false }
+        return storage.attribute(.stFolded, at: charIndex, effectiveRange: nil) != nil
+            || storage.attribute(.stHeadingMarks, at: charIndex, effectiveRange: nil) != nil
+    }
+
+    /// Text inside a collapsed section, and a heading's marks, get no visible glyphs…
     func layoutManager(_ layoutManager: NSLayoutManager, shouldGenerateGlyphs glyphs: UnsafePointer<CGGlyph>,
                        properties props: UnsafePointer<NSLayoutManager.GlyphProperty>,
                        characterIndexes charIndexes: UnsafePointer<Int>, font aFont: NSFont,
@@ -34,12 +40,12 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         guard let storage = textStorage, glyphRange.length > 0 else { return 0 }
         let first = charIndexes[0], last = charIndexes[glyphRange.length - 1]
         var any = false
-        storage.enumerateAttribute(.stFolded, in: NSRange(location: first, length: last - first + 1), options: []) { value, _, stop in
-            if value != nil { any = true; stop.pointee = true }
+        storage.enumerateAttributes(in: NSRange(location: first, length: last - first + 1), options: []) { attrs, _, stop in
+            if attrs[.stFolded] != nil || attrs[.stHeadingMarks] != nil { any = true; stop.pointee = true }
         }
         guard any else { return 0 }
         var properties = Array(UnsafeBufferPointer(start: props, count: glyphRange.length))
-        for i in 0..<glyphRange.length where isFolded(charIndexes[i]) && !properties[i].contains(.controlCharacter) {
+        for i in 0..<glyphRange.length where isHidden(charIndexes[i]) && !properties[i].contains(.controlCharacter) {
             properties[i] = .null
         }
         properties.withUnsafeBufferPointer { buffer in
