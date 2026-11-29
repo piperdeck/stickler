@@ -17,9 +17,6 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …).
 ### Tweaks
 
 - Dashes can go anywhere in a tag, the end included (`#to-do`, `#later-`), and typing one no longer finishes the tag.
-
-### Tweaks
-
 - Headings no longer show their `#` marks, in notes or in All Notes' previews; the caret steps over them, and Backspace at a heading's start makes it body text. Typing `#`s and a space still makes a heading, in front of existing text too (rather than a tag), or changes a heading's level at its start. Copied whole, a heading keeps its marks, so it's still a heading when pasted.
 
 ## 0.4 - 2026-11-28
