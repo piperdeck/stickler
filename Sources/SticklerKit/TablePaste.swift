@@ -2,9 +2,11 @@ import AppKit
 
 // `:paste` widgets in table cells. One works as it does in a note's text, stepping through
 // cells instead of lines, in any of four directions: inserting, it adds a row (or column) for
-// each thing copied; overwriting, it writes over the next cell the arrow points at, adding a
-// row or column when it reaches the table's edge. Frozen rows and columns count as the edge,
-// unless the widget is in one of them.
+// each thing copied; overwriting, it writes over the next cell the arrow points at, whatever
+// it holds, adding a row or column when it reaches the table's edge. Frozen rows and columns
+// count as the edge, unless the widget is in one of them. Something of several lines goes a
+// line to a cell, across the widget's way: along the row for a widget pointing up or down,
+// down the column for one pointing left or right.
 
 /// One thing written into a cell by a `:paste`: text (with its formatting, chips and stamps)
 /// or an image.
@@ -39,12 +41,6 @@ extension TableContent {
         }
     }
 
-    /// Whether an overwriting `:paste` hops over the cell, leaving it as it is: one holding
-    /// another widget, or an image (as one in a note's text hops over widgets and images).
-    func pasteSkips(row: Int, column: Int) -> Bool {
-        hasWidgets(row: row, column: column) || image(row: row, column: column) != nil
-    }
-
     /// Everything a cell holds, to be put in another: its text with its formatting and
     /// objects, and its image.
     private func cellValue(row: Int, column: Int) -> CellPastePiece {
@@ -60,10 +56,22 @@ extension TableContent {
         }
     }
 
-    /// Writes `piece` where the `:paste` at `index` in `cell` points, and moves the widget on
-    /// past it. Nil (and nothing changed) when there's no `:paste` there.
-    mutating func pasteStep(_ piece: CellPastePiece, widgetIn cell: TableView.Cell, index: Int) -> CellPasteStep? {
-        guard cell.row < rowCount, cell.column < columnCount,
+    /// Puts `pieces` in a line of cells from `cell`: along its row when `acrossRow`, otherwise
+    /// down its column, adding columns (or rows) at the end of the table as needed.
+    private mutating func put(_ pieces: [CellPastePiece], from cell: TableView.Cell, acrossRow: Bool) {
+        for (i, piece) in pieces.enumerated() {
+            let row = cell.row + (acrossRow ? 0 : i), column = cell.column + (acrossRow ? i : 0)
+            while rowCount <= row { insertRow(at: rowCount) }
+            while columnCount <= column { insertColumn(at: columnCount) }
+            put(piece, row: row, column: column)
+        }
+    }
+
+    /// Writes `pieces` (the lines of one thing copied, or its images) where the `:paste` at
+    /// `index` in `cell` points, and moves the widget on past it. Nil (and nothing changed)
+    /// when there's no `:paste` there.
+    mutating func pasteStep(_ pieces: [CellPastePiece], widgetIn cell: TableView.Cell, index: Int) -> CellPasteStep? {
+        guard !pieces.isEmpty, cell.row < rowCount, cell.column < columnCount,
               let widget = pasteWidget(row: cell.row, column: cell.column, index: index) else { return nil }
         let direction = widget.direction
         let (dr, dc): (Int, Int) = {
@@ -74,47 +82,48 @@ extension TableContent {
             case .left: return (0, -1)
             }
         }()
+        // Lines go across the widget's way.
+        let acrossRow = dc == 0
         var step = CellPasteStep(widget: cell)
 
         guard widget.paste?.overwrite == true else {
             // Inserting: a new row (or column) on the widget's far side holds what was copied.
+            // Leaving the last frozen row (or column) for the rest, the widget doesn't take
+            // the frozen ones with it: the new one is frozen in its place.
+            let frozenBefore = (rows: frozenRows, columns: frozenColumns)
             switch direction {
             case .down:
                 insertRow(at: cell.row)
+                if cell.row == frozenBefore.rows - 1 { frozenRows = frozenBefore.rows }
                 step.insertedRow = cell.row
                 step.widget.row += 1
-                put(piece, row: cell.row, column: cell.column)
+                put(pieces, from: cell, acrossRow: acrossRow)
             case .up:
                 insertRow(at: cell.row + 1)
                 step.insertedRow = cell.row + 1
-                put(piece, row: cell.row + 1, column: cell.column)
+                put(pieces, from: TableView.Cell(row: cell.row + 1, column: cell.column), acrossRow: acrossRow)
             case .right:
                 insertColumn(at: cell.column)
+                if cell.column == frozenBefore.columns - 1 { frozenColumns = frozenBefore.columns }
                 step.insertedColumn = cell.column
                 step.widget.column += 1
-                put(piece, row: cell.row, column: cell.column)
+                put(pieces, from: cell, acrossRow: acrossRow)
             case .left:
                 insertColumn(at: cell.column + 1)
                 step.insertedColumn = cell.column + 1
-                put(piece, row: cell.row, column: cell.column + 1)
+                put(pieces, from: TableView.Cell(row: cell.row, column: cell.column + 1), acrossRow: acrossRow)
             }
             return step
         }
 
-        // Overwriting: the next cell the arrow points at, past any it hops over. Frozen rows
-        // and columns are the edge, unless the widget is in them already.
+        // Overwriting: the next cell the arrow points at, whatever it holds. Frozen rows and
+        // columns are the edge, unless the widget is in them already.
         let inFrozenRow = cell.row < frozenRows, inFrozenColumn = cell.column < frozenColumns
-        func isEdge(_ r: Int, _ c: Int) -> Bool {
-            r < 0 || c < 0 || r >= rowCount || c >= columnCount
-                || (dr < 0 && !inFrozenRow && r < frozenRows) || (dc < 0 && !inFrozenColumn && c < frozenColumns)
-        }
         var target = TableView.Cell(row: cell.row + dr, column: cell.column + dc)
-        while !isEdge(target.row, target.column), pasteSkips(row: target.row, column: target.column) {
-            target.row += dr
-            target.column += dc
-        }
+        let atEdge = target.row < 0 || target.column < 0 || target.row >= rowCount || target.column >= columnCount
+            || (dr < 0 && !inFrozenRow && target.row < frozenRows) || (dc < 0 && !inFrozenColumn && target.column < frozenColumns)
         var own = cell
-        if isEdge(target.row, target.column) {
+        if atEdge {
             // At the edge, a row or column is added just inside it, and the widget moves into that.
             switch direction {
             case .down:
@@ -137,7 +146,7 @@ extension TableContent {
         }
         // What was copied goes where the widget was, and the widget's cell goes over the target.
         let moving = cellValue(row: own.row, column: own.column)
-        put(piece, row: own.row, column: own.column)
+        put(pieces, from: own, acrossRow: acrossRow)
         put(moving, row: target.row, column: target.column)
         step.widget = target
         return step
@@ -158,9 +167,8 @@ extension CellPasteStep {
 
 extension TableView {
     /// What's been copied (as `NoteTextView.clipboardEntry` makes it ready for a note), as
-    /// what goes into cells: each image in a cell of its own, or the text in one cell, its
-    /// lines kept as line breaks within the cell, its chips and date stamps kept, and tables
-    /// and widgets written out.
+    /// what goes into cells: each image, or each line of text without its indentation, in a
+    /// cell of its own, chips and date stamps kept, and tables and widgets written out.
     static func pastePieces(from entry: NSAttributedString) -> [CellPastePiece] {
         let images = entry.attachments(ImageAttachment.self).map { CellPastePiece.image(TableImage($0.attachment.block)) }
         if !images.isEmpty { return images }
@@ -174,7 +182,7 @@ extension TableView {
                 s.deleteCharacters(in: NSRange(location: i, length: 1))
             }
         }
-        // Each line, without its indentation, on a line of its own within the cell.
+        // Each line, without its indentation.
         var lines: [NSAttributedString] = []
         let text = s.string as NSString
         var start = 0
@@ -190,13 +198,11 @@ extension TableView {
             lines.append(piece)
             start = i + 1
         }
-        let out = NSMutableAttributedString()
-        for (i, line) in lines.enumerated() {
-            if i > 0 { out.append(NSAttributedString(string: CellText.softBreak)) }
-            out.append(line)
-        }
-        guard !out.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
-        return [.text(out)]
+        // Blank lines at either end would only make empty cells.
+        let blank = { (line: NSAttributedString) in line.string.trimmingCharacters(in: .whitespaces).isEmpty }
+        while let first = lines.first, blank(first) { lines.removeFirst() }
+        while let last = lines.last, blank(last) { lines.removeLast() }
+        return lines.map { .text($0) }
     }
 }
 
@@ -211,8 +217,8 @@ extension NoteTextView {
     }
 
     /// Writes `entry` where the `:paste` at `index` in `cell` of the table points, and moves the
-    /// widget on past it, as one undoable step. Returns what each piece written did (several
-    /// images go in a cell each), or nothing when nothing was written.
+    /// widget on past it, as one undoable step. Returns what the step did, or nothing when
+    /// nothing was written.
     @discardableResult
     func pasteEntry(_ entry: NSAttributedString, forWidgetIn block: TableBlock, cell: TableView.Cell,
                     index: Int) -> [CellPasteStep] {
@@ -222,8 +228,7 @@ extension NoteTextView {
         var content = old
         var widget = cell
         var steps: [CellPasteStep] = []
-        for piece in pieces {
-            guard let step = content.pasteStep(piece, widgetIn: widget, index: index) else { break }
+        if let step = content.pasteStep(pieces, widgetIn: widget, index: index) {
             steps.append(step)
             widget = step.widget
         }
@@ -256,8 +261,10 @@ extension NoteTextView {
                 let steps = pasteEntry(text, forWidgetIn: block, cell: cell, index: index)
                 guard !steps.isEmpty else { continue }
                 wrote = true
-                // Later widgets move along with the rows and columns this one added.
+                // Later widgets move along with the rows and columns this one added. One it wrote
+                // over is gone (and is found missing); one whose cell it moved into is gone too.
                 remaining = remaining.map { (steps.reduce($0.cell) { $1.map($0) }, $0.index) }
+                    .filter { $0.cell != steps.last?.widget }
             }
         }
         return wrote

@@ -26,7 +26,7 @@ struct TableWidgetTests {
 
     private func step(_ t: inout TableContent, _ text: String) {
         guard let (cell, index) = t.pasteWidgets.first else { return expect(false) }
-        expect(t.pasteStep(.text(NSAttributedString(string: text)), widgetIn: cell, index: index) != nil)
+        expect(t.pasteStep(TableView.pastePieces(from: NSAttributedString(string: text)), widgetIn: cell, index: index) != nil)
         t.normalize()
     }
 
@@ -166,40 +166,81 @@ struct TableWidgetTests {
         step(&t, "one")
         step(&t, "two")
         expect(shown(t) == [["one"], ["two"], ["<w>"]])
+        expect(t.frozenRows == 1)
+        // Inserting, from the last frozen row into the rest: the widget isn't frozen with it.
+        t = table([["Head"], [""], ["x"]], paste: (1, 0), frozenRows: 2)
+        step(&t, "one")
+        expect(shown(t) == [["Head"], ["one"], ["<w>"], ["x"]])
+        expect(t.frozenRows == 2)
+        step(&t, "two")
+        expect(shown(t) == [["Head"], ["one"], ["two"], ["<w>"], ["x"]] && t.frozenRows == 2)
+        // Likewise from the last frozen column.
+        t = table([["Key", "", "x"]], paste: (0, 1), .right, frozenColumns: 2)
+        step(&t, "one")
+        expect(shown(t) == [["Key", "one", "<w>", "x"]] && t.frozenColumns == 2)
+        // Further in, the frozen ones are kept frozen as a row goes in among them.
+        t = table([[""], ["Head"], ["x"]], paste: (0, 0), frozenRows: 2)
+        step(&t, "one")
+        expect(shown(t) == [["one"], ["<w>"], ["Head"], ["x"]] && t.frozenRows == 3)
     }
 
-    func overwritingHopsOverWidgetsAndImages() {
+    func overwritingWritesOverWhateverIsThere() {
         var t = table([[""], [""], ["x"], ["y"]], paste: (0, 0), overwrite: true)
         t.widgets[1][0] = [NoteWidget(location: 0, kind: .paste)]
         t.cells[1][0] = Self.obj
         t.setImage(TableImage(file: "a.png"), row: 2, column: 0)
         t.normalize()
-        guard let first = t.pasteWidgets.first else { return expect(false) }
-        expect(t.pasteStep(.text(NSAttributedString(string: "one")), widgetIn: first.cell, index: 0)?.widget == TableView.Cell(row: 3, column: 0))
-        t.normalize()
-        // The widget and image it hopped over stay where they were.
-        expect(shown(t) == [["one"], ["<w>"], [""], ["<w>"]])
-        expect(t.image(row: 2, column: 0)?.file == "a.png")
-        expect(t.widgets[1][0].first?.paste == nil && t.widgets[3][0].first?.paste?.overwrite == true)
+        // Another widget is written over, as any cell is.
+        step(&t, "one")
+        expect(shown(t) == [["one"], ["<w>"], [""], ["y"]])
+        expect(t.pasteWidgets.count == 1 && t.widgets[1][0].first?.paste?.overwrite == true)
+        // And so is an image.
+        step(&t, "two")
+        expect(shown(t) == [["one"], ["two"], ["<w>"], ["y"]])
+        expect(t.image(row: 2, column: 0) == nil)
+    }
+
+    func linesGoAcrossTheWidgetsWay() {
+        // Pointing down, a copy's lines go along the row, adding columns as they need.
+        var t = table([["", "x"], ["y", "z"]], paste: (0, 0))
+        step(&t, "a\nb\nc")
+        expect(shown(t) == [["a", "b", "c"], ["<w>", "x", ""], ["y", "z", ""]])
+        // Pointing right, down the column, adding rows.
+        t = table([["", "x"]], paste: (0, 0), .right, overwrite: true)
+        step(&t, "a\n\tb")
+        expect(shown(t) == [["a", "<w>"], ["b", ""]])
+        // Pointing up while overwriting, they write over the cells beside the widget's.
+        t = table([["p", "q"], ["", "r"]], paste: (1, 0), .up, overwrite: true)
+        step(&t, "a\nb")
+        expect(shown(t) == [["<w>", "q"], ["a", "b"]])
+        // Pointing left, inserting: down the new column.
+        t = table([["x", ""], ["y", "z"]], paste: (0, 1), .left)
+        step(&t, "a\nb")
+        expect(shown(t) == [["x", "<w>", "a"], ["y", "z", "b"]])
     }
 
     func whatsCopiedBecomesACell() {
-        // Lines are kept as line breaks within the cell, without their indentation; chips stay.
-        let entry = NSMutableAttributedString(string: "one\n\ttwo \(Self.obj)")
+        // Each line a cell's worth, without its indentation; formatting and chips stay.
+        let entry = NSMutableAttributedString(string: "one two\n\ttwo \(Self.obj)\n")
         entry.addAttribute(.attachment, value: LinkChipAttachment(LinkChip(url: "https://a.dev", title: "A")),
-                           range: NSRange(location: 9, length: 1))
+                           range: NSRange(location: 13, length: 1))
         entry.addAttribute(.stBold, value: true, range: NSRange(location: 0, length: 3))
-        guard case .text(let s)? = TableView.pastePieces(from: entry).first else { return expect(false) }
-        expect(s.string == "one\u{2028}two \(Self.obj)")
+        let lines = TableView.pastePieces(from: entry)
+        expect(lines.count == 2)
+        guard case .text(let first)? = lines.first, case .text(let s)? = lines.last else { return expect(false) }
+        expect(first.string == "one two" && !CellFormatting(of: first).isEmpty)
+        expect(s.string == "two \(Self.obj)")
         var t = TableContent(cells: [[""]])
         t.setText(s, row: 0, column: 0)
         expect(t.links[0][0].first?.url == "https://a.dev")
-        expect(t.formatting[0][0] == CellFormatting(of: s) && !t.formatting[0][0].isEmpty)
-        // A table copied in is written out as Markdown.
+        expect(t.links[0][0].count == 1)
+        // A table copied in is written out as Markdown, a line to a cell.
         let markdown = NSMutableAttributedString(string: "| a | b |\n| --- | --- |\n| 1 | 2 |")
         NoteDocument.makeTables(in: markdown)
-        guard case .text(let flat)? = TableView.pastePieces(from: markdown).first else { return expect(false) }
-        expect(flat.string == "| a | b |\u{2028}| --- | --- |\u{2028}| 1 | 2 |")
+        let rows = TableView.pastePieces(from: markdown)
+        expect(rows.count == 3)
+        guard case .text(let flat)? = rows.first else { return expect(false) }
+        expect(flat.string == "| a | b |")
         // Images go in a cell each.
         let images = NSMutableAttributedString(attributedString: ImageAttachment.string(for: ImageBlock(file: "a.png")))
         images.append(NSAttributedString(string: "\n"))
@@ -408,7 +449,8 @@ let tableWidgetChecks: [(String, () throws -> Void)] = [
     ("TableWidgetTests.insertsRowsAndColumnsEachWay", { TableWidgetTests().insertsRowsAndColumnsEachWay() }),
     ("TableWidgetTests.overwritesAndAddsRowsAndColumnsAtTheEdges", { TableWidgetTests().overwritesAndAddsRowsAndColumnsAtTheEdges() }),
     ("TableWidgetTests.frozenRowsAndColumnsAreTheEdgeUnlessItStartsInThem", { TableWidgetTests().frozenRowsAndColumnsAreTheEdgeUnlessItStartsInThem() }),
-    ("TableWidgetTests.overwritingHopsOverWidgetsAndImages", { TableWidgetTests().overwritingHopsOverWidgetsAndImages() }),
+    ("TableWidgetTests.overwritingWritesOverWhateverIsThere", { TableWidgetTests().overwritingWritesOverWhateverIsThere() }),
+    ("TableWidgetTests.linesGoAcrossTheWidgetsWay", { TableWidgetTests().linesGoAcrossTheWidgetsWay() }),
     ("TableWidgetTests.whatsCopiedBecomesACell", { TableWidgetTests().whatsCopiedBecomesACell() }),
     ("TableWidgetTests.copiesGoIntoCellsAndUndoOneAtATime", { try TableWidgetTests().copiesGoIntoCellsAndUndoOneAtATime() }),
     ("TableWidgetTests.severalWidgetsInATableEachWrite", { try TableWidgetTests().severalWidgetsInATableEachWrite() }),
