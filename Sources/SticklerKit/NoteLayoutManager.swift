@@ -46,12 +46,22 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         guard any else { return 0 }
         var properties = Array(UnsafeBufferPointer(start: props, count: glyphRange.length))
         for i in 0..<glyphRange.length where isHidden(charIndexes[i]) && !properties[i].contains(.controlCharacter) {
-            properties[i] = .null
+            // Null glyphs at a line's start get laid out on the line before (taking its
+            // paragraph spacing), so heading marks are zero-width control characters instead.
+            properties[i] = isFolded(charIndexes[i]) ? .null : .controlCharacter
         }
         properties.withUnsafeBufferPointer { buffer in
             setGlyphs(glyphs, properties: buffer.baseAddress!, characterIndexes: charIndexes, font: aFont, forGlyphRange: glyphRange)
         }
         return glyphRange.length
+    }
+
+    /// A heading's marks take no room.
+    func layoutManager(_ layoutManager: NSLayoutManager, shouldUse action: NSLayoutManager.ControlCharacterAction,
+                       forControlCharacterAt charIndex: Int) -> NSLayoutManager.ControlCharacterAction {
+        guard let storage = textStorage, charIndex < storage.length,
+              storage.attribute(.stHeadingMarks, at: charIndex, effectiveRange: nil) != nil else { return action }
+        return .zeroAdvancement
     }
 
     /// …and its lines take up no room.

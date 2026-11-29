@@ -134,6 +134,26 @@ struct Bugs8Tests {
         for r in places.dropFirst() { e.view.addCursor(TextCursor(r), to: e.view.cursorsWithPrimary()) }
     }
 
+    /// A heading's hidden marks stay on its line, so the line before keeps its spacing and the
+    /// chevron sits by the heading, after Return at its start too.
+    func headingChevronSitsOnItsOwnLine() {
+        let e = Editor()
+        e.load("ab\n## Title\nbody")
+        e.select(6)
+        e.returnKey()
+        let moved = e.view.chevronRect(forParagraph: NSRange(location: 4, length: 9))
+        let fresh = Editor()
+        fresh.load("ab\n\n## Title\nbody")
+        expect(moved != nil && moved == fresh.view.chevronRect(forParagraph: NSRange(location: 4, length: 9)))
+        // Level with the heading's text, not the line above.
+        let lm = e.view.layoutManager!
+        let line = lm.lineFragmentRect(forGlyphAt: lm.glyphIndexForCharacter(at: 7), effectiveRange: nil)
+            .offsetBy(dx: e.view.textContainerOrigin.x, dy: e.view.textContainerOrigin.y)
+        expect(moved.map { line.minY < $0.midY && $0.midY < line.maxY } ?? false)
+        let marks = lm.lineFragmentRect(forGlyphAt: lm.glyphIndexForCharacter(at: 4), effectiveRange: nil)
+        expect(marks.minY == lm.lineFragmentRect(forGlyphAt: lm.glyphIndexForCharacter(at: 7), effectiveRange: nil).minY)
+    }
+
     func extraCaretsTypeLikeThePrimary() {
         let e = Editor()
         place(e, "aaa bbb", [NSRange(location: 3, length: 0), NSRange(location: 7, length: 0)])
@@ -234,6 +254,7 @@ let bugs8Checks: [(String, () throws -> Void)] = [
     ("Bugs8Tests.formattingAppliesAtEveryCursor", { Bugs8Tests().formattingAppliesAtEveryCursor() }),
     ("Bugs8Tests.listsApplyAtEveryCursorsLines", { Bugs8Tests().listsApplyAtEveryCursorsLines() }),
     ("Bugs8Tests.cellFormattingAppliesAtEveryCursor", { try Bugs8Tests().cellFormattingAppliesAtEveryCursor() }),
+    ("Bugs8Tests.headingChevronSitsOnItsOwnLine", { Bugs8Tests().headingChevronSitsOnItsOwnLine() }),
     ("Bugs8Tests.extraCaretsTypeLikeThePrimary", { Bugs8Tests().extraCaretsTypeLikeThePrimary() }),
     ("Bugs8Tests.typedPairsSurroundEverySelection", { Bugs8Tests().typedPairsSurroundEverySelection() }),
     ("Bugs8Tests.caretsGetFullPairs", { Bugs8Tests().caretsGetFullPairs() }),
