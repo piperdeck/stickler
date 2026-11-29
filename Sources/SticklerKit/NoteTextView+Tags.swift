@@ -106,7 +106,7 @@ extension NoteTextView {
         let typing = selectedRanges.count == 1 && sel.length == 0 && !finishing ? sel.location : nil
         let spans = TagParser.spans(ns, inParagraphsOf: range, isTag: { self.isTag(at: $0) }) { para in
             self.ownedStorage.attribute(.stCodeBlock, at: para.location, effectiveRange: nil) != nil
-        }.filter { NSMaxRange($0) != typing }
+        }.filter { !isBeingTyped($0, caret: typing) }
         guard !spans.isEmpty else { return }
         let edits = spans.map { ($0, ns.substring(with: NSRange(location: $0.location + 1, length: $0.length - 1))) }
         // Made after the caret moved, outside any event, the change needs a group of its own.
@@ -115,6 +115,16 @@ extension NoteTextView {
         if opened { undo?.beginUndoGrouping() }
         asSeparateUndoStep { replaceWithTags(edits, actionName: "Make Tag") }
         if opened { undo?.endUndoGrouping() }
+    }
+
+    /// Whether the caret is at the end of `span`, or past dashes straight after it: a tag's
+    /// trailing dash isn't part of it, but one just typed is likely to be followed by more of
+    /// the name (`#to-do`), so the tag isn't finished yet.
+    private func isBeingTyped(_ span: NSRange, caret: Int?) -> Bool {
+        guard let caret else { return false }
+        var end = NSMaxRange(span)
+        while end < caret, ns.character(at: end) == 0x2D { end += 1 }  // -
+        return end == caret
     }
 
     /// Replaces each range with a tag of that name, as one undoable change, keeping the

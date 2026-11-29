@@ -40,6 +40,19 @@ struct TagTests {
         expect(tagNames(e) == ["tag", "x", "y"])
     }
 
+    /// A dash typed in a tag doesn't finish it: the name goes on past it. A dash left at the
+    /// end still isn't part of the tag.
+    func dashesDontFinishATypedTag() {
+        let e = Editor()
+        e.type("#to-")
+        expect(e.text == "#to-" && tagNames(e).isEmpty)
+        e.type("-do-list ")
+        expect(tagNames(e) == ["to--do-list"])
+        e.type("#later- ")
+        expect(tagNames(e) == ["to--do-list", "later"])
+        expect(e.view.plainText == "#to--do-list #later- ")
+    }
+
     /// A tag never makes its line taller, in body text or a heading.
     func tagsKeepTheirLineHeight() {
         let e = Editor()
@@ -370,6 +383,7 @@ let tagChecks: [(String, () throws -> Void)] = [
     ("TagTests.storeListsTagsOfOtherNotes", { TagTests().storeListsTagsOfOtherNotes() }),
     ("TagTests.bareHashOffersEveryTag", { TagTests().bareHashOffersEveryTag() }),
     ("TagTests.tagsTypedBackToBack", { TagTests().tagsTypedBackToBack() }),
+    ("TagTests.dashesDontFinishATypedTag", { TagTests().dashesDontFinishATypedTag() }),
     ("TagTests.addingATagGoesOnTheFirstLine", { TagTests().addingATagGoesOnTheFirstLine() }),
     ("TagTests.renamingAndDeletingTags", { TagTests().renamingAndDeletingTags() }),
     ("TagTests.allNotesTagAndColorActions", { TagTests().allNotesTagAndColorActions() }),
