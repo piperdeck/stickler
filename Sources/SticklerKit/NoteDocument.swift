@@ -283,6 +283,12 @@ enum NoteDocument {
         return out
     }
 
+    /// Table cell text as other apps should get it: chips as `flatteningChips` has them, and
+    /// widgets and date stamps spelled out (`:paste`, `[2026-11-19 14:30]`).
+    static func flatteningCellObjects(_ s: NSAttributedString) -> NSAttributedString {
+        flatteningChips(flatteningWidgets(flatteningStamps(s)))
+    }
+
     /// The text of `s` with each chip as the Markdown link it was made from, `[title](address)`
     /// (with its title as it is, even empty).
     static func chipsAsMarkdown(_ s: NSAttributedString) -> String {

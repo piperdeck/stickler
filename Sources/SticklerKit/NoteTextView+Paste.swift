@@ -256,13 +256,13 @@ extension NoteTextView {
         var skipped: NSRange?
         var para = own
         while true {
-            switch block.direction {
-            case .down:
+            switch block.direction.vertical {
+            case .down, .right:
                 let next = NSMaxRange(para)
                 // Past the end of the note there's nothing left to overwrite, so a line is added.
                 guard next < ns.length else { return .insert }
                 para = ns.paragraphRange(for: NSRange(location: next, length: 0))
-            case .up:
+            case .up, .left:
                 guard para.location > 0 else { return .insert }
                 para = ns.paragraphRange(for: NSRange(location: para.location - 1, length: 0))
             }
@@ -345,7 +345,7 @@ extension NoteTextView {
             NoteDocument.normalizeLists(entry, firstLine: .convert)
             let line = NSMutableAttributedString(string: String(repeating: "\t", count: own.indent), attributes: attrs)
             line.append(entry)
-            if block.direction == .down {
+            if block.direction.vertical == .down {
                 range = NSRange(location: own.start, length: 0)
                 replacement.append(line)
                 replacement.append(newline)
@@ -369,7 +369,7 @@ extension NoteTextView {
             }
             var lines: [NSAttributedString]
             let between = skipping.map { body(of: $0) }
-            if block.direction == .down {
+            if block.direction.vertical == .down {
                 range = NSUnionRange(own.paragraphRange, target)
                 lines = (between.map { [$0] } ?? []) + [written, ownLine]
             } else {

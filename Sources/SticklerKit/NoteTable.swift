@@ -124,6 +124,11 @@ public struct TableContent: Codable, Equatable {
     /// The link chips in each cell, the same shape as `cells`. Each is a U+FFFC in its cell's
     /// text, at its `location` there.
     public var links: [[[NoteLink]]]
+    /// The `:paste` widgets in each cell, the same shape as `cells`, each a U+FFFC in its
+    /// cell's text, at its `location` there, as links are.
+    public var widgets: [[[NoteWidget]]]
+    /// The date stamps in each cell, the same shape as `cells`, likewise.
+    public var stamps: [[[NoteStamp]]]
     /// The widest each column is drawn, in points. Nil: the default maximum. A column is only
     /// as wide as its widest cell needs, up to this.
     public var columnWidths: [Double?]
@@ -135,12 +140,15 @@ public struct TableContent: Codable, Equatable {
     public var frozenColumns: Int
 
     public init(cells: [[String]] = [[""]], formatting: [[CellFormatting]]? = nil, images: [[TableImage?]]? = nil,
-                links: [[[NoteLink]]]? = nil, columnWidths: [Double?]? = nil, rowHeights: [Double?]? = nil,
+                links: [[[NoteLink]]]? = nil, widgets: [[[NoteWidget]]]? = nil, stamps: [[[NoteStamp]]]? = nil,
+                columnWidths: [Double?]? = nil, rowHeights: [Double?]? = nil,
                 frozenRows: Int = 0, frozenColumns: Int = 0) {
         self.cells = cells
         self.formatting = formatting ?? []
         self.images = images ?? []
         self.links = links ?? []
+        self.widgets = widgets ?? []
+        self.stamps = stamps ?? []
         self.columnWidths = columnWidths ?? []
         self.rowHeights = rowHeights ?? []
         self.frozenRows = frozenRows
@@ -168,7 +176,7 @@ public struct TableContent: Codable, Equatable {
             let row = r < images.count ? Array(images[r].prefix(columns)) : []
             return row + Array(repeating: nil, count: columns - row.count)
         }
-        normalizeLinks()
+        normalizeObjects()
         columnWidths = Array((columnWidths + Array(repeating: nil, count: max(0, columns - columnWidths.count))).prefix(columns))
         rowHeights = Array((rowHeights + Array(repeating: nil, count: max(0, cells.count - rowHeights.count))).prefix(cells.count))
         frozenRows = min(max(0, frozenRows), Self.maxFrozen, cells.count)
@@ -179,6 +187,8 @@ public struct TableContent: Codable, Equatable {
         let i = min(max(0, index), rowCount)
         cells.insert(Array(repeating: "", count: columnCount), at: i)
         links.insert(Array(repeating: [], count: columnCount), at: i)
+        widgets.insert(Array(repeating: [], count: columnCount), at: i)
+        stamps.insert(Array(repeating: [], count: columnCount), at: i)
         formatting.insert(Array(repeating: CellFormatting(), count: columnCount), at: i)
         images.insert(Array(repeating: nil, count: columnCount), at: i)
         rowHeights.insert(nil, at: i)
@@ -194,6 +204,8 @@ public struct TableContent: Codable, Equatable {
         }
         for r in images.indices { images[r].insert(nil, at: i) }
         for r in links.indices { links[r].insert([], at: i) }
+        for r in widgets.indices { widgets[r].insert([], at: i) }
+        for r in stamps.indices { stamps[r].insert([], at: i) }
         columnWidths.insert(nil, at: i)
         if i < frozenColumns { frozenColumns = min(frozenColumns + 1, Self.maxFrozen) }
         normalize()
@@ -204,6 +216,8 @@ public struct TableContent: Codable, Equatable {
         guard rowCount > 1, cells.indices.contains(index) else { return }
         cells.remove(at: index)
         links.remove(at: index)
+        widgets.remove(at: index)
+        stamps.remove(at: index)
         formatting.remove(at: index)
         images.remove(at: index)
         rowHeights.remove(at: index)
@@ -220,6 +234,8 @@ public struct TableContent: Codable, Equatable {
         }
         for r in images.indices { images[r].remove(at: index) }
         for r in links.indices { links[r].remove(at: index) }
+        for r in widgets.indices { widgets[r].remove(at: index) }
+        for r in stamps.indices { stamps[r].remove(at: index) }
         columnWidths.remove(at: index)
         if index < frozenColumns { frozenColumns -= 1 }
         normalize()
@@ -231,6 +247,8 @@ public struct TableContent: Codable, Equatable {
         guard cells.indices.contains(from), cells.indices.contains(to), from != to else { return }
         cells.insert(cells.remove(at: from), at: to)
         links.insert(links.remove(at: from), at: to)
+        widgets.insert(widgets.remove(at: from), at: to)
+        stamps.insert(stamps.remove(at: from), at: to)
         formatting.insert(formatting.remove(at: from), at: to)
         images.insert(images.remove(at: from), at: to)
         rowHeights.insert(rowHeights.remove(at: from), at: to)
@@ -245,6 +263,8 @@ public struct TableContent: Codable, Equatable {
         }
         for r in images.indices { images[r].insert(images[r].remove(at: from), at: to) }
         for r in links.indices { links[r].insert(links[r].remove(at: from), at: to) }
+        for r in widgets.indices { widgets[r].insert(widgets[r].remove(at: from), at: to) }
+        for r in stamps.indices { stamps[r].insert(stamps[r].remove(at: from), at: to) }
         columnWidths.insert(columnWidths.remove(at: from), at: to)
     }
 
@@ -285,6 +305,8 @@ public struct TableContent: Codable, Equatable {
             cells[row][column] = ""
             formatting[row][column] = CellFormatting()
             links[row][column] = []
+            widgets[row][column] = []
+            stamps[row][column] = []
         }
     }
 
@@ -311,13 +333,17 @@ public struct TableContent: Codable, Equatable {
         // Text takes the place of an image, and has no chips unless set from attributed text.
         if row < images.count, column < images[row].count { images[row][column] = nil }
         if row < links.count, column < links[row].count { links[row][column] = [] }
+        if row < widgets.count, column < widgets[row].count { widgets[row][column] = [] }
+        if row < stamps.count, column < stamps[row].count { stamps[row][column] = [] }
     }
 
-    /// Sets a cell's text, formatting and link chips from attributed text (chips being
-    /// `LinkChipAttachment`s).
+    /// Sets a cell's text, formatting, link chips, widgets and stamps from attributed text
+    /// (chips being `LinkChipAttachment`s, and so on).
     public mutating func setText(_ s: NSAttributedString, row: Int, column: Int) {
         setText(s.string, formatting: CellFormatting(of: s), row: row, column: column)
         links[row][column] = NoteDocument.links(in: s)
+        widgets[row][column] = NoteDocument.widgets(in: s).filter { Self.cellWidgetKinds.contains($0.kind) }
+        stamps[row][column] = NoteDocument.stamps(in: s)
     }
 
     /// The table as a Markdown table, for other apps. Bold and italic are written as `**` and `*`,
@@ -431,7 +457,7 @@ public struct NoteTable: Codable, Equatable {
         self.content = content
     }
 
-    enum CodingKeys: String, CodingKey { case location, cells, formatting, images, links, columnWidths, rowHeights, frozenRows, frozenColumns }
+    enum CodingKeys: String, CodingKey { case location, cells, formatting, images, links, widgets, stamps, columnWidths, rowHeights, frozenRows, frozenColumns }
 
     /// An image saved with its cell's position.
     private struct PlacedImage: Codable {
@@ -475,6 +501,10 @@ public struct NoteTable: Codable, Equatable {
                                formatting: try? c.decodeIfPresent([[CellFormatting]].self, forKey: .formatting),
                                images: images,
                                links: CellLink.grid((try? c.decodeIfPresent([CellLink].self, forKey: .links)) ?? [], shape: cells),
+                               widgets: CellObject.grid((try? c.decodeIfPresent([CellObject<NoteWidget>].self, forKey: .widgets)) ?? [],
+                                                        shape: cells),
+                               stamps: CellObject.grid((try? c.decodeIfPresent([CellObject<NoteStamp>].self, forKey: .stamps)) ?? [],
+                                                       shape: cells),
                                columnWidths: try? c.decodeIfPresent([Double?].self, forKey: .columnWidths),
                                rowHeights: try? c.decodeIfPresent([Double?].self, forKey: .rowHeights),
                                frozenRows: (try? c.decodeIfPresent(Int.self, forKey: .frozenRows)) ?? 0,
@@ -487,6 +517,10 @@ public struct NoteTable: Codable, Equatable {
         try c.encode(content.cells, forKey: .cells)
         let links = CellLink.list(content.links)
         if !links.isEmpty { try c.encode(links, forKey: .links) }
+        let widgets = CellObject.list(content.widgets)
+        if !widgets.isEmpty { try c.encode(widgets, forKey: .widgets) }
+        let stamps = CellObject.list(content.stamps)
+        if !stamps.isEmpty { try c.encode(stamps, forKey: .stamps) }
         var placed: [PlacedImage] = []
         for (r, row) in content.images.enumerated() {
             for (column, image) in row.enumerated() {

@@ -44,10 +44,49 @@ public struct NoteWidget: Codable, Equatable {
         public var hasDirection: Bool { ![.end, .hr, .numlist, .toc].contains(self) }
     }
 
+    /// Which way a widget looks. In a note's text only up and down mean anything; a `:paste`
+    /// in a table cell can point left or right too, stepping across the row.
     public enum Direction: String, Codable {
-        case down, up
+        case down, up, left, right
 
-        public var flipped: Direction { self == .down ? .up : .down }
+        /// Up or down, for a widget in a note's text: left counts as up, right as down.
+        public var vertical: Direction {
+            switch self {
+            case .down, .right: return .down
+            case .up, .left: return .up
+            }
+        }
+
+        public var flipped: Direction { vertical == .down ? .up : .down }
+
+        /// The next direction clockwise: down, left, up, right, and round again.
+        public var clockwise: Direction {
+            switch self {
+            case .down: return .left
+            case .left: return .up
+            case .up: return .right
+            case .right: return .down
+            }
+        }
+
+        /// As written after a widget's name for other apps (nothing for down), and as an arrow.
+        public var arrow: String {
+            switch self {
+            case .down: return "↓"
+            case .up: return "↑"
+            case .left: return "←"
+            case .right: return "→"
+            }
+        }
+
+        public var title: String {
+            switch self {
+            case .down: return "Down"
+            case .up: return "Up"
+            case .left: return "Left"
+            case .right: return "Right"
+            }
+        }
     }
 
     /// What a `:wc` counts: words (the default), or characters, with or without spaces and
@@ -137,7 +176,7 @@ public struct NoteWidget: Codable, Equatable {
     /// Markdown's `---`.
     public var text: String {
         if kind == .hr { return "---" }
-        return ":" + kind.name + (kind.hasDirection && direction == .up ? " ↑" : "")
+        return ":" + kind.name + (kind.hasDirection && direction != .down ? " " + direction.arrow : "")
     }
 
     /// Whether `line` is a Markdown horizontal rule: three or more `-`, `*` or `_` and nothing else.
@@ -159,6 +198,9 @@ public struct NoteWidget: Codable, Equatable {
         switch parts[1].lowercased() {
         case "↑", "up": return kind.hasDirection ? (kind, .up) : nil
         case "↓", "down": return (kind, .down)
+        // Only a `:paste` (in a table cell) looks sideways.
+        case "←", "left": return kind == .paste ? (kind, .left) : nil
+        case "→", "right": return kind == .paste ? (kind, .right) : nil
         default: return nil
         }
     }
@@ -568,8 +610,8 @@ final class WidgetCell: NSTextAttachmentCell {
     }
 
     static func drawArrow(_ direction: NoteWidget.Direction, in rect: NSRect) {
-        let name = direction == .down ? "arrow.down" : "arrow.up"
-        guard let symbol = NSImage(systemSymbolName: name, accessibilityDescription: direction == .down ? "Down" : "Up")?
+        let name = "arrow." + direction.rawValue
+        guard let symbol = NSImage(systemSymbolName: name, accessibilityDescription: direction.title)?
             .withSymbolConfiguration(.init(pointSize: rect.height * 0.8, weight: .semibold)) else { return }
         let tinted = NSImage(size: rect.size, flipped: false) { r in
             let s = symbol.size

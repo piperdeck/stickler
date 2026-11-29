@@ -719,8 +719,7 @@ final class TableView: NSView {
         guard let cell = active, cell.row < content.rowCount, cell.column < content.columnCount else { return true }
         guard editor.string == content.cells[cell.row][cell.column],
               editor.formatting == content.formatting[cell.row][cell.column] else { return false }
-        let links = content.hasLinks(row: cell.row, column: cell.column) ? content.links[cell.row][cell.column] : []
-        return NoteDocument.links(in: editor.textStorage ?? NSAttributedString()) == links
+        return content.objectsMatch(editor.textStorage ?? NSAttributedString(), row: cell.row, column: cell.column)
     }
 
     /// A new cell starts a new undoable edit.
@@ -1126,7 +1125,7 @@ final class TableView: NSView {
 
     /// The selected cells' text, a row per line and a tab between columns.
     var selectedCellsText: String? {
-        selectedCells.map { NoteDocument.flatteningChips(TableClip.text(of: $0, softBreak: CellText.softBreak)).string }
+        selectedCells.map { NoteDocument.flatteningCellObjects(TableClip.text(of: $0, softBreak: CellText.softBreak)).string }
     }
 
     /// Empties the selected cells, as one undoable step.

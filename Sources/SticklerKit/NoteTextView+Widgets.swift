@@ -409,7 +409,7 @@ extension NoteTextView {
     func toggleWidgetDirection(at index: Int) {
         guard index < ownedStorage.length,
               let old = ownedStorage.attribute(.attachment, at: index, effectiveRange: nil) as? WidgetAttachment else { return }
-        replaceWidget(at: index, actionName: old.block.direction == .down ? "Look Up" : "Look Down") { block in
+        replaceWidget(at: index, actionName: old.block.direction.vertical == .down ? "Look Up" : "Look Down") { block in
             guard block.kind.hasDirection else { return false }
             block.direction = block.direction.flipped
             return true
