@@ -769,6 +769,9 @@ extension NoteTextView {
 /// typed. It never takes the keyboard: the note keeps typing, and arrow keys, Return, Tab and
 /// Escape are passed to it by the note.
 final class CompletionMenu: NSViewController {
+    /// Whether a list is showing for `view`.
+    static func isShown(for view: NSView) -> Bool { shown?.view === view }
+
     struct Row: Equatable {
         var title: String
         var detail: String
@@ -786,13 +789,13 @@ final class CompletionMenu: NSViewController {
         var filter: String?
     }
 
-    private static var shown: (popover: NSPopover, menu: CompletionMenu, view: NoteTextView)?
+    private static var shown: (popover: NSPopover, menu: CompletionMenu, view: NSView)?
 
     private(set) var content: Content
-    private weak var textView: NoteTextView?
+    private weak var textView: CompletionMenuHost?
     private let stack = NSStackView()
 
-    init(content: Content, textView: NoteTextView) {
+    init(content: Content, textView: CompletionMenuHost) {
         self.content = content
         self.textView = textView
         super.init(nibName: nil, bundle: nil)
@@ -800,7 +803,7 @@ final class CompletionMenu: NSViewController {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    static func update(for view: NoteTextView, content: Content?) {
+    static func update(for view: CompletionMenuHost, content: Content?) {
         guard let content, view.window != nil else {
             if let shown, shown.view === view {
                 shown.popover.close()
@@ -808,7 +811,7 @@ final class CompletionMenu: NSViewController {
             }
             return
         }
-        let anchor = content.atCaret ? view.caretRect(at: content.anchor) : view.rect(forCharacterAt: content.anchor)
+        let anchor = view.completionAnchor(content)
         // Moving the highlight redraws the list in place; a different list gets a popover of its own size.
         if let shown, shown.view === view, shown.menu.content.rows == content.rows, shown.menu.content.anchor == content.anchor,
            shown.menu.content.filter == content.filter {
@@ -922,6 +925,20 @@ private final class CompletionMenuRow: NSView {
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) { onChoose() }
+}
+
+/// A text view the list of widgets can be shown for: a note's text, or a table cell's.
+protocol CompletionMenuHost: NSTextView {
+    /// Where the list points, for `content`.
+    func completionAnchor(_ content: CompletionMenu.Content) -> NSRect
+    /// Takes the row at `index`.
+    func chooseCompletion(at index: Int)
+}
+
+extension NoteTextView: CompletionMenuHost {
+    func completionAnchor(_ content: CompletionMenu.Content) -> NSRect {
+        content.atCaret ? caretRect(at: content.anchor) : rect(forCharacterAt: content.anchor)
+    }
 }
 
 // MARK: - What a word count counts

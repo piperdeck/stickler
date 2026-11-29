@@ -94,6 +94,8 @@ extension NoteTextView {
         tableView(for: block)?.contentDidChange()
         // An animated image may have come into the table, or gone.
         updateImageAnimation()
+        // So may a `:paste`.
+        updateClipboardWatch()
         if notify { NotificationCenter.default.post(name: NSText.didChangeNotification, object: self) }
         // A sum that adds up tables' numbers follows their cells.
         if notify, widgetAttachments.contains(where: { $0.1.block.kind == .sum && !$0.1.block.sum.ignoreTables }) {

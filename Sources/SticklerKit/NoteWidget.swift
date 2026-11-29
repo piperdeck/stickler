@@ -506,7 +506,7 @@ final class WidgetCell: NSTextAttachmentCell {
         if block.kind == .paste {
             // The dot pulses while the note is watching the clipboard, and is still otherwise.
             let side = Self.dotSide(for: font)
-            let watching = (controlView as? NoteTextView)?.clipboardWatch.isRunning == true
+            let watching = Self.isWatching(in: controlView)
             let dot = NSRect(x: rect.minX + m.padX, y: rect.midY - side / 2, width: side, height: side)
             NSColor.controlAccentColor.withAlphaComponent(watching ? Self.pulseAlpha() : 1).setFill()
             NSBezierPath(ovalIn: dot).fill()

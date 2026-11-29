@@ -90,8 +90,10 @@ final class TableView: NSView {
     private var sessionRegistered = false
 
     private var hovered: TableHit?
-    /// The chip the pointer is over, in a cell that isn't being edited.
+    /// The chip (or date stamp) the pointer is over, in a cell that isn't being edited.
     private var hoveredChip: (cell: Cell, index: Int)?
+    /// Where the stamp whose menu is open was drawn, for the date picker it can open.
+    var lastStampMenuRect = NSRect.zero
     /// The guide shown while a column or row's maximum size is dragged: where it would be.
     private var resizeGuide: (column: Int?, row: Int?, size: CGFloat)?
     /// Where a dragged row or column would go: before the column or row at this index.
@@ -445,13 +447,16 @@ final class TableView: NSView {
         let shift = contentShift(of: Cell(row: element.row, column: element.column))
         let origin = NSPoint(x: element.rect.minX + m.padX, y: element.rect.minY + m.padY + shift)
         var styled = text
-        // A cell with chips is set afresh, so a hovered chip shows as hovered just this once.
+        // A cell with chips is set afresh, so a hovered chip (or stamp) shows as hovered just this once.
         if let hovered = hoveredChip, hovered.cell == Cell(row: element.row, column: element.column),
-           content.hasLinks(row: element.row, column: element.column) {
+           content.hasLinks(row: element.row, column: element.column) || content.hasStamps(row: element.row, column: element.column) {
             styled = content.displayText(row: element.row, column: element.column, fonts: m.fonts)
-            if hovered.index < styled.length,
-               let attachment = styled.attribute(.attachment, at: hovered.index, effectiveRange: nil) as? LinkChipAttachment {
-                (attachment.attachmentCell as? LinkChipCell)?.isHovered = true
+            if hovered.index < styled.length {
+                switch styled.attribute(.attachment, at: hovered.index, effectiveRange: nil) {
+                case let chip as LinkChipAttachment: (chip.attachmentCell as? LinkChipCell)?.isHovered = true
+                case let stamp as StampAttachment: (stamp.attachmentCell as? StampCell)?.isHovered = true
+                default: break
+                }
             }
         }
         drawSumHighlights(in: Cell(row: element.row, column: element.column), text: styled,
@@ -675,6 +680,15 @@ final class TableView: NSView {
             editor.setSelectedRange(NSRange(location: length, length: 0))
         }
         needsDisplay = true
+    }
+
+    /// Keeps editing the same cell after rows or columns went in before it, now at `cell`.
+    func follow(to cell: Cell) {
+        guard active != nil, active != cell else { return }
+        if let start = startCell {
+            startCell = Cell(row: start.row + cell.row - active!.row, column: start.column + cell.column - active!.column)
+        }
+        active = cell
     }
 
     /// Stops editing, keeping what was typed.
@@ -1314,6 +1328,8 @@ final class TableView: NSView {
            let (cell, index, _) = chip(at: point), let link = link(in: cell, at: index) {
             return open(link)
         }
+        // Clicking a date stamp picks another day; clicking a widget changes it.
+        if handleCellObjectClick(at: point, event: event) { return }
         guard textView.isEditable else { return }
         // ⌘-click adds a cursor (⌘-drag a selection) in a cell of text. A click without ⌘ goes back to one.
         if case .cell(let cell) = hit, event.modifierFlags.intersection([.shift, .command, .option, .control]) == [.command],
@@ -1512,13 +1528,17 @@ final class TableView: NSView {
         let hit = hit(at: point)
         setHovered(hit)
         let chip = chip(at: point)
-        setHoveredChip(chip.map { ($0.cell, $0.index) })
+        let editable = textView?.isEditable == true
+        let stamp = editable ? drawnObject(at: point).flatMap { $0.attachment is StampAttachment ? ($0.cell, $0.index) : nil } : nil
+        setHoveredChip(chip.map { ($0.cell, $0.index) } ?? stamp)
         // The cell being edited has its chips in its editor.
-        let editorChip = active != nil && !editorClip.isHidden ? editor.chip(at: editor.convert(point, from: self))?.1 : nil
-        editor.setHoveredChip(editorChip)
+        let editorHit = active != nil && !editorClip.isHidden && editorClip.frame.contains(point)
+            ? editor.attachmentHit(at: editor.convert(point, from: self)) : nil
+        let editorChip = editorHit?.attachment as? LinkChipAttachment
+        editor.setHoveredChip(editorChip ?? (editable ? editorHit?.attachment as? StampAttachment : nil))
         if let special = specialCursor(at: point, modifiers: event.modifierFlags) {
             special.set()
-        } else if chip != nil || editorChip != nil {
+        } else if chip != nil || editorChip != nil || isOverCellWidgetOrStamp(point) {
             NSCursor.pointingHand.set()
         } else if textView?.isEditable == true {
             cursor(for: hit).set()
@@ -1530,7 +1550,7 @@ final class TableView: NSView {
         let point = convert(event.locationInWindow, from: nil)
         if tableArea.contains(point), let special = specialCursor(at: point, modifiers: event.modifierFlags) {
             special.set()
-        } else if tableArea.contains(point), chip(at: point) != nil {
+        } else if tableArea.contains(point), chip(at: point) != nil || isOverCellWidgetOrStamp(point) {
             NSCursor.pointingHand.set()
         } else if tableArea.contains(point), textView?.isEditable == true {
             cursor(for: hit(at: point)).set()
@@ -1561,7 +1581,9 @@ final class TableView: NSView {
         guard tableArea.contains(point), !isHidden else { return }
         if let special = specialCursor(at: point, modifiers: modifiers) {
             special.set()
-        } else if chip(at: point) == nil {
+        } else if chip(at: point) != nil || isOverCellWidgetOrStamp(point) {
+            NSCursor.pointingHand.set()
+        } else {
             // Over the text of the cell being edited, the editor's own cursor.
             let inEditor = active != nil && !editorClip.isHidden && editorClip.frame.contains(point) && activeImage == nil
             (inEditor ? NSCursor.iBeam : cursor(for: hit(at: point))).set()
@@ -1652,6 +1674,8 @@ final class TableView: NSView {
             DispatchQueue.main.async { [weak self] in self?.editChip(in: cell, at: index, isNew: false) }
             return nil
         }
+        // A date stamp has a menu of its own, as in the note's text.
+        if let stampMenu = stampMenu(at: point) { return stampMenu }
         let menu = NSMenu()
         menu.autoenablesItems = false
         func add(_ title: String, _ action: Selector, _ index: Int, enabled: Bool = true, on: Bool = false,
@@ -1863,6 +1887,10 @@ final class TableCellEditor: NSTextView {
     weak var table: TableView?
     /// Set while the table loads a cell's text, which isn't an edit.
     var isLoading = false
+    /// The stamps (and `:paste`) offered while `:name` is typed, as in a note.
+    var cellCompletion: WidgetCompletion?
+    /// The list put away with Escape, which stays away until the typing changes.
+    var dismissedCellCompletion: WidgetCompletion?
 
     /// The faces the cell is set in. The text keeps only its bold, italic and other formatting
     /// flags; its fonts and colors are derived from them, and from the code in it.
@@ -2013,6 +2041,7 @@ final class TableCellEditor: NSTextView {
         restyle()
         super.didChangeText()
         if !isLoading { table?.editorTextDidChange() }
+        if !isLoading { updateCellCompletion() } else { hideCellCompletion() }
     }
 
     /// Puts a cell's text (with its formatting flags) in the editor. Loading isn't an edit.
@@ -2054,6 +2083,7 @@ final class TableCellEditor: NSTextView {
         caretOverlay.caret = nil
         super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
         if !stillSelecting { refreshFormattingControls() }
+        if !stillSelecting, !isLoading, cellCompletion != nil { updateCellCompletion() }
     }
 
     /// Lights the note's bold, italic and code buttons up to match the cell.
@@ -2070,6 +2100,7 @@ final class TableCellEditor: NSTextView {
             table.clearExtraCellCursors()
         }
         let sel = replacementRange.location == NSNotFound ? selectedRange() : replacementRange
+        if let text, replacementRange.location == NSNotFound, !hasMarkedText(), completeCellMacro(onTyping: text) { return }
         if text == "`", sel.length > 0, !hasMarkedText(), !(textStorage?.string ?? "").isEmpty {
             setSelectedRange(sel)
             return makeSelectionCode()
@@ -2080,22 +2111,26 @@ final class TableCellEditor: NSTextView {
     override func resignFirstResponder() -> Bool {
         let resigned = super.resignFirstResponder()
         if resigned { caretOverlay.caret = nil }
+        if resigned { hideCellCompletion() }
         if resigned { table?.editorDidResign() }
         return resigned
     }
 
     override func keyDown(with event: NSEvent) {
+        if !hasMarkedText(), let selector = cellCompletionSelector(for: event), handleCellCompletionCommand(selector) { return }
         if !hasMarkedText(), let table, table.handleKey(event) { return }
         super.keyDown(with: event)
     }
 
-    /// Clicking a chip opens its link, as in the note's text.
+    /// Clicking a chip opens its link, as in the note's text, and clicking a date stamp or a
+    /// widget changes it.
     override func mouseDown(with event: NSEvent) {
         if !event.modifierFlags.contains(.control), event.clickCount == 1,
            let (index, _) = chip(at: convert(event.locationInWindow, from: nil)),
            let table, let cell = table.active, let link = table.link(in: cell, at: index) {
             return table.open(link)
         }
+        if let table, table.handleCellObjectClick(at: table.convert(event.locationInWindow, from: nil), event: event) { return }
         if let table, table.handleImageCropClick(event, at: table.convert(event.locationInWindow, from: nil)) { return }
         // ⌘-click adds another cursor; a click without it goes back to one.
         if let table, event.modifierFlags.intersection([.shift, .command, .option, .control]) == [.command],
@@ -2106,12 +2141,13 @@ final class TableCellEditor: NSTextView {
         super.mouseDown(with: event)
     }
 
-    /// Right-clicking a chip edits it.
+    /// Right-clicking a chip edits it; a date stamp has its own menu.
     override func menu(for event: NSEvent) -> NSMenu? {
         if let (index, _) = chip(at: convert(event.locationInWindow, from: nil)), let table, let cell = table.active {
             DispatchQueue.main.async { table.editChip(in: cell, at: index, isNew: false) }
             return nil
         }
+        if let table, let stampMenu = table.stampMenu(at: table.convert(event.locationInWindow, from: nil)) { return stampMenu }
         // The table's own items: the image's, if the cell holds one, and the row's and column's.
         let tableMenu = table?.menu(for: event)
         if table?.activeImage != nil { return tableMenu }
@@ -2151,15 +2187,19 @@ final class TableCellEditor: NSTextView {
         table?.refreshCursor(modifiers: event.modifierFlags)
     }
 
-    private weak var hoveredChip: LinkChipAttachment?
+    private weak var hoveredChip: NSTextAttachment?
 
-    /// Shows the chip under the pointer (the table tracks it) as hovered.
-    func setHoveredChip(_ attachment: LinkChipAttachment?) {
+    /// Shows the chip (or date stamp) under the pointer (the table tracks it) as hovered.
+    func setHoveredChip(_ attachment: NSTextAttachment?) {
         guard attachment !== hoveredChip else { return }
         for (candidate, on) in [(hoveredChip, false), (attachment, true)] {
-            guard let candidate, let cell = candidate.attachmentCell as? LinkChipCell else { continue }
-            cell.isHovered = on
-            if let index = location(of: candidate.chip) {
+            guard let candidate else { continue }
+            switch candidate.attachmentCell {
+            case let cell as LinkChipCell: cell.isHovered = on
+            case let cell as StampCell: cell.isHovered = on
+            default: continue
+            }
+            if let index = textStorage?.location(of: candidate) {
                 layoutManager?.invalidateDisplay(forCharacterRange: NSRange(location: index, length: 1))
             }
         }
@@ -2168,6 +2208,7 @@ final class TableCellEditor: NSTextView {
 
     override func doCommand(by selector: Selector) {
         guard let table, !hasMarkedText() else { return super.doCommand(by: selector) }
+        if handleCellCompletionCommand(selector) { return }
         if table.hasExtraCursors, table.handleCellCursorCommand(selector) { return }
         switch selector {
         case #selector(insertNewline(_:)), #selector(insertNewlineIgnoringFieldEditor(_:)):

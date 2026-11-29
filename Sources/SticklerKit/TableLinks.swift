@@ -249,16 +249,8 @@ extension TableView {
     /// The chip drawn under `point` (in the table's coordinates) in a cell that isn't being
     /// edited: its cell, its index in the cell's text, and where it's drawn.
     func chip(at point: NSPoint) -> (cell: Cell, index: Int, rect: NSRect)? {
-        guard case .cell(let cell)? = hit(at: point), cell != active, content.hasLinks(row: cell.row, column: cell.column)
-        else { return nil }
-        let r = rect(of: cell)
-        let m = layout.metrics
-        let origin = NSPoint(x: r.minX + m.padX, y: r.minY + m.padY + contentShift(of: cell))
-        let text = content.displayText(row: cell.row, column: cell.column, fonts: m.fonts)
-        guard let found = CellText.attachment(in: text, width: r.width - 2 * m.padX,
-                                              at: NSPoint(x: point.x - origin.x, y: point.y - origin.y)),
-              found.rect.offsetBy(dx: origin.x, dy: origin.y).intersects(r) else { return nil }
-        return (cell, found.index, found.rect.offsetBy(dx: origin.x, dy: origin.y))
+        guard let found = drawnObject(at: point), found.attachment is LinkChipAttachment else { return nil }
+        return (found.cell, found.index, found.rect)
     }
 
     /// The link of the chip at `index` in a cell's text.
