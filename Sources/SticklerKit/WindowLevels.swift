@@ -63,7 +63,7 @@ enum WindowLevels {
         if !window.collectionBehavior.contains(.managed) { window.collectionBehavior.insert(.managed) }
     }
 
-    /// Ordinary document-style windows: notes, the archive, Settings. Menus, panels and
+    /// Ordinary document-style windows: notes, All Notes, Settings. Menus, panels and
     /// other system windows keep their own levels.
     @MainActor static func manages(_ window: NSWindow) -> Bool {
         if window.windowController is NoteWindowController { return true }
@@ -110,7 +110,7 @@ enum WindowCycle {
         line.filter { $0 !== current } + (line.contains { $0 === current } ? [current] : [])
     }
 
-    /// Notes, the archive and Settings, if they're on screen, most recently used first.
+    /// Notes, All Notes and Settings, if they're on screen, most recently used first.
     @MainActor static var candidates: [NSWindow] {
         let open = NSApp.windows
             .filter { $0.isVisible && !$0.isMiniaturized && $0.canBecomeKey && WindowLevels.manages($0) }

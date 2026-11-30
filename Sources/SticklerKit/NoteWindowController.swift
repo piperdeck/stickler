@@ -217,7 +217,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
 
     // MARK: Export and Finder
 
-    /// ⌘E: saves the note as a Markdown text file.
+    /// ⌘E: saves the note as a Markdown, PDF or HTML file.
     @objc public func exportNote(_ sender: Any?) {
         if chrome.titleField.isEditing { commitTitleEdit() }
         NoteExport.exportOne(currentNote(), from: window)
@@ -857,24 +857,21 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
     /// The Archive button, Note ▸ Archive or ⌃⌘A: closes the window and keeps the note out of
     /// sight in the archive.
     @objc func archiveNote(_ sender: Any?) {
-        if chrome.titleField.isEditing { commitTitleEdit() }
         notes?.archive([note.id])
     }
 
     /// The ⋯ menu's Move to Trash: closes the window and puts the note in the trash, where
     /// it stays for 30 days.
     @objc func moveToTrash(_ sender: Any?) {
-        if chrome.titleField.isEditing { commitTitleEdit() }
         notes?.trash([note.id])
     }
 
-    /// Deletes the note without asking: closes its window and removes its file.
-    func deleteNotePermanently() {
-        _ = finalNote() // cancels a pending autosave, which would otherwise write the note back
-        notes?.deletePermanently([note.id])
+    /// Note ▸ Star (⌃⌘S): stars or unstars the note.
+    @objc func toggleStarred(_ sender: Any?) {
+        notes?.setStarred([note.id], !note.starred)
     }
 
-    /// Stars or unstars the note, from All Notes.
+    /// Stars or unstars the note.
     func setStarred(_ starred: Bool) {
         guard note.starred != starred else { return }
         note.starred = starred
@@ -911,6 +908,9 @@ extension NoteWindowController: NSMenuItemValidation {
             return true
         case #selector(toggleCollapsed(_:)):
             item.title = isCollapsed ? "Expand Note" : "Collapse Note"
+            return true
+        case #selector(toggleStarred(_:)):
+            item.title = note.starred ? "Unstar" : "Star"
             return true
         case #selector(setNoteColor(_:)):
             item.state = item.representedObject as? String == note.color.rawValue ? .on : .off

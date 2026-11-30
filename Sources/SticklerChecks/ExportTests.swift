@@ -258,7 +258,7 @@ struct ExportTests {
         expect(trashItem?.attributedTitle?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor == .systemRed)
         // An edit still waiting to be saved mustn't bring it back.
         controller.textView.insertText("!", replacementRange: NSRange(location: NSNotFound, length: 0))
-        controller.deleteNotePermanently()
+        notes.deletePermanently([id])
         RunLoop.current.run(until: Date().addingTimeInterval(1.5))
         expect(notes.store.note(id) == nil)
         expect(!FileManager.default.fileExists(atPath: notes.store.fileURL(for: id).path))

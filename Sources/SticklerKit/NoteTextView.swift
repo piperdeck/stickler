@@ -1992,14 +1992,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
     /// The parts of `range` that aren't code.
     func textOutsideCode(_ range: NSRange) -> [NSRange] {
-        var pieces: [NSRange] = []
-        var loc = range.location
-        for code in codeRanges(overlapping: range) {
-            if code.location > loc { pieces.append(NSRange(location: loc, length: code.location - loc)) }
-            loc = max(loc, NSMaxRange(code))
-        }
-        if loc < NSMaxRange(range) { pieces.append(NSRange(location: loc, length: NSMaxRange(range) - loc)) }
-        return pieces
+        CodeParser.outside(codeRanges(overlapping: range), in: range)
     }
 
     var hasSelection: Bool { allSelectedRanges.contains { $0.length > 0 } }

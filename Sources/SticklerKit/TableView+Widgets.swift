@@ -124,10 +124,7 @@ extension TableView {
         new.kind = kind ?? old.kind
         new.date = date ?? old.date
         guard new != old else { return }
-        let actionName = new.kind != old.kind
-            ? (new.kind.showsTime ? "Show Time" : "Hide Time")
-            : (new.kind.showsTime ? "Change Date and Time" : "Change Date")
-        update(actionName) { content in
+        update(new.kind.changeName(from: old.kind)) { content in
             guard let i = content.stamps[cell.row][cell.column].firstIndex(where: { $0.location == index }) else { return }
             content.stamps[cell.row][cell.column][i] = new
         }
@@ -191,21 +188,11 @@ extension TableView {
     func stampMenu(at point: NSPoint) -> NSMenu? {
         guard textView?.isEditable == true, let hit = cellObject(at: point), hit.kind == .stamp,
               let stamp = stamp(in: hit.cell, at: hit.index) else { return nil }
-        let menu = NSMenu()
-        let box = CellObjectBox(hit.cell, hit.index)
-        func add(_ title: String, _ action: Selector) {
-            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
-            item.target = self
-            item.representedObject = box
-        }
-        add(stamp.kind.showsTime ? "Change Date and Time…" : "Change Date…", #selector(editCellStampFromMenu(_:)))
-        add(stamp.kind.showsTime ? "Set to Now" : "Set to Today", #selector(setCellStampToNow(_:)))
-        menu.addItem(.separator())
-        add(stamp.kind.showsTime ? "Change to :today (Date Only)" : "Change to :now (Date and Time)", #selector(switchCellStampKind(_:)))
-        menu.addItem(.separator())
-        add("Copy as Text", #selector(copyCellStampText(_:)))
         lastStampMenuRect = hit.rect
-        return menu
+        return stamp.kind.menu(target: self, object: CellObjectBox(hit.cell, hit.index), actions: [
+            #selector(editCellStampFromMenu(_:)), #selector(setCellStampToNow(_:)), #selector(switchCellStampKind(_:)),
+            #selector(copyCellStampText(_:)),
+        ])
     }
 
     private func menuStamp(_ sender: Any?) -> (CellObjectBox, NoteStamp)? {

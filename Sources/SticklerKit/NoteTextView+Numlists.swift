@@ -237,7 +237,7 @@ final class NumlistOptionsEditor: NSViewController {
 
     private var item: NumberedLists.Item
     private let onChange: OnChange
-    private let sequence = NSSegmentedControl(labels: ["Continue", "Start over"], trackingMode: .selectOne, target: nil, action: nil)
+    private let sequence = NSSegmentedControl(labels: ["Continue", "Start Over"], trackingMode: .selectOne, target: nil, action: nil)
     private let styles = NSPopUpButton()
     private let punctuation = NSPopUpButton()
     private let background = NSButton(checkboxWithTitle: "Background", target: nil, action: nil)

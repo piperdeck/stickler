@@ -109,34 +109,9 @@ extension NoteTextView {
         return []
     }
 
-    /// The whole stretch of highlighting (in any colors) that the character at `index` is in.
-    func highlightRun(at index: Int) -> NSRange? {
-        guard index >= 0, index < ownedStorage.length,
-              ownedStorage.attribute(.stHighlight, at: index, effectiveRange: nil) != nil else { return nil }
-        var start = index, end = index + 1
-        while start > 0, ownedStorage.attribute(.stHighlight, at: start - 1, effectiveRange: nil) != nil { start -= 1 }
-        while end < ownedStorage.length, ownedStorage.attribute(.stHighlight, at: end, effectiveRange: nil) != nil { end += 1 }
-        return NSRange(location: start, length: end - start)
-    }
+    func highlightRun(at index: Int) -> NSRange? { ownedStorage.highlightRun(at: index) }
 
-    /// The color of every highlighted character in `ranges`, if they're all highlighted in one color.
-    func uniformHighlightColor(in ranges: [NSRange]) -> HighlightColor? {
-        var found: HighlightColor?
-        for range in ranges where range.length > 0 {
-            var mixed = false
-            ownedStorage.enumerateAttribute(.stHighlight, in: range, options: []) { value, sub, stop in
-                if LineParser.isNewline(ns.character(at: sub.location)), sub.length == 1 { return }
-                guard let raw = value as? String, let color = HighlightColor(rawValue: raw), found == nil || found == color else {
-                    mixed = true
-                    stop.pointee = true
-                    return
-                }
-                found = color
-            }
-            if mixed { return nil }
-        }
-        return found
-    }
+    func uniformHighlightColor(in ranges: [NSRange]) -> HighlightColor? { ownedStorage.uniformHighlightColor(in: ranges) }
 
     /// Highlights `ranges` in `color`, or takes their highlight off, as one undoable change.
     func applyHighlight(_ color: HighlightColor?, to ranges: [NSRange]) {
@@ -282,5 +257,38 @@ extension NoteTextView {
             return [run]
         }
         return []
+    }
+}
+
+// Shared by notes and table cells.
+extension NSAttributedString {
+    /// The whole stretch of highlighting (in any colors) that the character at `index` is in.
+    func highlightRun(at index: Int) -> NSRange? {
+        guard index >= 0, index < length, attribute(.stHighlight, at: index, effectiveRange: nil) != nil else { return nil }
+        var start = index, end = index + 1
+        while start > 0, attribute(.stHighlight, at: start - 1, effectiveRange: nil) != nil { start -= 1 }
+        while end < length, attribute(.stHighlight, at: end, effectiveRange: nil) != nil { end += 1 }
+        return NSRange(location: start, length: end - start)
+    }
+
+    /// The color of every highlighted character in `ranges` (line breaks aside), if they're all
+    /// highlighted in one color.
+    func uniformHighlightColor(in ranges: [NSRange]) -> HighlightColor? {
+        let ns = string as NSString
+        var found: HighlightColor?
+        for range in ranges where range.length > 0 {
+            var mixed = false
+            enumerateAttribute(.stHighlight, in: range, options: []) { value, sub, stop in
+                if LineParser.isNewline(ns.character(at: sub.location)), sub.length == 1 { return }
+                guard let raw = value as? String, let color = HighlightColor(rawValue: raw), found == nil || found == color else {
+                    mixed = true
+                    stop.pointee = true
+                    return
+                }
+                found = color
+            }
+            if mixed { return nil }
+        }
+        return found
     }
 }

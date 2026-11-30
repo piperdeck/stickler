@@ -3,6 +3,18 @@ import Foundation
 /// Finds Markdown-style code in a note: fenced blocks between ``` lines, and inline `code`.
 /// The text is stored as-is; this only decides how it is displayed.
 public enum CodeParser {
+    /// The parts of `range` outside `code` (ranges in order, as found).
+    static func outside(_ code: [NSRange], in range: NSRange) -> [NSRange] {
+        var pieces: [NSRange] = []
+        var loc = range.location
+        for code in code where NSIntersectionRange(code, range).length > 0 {
+            if code.location > loc { pieces.append(NSRange(location: loc, length: code.location - loc)) }
+            loc = max(loc, NSMaxRange(code))
+        }
+        if loc < NSMaxRange(range) { pieces.append(NSRange(location: loc, length: NSMaxRange(range) - loc)) }
+        return pieces
+    }
+
     /// Whether the paragraph is a fence line: optional indentation, then ``` and an optional
     /// language name.
     public static func isFence(_ s: NSString, _ prefix: LinePrefix) -> Bool {

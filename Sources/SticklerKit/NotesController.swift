@@ -1,6 +1,6 @@
 import AppKit
 
-/// Owns the open note windows and moves notes between the desktop and the archive.
+/// Owns the open note windows and moves notes between windows, All Notes, the archive and the trash.
 public final class NotesController {
     public let store: NoteStore
     private var controllers: [UUID: NoteWindowController] = [:]
@@ -190,7 +190,7 @@ public final class NotesController {
         }
     }
 
-    /// Opens notes in windows of their own, bringing them back from the archive or trash if need be.
+    /// Opens notes in windows of their own, bringing them back from the archive or the trash if need be.
     func restore(_ ids: [UUID]) { move(ids, to: .windowed) }
 
     func archive(_ ids: [UUID]) { move(ids, to: .archived) }
@@ -211,6 +211,7 @@ public final class NotesController {
 
     func deletePermanently(_ ids: [UUID]) {
         for id in ids {
+            _ = controllers[id]?.finalNote() // cancels a pending autosave, which would write the note back
             controllers[id]?.window?.close()
             controllers[id] = nil
             store.delete(id)

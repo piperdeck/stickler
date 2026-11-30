@@ -8,7 +8,7 @@ extension Editor {
 }
 
 /// `:now` and `:today` date stamps: typing, copying out and pasting back, editing, and the
-/// archive's date filter.
+/// All Notes' date filter.
 @MainActor
 struct StampTests {
     /// 2026-11-19 14:30 local time.

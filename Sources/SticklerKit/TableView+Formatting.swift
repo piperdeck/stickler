@@ -15,16 +15,7 @@ extension TableCellEditor {
     var codeSpans: [NSRange] { CodeParser.inlineSpans(string as NSString, in: all) }
 
     /// The parts of `range` that aren't code.
-    func textOutsideCode(_ range: NSRange) -> [NSRange] {
-        var pieces: [NSRange] = []
-        var loc = range.location
-        for code in codeSpans where NSIntersectionRange(code, range).length > 0 {
-            if code.location > loc { pieces.append(NSRange(location: loc, length: code.location - loc)) }
-            loc = max(loc, NSMaxRange(code))
-        }
-        if loc < NSMaxRange(range) { pieces.append(NSRange(location: loc, length: NSMaxRange(range) - loc)) }
-        return pieces
-    }
+    func textOutsideCode(_ range: NSRange) -> [NSRange] { CodeParser.outside(codeSpans, in: range) }
 
     /// The code span a caret at `location` would type into.
     private func codeContaining(_ location: Int) -> NSRange? {
@@ -153,15 +144,7 @@ extension TableCellEditor {
         refreshFormattingControls()
     }
 
-    /// The whole stretch of highlighting (in any colors) the character at `index` is in.
-    private func highlightRun(at index: Int) -> NSRange? {
-        guard let textStorage, index >= 0, index < textStorage.length,
-              textStorage.attribute(.stHighlight, at: index, effectiveRange: nil) != nil else { return nil }
-        var start = index, end = index + 1
-        while start > 0, textStorage.attribute(.stHighlight, at: start - 1, effectiveRange: nil) != nil { start -= 1 }
-        while end < textStorage.length, textStorage.attribute(.stHighlight, at: end, effectiveRange: nil) != nil { end += 1 }
-        return NSRange(location: start, length: end - start)
-    }
+    private func highlightRun(at index: Int) -> NSRange? { textStorage?.highlightRun(at: index) }
 
     /// What a highlight color applies to, as in a note: the selection outside code, or with
     /// only a caret, the highlight it's in (or right at the end of).
@@ -175,23 +158,7 @@ extension TableCellEditor {
     }
 
     /// The color all of `ranges` is highlighted in, if it's all one.
-    func uniformHighlightColor(in ranges: [NSRange]) -> HighlightColor? {
-        guard let textStorage else { return nil }
-        var found: HighlightColor?
-        for range in ranges where range.length > 0 {
-            var mixed = false
-            textStorage.enumerateAttribute(.stHighlight, in: range, options: []) { value, _, stop in
-                guard let raw = value as? String, let color = HighlightColor(rawValue: raw), found == nil || found == color else {
-                    mixed = true
-                    stop.pointee = true
-                    return
-                }
-                found = color
-            }
-            if mixed { return nil }
-        }
-        return found
-    }
+    func uniformHighlightColor(in ranges: [NSRange]) -> HighlightColor? { textStorage?.uniformHighlightColor(in: ranges) }
 
     /// Whether any of `ranges` is highlighted.
     func hasHighlight(in ranges: [NSRange]) -> Bool {
@@ -589,15 +556,8 @@ extension TableView {
 
     /// The parts of a cell's text that aren't code.
     private static func textOutsideCode(_ text: String) -> [NSRange] {
-        let ns = text as NSString
-        var pieces: [NSRange] = []
-        var loc = 0
-        for code in CodeParser.inlineSpans(ns, in: NSRange(location: 0, length: ns.length)) {
-            if code.location > loc { pieces.append(NSRange(location: loc, length: code.location - loc)) }
-            loc = max(loc, NSMaxRange(code))
-        }
-        if loc < ns.length { pieces.append(NSRange(location: loc, length: ns.length - loc)) }
-        return pieces
+        let all = NSRange(location: 0, length: (text as NSString).length)
+        return CodeParser.outside(CodeParser.inlineSpans(text as NSString, in: all), in: all)
     }
 
     /// The code span that is a cell's whole text, if it is one.

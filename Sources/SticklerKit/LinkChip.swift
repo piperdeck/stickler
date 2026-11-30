@@ -199,7 +199,6 @@ final class LinkChipAttachment: NSTextAttachment, BlockAttachment {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     /// A fresh attachment with a copy of this chip, so edits can be undone.
-    func copyOfChip() -> LinkChip { LinkChip(url: chip.url, title: chip.title, icon: chip.icon) }
 }
 
 /// Draws a chip — a rounded button holding the icon and the title — sized to the text around it.

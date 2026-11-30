@@ -14,6 +14,7 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …).
 - ⌘-double-click adds a word, and ⌘-triple-click a paragraph, as another selection (dragging on adds whole words or paragraphs), in notes and table cells.
 - Bold, italic, strikethrough, highlighting, Clear Formatting, lists and headings apply at every selection made with ⌘-click, not just the last one, in table cells too.
 - A heading's collapse chevron no longer sits a line too high (most visibly after Return at the heading's start), and the line above a heading gets its spacing back.
+- Note ▸ Star (⌃⌘S) works in a note's own window, not just in All Notes.
 
 ### Features
 
@@ -23,9 +24,10 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …).
 
 ### Tweaks
 
+- Popover buttons are in title case, as elsewhere on the Mac: Insert Lines, Overwrite Lines, Back and Forth, Start Over.
 - Dashes can go anywhere in a tag, the end included (`#to-do`, `#later-`), and typing one no longer finishes the tag.
 - Headings no longer show their `#` marks, in notes or in All Notes' previews; the caret steps over them, and Backspace at a heading's start makes it body text. Typing `#`s and a space still makes a heading, in front of existing text too (rather than a tag), or changes a heading's level at its start. Copied whole, a heading keeps its marks, so it's still a heading when pasted.
-- With several cursors: ⌘E makes every selection inline code (or turns it back), a typed bracket, quote or backtick surrounds every selection and pairs at every caret as it would at one (for the pairs set to close themselves in Settings), and every caret types with the main caret's bold, italic, strikethrough and highlighting.
+- With several cursors: Code (⌥⌘C) makes every selection inline code (or turns it back), a typed bracket, quote or backtick surrounds every selection and pairs at every caret as it would at one (for the pairs set to close themselves in Settings), and every caret types with the main caret's bold, italic, strikethrough and highlighting.
 
 ## 0.4 - 2026-11-28
 

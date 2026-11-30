@@ -714,8 +714,6 @@ final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSTo
         (layoutItem.view as? NSSegmentedControl)?.selectedSegment = mode == .list ? 0 : 1
     }
 
-    func numberOfSections(in collectionView: NSCollectionView) -> Int { 1 }
-
     func collectionView(_ collectionView: NSCollectionView, numberOfItemsInSection section: Int) -> Int { results.count }
 
     func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt indexPath: IndexPath) -> NSCollectionViewItem {

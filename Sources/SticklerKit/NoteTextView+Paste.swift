@@ -453,8 +453,8 @@ final class PasteOptionsEditor: NSViewController {
         self.options = options
         self.inTable = inTable
         self.onChange = onChange
-        mode = NSSegmentedControl(labels: inTable ? ["Insert cells", "Overwrite cells", "Back and forth"]
-                                                  : ["Insert lines", "Overwrite lines"],
+        mode = NSSegmentedControl(labels: inTable ? ["Insert Cells", "Overwrite Cells", "Back and Forth"]
+                                                  : ["Insert Lines", "Overwrite Lines"],
                                   trackingMode: .selectOne, target: nil, action: nil)
         super.init(nibName: nil, bundle: nil)
     }

@@ -1,6 +1,6 @@
 import AppKit
 
-/// Exporting notes (⌘E, the ⋯ menu, and the archive) as Markdown text files, as HTML pages,
+/// Exporting notes (⌘E, the ⋯ menu, and All Notes) as Markdown text files, as HTML pages,
 /// or as PDFs. HTML and PDF are styled by Stickler's stylesheet and the user's (`ExportStyles`).
 enum NoteExport {
     /// The Markdown text for a note.
