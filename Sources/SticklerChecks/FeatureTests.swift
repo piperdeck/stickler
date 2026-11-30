@@ -177,7 +177,7 @@ struct HeadingTests {
         e.load("## Title\nbody")
         let layout = e.view.layoutManager!
         layout.ensureLayout(for: e.view.textContainer!)
-        for i in 0..<3 { expect(layout.propertyForGlyph(at: layout.glyphIndexForCharacter(at: i)) == .null) }
+        for i in 0..<3 { expect(layout.propertyForGlyph(at: layout.glyphIndexForCharacter(at: i)) == .controlCharacter) }
         expect(layout.propertyForGlyph(at: layout.glyphIndexForCharacter(at: 3)) != .null)
         // The text starts where body text does.
         let title = layout.location(forGlyphAt: layout.glyphIndexForCharacter(at: 3)).x

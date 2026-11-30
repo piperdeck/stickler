@@ -13,6 +13,7 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …).
 - Return at the start of a heading moves it down a line, rather than turning it into body text.
 - ⌘-double-click adds a word, and ⌘-triple-click a paragraph, as another selection (dragging on adds whole words or paragraphs), in notes and table cells.
 - Bold, italic, strikethrough, highlighting, Clear Formatting, lists and headings apply at every selection made with ⌘-click, not just the last one, in table cells too.
+- A heading's collapse chevron no longer sits a line too high (most visibly after Return at the heading's start), and the line above a heading gets its spacing back.
 
 ### Features
 
