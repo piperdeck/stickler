@@ -190,7 +190,7 @@ public final class NotesController {
         }
     }
 
-    /// Opens notes in windows of their own, bringing them back from the archive or trash if need be.
+    /// Opens notes in windows of their own, bringing them back from the archive or the trash if need be.
     func restore(_ ids: [UUID]) { move(ids, to: .windowed) }
 
     func archive(_ ids: [UUID]) { move(ids, to: .archived) }

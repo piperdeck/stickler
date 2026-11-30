@@ -408,7 +408,7 @@ final class StampEditor: NSViewController {
 
 // MARK: - Finding notes by their stamps
 
-/// The archive's date filter: notes with a stamp in a span of days.
+/// All Notes' date filter: notes with a stamp in a span of days.
 public enum StampFilter: Equatable {
     case any
     /// Notes with any stamp at all.
@@ -417,7 +417,7 @@ public enum StampFilter: Equatable {
     /// Days from one to the other, both included.
     case range(Date, Date)
 
-    /// The choices in the archive's menu, in order. `nil` is a separator.
+    /// The choices in All Notes' date menu, in order. `nil` is a separator.
     static let menu: [StampFilter?] = [.any, nil, .stamped, nil, .today, .yesterday, .thisWeek, .past7Days, .thisMonth,
                                        .past30Days, .thisYear]
 

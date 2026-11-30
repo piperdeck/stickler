@@ -106,7 +106,7 @@ public enum TagParser {
     public static func key(_ name: String) -> String { name.lowercased() }
 }
 
-/// A tag and how many notes use it, for the list offered while one is typed and the archive's
+/// A tag and how many notes use it, for the list offered while one is typed and All Notes'
 /// tag menu.
 public struct TagCount: Equatable {
     public var name: String
