@@ -30,10 +30,26 @@ struct AuditTests {
         expect(Array(ns.paragraphs(in: NSRange(location: 5, length: 9))) == [NSRange(location: 5, length: 1)])
         expect(Array(("" as NSString).paragraphs()).isEmpty)
     }
+
+    /// Note ▸ Star works in a note's own window, reading Unstar once it's starred.
+    func starWorksInANoteWindow() {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("stickler-star-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let notes = NotesController(store: NoteStore(directory: directory))
+        notes.store.load()
+        let controller = notes.newNote()
+        defer { controller.window?.close() }
+        let item = NSMenuItem(title: "Star", action: #selector(NoteWindowController.toggleStarred(_:)), keyEquivalent: "")
+        expect(controller.validateMenuItem(item) && item.title == "Star")
+        controller.toggleStarred(item)
+        expect(notes.store.note(controller.note.id)?.starred == true)
+        expect(controller.validateMenuItem(item) && item.title == "Unstar")
+    }
 }
 
 @MainActor
 let auditChecks: [(String, () throws -> Void)] = [
     ("Audit: highlights after tags keep their place", { try AuditTests().highlightsAfterTagsKeepTheirPlace() }),
     ("Audit: paragraphs walk in order", { AuditTests().paragraphsWalkInOrder() }),
+    ("Audit: Star works in a note window", { AuditTests().starWorksInANoteWindow() }),
 ]
