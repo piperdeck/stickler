@@ -115,9 +115,7 @@ extension NoteTextView {
         block.kind = kind ?? block.kind
         block.date = date ?? block.date
         guard block.kind != old.block.kind || block.date != old.block.date else { return }
-        let actionName = block.kind != old.block.kind
-            ? (block.kind.showsTime ? "Show Time" : "Hide Time")
-            : (block.kind.showsTime ? "Change Date and Time" : "Change Date")
+        let actionName = block.kind.changeName(from: old.block.kind)
         let range = NSRange(location: index, length: 1)
         let selection = selectedRange()
         let attrs = Self.withoutDerivedKeys(ownedStorage.attributes(at: index, effectiveRange: nil))
@@ -136,20 +134,9 @@ extension NoteTextView {
     /// The menu for a right-clicked stamp: change it, set it to now, or turn it into the other kind.
     func stampMenu(for event: NSEvent) -> NSMenu? {
         guard isEditable, let hit = stamp(at: convert(event.locationInWindow, from: nil)) else { return nil }
-        let block = hit.attachment.block
-        let menu = NSMenu()
-        func add(_ title: String, _ action: Selector) {
-            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
-            item.target = self
-            item.representedObject = hit.attachment
-        }
-        add(block.kind.showsTime ? "Change Date and Time…" : "Change Date…", #selector(editStampFromMenu(_:)))
-        add(block.kind.showsTime ? "Set to Now" : "Set to Today", #selector(setStampToNow(_:)))
-        menu.addItem(.separator())
-        add(block.kind.showsTime ? "Change to :today (Date Only)" : "Change to :now (Date and Time)", #selector(switchStampKind(_:)))
-        menu.addItem(.separator())
-        add("Copy as Text", #selector(copyStampText(_:)))
-        return menu
+        return hit.attachment.block.kind.menu(target: self, object: hit.attachment, actions: [
+            #selector(editStampFromMenu(_:)), #selector(setStampToNow(_:)), #selector(switchStampKind(_:)), #selector(copyStampText(_:)),
+        ])
     }
 
     private func stampIndex(_ sender: Any?) -> (Int, StampAttachment)? {
@@ -179,5 +166,28 @@ extension NoteTextView {
         let pboard = NSPasteboard.general
         pboard.clearContents()
         pboard.setString(attachment.block.noteStamp(at: index).text, forType: .string)
+    }
+}
+
+// Shared by stamps in a note's text and in table cells.
+extension NoteStamp.Kind {
+    /// The undo name for a stamp changed from `old` to this kind (or, the kind kept, to another date).
+    func changeName(from old: NoteStamp.Kind) -> String {
+        self != old ? (showsTime ? "Show Time" : "Hide Time") : (showsTime ? "Change Date and Time" : "Change Date")
+    }
+
+    /// The right-click menu for a stamp of this kind. `actions` are change, set to now, switch
+    /// kind and copy as text, each sent to `target` with `object` as the item's represented object.
+    func menu(target: AnyObject, object: Any, actions: [Selector]) -> NSMenu {
+        let titles = [showsTime ? "Change Date and Time…" : "Change Date…", showsTime ? "Set to Now" : "Set to Today",
+                      showsTime ? "Change to :today (Date Only)" : "Change to :now (Date and Time)", "Copy as Text"]
+        let menu = NSMenu()
+        for (n, (title, action)) in zip(titles, actions).enumerated() {
+            if n == 2 || n == 3 { menu.addItem(.separator()) }
+            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+            item.target = target
+            item.representedObject = object
+        }
+        return menu
     }
 }
