@@ -65,6 +65,8 @@ codesign --force --sign - "$APP" 2>/dev/null
 if [ "${1:-}" = "install" ]; then
     echo "▸ Installing to /Applications"
     osascript -e 'tell application id "app.stickler.Stickler" to quit' >/dev/null 2>&1 || true
+    # Quitting finishes a moment later; replacing or reopening it before then fails.
+    for _ in $(seq 50); do pgrep -qx Stickler || break; sleep 0.2; done
     rm -rf /Applications/Stickler.app
     ditto "$APP" /Applications/Stickler.app
     # Register the app with Launch Services right away.
