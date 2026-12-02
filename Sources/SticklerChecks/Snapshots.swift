@@ -224,7 +224,7 @@ enum Snapshots {
         tip := 15% * 14.45 =
         (3 + 4) × 2 =
         sqrt(□) + □ =
-        :wc ↑
+        :count ↑
         """
         let s = NSMutableAttributedString(string: text)
         NoteDocument.makeWidgets(in: s)
@@ -581,10 +581,14 @@ enum Snapshots {
             foundWindow.appearance = NSAppearance(named: appearance)
             try capture(foundWindow, to: out.appendingPathComponent("math-operations-typed-\(name).png"))
 
-            let counts = CountOptionsEditor(options: .init(characters: true, whitespace: true, widgets: false)) { _ in }
+            let counts = CountOptionsEditor(options: .init(mode: .characters)) { _ in }
             let countsWindow = NSWindow(contentViewController: counts)
             countsWindow.appearance = NSAppearance(named: appearance)
             try capture(countsWindow, to: out.appendingPathComponent("count-options-\(name).png"))
+            let regex = CountOptionsEditor(options: .init(mode: .regex, pattern: "\\bcats?\\b")) { _ in }
+            let regexWindow = NSWindow(contentViewController: regex)
+            regexWindow.appearance = NSAppearance(named: appearance)
+            try capture(regexWindow, to: out.appendingPathComponent("count-options-regex-\(name).png"))
 
             let mathOptions = MathOptionsEditor(options: .init(fractions: true)) { _ in }
             let mathWindow = NSWindow(contentViewController: mathOptions)

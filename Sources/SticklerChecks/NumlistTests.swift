@@ -276,7 +276,7 @@ struct NumlistTests {
 
     func widgetsDontCountTheMarkers() {
         let e = Editor()
-        e.type(":wc ")
+        e.type(":count ")
         e.type(":numlist one two\nthree")
         expect(e.widgetValues == ["3"])
     }

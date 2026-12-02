@@ -635,8 +635,10 @@ enum ExportStyles {
           }
         }
 
-        /* :wc, with its word or character count. */
-        &.wc { }
+        /* :count, with what it counts and how many. */
+        &.count {
+          & .unit { color: var(--ink); }
+        }
 
         /* :toc, a list of links to the headings. */
         &.toc { }

@@ -437,7 +437,7 @@ struct TableEditorTests {
         expect(e.view.selectedRange() == NSRange(location: 0, length: 0))
         // A widget's line isn't somewhere the caret can go either.
         let f = Editor()
-        f.loadWithTable("@table\n:wc", cells: [["a"]])
+        f.loadWithTable("@table\n:count", cells: [["a"]])
         NoteDocument.makeWidgets(in: f.view.textStorage!)
         f.table?.activate(f.cell(0, 0), caret: .end)
         f.keyInCell(Key.down)

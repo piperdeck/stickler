@@ -18,6 +18,7 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …).
 
 ### Features
 
+- `:wc` is now `:count` (old notes and pasted `:wc` lines still work). Clicking it picks from a menu what to count: words, characters (with or without spaces and punctuation), lines (with or without blank ones), sentences, or matches of a regular expression (case-insensitive if you like, with a link to a syntax cheat sheet). It reads tables' cells too, and any mode can ignore headings, code, collapsed sections or tables. Widgets, images and links never count. Its chip reads like a sum's: Count, what it counts, then the number.
 - `Update Stickler.command` for beta testers: double-clicked in Finder, it downloads the latest Stickler (into a folder set at its top, the first time), builds it, installs it and reopens it, with no Gatekeeper prompts. `SMALL_SIZE=yes` at its top deletes the build files afterwards. `scripts/build.sh install` now waits for Stickler to quit before replacing it, and a fresh clone's builds get their version number.
 - Date stamps in table cells: `:now` and `:today` work in a cell as in a note's text, clicked to pick another day and right-clicked for their menu.
 - `:paste` in table cells: typed in an empty cell, it steps through cells in any of four directions (click its arrow to turn it), inserting a row or column for each copy or overwriting the next cell, and adding rows or columns at the table's edge. Frozen rows and columns count as the edge unless it starts in one, and a copy of several lines goes a line to a cell, across its way.

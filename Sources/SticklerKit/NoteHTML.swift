@@ -122,7 +122,7 @@ enum NoteHTML {
             let results = WidgetEngine.evaluate(ns, widgets: found.map {
                 WidgetEngine.Widget(location: $0.0, kind: $0.1.kind, direction: $0.1.direction,
                                     count: $0.1.count, math: $0.1.math, sum: $0.1.sum)
-            }, tables: Self.tableCells(in: s))
+            }, tables: Self.tableCells(in: s), folded: FoldParser.merged(FoldParser.sections(in: s).map(\.hidden)))
             widgetValues = results.values
             answers = Dictionary(results.answers.map { ($0.location, $0.text) }, uniquingKeysWith: { a, _ in a })
         }
@@ -362,10 +362,9 @@ enum NoteHTML {
             case .sum:
                 return "<div \(attrs)\(indent)><span class=\"label\">Sum</span> "
                     + "<span class=\"value\">\(escape(value.isEmpty ? "0" : value))</span></div>\n"
-            case .wc:
-                let count = value.isEmpty ? "0" : value
-                let unit = (widget.count.characters ? "character" : "word") + (count == "1" ? "" : "s")
-                return "<div \(attrs)\(indent)><span class=\"value\">\(escape(count))</span> <span class=\"label\">\(unit)</span></div>\n"
+            case .count:
+                return "<div \(attrs)\(indent)><span class=\"label\">Count</span> <span class=\"unit\">\(escape(widget.count.unit))</span> "
+                    + "<span class=\"value\">\(escape(value.isEmpty ? "0" : value))</span></div>\n"
             case .math:
                 return "<div \(attrs)\(indent)><span class=\"label\">Math</span></div>\n"
             case .end:
