@@ -1,0 +1,119 @@
+# Stickler note format
+
+**formatVersion 1.** This is the platform-neutral description of a Stickler note file, which every Stickler app reads and writes. The macOS app's model (`apps/macos/Sources/SticklerKit`: `Note.swift`, `NoteImage.swift`, `LinkChip.swift`, `NoteWidget.swift`, `NumberedList.swift`, `DateStamp.swift`, `NoteTable.swift`, `TableLinks.swift`, `HeadingLinks.swift`, `SmartChecklists.swift`) is the reference implementation, and the fixtures in [`fixtures/notes/`](fixtures/notes) are the tests. When this document and the fixtures disagree, the fixtures win, and this document gets fixed.
+
+Changing the format means changing this document, the fixtures, [`schema/note.schema.json`](schema/note.schema.json) and [`CHANGELOG.md`](CHANGELOG.md) **in the same commit** as the code.
+
+## Versions
+
+The format version is recorded here and in `CHANGELOG.md`, not in note files. Bump the **major** version for any change an older app can't safely ignore, and the **minor** version (1.1, 1.2, …) for additions that older apps keep, as unknown keys, and can ignore.
+
+## Files
+
+```
+<library>/Notes/<UUID>.json      one note per file, the UUID in upper case
+<library>/Notes/Images/<name>    image files, shared between notes
+```
+
+On the Mac, `<library>` is `~/Library/Application Support/Stickler`. An image's file name is the first 32 hex digits (lower case) of the SHA-256 of its bytes, then `.` and its format's usual extension (`png`, `jpeg`, `gif`, `heic`, `webp`, `tiff`, `pdf`, `svg`), so the same image pasted on two devices is one file. Images are kept exactly as they were pasted. Write every file atomically: write a temporary file in the same folder, then rename it.
+
+## JSON
+
+A note file is UTF-8 JSON in exactly the form Apple's `JSONEncoder` writes with `[.prettyPrinted, .sortedKeys]`, so that a note saved unchanged is byte-identical on every platform and diffs stay small:
+
+- Keys sorted by their UTF-8 bytes, at every level.
+- Two-space indentation, `"key" : value` (a space on both sides of the colon), and one element per line in arrays.
+- An empty array is written as `[`, an empty line, then the indented `]`; an empty object likewise with `{` and `}`.
+- `/` is escaped as `\/`. Other non-ASCII characters (U+FFFC, emoji) are written as themselves, not as `\u` escapes. `\n`, `\t`, `"` and `\\` are escaped as usual.
+- Numbers: whole numbers without a decimal point (`14`, not `14.0`); others in their shortest round-trip form (`80.5`, `0.25`).
+- Dates: ISO 8601 in UTC with no fractional seconds, `2026-11-22T16:49:16Z`.
+- No newline at the end of the file.
+
+## Note keys
+
+| Key | Type | When written | Meaning |
+| --- | --- | --- | --- |
+| `id` | string | always | UUID, upper case |
+| `text` | string | always | The single source of truth for structure (see "Text") |
+| `bold`, `italic` | `[[location, length], …]` | always, even when empty | UTF-16 ranges of `text` |
+| `strikethrough` | `[[location, length], …]` | when not empty | |
+| `highlights` | `[[location, length, "color"], …]` | when not empty | Colors: `yellow green blue pink purple`. A missing color is `yellow` |
+| `links` | `[Link]` | when not empty | Link chips |
+| `images` | `[Image]` | when not empty | |
+| `widgets` | `[Widget]` | when not empty | |
+| `tables` | `[Table]` | when not empty | |
+| `stamps` | `[Stamp]` | when not empty | Date stamps |
+| `collapsed` | `[offset, …]` | when not empty | UTF-16 start offsets of folded paragraphs |
+| `anchors` | `[{location, id}]` | when not empty | Paragraphs (headings) that links point to: `location` is where the paragraph starts, `id` is used in `stickler://note/<UUID>#<id>` |
+| `checklist` | `[ChecklistMark]` | when not empty | Smart checklists (see below) |
+| `fontSize` | number | always | Points. The default is 14 |
+| `frame` | `[[x, y], [width, height]]` | when set | The Mac's window frame, in screen coordinates. Apps without windows keep it as it is |
+| `pinned` | bool | always | Floats above other apps' windows |
+| `collapsedToBar` | bool | when true | The Mac shows only a strip along the top |
+| `color` | string | always | `yellow coral peach mint sage fog storm dusk blossom clay chalk`. Unknown: `yellow` |
+| `font` | string | always | `sans serif mono`. Unknown: `sans` |
+| `customTitle` | string | when not empty | A title set by hand; otherwise the first line is the title |
+| `createdAt`, `modifiedAt` | date | always | |
+| `archivedAt` | date | when archived | |
+| `trashedAt` | date | when in the trash | Deleted for good 30 days later |
+| `closed` | `true` | when active with no window | An active note listed in All Notes but not on screen |
+| `starred` | `true` | when starred | Only active notes are starred; the flag is dropped on loading an archived or trashed note |
+| `smartChecklists` | bool | when set | Smart checklists on or off for this note; missing: the app's setting |
+
+Old keys, read but never written: `floating` is the old name for `pinned`, read when `pinned` is missing.
+
+A note is in one of four states: in a window (no `archivedAt`, `trashedAt` or `closed`), active without a window (`closed`), archived (`archivedAt`) or trashed (`trashedAt`, which wins over `archivedAt`).
+
+### Objects in the text
+
+Links, images, widgets, tables and stamps, and smart checklists' Done headers and copies, each sit on a single U+FFFC character in `text`, at their `location`: its UTF-16 offset. Offsets are UTF-16 code units throughout the format (an emoji outside the Basic Multilingual Plane counts as 2). An object whose `location` doesn't land on a U+FFFC is ignored when the note is displayed.
+
+**Link**: `{location, url, title, icon?}`. `icon` is base64 PNG data. A link to a note is `stickler://note/<UUID>`, and to a heading in it `stickler://note/<UUID>#<anchor id>`.
+
+**Image**: `{location, file, maxWidth?, alignment, background?, crop?}`. `file` is a name in `Images/`. `maxWidth` is points (missing: the width of the note). `alignment` is `left center right` (missing: `left`). `background` is `white light gray dark black`. `crop` is `{x, y, width, height}` as fractions of the image, with the origin at the **top left**; it's clipped to the unit square, and an empty one is dropped. An image sits on a line of its own.
+
+**Stamp**: `{location, kind, date}`. `kind` is `now` (a date and time) or `today` (a date; `date` still holds the time it was made).
+
+**Widget**: `{location, kind, direction, count?, sum?, math?, paste?, numlist?}`.
+
+- `kind`: `sum count math end hr paste numlist toc`. `wc` is read as `count`.
+- `direction`: `down up both left right`. Every widget has one; it only means something for `sum`, `count`, `math` and `paste` (default `both`, except `paste`: `down`). `left` and `right` are only for a `paste` in a table cell.
+- `count`: `{mode, whitespace, punctuation, blankLines, pattern, ignoreCase, ignoreHeadings, ignoreCode, ignoreCollapsed, ignoreTables}`, all written. `mode` is `words characters lines sentences regex`. Defaults: `words`, `true`, `true`, `false`, `""`, `false`, and the four `ignore…` keys `false`. Old files have `characters: true` instead of `mode`.
+- `sum`: `{endOfLine, ignoreTables, ignoreCode, ignoreQuotes, ignoreHeadings, ignoreCollapsed}`. Defaults: `false true true true false false`. Missing keys take their defaults.
+- `math`: `{fractions, improper, ignoreHeadings}`. Defaults: `false false true`.
+- `paste`: `{overwrite, backAndForth?, crossed?}`. `backAndForth` (1–99) is the cells to write across a row before going back to the starting column a row down (only in a table cell; implies `overwrite`). `crossed` is how many cells it has written in this row so far.
+- `numlist`: `{start, format?}`. `start` is `auto resume restart`. `format` is `{style, punctuation, background, backgroundColor?}`: `style` is `numbers upperRoman lowerRoman upperLetters lowerLetters`, `punctuation` is `period parenthesis parentheses dash none circle square`, `background` a bool, `backgroundColor` an index into the app's widget colors (missing: grey). Missing `format`: the app's setting for the item's indentation.
+
+**Table**: `{location, cells, formatting?, images?, links?, widgets?, stamps?, columnWidths?, rowHeights?, frozenRows?, frozenColumns?}`.
+
+- `cells` is a rectangular `[[String]]`, row by row, with at least one cell. A cell's text can hold U+FFFC objects, and line breaks.
+- `formatting` (written only when some cell has some) is a grid the same shape as `cells`, of objects `{"<kind>": [[location, length], …]}` with ranges in the cell's text. Kinds: `bold`, `italic`, `strikethrough`, `highlight-<color>`. Kinds an app doesn't know are kept.
+- `images`, `links`, `widgets` and `stamps` are flat lists of the object with its cell's `row` and `column` added: `{"row": 1, "column": 0, "location": 4, "url": …}`. A table image has no `location` or size (it fills its cell): `{row, column, file, background?, crop?}`. Only `paste` widgets go in cells. Objects in cells that don't exist are dropped.
+- `columnWidths` and `rowHeights` are arrays of points or `null` (no limit), written only when one isn't `null`.
+- `frozenRows` and `frozenColumns` (0–3) are written only when above 0.
+
+**ChecklistMark**: `{location, kind, id?, text?}`. `kind` is `done` (a Done section's header: a U+FFFC on a line of its own), `item` (a checklist item with a copy in a Done section; `location` is the start of its paragraph) or `copy` (a U+FFFC standing in for an item's text, with that item's `id` and its `text` as last seen).
+
+## Text
+
+`text` is plain text, with paragraphs separated by `\n`. Each paragraph can start with:
+
+1. Any number of tabs: the indent level.
+2. Then, optionally, one marker: `• ` (bullet), `[ ] ` (unchecked), `[x] ` or `[X] ` (checked), `> ` (quote) or U+FFFC U+2002 (a numbered item, whose `numlist` widget is the U+FFFC).
+3. A paragraph without a marker whose text then starts with `# `, `## ` or `### ` is a heading of level 1–3. List items are never headings.
+
+Also:
+
+- A paragraph that is ```` ``` ```` (after any indent), optionally followed by a language name, opens a fenced code block, and the next such paragraph closes it. A fence with no closing partner is plain text. Inside a block nothing is parsed: no markers, headings, quotes or tags.
+- Inline code is a run of backticks closed by the next run of exactly the same length. A run with no partner is literal.
+- A tag is `#` then letters, digits, `_` and `-`, with at least one letter, at the start of a line or after whitespace or one of `( [ { " ' “ ‘ «`, or straight after another tag (`#one#two`). `# ` with a space is a heading, and nothing in code is a tag.
+- Consecutive quote lines make one quote. A quote line indented deeper than the shallowest line of its quote is quoted inside it. In code, `> ` is just text.
+- `collapsed` paragraphs hide what's nested under them: deeper-indented lines, or for a heading, everything up to the next heading of the same or a higher level.
+
+## Markdown export
+
+Each fixture's `.expected.md` is its Markdown export, generated by the Mac. The conformance tests write stamps in UTC, in the default ISO format (`[2026-11-22]`, `[2026-11-23 09:05]`). Images are left out; widgets are written as their names (`:sum`, with an arrow when not the default direction, and `---` for a rule); tables as Markdown tables; links as `[title](url)`, with links to a heading in the same note as `[title](#heading-slug)`.
+
+## Not yet part of the format
+
+The Mac drops keys it doesn't know, and a note's whole `widgets` list if one has an unknown `kind`, and writes an unknown highlight color back as `yellow`. Keeping all of these as they are is planned (with fixtures) for the `SticklerCore` split. Until then, apps mustn't rely on the Mac keeping data it doesn't know.

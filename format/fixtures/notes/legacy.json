@@ -1,0 +1,23 @@
+{
+  "bold": [],
+  "color": "yellow",
+  "createdAt": "2026-11-22T16:49:16Z",
+  "floating": true,
+  "font": "sans",
+  "fontSize": 14,
+  "id": "00000000-0000-4000-8000-000000000009",
+  "italic": [],
+  "modifiedAt": "2026-11-23T09:05:00Z",
+  "text": "one two three\n￼",
+  "widgets": [
+    {
+      "count": {
+        "characters": true,
+        "whitespace": false
+      },
+      "direction": "up",
+      "kind": "wc",
+      "location": 14
+    }
+  ]
+}
