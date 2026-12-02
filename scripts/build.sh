@@ -41,8 +41,9 @@ cp Resources/Info.plist "$APP/Contents/Info.plist"
 # The version comes from the newest version branch (v0.1, v0.2, …) that HEAD contains, so
 # main and feature branches show the version they were based on. The build number is the
 # commit count. Without git or a version branch, Info.plist's own values stand.
-VERSION_BRANCH="$(git for-each-ref --merged HEAD --format='%(refname:short)' 'refs/heads/v[0-9]*' 2>/dev/null \
-    | sed 's/^v//' | sort -t. -k1,1n -k2,2n -k3,3n | tail -1 || true)"
+# Remote ones (origin/v0.4) count too, since a fresh clone has only those.
+VERSION_BRANCH="$(git for-each-ref --merged HEAD --format='%(refname:short)' 'refs/heads/v[0-9]*' 'refs/remotes/*/v[0-9]*' 2>/dev/null \
+    | sed 's#^.*/##; s/^v//' | sort -t. -k1,1n -k2,2n -k3,3n | tail -1 || true)"
 if [ -n "$VERSION_BRANCH" ]; then
     plutil -replace CFBundleShortVersionString -string "$VERSION_BRANCH" "$APP/Contents/Info.plist"
     plutil -replace CFBundleVersion -string "$(git rev-list --count HEAD)" "$APP/Contents/Info.plist"
@@ -64,6 +65,8 @@ codesign --force --sign - "$APP" 2>/dev/null
 if [ "${1:-}" = "install" ]; then
     echo "▸ Installing to /Applications"
     osascript -e 'tell application id "app.stickler.Stickler" to quit' >/dev/null 2>&1 || true
+    # Quitting finishes a moment later; replacing or reopening it before then fails.
+    for _ in $(seq 50); do pgrep -qx Stickler || break; sleep 0.2; done
     rm -rf /Applications/Stickler.app
     ditto "$APP" /Applications/Stickler.app
     # Register the app with Launch Services right away.
