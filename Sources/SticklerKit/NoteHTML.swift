@@ -362,10 +362,9 @@ enum NoteHTML {
             case .sum:
                 return "<div \(attrs)\(indent)><span class=\"label\">Sum</span> "
                     + "<span class=\"value\">\(escape(value.isEmpty ? "0" : value))</span></div>\n"
-            case .wc:
-                let count = value.isEmpty ? "0" : value
-                let unit = (widget.count.characters ? "character" : "word") + (count == "1" ? "" : "s")
-                return "<div \(attrs)\(indent)><span class=\"value\">\(escape(count))</span> <span class=\"label\">\(unit)</span></div>\n"
+            case .count:
+                return "<div \(attrs)\(indent)><span class=\"label\">Count</span> <span class=\"unit\">\(escape(widget.count.unit))</span> "
+                    + "<span class=\"value\">\(escape(value.isEmpty ? "0" : value))</span></div>\n"
             case .math:
                 return "<div \(attrs)\(indent)><span class=\"label\">Math</span></div>\n"
             case .end:

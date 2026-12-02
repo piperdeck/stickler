@@ -2,7 +2,7 @@ import AppKit
 @testable import SticklerKit
 
 extension Editor {
-    /// Loads `text` with a widget in place of each `:sum`, `:wc`, `:math` or `:end` line.
+    /// Loads `text` with a widget in place of each `:sum`, `:count`, `:math` or `:end` line.
     func loadWithWidgets(_ text: String) {
         let s = NoteDocument.attributedString(text: text, bold: [], italic: [])
         NoteDocument.makeWidgets(in: s)
@@ -126,7 +126,7 @@ struct WidgetEngineTests {
     }
 
     func countsWords() {
-        let (s, found) = widgets(":wc\nThe quick brown fox.\n# jumps over\n:end\nnot these")
+        let (s, found) = widgets(":count\nThe quick brown fox.\n# jumps over\n:end\nnot these")
         let results = WidgetEngine.evaluate(s, widgets: found)
         expect(results.values[found[0].location] == "6")
     }
@@ -234,9 +234,9 @@ struct WidgetEditorTests {
         let e = Editor()
         e.type(":")
         e.press(#selector(NSResponder.moveDown(_:)))
-        expect(e.view.widgetCompletion?.selectedMacro == .widget(.wc))
+        expect(e.view.widgetCompletion?.selectedMacro == .widget(.count))
         e.returnKey()
-        expect(e.widget(at: 0)?.kind == .wc)
+        expect(e.widget(at: 0)?.kind == .count)
         expect(e.text == "\u{FFFC}\n")
         expect(e.caret == 2)
         expect(e.view.widgetCompletion == nil)
@@ -260,8 +260,8 @@ struct WidgetEditorTests {
         let saved = settings.widgetAliasText
         defer { settings.widgetAliasText = saved }
         // Cleaned up: lowercase letters only, never a real name, each claimed once.
-        settings.widgetAliasText = ["sum": "Total, :add, sum, x1", "wc": "add words", "table": "grid"]
-        expect(settings.widgetAliases == ["sum": ["total", "add"], "wc": ["words"], "table": ["grid"]])
+        settings.widgetAliasText = ["sum": "Total, :add, sum, x1", "count": "add words", "table": "grid"]
+        expect(settings.widgetAliases == ["sum": ["total", "add"], "count": ["words"], "table": ["grid"]])
         expect(NoteMacro.named("TOTAL") == .widget(.sum) && NoteMacro.named("grid") == .table)
 
         let e = Editor()
@@ -273,9 +273,9 @@ struct WidgetEditorTests {
         expect(e.widget(at: 0)?.value == "3")
         // A real name is offered as itself.
         let f = Editor()
-        f.type(":w")
-        expect(f.view.widgetCompletion?.matches == [.widget(.wc)])
-        expect(f.view.completionMenuContent?.rows.first?.title == ":wc")
+        f.type(":cou")
+        expect(f.view.widgetCompletion?.matches == [.widget(.count)])
+        expect(f.view.completionMenuContent?.rows.first?.title == ":count")
         // Pasted lines that spell an alias make the widget too.
         expect(NoteWidget.parse(":add ↑")! == (.sum, .up))
     }
@@ -337,9 +337,9 @@ struct WidgetEditorTests {
 
     func wordCountCanCountCharacters() {
         let e = Editor()
-        e.loadWithWidgets(":wc\n# Big day\n• two words\n\t[ ] ok :sum")
+        e.loadWithWidgets(":count\n# Big day\n• two words\n\t[ ] ok :sum")
         expect(e.widgetValues == ["6"])
-        var options = NoteWidget.CountOptions(characters: true)
+        var options = NoteWidget.CountOptions(mode: .characters)
         e.event { e.view.setCountOptions(options, forWidgetAt: 0) }
         // "Big day" 7, "two words" 9, "ok :sum" 7; marks, indents and line breaks don't count.
         expect(e.widgetValues == ["23"])
@@ -358,14 +358,39 @@ struct WidgetEditorTests {
     func countingWidgetsCountsEachAsOne() {
         let s = "a\u{FFFC}b c" as NSString
         let all = NSRange(location: 0, length: s.length)
-        expect(WidgetEngine.characterCount(s, all, options: .init(characters: true, whitespace: true, widgets: false)) == 4)
-        expect(WidgetEngine.characterCount(s, all, options: .init(characters: true, whitespace: true, widgets: true)) == 5)
-        expect(WidgetEngine.characterCount(s, all, options: .init(characters: true, whitespace: false, widgets: true)) == 4)
+        expect(WidgetEngine.count(s, all, options: .init(mode: .characters, whitespace: true, widgets: false)) == 4)
+        expect(WidgetEngine.count(s, all, options: .init(mode: .characters, whitespace: true, widgets: true)) == 5)
+        expect(WidgetEngine.count(s, all, options: .init(mode: .characters, whitespace: false, widgets: true)) == 4)
+    }
+
+    func countModes() throws {
+        let s = "# Title\nOne. Two, `three`!\n\n```\ncode line\n```\nfour cats Cat" as NSString
+        let all = NSRange(location: 0, length: s.length)
+        func count(_ o: NoteWidget.CountOptions) -> Int? { WidgetEngine.count(s, all, options: o) }
+        expect(count(.init(mode: .lines)) == 6)
+        expect(count(.init(mode: .lines, blankLines: true)) == 7)
+        expect(count(.init(mode: .lines, ignoreCode: true, ignoreHeadings: true)) == 2)
+        // "Title", "One.", "Two, `three`!", "code line", "four cats Cat" (fences have no letters).
+        expect(count(.init(mode: .sentences)) == 5)
+        expect(count(.init(mode: .words, ignoreCode: true)) == 6)
+        expect(count(.init(mode: .characters, whitespace: false, punctuation: false, ignoreCode: true, ignoreHeadings: true)) == 17)
+        expect(count(.init(mode: .regex, pattern: "cat")) == 1)
+        expect(count(.init(mode: .regex, pattern: "cat", ignoreCase: true)) == 2)
+        expect(count(.init(mode: .regex, pattern: "^\\w+")) == 4)
+        expect(count(.init(mode: .regex, pattern: "x*")) == 0)
+        expect(count(.init(mode: .regex, pattern: "(")) == nil)
+        expect(count(.init(mode: .regex)) == nil)
+        // Notes saved before modes read back: `:wc` and `characters`.
+        let old = try JSONDecoder().decode(NoteWidget.self, from: Data(#"{"location":0,"kind":"wc","direction":"down","count":{"characters":true,"whitespace":false,"widgets":false}}"#.utf8))
+        expect(old.kind == .count && old.count == .init(mode: .characters, whitespace: false))
+        let saved = try JSONDecoder().decode(NoteWidget.CountOptions.self, from: JSONEncoder().encode(NoteWidget.CountOptions(mode: .regex, pattern: "a+")))
+        expect(saved == .init(mode: .regex, pattern: "a+"))
+        expect(NoteWidget.parse(":wc ↑")! == (.count, .up))
     }
 
     func clickingAWordCountOpensItsOptions() throws {
         let e = Editor()
-        e.loadWithWidgets(":wc\nsome words")
+        e.loadWithWidgets(":count\nsome words")
         var shown: NoteWidget.CountOptions?
         var change: ((NoteWidget.CountOptions) -> Void)?
         let saved = NoteTextView.presentCountOptions
@@ -376,7 +401,7 @@ struct WidgetEditorTests {
         let chip = try require(e.view.countChip(at: NSPoint(x: hit.rect.minX + 4, y: hit.rect.midY)))
         e.view.showCountOptions(at: chip.index, rect: chip.rect)
         expect(shown == .words)
-        e.event { change?(NoteWidget.CountOptions(characters: true)) }
+        e.event { change?(NoteWidget.CountOptions(mode: .characters)) }
         expect(e.widgetValues == ["10"])
     }
 
@@ -482,7 +507,7 @@ struct WidgetEditorTests {
 
     func typingBesideWidgetStartsNewLine() {
         let e = Editor()
-        e.loadWithWidgets(":wc")
+        e.loadWithWidgets(":count")
         e.select(1)
         e.type("hi")
         expect(e.text == "\u{FFFC}\nhi")
@@ -494,7 +519,7 @@ struct WidgetEditorTests {
 
     func backspaceAfterWidgetSelectsIt() {
         let e = Editor()
-        e.loadWithWidgets(":wc\nhello")
+        e.loadWithWidgets(":count\nhello")
         e.select(2)
         e.backspace()
         expect(e.view.selectedRange() == NSRange(location: 0, length: 1))
@@ -641,6 +666,7 @@ let widgetChecks: [(String, () throws -> Void)] = [
     ("WidgetEditorTests.arrowFlipsDirection", { WidgetEditorTests().arrowFlipsDirection() }),
     ("WidgetEditorTests.wordCountCanCountCharacters", { WidgetEditorTests().wordCountCanCountCharacters() }),
     ("WidgetEditorTests.countingWidgetsCountsEachAsOne", { WidgetEditorTests().countingWidgetsCountsEachAsOne() }),
+    ("WidgetEditorTests.countModes", { try WidgetEditorTests().countModes() }),
     ("WidgetEditorTests.clickingAWordCountOpensItsOptions", { try WidgetEditorTests().clickingAWordCountOpensItsOptions() }),
     ("WidgetEditorTests.clickingASumOpensItsOptions", { try WidgetEditorTests().clickingASumOpensItsOptions() }),
     ("WidgetEditorTests.sumsFollowTablesTheyLookIn", { try WidgetEditorTests().sumsFollowTablesTheyLookIn() }),

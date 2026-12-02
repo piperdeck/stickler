@@ -103,7 +103,7 @@ public struct Note: Codable, Identifiable, Equatable {
     public var links: [NoteLink]
     /// Images, each at a U+FFFC character in `text`.
     public var images: [NoteImage]
-    /// Widgets (`:sum`, `:wc`, `:math`, `:end`), each at a U+FFFC character in `text`.
+    /// Widgets (`:sum`, `:count`, `:math`, `:end`), each at a U+FFFC character in `text`.
     public var widgets: [NoteWidget]
     /// Tables, each at a U+FFFC character in `text`.
     public var tables: [NoteTable]

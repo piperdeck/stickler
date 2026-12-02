@@ -319,25 +319,25 @@ extension NoteTextView {
         return true
     }
 
-    /// The `:wc`, `:math` or `:paste` chip under `point` (but not its arrow), which opens its options when clicked.
+    /// The `:count`, `:math`, `:paste` or `:sum` chip under `point` (but not its arrow), which opens its options when clicked.
     func optionsChip(at point: NSPoint) -> (index: Int, kind: NoteWidget.Kind, rect: NSRect)? {
         guard isEditable, widgetArrow(at: point) == nil, let hit = widgetChip(at: point),
-              [.wc, .math, .paste, .sum].contains(hit.block.kind) else { return nil }
+              [.count, .math, .paste, .sum].contains(hit.block.kind) else { return nil }
         return (hit.index, hit.block.kind, hit.rect)
     }
 
-    /// The `:wc` chip under `point` (but not its arrow).
+    /// The `:count` chip under `point` (but not its arrow).
     func countChip(at point: NSPoint) -> (index: Int, rect: NSRect)? {
-        optionsChip(at: point).flatMap { $0.kind == .wc ? ($0.index, $0.rect) : nil }
+        optionsChip(at: point).flatMap { $0.kind == .count ? ($0.index, $0.rect) : nil }
     }
 
-    /// Opens the options of the `:wc` or `:math` chip at `index`.
+    /// Opens the options of the widget chip at `index`.
     func showWidgetOptions(at index: Int, rect: NSRect) {
         guard index < ownedStorage.length,
               let attachment = ownedStorage.attribute(.attachment, at: index, effectiveRange: nil) as? WidgetAttachment
         else { return }
         switch attachment.block.kind {
-        case .wc: showCountOptions(at: index, rect: rect)
+        case .count: showCountOptions(at: index, rect: rect)
         case .math:
             Self.presentMathOptions(self, attachment.block.math, rect) { [weak self] options in
                 self?.setMathOptions(options, forWidgetAt: index)
@@ -381,7 +381,7 @@ extension NoteTextView {
         }
     }
 
-    /// Shows what the `:wc` at `index` counts, for changing.
+    /// Shows what the `:count` at `index` counts, for changing.
     func showCountOptions(at index: Int, rect: NSRect) {
         guard let attachment = ownedStorage.attribute(.attachment, at: index, effectiveRange: nil) as? WidgetAttachment
         else { return }
@@ -396,10 +396,10 @@ extension NoteTextView {
         CountOptionsEditor.show(options, relativeTo: rect, of: view, onChange: change)
     }
 
-    /// Changes what the `:wc` at `index` counts, as one undoable step.
+    /// Changes what the `:count` at `index` counts, as one undoable step.
     func setCountOptions(_ options: NoteWidget.CountOptions, forWidgetAt index: Int) {
         replaceWidget(at: index, actionName: "Change Count") { block in
-            guard block.kind == .wc, block.count != options else { return false }
+            guard block.kind == .count, block.count != options else { return false }
             block.count = options
             return true
         }
@@ -939,16 +939,25 @@ extension NoteTextView: CompletionMenuHost {
     }
 }
 
-// MARK: - What a word count counts
+// MARK: - What a count counts
 
-/// The popover for a `:wc`: words or characters, and for characters, whether spaces and
-/// widgets count. Changes apply as they're made.
+/// The popover for a `:count`: what it counts, picked from a menu, then the options for that
+/// mode, then the ones every mode has. Changes apply as they're made; a regex once it's entered.
 final class CountOptionsEditor: NSViewController {
     private var options: NoteWidget.CountOptions
     private let onChange: (NoteWidget.CountOptions) -> Void
-    private let mode = NSSegmentedControl(labels: ["Words", "Characters"], trackingMode: .selectOne, target: nil, action: nil)
+    private let mode = NSPopUpButton(frame: .zero, pullsDown: false)
     private let whitespace = NSButton(checkboxWithTitle: "Include spaces", target: nil, action: nil)
+    private let punctuation = NSButton(checkboxWithTitle: "Include punctuation and symbols", target: nil, action: nil)
     private let widgets = NSButton(checkboxWithTitle: "Count widgets", target: nil, action: nil)
+    private let blankLines = NSButton(checkboxWithTitle: "Include blank lines", target: nil, action: nil)
+    private let pattern = NSTextField()
+    private let cheatSheet = NSButton(title: "Regular expression syntax cheat sheet", target: nil, action: nil)
+    private let ignoreCase = NSButton(checkboxWithTitle: "Ignore case", target: nil, action: nil)
+    private let ignoreCode = NSButton(checkboxWithTitle: "Ignore code", target: nil, action: nil)
+    private let ignoreHeadings = NSButton(checkboxWithTitle: "Ignore headings", target: nil, action: nil)
+
+    static let cheatSheetURL = URL(string: "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Regular_expressions/Cheatsheet")!
 
     init(options: NoteWidget.CountOptions, onChange: @escaping (NoteWidget.CountOptions) -> Void) {
         self.options = options
@@ -965,41 +974,77 @@ final class CountOptionsEditor: NSViewController {
     }
 
     override func loadView() {
-        for control in [mode, whitespace, widgets] as [NSControl] {
+        mode.addItems(withTitles: NoteWidget.CountOptions.Mode.allCases.map(\.title))
+        for control in [mode, whitespace, punctuation, widgets, blankLines, pattern, ignoreCase, ignoreCode, ignoreHeadings] as [NSControl] {
             control.target = self
             control.action = #selector(changed(_:))
         }
         widgets.toolTip = "Each widget, table, image and link counts as one character"
-        let options = NSStackView(views: [whitespace, widgets])
-        options.orientation = .vertical
-        options.alignment = .leading
-        options.spacing = 6
-        let (container, _) = Self.popoverContent([mode, options], spacing: 12)
+        ignoreCode.toolTip = "Leaves out text in backticks and code blocks"
+        pattern.placeholderString = "Regular expression"
+        pattern.font = .monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+        pattern.cell?.sendsActionOnEndEditing = true
+        cheatSheet.isBordered = false
+        cheatSheet.attributedTitle = NSAttributedString(string: cheatSheet.title, attributes: [
+            .foregroundColor: NSColor.linkColor, .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
+        ])
+        cheatSheet.target = self
+        cheatSheet.action = #selector(openCheatSheet(_:))
+        cheatSheet.toolTip = Self.cheatSheetURL.absoluteString
+
+        let views: [NSView] = [mode, pattern, cheatSheet, whitespace, punctuation, widgets, blankLines, ignoreCase, ignoreCode, ignoreHeadings]
+        let (container, stack) = Self.popoverContent(views, spacing: 6)
+        stack.setCustomSpacing(12, after: mode)
+        stack.setCustomSpacing(10, after: cheatSheet)
         NSLayoutConstraint.activate([
-            mode.widthAnchor.constraint(greaterThanOrEqualToConstant: 180),
+            mode.widthAnchor.constraint(greaterThanOrEqualToConstant: 200),
+            pattern.widthAnchor.constraint(equalToConstant: 240),
         ])
         view = container
         refresh()
-        container.layoutSubtreeIfNeeded()
-        preferredContentSize = container.fittingSize
-        container.setFrameSize(container.fittingSize)
     }
 
     private func refresh() {
-        mode.selectedSegment = options.characters ? 1 : 0
-        whitespace.state = options.whitespace ? .on : .off
-        widgets.state = options.widgets ? .on : .off
-        whitespace.isEnabled = options.characters
-        widgets.isEnabled = options.characters
+        mode.selectItem(at: NoteWidget.CountOptions.Mode.allCases.firstIndex(of: options.mode) ?? 0)
+        for (box, on) in [(whitespace, options.whitespace), (punctuation, options.punctuation), (widgets, options.widgets),
+                          (blankLines, options.blankLines), (ignoreCase, options.ignoreCase),
+                          (ignoreCode, options.ignoreCode), (ignoreHeadings, options.ignoreHeadings)] {
+            box.state = on ? .on : .off
+        }
+        if pattern.currentEditor() == nil { pattern.stringValue = options.pattern }
+        let shown: [NoteWidget.CountOptions.Mode: [NSView]] = [
+            .characters: [whitespace, punctuation, widgets], .lines: [blankLines], .regex: [pattern, cheatSheet, ignoreCase],
+        ]
+        for view in [whitespace, punctuation, widgets, blankLines, pattern, cheatSheet, ignoreCase] as [NSView] {
+            view.isHidden = !(shown[options.mode] ?? []).contains(view)
+        }
+        // Sized to what's showing.
+        view.layoutSubtreeIfNeeded()
+        preferredContentSize = view.fittingSize
+        view.setFrameSize(view.fittingSize)
     }
 
     @objc private func changed(_ sender: Any?) {
-        options.characters = mode.selectedSegment == 1
+        options.mode = NoteWidget.CountOptions.Mode.allCases[max(0, mode.indexOfSelectedItem)]
         options.whitespace = whitespace.state == .on
+        options.punctuation = punctuation.state == .on
         options.widgets = widgets.state == .on
+        options.blankLines = blankLines.state == .on
+        options.pattern = pattern.stringValue
+        options.ignoreCase = ignoreCase.state == .on
+        options.ignoreCode = ignoreCode.state == .on
+        options.ignoreHeadings = ignoreHeadings.state == .on
         refresh()
         onChange(options)
     }
+
+    override func viewWillDisappear() {
+        super.viewWillDisappear()
+        // A regex typed but not yet entered still counts.
+        if pattern.currentEditor() != nil, pattern.stringValue != options.pattern { changed(pattern) }
+    }
+
+    @objc private func openCheatSheet(_ sender: Any?) { NSWorkspace.shared.open(Self.cheatSheetURL) }
 }
 
 /// The popover for a `:sum`: every number on a line or only the one that ends it, and

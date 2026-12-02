@@ -144,9 +144,9 @@ enum WidgetEngine {
                     }
                 }
                 results.values[widget.location] = Numbers.formatSum(numbers)
-            case .wc:
-                let count = widget.count.characters ? characterCount(s, range, options: widget.count) : wordCount(s, range)
-                results.values[widget.location] = Numbers.grouped(count)
+            case .count:
+                // A regex that doesn't compile counts nothing.
+                results.values[widget.location] = count(s, range, options: widget.count).map(Numbers.grouped) ?? "?"
             case .math, .end, .hr, .paste, .numlist, .toc:
                 break
             }
@@ -228,42 +228,64 @@ enum WidgetEngine {
         }
     }
 
-    /// The characters in `range`, leaving out indentation, list markers, heading marks and
-    /// line breaks, and spaces or widgets as `options` says. (Each widget, table, image or
-    /// link is one character.)
-    static func characterCount(_ s: NSString, _ range: NSRange, options: NoteWidget.CountOptions) -> Int {
-        guard range.length > 0 else { return 0 }
-        var count = 0
-        for para in s.paragraphs(in: range) {
-            let prefix = LineParser.parse(s, paragraphRange: para)
-            var start = max(prefix.contentStart, range.location)
-            if let marks = HeadingParser.marksRange(s, prefix) { start = max(start, NSMaxRange(marks)) }
-            let end = min(prefix.contentEnd, NSMaxRange(range))
-            guard end > start else { continue }
-            for ch in s.substring(with: NSRange(location: start, length: end - start)) {
-                if ch == "\u{FFFC}" {
-                    if options.widgets { count += 1 }
-                } else if ch.isNewline {
-                    continue
-                } else if ch.isWhitespace {
-                    if options.whitespace { count += 1 }
-                } else {
-                    count += 1
-                }
+    /// What a `:count` counts in `range`; nil for a regex that doesn't compile.
+    static func count(_ s: NSString, _ range: NSRange, options: NoteWidget.CountOptions) -> Int? {
+        let lines = countedLines(s, range, options: options)
+        // Widgets, chips and images aren't words, sentences or matches.
+        let text = lines.joined(separator: "\n").replacingOccurrences(of: "\u{FFFC}", with: " ")
+        switch options.mode {
+        case .words:
+            return pieces(of: text, .byWords)
+        case .sentences:
+            return pieces(of: text, .bySentences) { $0.contains { $0.isLetter || $0.isNumber } }
+        case .lines:
+            return lines.filter { options.blankLines || !$0.allSatisfy(\.isWhitespace) }.count
+        case .characters:
+            return lines.joined().reduce(0) { count, ch in
+                if ch == "\u{FFFC}" { return count + (options.widgets ? 1 : 0) }
+                if ch.isNewline { return count }
+                if ch.isWhitespace { return count + (options.whitespace ? 1 : 0) }
+                if ch.isPunctuation || ch.isSymbol { return count + (options.punctuation ? 1 : 0) }
+                return count + 1
             }
+        case .regex:
+            guard !options.pattern.isEmpty,
+                  let regex = try? NSRegularExpression(pattern: options.pattern,
+                                                       options: options.ignoreCase ? [.anchorsMatchLines, .caseInsensitive] : .anchorsMatchLines)
+            else { return nil }
+            // Empty matches (`a*` between letters) aren't anything to count.
+            return regex.matches(in: text, range: NSRange(location: 0, length: (text as NSString).length)).filter { $0.range.length > 0 }.count
+        }
+    }
+
+    private static func pieces(of text: String, _ unit: String.EnumerationOptions, counting: @escaping (String) -> Bool = { _ in true }) -> Int {
+        var count = 0
+        text.enumerateSubstrings(in: text.startIndex..., options: unit) { piece, _, _, _ in
+            if counting(piece ?? "") { count += 1 }
         }
         return count
     }
 
-    static func wordCount(_ s: NSString, _ range: NSRange) -> Int {
-        guard range.length > 0 else { return 0 }
-        // Widgets, chips and images aren't words.
-        let text = s.substring(with: range).replacingOccurrences(of: "\u{FFFC}", with: " ")
-        var count = 0
-        text.enumerateSubstrings(in: text.startIndex..., options: [.byWords, .substringNotRequired]) { _, _, _, _ in
-            count += 1
+    /// The text of each paragraph in `range`, leaving out indentation, list markers, heading
+    /// marks and line breaks, and headings or code as `options` says.
+    static func countedLines(_ s: NSString, _ range: NSRange, options: NoteWidget.CountOptions) -> [String] {
+        guard range.length > 0 else { return [] }
+        let blocks = options.ignoreCode ? CodeParser.fencedBlocks(s) : []
+        var lines: [String] = []
+        for para in s.paragraphs(in: range) {
+            let prefix = LineParser.parse(s, paragraphRange: para)
+            var start = max(prefix.contentStart, range.location)
+            if let marks = HeadingParser.marksRange(s, prefix) {
+                if options.ignoreHeadings { continue }
+                start = max(start, NSMaxRange(marks))
+            }
+            if blocks.contains(where: { NSLocationInRange(para.location, $0) }) { continue }
+            let end = min(prefix.contentEnd, NSMaxRange(range))
+            let content = NSRange(location: start, length: max(0, end - start))
+            let kept = options.ignoreCode ? CodeParser.outside(CodeParser.inlineSpans(s, in: content), in: content) : [content]
+            lines.append(kept.map { s.substring(with: $0) }.joined().trimmingCharacters(in: .newlines))
         }
-        return count
+        return lines
     }
 }
 

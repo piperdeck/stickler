@@ -120,7 +120,7 @@ enum NoteDocument {
         spellingOut(s, widgets(in: s).filter { $0.kind != .numlist }.map { ($0.location, $0.text) })
     }
 
-    /// Turns lines that spell a widget (`:sum`, `:wc ↑`…, or a Markdown rule like `---`) back
+    /// Turns lines that spell a widget (`:sum`, `:count ↑`…, or a Markdown rule like `---`) back
     /// into widgets, e.g. in pasted text. Lines in code blocks stay as they are.
     static func makeWidgets(in s: NSMutableAttributedString) {
         let ns = s.string as NSString

@@ -7,8 +7,8 @@ public struct NoteWidget: Codable, Equatable {
     public enum Kind: String, Codable, CaseIterable {
         /// Adds up the numbers it can see.
         case sum
-        /// Counts the words it can see.
-        case wc
+        /// Counts the words, characters, lines, sentences or regex matches it can see.
+        case count
         /// Works out `3 + 4 =` and `carrots = 4` in the lines it can see.
         case math
         /// Stops the sightline of every other widget.
@@ -30,7 +30,7 @@ public struct NoteWidget: Codable, Equatable {
         public var summary: String {
             switch self {
             case .sum: return "Adds up the numbers"
-            case .wc: return "Counts the words or characters"
+            case .count: return "Counts words, lines, sentences…"
             case .math: return "Works out sums like 3 + 4 ="
             case .end: return "Stops other widgets looking further"
             case .hr: return "A horizontal rule"
@@ -38,6 +38,15 @@ public struct NoteWidget: Codable, Equatable {
             case .numlist: return "An item in a numbered list"
             case .toc: return "A table of contents of the headings"
             }
+        }
+
+        public init(from decoder: Decoder) throws {
+            let raw = try decoder.singleValueContainer().decode(String.self)
+            // A count was `:wc` before it could count more than words.
+            guard let kind = Kind(rawValue: raw == "wc" ? "count" : raw) else {
+                throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "No widget \(raw)"))
+            }
+            self = kind
         }
 
         /// Whether it looks up or down the note.
@@ -89,22 +98,84 @@ public struct NoteWidget: Codable, Equatable {
         }
     }
 
-    /// What a `:wc` counts: words (the default), or characters, with or without spaces and
-    /// with or without widgets.
+    /// What a `:count` counts, and what it leaves out. Each mode uses some of the options;
+    /// `ignoreCode` and `ignoreHeadings` apply to all of them.
     public struct CountOptions: Codable, Equatable {
-        public var characters: Bool
+        public enum Mode: String, Codable, CaseIterable {
+            case words, characters, lines, sentences, regex
+            public var title: String { rawValue.capitalized }
+        }
+
+        public var mode: Mode
         /// Counting characters, whether spaces and tabs count. (Line breaks never do.)
         public var whitespace: Bool
+        /// Counting characters, whether punctuation and symbols count.
+        public var punctuation: Bool
         /// Counting characters, whether each widget, table, image or link counts as one.
         public var widgets: Bool
+        /// Counting lines, whether empty ones count.
+        public var blankLines: Bool
+        /// Counting regex matches, the regular expression.
+        public var pattern: String
+        /// Counting regex matches, whether case is ignored.
+        public var ignoreCase: Bool
+        /// Text in backticks and code blocks is left out.
+        public var ignoreCode: Bool
+        /// Headings are left out.
+        public var ignoreHeadings: Bool
 
-        public init(characters: Bool = false, whitespace: Bool = true, widgets: Bool = false) {
-            self.characters = characters
+        public init(mode: Mode = .words, whitespace: Bool = true, punctuation: Bool = true, widgets: Bool = false,
+                    blankLines: Bool = false, pattern: String = "", ignoreCase: Bool = false,
+                    ignoreCode: Bool = false, ignoreHeadings: Bool = false) {
+            self.mode = mode
             self.whitespace = whitespace
+            self.punctuation = punctuation
             self.widgets = widgets
+            self.blankLines = blankLines
+            self.pattern = pattern
+            self.ignoreCase = ignoreCase
+            self.ignoreCode = ignoreCode
+            self.ignoreHeadings = ignoreHeadings
         }
 
         public static let words = CountOptions()
+
+        /// What the chip says it counts: the mode, or for a regex, the regex itself.
+        public var unit: String { mode == .regex ? (pattern.isEmpty ? "regex" : pattern) : mode.rawValue }
+
+        private enum CodingKeys: String, CodingKey {
+            case mode, whitespace, punctuation, widgets, blankLines, pattern, ignoreCase, ignoreCode, ignoreHeadings
+            /// Before modes, counting characters rather than words.
+            case characters
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            let d = CountOptions()
+            let old: Mode = try c.decodeIfPresent(Bool.self, forKey: .characters) == true ? .characters : .words
+            self.init(mode: try c.decodeIfPresent(Mode.self, forKey: .mode) ?? old,
+                      whitespace: try c.decodeIfPresent(Bool.self, forKey: .whitespace) ?? d.whitespace,
+                      punctuation: try c.decodeIfPresent(Bool.self, forKey: .punctuation) ?? d.punctuation,
+                      widgets: try c.decodeIfPresent(Bool.self, forKey: .widgets) ?? d.widgets,
+                      blankLines: try c.decodeIfPresent(Bool.self, forKey: .blankLines) ?? d.blankLines,
+                      pattern: try c.decodeIfPresent(String.self, forKey: .pattern) ?? d.pattern,
+                      ignoreCase: try c.decodeIfPresent(Bool.self, forKey: .ignoreCase) ?? d.ignoreCase,
+                      ignoreCode: try c.decodeIfPresent(Bool.self, forKey: .ignoreCode) ?? d.ignoreCode,
+                      ignoreHeadings: try c.decodeIfPresent(Bool.self, forKey: .ignoreHeadings) ?? d.ignoreHeadings)
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(mode, forKey: .mode)
+            try c.encode(whitespace, forKey: .whitespace)
+            try c.encode(punctuation, forKey: .punctuation)
+            try c.encode(widgets, forKey: .widgets)
+            try c.encode(blankLines, forKey: .blankLines)
+            try c.encode(pattern, forKey: .pattern)
+            try c.encode(ignoreCase, forKey: .ignoreCase)
+            try c.encode(ignoreCode, forKey: .ignoreCode)
+            try c.encode(ignoreHeadings, forKey: .ignoreHeadings)
+        }
     }
 
     /// How a `:math` shows its answers.
@@ -164,7 +235,7 @@ public struct NoteWidget: Codable, Equatable {
     public var location: Int
     public var kind: Kind
     public var direction: Direction
-    /// What a `:wc` counts; nil for words.
+    /// What a `:count` counts; nil for words.
     public var count: CountOptions?
     /// How a `:math` shows answers; nil for the defaults.
     public var math: MathOptions?
@@ -201,13 +272,13 @@ public struct NoteWidget: Codable, Equatable {
         return trimmed.allSatisfy { $0 == first }
     }
 
-    /// Reads a line like `:sum`, `:sum ↑` or `:wc up` back into a widget, and `---` into a rule.
+    /// Reads a line like `:sum`, `:sum ↑` or `:count up` back into a widget, and `---` into a rule.
     public static func parse(_ line: String) -> (Kind, Direction)? {
         if isMarkdownRule(line) { return (.hr, .down) }
         let parts = line.trimmingCharacters(in: .whitespaces).split(separator: " ", omittingEmptySubsequences: true)
         guard (1...2).contains(parts.count), parts[0].hasPrefix(":"),
               case let typed = String(parts[0].dropFirst()).lowercased(),
-              let kind = Kind(rawValue: typed) ?? Settings.shared.widgetName(forAlias: typed).flatMap(Kind.init(rawValue:))
+              let kind = Kind(rawValue: typed == "wc" ? "count" : typed) ?? Settings.shared.widgetName(forAlias: typed).flatMap(Kind.init(rawValue:))
         else { return nil }
         guard parts.count == 2 else { return (kind, .down) }
         switch parts[1].lowercased() {
@@ -249,7 +320,7 @@ enum WidgetColors {
 final class WidgetBlock: NSObject {
     let kind: NoteWidget.Kind
     var direction: NoteWidget.Direction
-    /// What a `:wc` counts.
+    /// What a `:count` counts.
     var count: NoteWidget.CountOptions
     /// How a `:math` shows answers.
     var math: NoteWidget.MathOptions
@@ -290,7 +361,7 @@ final class WidgetBlock: NSObject {
 
     func noteWidget(at location: Int) -> NoteWidget {
         NoteWidget(location: location, kind: kind, direction: direction,
-                   count: kind == .wc && count != .words ? count : nil,
+                   count: kind == .count && count != .words ? count : nil,
                    math: kind == .math && math != .init() ? math : nil,
                    paste: kind == .paste && paste != .init() ? paste : nil,
                    sum: kind == .sum && sum != .init() ? sum : nil)
@@ -367,11 +438,10 @@ final class WidgetCell: NSTextAttachmentCell {
         case .sum:
             s.append(NSAttributedString(string: "Σ  ", attributes: dim))
             s.append(NSAttributedString(string: block.value.isEmpty ? "0" : block.value, attributes: strong))
-        case .wc:
-            let count = block.value.isEmpty ? "0" : block.value
-            let unit = block.count.characters ? "character" : "word"
-            s.append(NSAttributedString(string: count, attributes: strong))
-            s.append(NSAttributedString(string: " " + unit + (count == "1" ? "" : "s"), attributes: dim))
+        case .count:
+            s.append(NSAttributedString(string: "Count  ", attributes: dim))
+            s.append(NSAttributedString(string: block.count.unit + "  ", attributes: [.font: font, .foregroundColor: NSColor.labelColor]))
+            s.append(NSAttributedString(string: block.value.isEmpty ? "0" : block.value, attributes: strong))
         case .math:
             s.append(NSAttributedString(string: "Math", attributes: dim))
         case .hr:
