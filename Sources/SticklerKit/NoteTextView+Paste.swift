@@ -268,7 +268,7 @@ extension NoteTextView {
         var para = own
         while true {
             switch block.direction.vertical {
-            case .down, .right:
+            case .down, .right, .both:
                 let next = NSMaxRange(para)
                 // Past the end of the note there's nothing left to overwrite, so a line is added.
                 guard next < ns.length else { return .insert }

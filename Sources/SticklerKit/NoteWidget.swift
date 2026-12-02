@@ -51,17 +51,21 @@ public struct NoteWidget: Codable, Equatable {
 
         /// Whether it looks up or down the note.
         public var hasDirection: Bool { ![.end, .hr, .numlist, .toc].contains(self) }
+
+        /// Which way it looks when first typed: both ways, except a `:paste`, which writes downwards.
+        public var defaultDirection: Direction { hasDirection && self != .paste ? .both : .down }
     }
 
-    /// Which way a widget looks. In a note's text only up and down mean anything; a `:paste`
-    /// in a table cell can point left or right too, stepping across the row.
+    /// Which way a widget looks. In a note's text only up and down (or both, for any widget
+    /// but a `:paste`) mean anything; a `:paste` in a table cell can point left or right too,
+    /// stepping across the row.
     public enum Direction: String, Codable {
-        case down, up, left, right
+        case down, up, left, right, both
 
-        /// Up or down, for a widget in a note's text: left counts as up, right as down.
+        /// Up or down, for a `:paste` in a note's text: left counts as up, right as down.
         public var vertical: Direction {
             switch self {
-            case .down, .right: return .down
+            case .down, .right, .both: return .down
             case .up, .left: return .up
             }
         }
@@ -74,17 +78,18 @@ public struct NoteWidget: Codable, Equatable {
             case .down: return .left
             case .left: return .up
             case .up: return .right
-            case .right: return .down
+            case .right, .both: return .down
             }
         }
 
-        /// As written after a widget's name for other apps (nothing for down), and as an arrow.
+        /// As written after a widget's name for other apps (nothing for its kind's default), and as an arrow.
         public var arrow: String {
             switch self {
             case .down: return "↓"
             case .up: return "↑"
             case .left: return "←"
             case .right: return "→"
+            case .both: return "↕"
             }
         }
 
@@ -94,6 +99,7 @@ public struct NoteWidget: Codable, Equatable {
             case .up: return "Up"
             case .left: return "Left"
             case .right: return "Right"
+            case .both: return "Up & Down"
             }
         }
     }
@@ -184,13 +190,27 @@ public struct NoteWidget: Codable, Equatable {
         }
     }
 
-    /// How a `:math` shows its answers.
+    /// How a `:math` shows its answers, and what it leaves out.
     public struct MathOptions: Codable, Equatable {
-        /// Answers that are fractions show as one too, with the decimal beside it: `3/4 (0.75)`.
+        /// Answers that are fractions show as one too, after the decimal: `3.25 (3 + 1/4)`.
         public var fractions: Bool
+        /// Fractions show as `13/4` rather than as a mixed number, `3 + 1/4`.
+        public var improper: Bool
+        /// Lines that are headings aren't worked out.
+        public var ignoreHeadings: Bool
 
-        public init(fractions: Bool = false) {
+        public init(fractions: Bool = false, improper: Bool = false, ignoreHeadings: Bool = true) {
             self.fractions = fractions
+            self.improper = improper
+            self.ignoreHeadings = ignoreHeadings
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            let d = MathOptions()
+            self.init(fractions: try c.decodeIfPresent(Bool.self, forKey: .fractions) ?? d.fractions,
+                      improper: try c.decodeIfPresent(Bool.self, forKey: .improper) ?? d.improper,
+                      ignoreHeadings: try c.decodeIfPresent(Bool.self, forKey: .ignoreHeadings) ?? d.ignoreHeadings)
         }
     }
 
@@ -204,12 +224,30 @@ public struct NoteWidget: Codable, Equatable {
         public var ignoreCode: Bool
         /// Numbers in double quotation marks are left out.
         public var ignoreQuotes: Bool
+        /// Numbers in headings are left out.
+        public var ignoreHeadings: Bool
+        /// Numbers hidden in collapsed sections are left out.
+        public var ignoreCollapsed: Bool
 
-        public init(endOfLine: Bool = false, ignoreTables: Bool = true, ignoreCode: Bool = true, ignoreQuotes: Bool = true) {
+        public init(endOfLine: Bool = false, ignoreTables: Bool = true, ignoreCode: Bool = true, ignoreQuotes: Bool = true,
+                    ignoreHeadings: Bool = false, ignoreCollapsed: Bool = false) {
             self.endOfLine = endOfLine
             self.ignoreTables = ignoreTables
             self.ignoreCode = ignoreCode
             self.ignoreQuotes = ignoreQuotes
+            self.ignoreHeadings = ignoreHeadings
+            self.ignoreCollapsed = ignoreCollapsed
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            let d = SumOptions()
+            self.init(endOfLine: try c.decodeIfPresent(Bool.self, forKey: .endOfLine) ?? d.endOfLine,
+                      ignoreTables: try c.decodeIfPresent(Bool.self, forKey: .ignoreTables) ?? d.ignoreTables,
+                      ignoreCode: try c.decodeIfPresent(Bool.self, forKey: .ignoreCode) ?? d.ignoreCode,
+                      ignoreQuotes: try c.decodeIfPresent(Bool.self, forKey: .ignoreQuotes) ?? d.ignoreQuotes,
+                      ignoreHeadings: try c.decodeIfPresent(Bool.self, forKey: .ignoreHeadings) ?? d.ignoreHeadings,
+                      ignoreCollapsed: try c.decodeIfPresent(Bool.self, forKey: .ignoreCollapsed) ?? d.ignoreCollapsed)
         }
     }
 
@@ -252,23 +290,23 @@ public struct NoteWidget: Codable, Equatable {
     /// Where a `:numlist` item's count comes from and how it looks; nil for the defaults.
     public var numlist: NumlistOptions?
 
-    public init(location: Int, kind: Kind, direction: Direction = .down, count: CountOptions? = nil,
+    public init(location: Int, kind: Kind, direction: Direction? = nil, count: CountOptions? = nil,
                 math: MathOptions? = nil, paste: PasteOptions? = nil, numlist: NumlistOptions? = nil, sum: SumOptions? = nil) {
         self.sum = sum
         self.location = location
         self.kind = kind
-        self.direction = direction
+        self.direction = direction ?? kind.defaultDirection
         self.count = count
         self.math = math
         self.paste = paste
         self.numlist = numlist
     }
 
-    /// The widget as text, for other apps: `:sum`, or `:sum ↑` when it looks up. A rule is
+    /// The widget as text, for other apps: `:sum`, or `:sum ↑` when it looks only up. A rule is
     /// Markdown's `---`.
     public var text: String {
         if kind == .hr { return "---" }
-        return ":" + kind.name + (kind.hasDirection && direction != .down ? " " + direction.arrow : "")
+        return ":" + kind.name + (kind.hasDirection && direction != kind.defaultDirection ? " " + direction.arrow : "")
     }
 
     /// Whether `line` is a Markdown horizontal rule: three or more `-`, `*` or `_` and nothing else.
@@ -286,8 +324,9 @@ public struct NoteWidget: Codable, Equatable {
               case let typed = String(parts[0].dropFirst()).lowercased(),
               let kind = Kind(rawValue: typed == "wc" ? "count" : typed) ?? Settings.shared.widgetName(forAlias: typed).flatMap(Kind.init(rawValue:))
         else { return nil }
-        guard parts.count == 2 else { return (kind, .down) }
+        guard parts.count == 2 else { return (kind, kind.defaultDirection) }
         switch parts[1].lowercased() {
+        case "↕", "both": return kind.defaultDirection == .both ? (kind, .both) : nil
         case "↑", "up": return kind.hasDirection ? (kind, .up) : nil
         case "↓", "down": return (kind, .down)
         // Only a `:paste` (in a table cell) looks sideways.
@@ -349,11 +388,11 @@ final class WidgetBlock: NSObject {
         var location: Int
     }
 
-    init(kind: NoteWidget.Kind, direction: NoteWidget.Direction = .down,
+    init(kind: NoteWidget.Kind, direction: NoteWidget.Direction? = nil,
          count: NoteWidget.CountOptions = .words, math: NoteWidget.MathOptions = .init(),
          paste: NoteWidget.PasteOptions = .init()) {
         self.kind = kind
-        self.direction = direction
+        self.direction = direction ?? kind.defaultDirection
         self.count = count
         self.math = math
         self.paste = paste
@@ -702,7 +741,7 @@ final class WidgetCell: NSTextAttachmentCell {
     }
 
     static func drawArrow(_ direction: NoteWidget.Direction, in rect: NSRect) {
-        let name = "arrow." + direction.rawValue
+        let name = direction == .both ? "arrow.up.and.down" : "arrow." + direction.rawValue
         guard let symbol = NSImage(systemSymbolName: name, accessibilityDescription: direction.title)?
             .withSymbolConfiguration(.init(pointSize: rect.height * 0.8, weight: .semibold)) else { return }
         let tinted = NSImage(size: rect.size, flipped: false) { r in

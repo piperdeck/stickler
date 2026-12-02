@@ -19,7 +19,9 @@ extension Editor {
 /// The widget engine on its own: sightlines, sums, word counts and math.
 @MainActor
 struct WidgetEngineTests {
-    private func widgets(_ text: String) -> (NSString, [WidgetEngine.Widget]) {
+    private func widgets(_ text: String) -> (NSString, [WidgetEngine.Widget]) { Self.widgets(text) }
+
+    static func widgets(_ text: String) -> (NSString, [WidgetEngine.Widget]) {
         let s = NSMutableAttributedString(string: text)
         NoteDocument.makeWidgets(in: s)
         let found = NoteDocument.widgets(in: s).map {
@@ -35,7 +37,7 @@ struct WidgetEngineTests {
     }
 
     func sumLooksDownToEnd() {
-        let (s, found) = widgets("above 100\n:sum\n1\n2.5\n:end\n1000")
+        let (s, found) = widgets("above 100\n:sum ↓\n1\n2.5\n:end\n1000")
         let results = WidgetEngine.evaluate(s, widgets: found)
         expect(results.values[found[0].location] == "3.5")
         expect(results.highlights.count == 2)
@@ -49,7 +51,7 @@ struct WidgetEngineTests {
     }
 
     func numbersKnowWhichSumsSawThem() {
-        let (s, found) = widgets("5\n:sum ↑\n:sum\n7\n:sum ↑")
+        let (s, found) = widgets("5\n:sum ↑\n:sum ↓\n7\n:sum ↑")
         let results = WidgetEngine.evaluate(s, widgets: found)
         let sums = found.map(\.location)
         expect(results.values[found[2].location] == "12")
@@ -197,12 +199,14 @@ struct WidgetEngineTests {
         expect(Numbers.fraction(2) == nil)
         expect(Numbers.fraction(.pi) == nil)
         expect(Numbers.fraction(2.0.squareRoot()) == nil)
-        let (s, found) = widgets(":math\n3 / 4 =\n1/3 + 1/6 =\n6 / 3 =\nsqrt(2) =")
+        let (s, found) = widgets(":math\n3 / 4 =\n1/3 + 1/6 =\n6 / 3 =\nsqrt(2) =\n3 + 1/4 =\n0 - 7/3 =")
         var withFractions = found
         withFractions[0].math = .init(fractions: true)
-        expect(WidgetEngine.evaluate(s, widgets: found).answers.map(\.text) == ["0.75", "0.5", "2", "1.4142135624"])
-        expect(WidgetEngine.evaluate(s, widgets: withFractions).answers.map(\.text)
-               == ["3/4 (0.75)", "1/2 (0.5)", "2", "1.4142135624"])
+        expect(WidgetEngine.evaluate(s, widgets: found).answers.map(\.text).prefix(5) == ["0.75", "0.5", "2", "1.4142135624", "3.25"])
+        let texts = WidgetEngine.evaluate(s, widgets: withFractions).answers.map(\.text)
+        expect(texts.prefix(5) == ["0.75 (3/4)", "0.5 (1/2)", "2", "1.4142135624", "3.25 (3 + 1/4)"] && texts[5].hasSuffix(" (-2 - 1/3)"))
+        withFractions[0].math = .init(fractions: true, improper: true)
+        expect(WidgetEngine.evaluate(s, widgets: withFractions).answers.map(\.text)[4] == "3.25 (13/4)")
     }
 }
 
@@ -307,7 +311,7 @@ struct WidgetEditorTests {
 
     func hoveringASumHighlightsItsNumbers() {
         let e = Editor()
-        e.loadWithWidgets(":sum\n1\n:sum\n2")
+        e.loadWithWidgets(":sum ↓\n1\n:sum ↓\n2")
         expect(e.widgetValues == ["3", "2"])
         let lm = e.view.noteLayoutManager
         expect(lm.hoveredSum == nil)
@@ -323,16 +327,20 @@ struct WidgetEditorTests {
         expect(lm.hoveredSum == nil)
     }
 
-    func arrowFlipsDirection() {
+    func arrowSetsDirection() {
         let e = Editor()
-        e.loadWithWidgets("5\n:sum\n7")
-        expect(e.widgetValues == ["7"])
-        e.event { e.view.toggleWidgetDirection(at: 2) }
-        expect(e.widget(at: 2)?.direction == .up)
-        expect(e.widgetValues == ["5"])
+        // A new widget looks both ways, up to an `:end`.
+        e.loadWithWidgets("1\n:end\n5\n:sum\n7")
+        expect(e.widget(at: 6)?.direction == .both && e.widget(at: 6)?.value == "12")
+        e.event { e.view.setWidgetDirection(.up, at: 6) }
+        expect(e.widget(at: 6)?.direction == .up && e.widget(at: 6)?.value == "5")
+        e.event { e.view.setWidgetDirection(.down, at: 6) }
+        expect(e.widget(at: 6)?.value == "7")
         e.undo.undo()
-        expect(e.widget(at: 2)?.direction == .down)
-        expect(e.widgetValues == ["7"])
+        expect(e.widget(at: 6)?.direction == .up && e.widget(at: 6)?.value == "5")
+        // Written out, only a direction other than the default shows.
+        expect(NoteWidget(location: 0, kind: .sum).text == ":sum" && NoteWidget(location: 0, kind: .sum, direction: .down).text == ":sum ↓")
+        expect(NoteWidget.parse(":count ↕")! == (.count, .both) && NoteWidget.parse(":paste ↕") == nil && NoteWidget.parse(":paste")! == (.paste, .down))
     }
 
     func wordCountCanCountCharacters() {
@@ -411,7 +419,7 @@ struct WidgetEditorTests {
         var shown: NoteWidget.CountOptions?
         var change: ((NoteWidget.CountOptions) -> Void)?
         let saved = NoteTextView.presentCountOptions
-        NoteTextView.presentCountOptions = { _, options, _, onChange in shown = options; change = onChange }
+        NoteTextView.presentCountOptions = { _, options, _, _, onChange, _ in shown = options; change = onChange }
         defer { NoteTextView.presentCountOptions = saved }
         e.view.layoutManager?.ensureLayout(for: e.view.textContainer!)
         let hit = try require(e.view.widgetChip(at: NSPoint(x: e.view.textContainerOrigin.x + 6, y: e.view.rect(forCharacterAt: 0).midY)))
@@ -427,8 +435,12 @@ struct WidgetEditorTests {
         e.loadWithWidgets(":sum\n3 apples 2\n\"5\"")
         var shown: NoteWidget.SumOptions?
         var change: ((NoteWidget.SumOptions) -> Void)?
+        var turn: ((NoteWidget.Direction) -> Void)?
         let saved = NoteTextView.presentSumOptions
-        NoteTextView.presentSumOptions = { _, options, _, onChange in shown = options; change = onChange }
+        NoteTextView.presentSumOptions = { _, options, direction, _, onChange, onDirection in
+            expect(direction == .both)
+            shown = options; change = onChange; turn = onDirection
+        }
         defer { NoteTextView.presentSumOptions = saved }
         e.view.layoutManager?.ensureLayout(for: e.view.textContainer!)
         let hit = try require(e.view.widgetChip(at: NSPoint(x: e.view.textContainerOrigin.x + 6, y: e.view.rect(forCharacterAt: 0).midY)))
@@ -442,6 +454,30 @@ struct WidgetEditorTests {
         expect(NoteDocument.widgets(in: e.view.textStorage!).first?.sum == .init(endOfLine: true, ignoreQuotes: false))
         e.undo.undo()
         expect(e.widgetValues == ["5"])
+        // Its arrow opens the same options, where it can be pointed another way.
+        let arrow = try require(e.view.optionsChip(at: NSPoint(x: hit.rect.maxX - 4, y: hit.rect.midY)))
+        expect(arrow.index == chip.index && e.view.widgetArrow(at: NSPoint(x: hit.rect.maxX - 4, y: hit.rect.midY)) == nil)
+        e.event { turn?(.up) }
+        expect(e.widget(at: chip.index)?.direction == .up && e.widgetValues == ["0"])
+    }
+
+    func sumsAndMathCanIgnoreHeadings() {
+        let (s, found) = WidgetEngineTests.widgets(":sum\n# 5 =\n3")
+        expect(WidgetEngine.evaluate(s, widgets: found).values[found[0].location] == "8")
+        var sum = found
+        sum[0].sum = .init(ignoreHeadings: true)
+        expect(WidgetEngine.evaluate(s, widgets: sum).values[found[0].location] == "3")
+        // Math leaves headings alone unless told not to.
+        let (m, maths) = WidgetEngineTests.widgets(":math\n# 1 + 1 =\n2 + 2 =")
+        expect(WidgetEngine.evaluate(m, widgets: maths).answers.map(\.text) == ["4"])
+        var all = maths
+        all[0].math = .init(ignoreHeadings: false)
+        expect(WidgetEngine.evaluate(m, widgets: all).answers.map(\.text) == ["2", "4"])
+        // Old saved options get the new ones' defaults.
+        let old = try? JSONDecoder().decode(NoteWidget.MathOptions.self, from: Data(#"{"fractions":true}"#.utf8))
+        expect(old == .init(fractions: true))
+        let oldSum = try? JSONDecoder().decode(NoteWidget.SumOptions.self, from: Data(#"{"endOfLine":true,"ignoreTables":false,"ignoreCode":true,"ignoreQuotes":true}"#.utf8))
+        expect(oldSum == .init(endOfLine: true, ignoreTables: false))
     }
 
     func sumsFollowTablesTheyLookIn() throws {
@@ -465,7 +501,7 @@ struct WidgetEditorTests {
         var shown: NoteWidget.MathOptions?
         var change: ((NoteWidget.MathOptions) -> Void)?
         let saved = NoteTextView.presentMathOptions
-        NoteTextView.presentMathOptions = { _, options, _, onChange in shown = options; change = onChange }
+        NoteTextView.presentMathOptions = { _, options, _, _, onChange, _ in shown = options; change = onChange }
         defer { NoteTextView.presentMathOptions = saved }
         e.view.layoutManager?.ensureLayout(for: e.view.textContainer!)
         let hit = try require(e.view.widgetChip(at: NSPoint(x: e.view.textContainerOrigin.x + 6, y: e.view.rect(forCharacterAt: 0).midY)))
@@ -475,7 +511,7 @@ struct WidgetEditorTests {
         expect(shown == NoteWidget.MathOptions())
         let end = (e.text as NSString).length - 1
         e.event { change?(.init(fractions: true)) }
-        expect(e.attribute(.stMathAnswer, at: end) as? String == "1/4 (0.25)")
+        expect(e.attribute(.stMathAnswer, at: end) as? String == "0.25 (1/4)")
         expect(NoteDocument.widgets(in: e.view.textStorage!).first?.math == .init(fractions: true))
         e.undo.undo()
         expect(e.attribute(.stMathAnswer, at: end) as? String == "0.25")
@@ -589,7 +625,7 @@ struct WidgetEditorTests {
     func systemMathResultsOffInMathAreas() {
         guard #available(macOS 15.0, *) else { return }
         let e = Editor()
-        e.loadWithWidgets("1 + 1\n:math\n2 + 2\n:end\n3 + 3")
+        e.loadWithWidgets("1 + 1\n:math ↓\n2 + 2\n:end\n3 + 3")
         let s = e.text as NSString
         e.select(s.range(of: "1 + 1").location + 2)
         expect(e.view.mathExpressionCompletionType == .default)
@@ -601,7 +637,7 @@ struct WidgetEditorTests {
 
     func variablesOnlyFromEarlierLinesOfTheArea() {
         let e = Editor()
-        e.loadWithWidgets("total := 3\n:math\nx := 1\n")
+        e.loadWithWidgets("total := 3\n:math ↓\nx := 1\n")
         e.select((e.text as NSString).length)
         e.type("to")
         expect(e.view.variableCompletion == nil)
@@ -680,13 +716,14 @@ let widgetChecks: [(String, () throws -> Void)] = [
     ("WidgetEditorTests.escapeDismissesUntilLineChanges", { WidgetEditorTests().escapeDismissesUntilLineChanges() }),
     ("WidgetEditorTests.sumUpdatesAsYouType", { WidgetEditorTests().sumUpdatesAsYouType() }),
     ("WidgetEditorTests.hoveringASumHighlightsItsNumbers", { WidgetEditorTests().hoveringASumHighlightsItsNumbers() }),
-    ("WidgetEditorTests.arrowFlipsDirection", { WidgetEditorTests().arrowFlipsDirection() }),
+    ("WidgetEditorTests.arrowSetsDirection", { WidgetEditorTests().arrowSetsDirection() }),
     ("WidgetEditorTests.wordCountCanCountCharacters", { WidgetEditorTests().wordCountCanCountCharacters() }),
     ("WidgetEditorTests.countsReachIntoTablesNotWidgets", { WidgetEditorTests().countsReachIntoTablesNotWidgets() }),
     ("WidgetEditorTests.countInEditorSeesTableCells", { WidgetEditorTests().countInEditorSeesTableCells() }),
     ("WidgetEditorTests.countModes", { try WidgetEditorTests().countModes() }),
     ("WidgetEditorTests.clickingAWordCountOpensItsOptions", { try WidgetEditorTests().clickingAWordCountOpensItsOptions() }),
     ("WidgetEditorTests.clickingASumOpensItsOptions", { try WidgetEditorTests().clickingASumOpensItsOptions() }),
+    ("WidgetEditorTests.sumsAndMathCanIgnoreHeadings", { WidgetEditorTests().sumsAndMathCanIgnoreHeadings() }),
     ("WidgetEditorTests.sumsFollowTablesTheyLookIn", { try WidgetEditorTests().sumsFollowTablesTheyLookIn() }),
     ("WidgetEditorTests.clickingMathOpensItsOptions", { try WidgetEditorTests().clickingMathOpensItsOptions() }),
     ("WidgetEditorTests.answersTakeRoomInTheLine", { try WidgetEditorTests().answersTakeRoomInTheLine() }),

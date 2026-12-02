@@ -106,7 +106,9 @@ enum WidgetEngine {
                 var numbers: [Numbers.Found] = []
                 for para in s.paragraphs(in: range) {
                     if options.ignoreCode, codeBlocks.contains(where: { NSLocationInRange(para.location, $0) }) { continue }
+                    if options.ignoreCollapsed, folded.contains(where: { NSLocationInRange(para.location, $0) }) { continue }
                     let prefix = LineParser.parse(s, paragraphRange: para)
+                    if options.ignoreHeadings, HeadingParser.marksRange(s, prefix) != nil { continue }
                     // A math answer is a number at the end of its line, like any other.
                     let answer = answered.first { NSLocationInRange($0.location, para) }
                     var found = sumNumbers(in: s, line: prefix.contentRange, options: options, endsWithNumber: answer != nil)
@@ -122,7 +124,8 @@ enum WidgetEngine {
                 }
                 // Tables' cells, when the sum looks in them.
                 if !options.ignoreTables {
-                    for (location, rows) in tables where NSLocationInRange(location, range) {
+                    for (location, rows) in tables where NSLocationInRange(location, range)
+                        && !(options.ignoreCollapsed && folded.contains { NSLocationInRange(location, $0) }) {
                         for (r, row) in rows.enumerated() {
                             for (c, cell) in row.enumerated() {
                                 let text = cell as NSString
@@ -211,11 +214,16 @@ enum WidgetEngine {
     }
 
     /// The text a widget can see: whole paragraphs, from beside it to the end of the note or
-    /// the nearest `:end` in its direction.
+    /// the nearest `:end` in its direction. Looking both ways, its own line is in the middle.
     static func sightline(of widget: Widget, ends: [Int], in s: NSString) -> NSRange {
         let own = s.paragraphRange(for: NSRange(location: widget.location, length: 0))
+        if widget.direction == .both {
+            var up = widget, down = widget
+            (up.direction, down.direction) = (.up, .down)
+            return NSUnionRange(sightline(of: up, ends: ends, in: s), sightline(of: down, ends: ends, in: s))
+        }
         switch widget.direction.vertical {
-        case .down, .right:
+        case .down, .right, .both:
             let start = NSMaxRange(own)
             let stop = ends.first { $0 > widget.location }
                 .map { s.paragraphRange(for: NSRange(location: $0, length: 0)).location } ?? s.length
@@ -515,6 +523,7 @@ enum MathArea {
         for para in s.paragraphs(in: range) {
             let prefix = LineParser.parse(s, paragraphRange: para)
             guard !prefix.isContentEmpty else { continue }
+            if options.ignoreHeadings, HeadingParser.marksRange(s, prefix) != nil { continue }
             let placeholders = placeholderRanges(s, in: prefix.contentRange)
             result.terms += placeholders.map { WidgetEngine.Term(range: $0, isPlaceholder: true) }
             let line = MathLine(s, prefix)
@@ -585,11 +594,13 @@ enum MathArea {
     }
 
     /// How an answer is shown: in full, in scientific notation when it's too big or too small
-    /// for that to say anything, and with its fraction first when asked for and there is one.
+    /// for that to say anything, and with its fraction after it when asked for and there is one:
+    /// `3.25 (3 + 1/4)` (`-2 - 1/3` below zero), or `3.25 (13/4)` as an improper fraction.
     static func answer(_ value: Double, options: NoteWidget.MathOptions) -> String {
         let decimal = Numbers.formatAnswer(value)
         guard options.fractions, let (n, d) = Numbers.fraction(value) else { return decimal }
-        return "\(n)/\(d) (\(decimal))"
+        guard !options.improper, Swift.abs(n) > d else { return "\(decimal) (\(n)/\(d))" }
+        return "\(decimal) (\(n / d) \(n < 0 ? "-" : "+") \(Swift.abs(n % d))/\(d))"
     }
 }
 

@@ -269,6 +269,8 @@ extension NoteTextView {
         guard let hit = attachment(WidgetAttachment.self, at: point),
               let cell = hit.attachment.attachmentCell as? WidgetCell else { return nil }
         let line = hit.rect
+        // Other widgets' arrows open their options, direction and all, like the rest of the chip.
+        guard hit.attachment.block.kind == .paste else { return nil }
         let size = noteLayoutManager.attachmentSize(forGlyphAt: hit.glyph)
         let font = WidgetCell.font(at: hit.index, in: noteLayoutManager)
         let chip = NSRect(x: line.minX, y: line.minY, width: size.width, height: line.height)
@@ -336,25 +338,27 @@ extension NoteTextView {
         guard index < ownedStorage.length,
               let attachment = ownedStorage.attribute(.attachment, at: index, effectiveRange: nil) as? WidgetAttachment
         else { return }
+        let onDirection: (NoteWidget.Direction) -> Void = { [weak self] in self?.setWidgetDirection($0, at: index) }
         switch attachment.block.kind {
         case .count: showCountOptions(at: index, rect: rect)
         case .math:
-            Self.presentMathOptions(self, attachment.block.math, rect) { [weak self] options in
+            Self.presentMathOptions(self, attachment.block.math, attachment.block.direction, rect, { [weak self] options in
                 self?.setMathOptions(options, forWidgetAt: index)
-            }
+            }, onDirection)
         case .paste: showPasteOptions(at: index, rect: rect)
         case .sum:
-            Self.presentSumOptions(self, attachment.block.sum, rect) { [weak self] options in
+            Self.presentSumOptions(self, attachment.block.sum, attachment.block.direction, rect, { [weak self] options in
                 self?.setSumOptions(options, forWidgetAt: index)
-            }
+            }, onDirection)
         default: break
         }
     }
 
     /// Shows the sum options popover. Checks swap it out so no popover appears.
-    nonisolated(unsafe) static var presentSumOptions: (NoteTextView, NoteWidget.SumOptions, NSRect,
-                                                       @escaping (NoteWidget.SumOptions) -> Void) -> Void = { view, options, rect, change in
-        SumOptionsEditor.show(options, relativeTo: rect, of: view, onChange: change)
+    nonisolated(unsafe) static var presentSumOptions: (NoteTextView, NoteWidget.SumOptions, NoteWidget.Direction, NSRect,
+                                                       @escaping (NoteWidget.SumOptions) -> Void,
+                                                       @escaping (NoteWidget.Direction) -> Void) -> Void = { view, options, direction, rect, change, turn in
+        SumOptionsEditor(options: options, direction: direction, onChange: change, onDirection: turn).showInPopover(relativeTo: rect, of: view)
     }
 
     /// Changes what the `:sum` at `index` adds up, as one undoable step.
@@ -367,9 +371,10 @@ extension NoteTextView {
     }
 
     /// Shows the math options popover. Checks swap it out so no popover appears.
-    nonisolated(unsafe) static var presentMathOptions: (NoteTextView, NoteWidget.MathOptions, NSRect,
-                                                        @escaping (NoteWidget.MathOptions) -> Void) -> Void = { view, options, rect, change in
-        MathOptionsEditor.show(options, relativeTo: rect, of: view, onChange: change)
+    nonisolated(unsafe) static var presentMathOptions: (NoteTextView, NoteWidget.MathOptions, NoteWidget.Direction, NSRect,
+                                                        @escaping (NoteWidget.MathOptions) -> Void,
+                                                        @escaping (NoteWidget.Direction) -> Void) -> Void = { view, options, direction, rect, change, turn in
+        MathOptionsEditor(options: options, direction: direction, onChange: change, onDirection: turn).showInPopover(relativeTo: rect, of: view)
     }
 
     /// Changes how the `:math` at `index` shows answers, as one undoable step.
@@ -385,15 +390,16 @@ extension NoteTextView {
     func showCountOptions(at index: Int, rect: NSRect) {
         guard let attachment = ownedStorage.attribute(.attachment, at: index, effectiveRange: nil) as? WidgetAttachment
         else { return }
-        Self.presentCountOptions(self, attachment.block.count, rect) { [weak self] options in
+        Self.presentCountOptions(self, attachment.block.count, attachment.block.direction, rect, { [weak self] options in
             self?.setCountOptions(options, forWidgetAt: index)
-        }
+        }, { [weak self] in self?.setWidgetDirection($0, at: index) })
     }
 
     /// Shows the count options popover. Checks swap it out so no popover appears.
-    nonisolated(unsafe) static var presentCountOptions: (NoteTextView, NoteWidget.CountOptions, NSRect,
-                                                         @escaping (NoteWidget.CountOptions) -> Void) -> Void = { view, options, rect, change in
-        CountOptionsEditor.show(options, relativeTo: rect, of: view, onChange: change)
+    nonisolated(unsafe) static var presentCountOptions: (NoteTextView, NoteWidget.CountOptions, NoteWidget.Direction, NSRect,
+                                                         @escaping (NoteWidget.CountOptions) -> Void,
+                                                         @escaping (NoteWidget.Direction) -> Void) -> Void = { view, options, direction, rect, change, turn in
+        CountOptionsEditor(options: options, direction: direction, onChange: change, onDirection: turn).showInPopover(relativeTo: rect, of: view)
     }
 
     /// Changes what the `:count` at `index` counts, as one undoable step.
@@ -405,13 +411,18 @@ extension NoteTextView {
         }
     }
 
-    /// Points the widget at `index` the other way, as one undoable step.
+    /// A `:paste`'s arrow click: it turns the other way.
     func toggleWidgetDirection(at index: Int) {
         guard index < ownedStorage.length,
               let old = ownedStorage.attribute(.attachment, at: index, effectiveRange: nil) as? WidgetAttachment else { return }
-        replaceWidget(at: index, actionName: old.block.direction.vertical == .down ? "Look Up" : "Look Down") { block in
-            guard block.kind.hasDirection else { return false }
-            block.direction = block.direction.flipped
+        setWidgetDirection(old.block.direction.flipped, at: index)
+    }
+
+    /// Points the widget at `index` `direction`'s way, as one undoable step.
+    func setWidgetDirection(_ direction: NoteWidget.Direction, at index: Int) {
+        replaceWidget(at: index, actionName: "Look " + direction.title) { block in
+            guard block.kind.hasDirection, block.direction != direction else { return false }
+            block.direction = direction
             return true
         }
     }
@@ -941,11 +952,30 @@ extension NoteTextView: CompletionMenuHost {
 
 // MARK: - What a count counts
 
+/// Which way a `:count`, `:sum` or `:math` looks, at the top of its options: Up & Down, Up or Down.
+final class DirectionPopUp: NSPopUpButton {
+    static let choices: [NoteWidget.Direction] = [.both, .up, .down]
+    private var onChange: (NoteWidget.Direction) -> Void = { _ in }
+
+    convenience init(_ direction: NoteWidget.Direction, onChange: @escaping (NoteWidget.Direction) -> Void) {
+        self.init(frame: .zero, pullsDown: false)
+        self.onChange = onChange
+        addItems(withTitles: Self.choices.map { $0.arrow + "  " + $0.title })
+        selectItem(at: Self.choices.firstIndex(of: direction) ?? 0)
+        toolTip = "Which way it looks, to the nearest :end"
+        target = self
+        action = #selector(chose(_:))
+    }
+
+    @objc private func chose(_ sender: Any?) { onChange(Self.choices[max(0, indexOfSelectedItem)]) }
+}
+
 /// The popover for a `:count`: what it counts, picked from a menu, then the options for that
 /// mode, then the ones every mode has. Changes apply as they're made; a regex once it's entered.
 final class CountOptionsEditor: NSViewController {
     private var options: NoteWidget.CountOptions
     private let onChange: (NoteWidget.CountOptions) -> Void
+    private let direction: DirectionPopUp
     private let mode = NSPopUpButton(frame: .zero, pullsDown: false)
     private let whitespace = NSButton(checkboxWithTitle: "Include spaces", target: nil, action: nil)
     private let punctuation = NSButton(checkboxWithTitle: "Include punctuation and symbols", target: nil, action: nil)
@@ -960,19 +990,15 @@ final class CountOptionsEditor: NSViewController {
 
     static let cheatSheetURL = URL(string: "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Regular_expressions/Cheatsheet")!
 
-    init(options: NoteWidget.CountOptions, onChange: @escaping (NoteWidget.CountOptions) -> Void) {
+    init(options: NoteWidget.CountOptions, direction: NoteWidget.Direction = .both,
+         onChange: @escaping (NoteWidget.CountOptions) -> Void, onDirection: @escaping (NoteWidget.Direction) -> Void = { _ in }) {
         self.options = options
         self.onChange = onChange
+        self.direction = DirectionPopUp(direction, onChange: onDirection)
         super.init(nibName: nil, bundle: nil)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    static func show(_ options: NoteWidget.CountOptions, relativeTo rect: NSRect, of view: NSView,
-                     onChange: @escaping (NoteWidget.CountOptions) -> Void) {
-        let editor = CountOptionsEditor(options: options, onChange: onChange)
-        editor.showInPopover(relativeTo: rect, of: view)
-    }
 
     override func loadView() {
         mode.addItems(withTitles: NoteWidget.CountOptions.Mode.allCases.map(\.title))
@@ -993,13 +1019,15 @@ final class CountOptionsEditor: NSViewController {
         cheatSheet.action = #selector(openCheatSheet(_:))
         cheatSheet.toolTip = Self.cheatSheetURL.absoluteString
 
-        let views: [NSView] = [mode, pattern, cheatSheet, whitespace, punctuation, blankLines, ignoreCase,
+        let top = NSStackView(views: [mode, direction])
+        top.spacing = 8
+        let views: [NSView] = [top, pattern, cheatSheet, whitespace, punctuation, blankLines, ignoreCase,
                                ignoreHeadings, ignoreCode, ignoreCollapsed, ignoreTables]
         let (container, stack) = Self.popoverContent(views, spacing: 6)
-        stack.setCustomSpacing(12, after: mode)
+        stack.setCustomSpacing(12, after: top)
         stack.setCustomSpacing(10, after: cheatSheet)
         NSLayoutConstraint.activate([
-            mode.widthAnchor.constraint(greaterThanOrEqualToConstant: 200),
+            mode.widthAnchor.constraint(greaterThanOrEqualToConstant: 120),
             pattern.widthAnchor.constraint(equalToConstant: 240),
         ])
         view = container
@@ -1056,25 +1084,25 @@ final class CountOptionsEditor: NSViewController {
 final class SumOptionsEditor: NSViewController {
     private var options: NoteWidget.SumOptions
     private let onChange: (NoteWidget.SumOptions) -> Void
+    private let direction: DirectionPopUp
     private let endOfLine = NSButton(radioButtonWithTitle: "End of line", target: nil, action: nil)
     private let everything = NSButton(radioButtonWithTitle: "Everything", target: nil, action: nil)
-    private let tables = NSButton(checkboxWithTitle: "Ignore numbers in tables", target: nil, action: nil)
-    private let code = NSButton(checkboxWithTitle: "Ignore numbers in backticks", target: nil, action: nil)
-    private let quotes = NSButton(checkboxWithTitle: "Ignore numbers in quotation marks", target: nil, action: nil)
+    // Worded as a count's are.
+    private let headings = NSButton(checkboxWithTitle: "Ignore headings", target: nil, action: nil)
+    private let code = NSButton(checkboxWithTitle: "Ignore code", target: nil, action: nil)
+    private let collapsed = NSButton(checkboxWithTitle: "Ignore collapsed sections", target: nil, action: nil)
+    private let tables = NSButton(checkboxWithTitle: "Ignore tables", target: nil, action: nil)
+    private let quotes = NSButton(checkboxWithTitle: "Ignore quoted text", target: nil, action: nil)
 
-    init(options: NoteWidget.SumOptions, onChange: @escaping (NoteWidget.SumOptions) -> Void) {
+    init(options: NoteWidget.SumOptions, direction: NoteWidget.Direction = .both,
+         onChange: @escaping (NoteWidget.SumOptions) -> Void, onDirection: @escaping (NoteWidget.Direction) -> Void = { _ in }) {
         self.options = options
         self.onChange = onChange
+        self.direction = DirectionPopUp(direction, onChange: onDirection)
         super.init(nibName: nil, bundle: nil)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    static func show(_ options: NoteWidget.SumOptions, relativeTo rect: NSRect, of view: NSView,
-                     onChange: @escaping (NoteWidget.SumOptions) -> Void) {
-        let editor = SumOptionsEditor(options: options, onChange: onChange)
-        editor.showInPopover(relativeTo: rect, of: view)
-    }
 
     private func detail(_ text: String) -> NSTextField {
         let label = NSTextField(wrappingLabelWithString: text)
@@ -1085,10 +1113,12 @@ final class SumOptionsEditor: NSViewController {
     }
 
     override func loadView() {
-        for control in [endOfLine, everything, tables, code, quotes] {
+        for control in [endOfLine, everything, headings, code, collapsed, tables, quotes] {
             control.target = self
             control.action = #selector(changed(_:))
         }
+        code.toolTip = "Leaves out numbers in backticks and code blocks"
+        quotes.toolTip = "Leaves out numbers in double quotation marks"
         let endDetail = detail("Only a number that ends its line")
         let everythingDetail = detail("Every number anywhere in a line")
         let modes = NSStackView(views: [endOfLine, endDetail, everything, everythingDetail])
@@ -1096,11 +1126,11 @@ final class SumOptionsEditor: NSViewController {
         modes.alignment = .leading
         modes.spacing = 3
         modes.setCustomSpacing(10, after: endDetail)
-        let ignores = NSStackView(views: [tables, code, quotes])
+        let ignores = NSStackView(views: [headings, code, collapsed, tables, quotes])
         ignores.orientation = .vertical
         ignores.alignment = .leading
         ignores.spacing = 6
-        let (container, _) = Self.popoverContent([modes, ignores], spacing: 14)
+        let (container, _) = Self.popoverContent([direction, modes, ignores], spacing: 14)
         for label in [endDetail, everythingDetail] {
             label.leadingAnchor.constraint(equalTo: modes.leadingAnchor, constant: 20).isActive = true
         }
@@ -1114,62 +1144,81 @@ final class SumOptionsEditor: NSViewController {
     private func refresh() {
         endOfLine.state = options.endOfLine ? .on : .off
         everything.state = options.endOfLine ? .off : .on
-        tables.state = options.ignoreTables ? .on : .off
-        code.state = options.ignoreCode ? .on : .off
-        quotes.state = options.ignoreQuotes ? .on : .off
+        for (box, on) in [(headings, options.ignoreHeadings), (code, options.ignoreCode), (collapsed, options.ignoreCollapsed),
+                          (tables, options.ignoreTables), (quotes, options.ignoreQuotes)] {
+            box.state = on ? .on : .off
+        }
     }
 
     @objc private func changed(_ sender: Any?) {
         if sender as? NSButton === endOfLine { options.endOfLine = true }
         if sender as? NSButton === everything { options.endOfLine = false }
-        options.ignoreTables = tables.state == .on
+        options.ignoreHeadings = headings.state == .on
         options.ignoreCode = code.state == .on
+        options.ignoreCollapsed = collapsed.state == .on
+        options.ignoreTables = tables.state == .on
         options.ignoreQuotes = quotes.state == .on
         refresh()
         onChange(options)
     }
 }
 
-/// The popover for a `:math`: whether answers that are fractions show as one.
+/// The popover for a `:math`: which way it looks, whether answers that are fractions show as
+/// one (and how), and whether headings are worked out.
 final class MathOptionsEditor: NSViewController {
     private var options: NoteWidget.MathOptions
     private let onChange: (NoteWidget.MathOptions) -> Void
+    private let direction: DirectionPopUp
     private let fractions = NSButton(checkboxWithTitle: "Show fractions", target: nil, action: nil)
+    private let improper = NSButton(checkboxWithTitle: "Show as improper fraction", target: nil, action: nil)
+    private let headings = NSButton(checkboxWithTitle: "Ignore headings", target: nil, action: nil)
 
-    init(options: NoteWidget.MathOptions, onChange: @escaping (NoteWidget.MathOptions) -> Void) {
+    init(options: NoteWidget.MathOptions, direction: NoteWidget.Direction = .both,
+         onChange: @escaping (NoteWidget.MathOptions) -> Void, onDirection: @escaping (NoteWidget.Direction) -> Void = { _ in }) {
         self.options = options
         self.onChange = onChange
+        self.direction = DirectionPopUp(direction, onChange: onDirection)
         super.init(nibName: nil, bundle: nil)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    static func show(_ options: NoteWidget.MathOptions, relativeTo rect: NSRect, of view: NSView,
-                     onChange: @escaping (NoteWidget.MathOptions) -> Void) {
-        let editor = MathOptionsEditor(options: options, onChange: onChange)
-        editor.showInPopover(relativeTo: rect, of: view)
-    }
-
     override func loadView() {
-        fractions.target = self
-        fractions.action = #selector(changed(_:))
-        fractions.state = options.fractions ? .on : .off
-        let detail = NSTextField(wrappingLabelWithString: "Answers that are fractions show as one too, beside the decimal: 3/4 (0.75)")
+        for control in [fractions, improper, headings] {
+            control.target = self
+            control.action = #selector(changed(_:))
+        }
+        let detail = NSTextField(wrappingLabelWithString: "Answers that are fractions show as one too, after the decimal: 3.25 (3 + 1/4)")
         detail.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         detail.textColor = .secondaryLabelColor
         detail.preferredMaxLayoutWidth = 220
-        let (container, _) = Self.popoverContent([fractions, detail], spacing: 6)
+        let (container, stack) = Self.popoverContent([direction, fractions, detail, improper, headings], spacing: 6)
+        stack.setCustomSpacing(12, after: direction)
+        stack.setCustomSpacing(12, after: improper)
         NSLayoutConstraint.activate([
             detail.widthAnchor.constraint(equalToConstant: 220),
+            detail.leadingAnchor.constraint(equalTo: stack.leadingAnchor, constant: 20),
+            improper.leadingAnchor.constraint(equalTo: stack.leadingAnchor, constant: 20),
         ])
         view = container
+        refresh()
         container.layoutSubtreeIfNeeded()
         preferredContentSize = container.fittingSize
         container.setFrameSize(container.fittingSize)
     }
 
+    private func refresh() {
+        fractions.state = options.fractions ? .on : .off
+        improper.state = options.improper ? .on : .off
+        improper.isEnabled = options.fractions
+        headings.state = options.ignoreHeadings ? .on : .off
+    }
+
     @objc private func changed(_ sender: Any?) {
         options.fractions = fractions.state == .on
+        options.improper = improper.state == .on
+        options.ignoreHeadings = headings.state == .on
+        refresh()
         onChange(options)
     }
 }

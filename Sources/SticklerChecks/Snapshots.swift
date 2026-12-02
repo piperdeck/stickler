@@ -594,6 +594,10 @@ enum Snapshots {
             let mathWindow = NSWindow(contentViewController: mathOptions)
             mathWindow.appearance = NSAppearance(named: appearance)
             try capture(mathWindow, to: out.appendingPathComponent("math-options-\(name).png"))
+            let sumOptions = SumOptionsEditor(options: .init()) { _ in }
+            let sumWindow = NSWindow(contentViewController: sumOptions)
+            sumWindow.appearance = NSAppearance(named: appearance)
+            try capture(sumWindow, to: out.appendingPathComponent("sum-options-\(name).png"))
 
             let stampEditor = StampEditor(value: .init(kind: .now, date: StampTests.sample)) { _ in }
             let stampWindow = NSWindow(contentViewController: stampEditor)
