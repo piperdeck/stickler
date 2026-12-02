@@ -4,7 +4,8 @@ All notable changes to Stickler are recorded here. Each release's changes are so
 bugs fixed, tweaks to how existing things work, and new features.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions
-are numbered by their version branch (`v0.2`, `v0.2.1`, …).
+are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
+`macos/v0.5`, `macos/v0.5.1`, …).
 
 ## Unreleased
 

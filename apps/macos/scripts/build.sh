@@ -38,11 +38,13 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/Stickler"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 
-# The version comes from the newest version branch (v0.1, v0.2, …) that HEAD contains, so
-# main and feature branches show the version they were based on. The build number is the
-# commit count. Without git or a version branch, Info.plist's own values stand.
-# Remote ones (origin/v0.4) count too, since a fresh clone has only those.
-VERSION_BRANCH="$(git for-each-ref --merged HEAD --format='%(refname:short)' 'refs/heads/v[0-9]*' 'refs/remotes/*/v[0-9]*' 2>/dev/null \
+# The version comes from the newest version branch (macos/v0.5, or before the monorepo v0.4,
+# v0.3, …) that HEAD contains, so main and feature branches show the version they were based
+# on. Other apps' version branches (android/v0.1) don't count. The build number is the commit
+# count. Without git or a version branch, Info.plist's own values stand.
+# Remote ones (origin/macos/v0.5) count too, since a fresh clone has only those.
+VERSION_BRANCH="$(git for-each-ref --merged HEAD --format='%(refname:short)' 'refs/heads/v[0-9]*' 'refs/heads/macos/v[0-9]*' \
+    'refs/remotes/*/v[0-9]*' 'refs/remotes/*/macos/v[0-9]*' 2>/dev/null \
     | sed 's#^.*/##; s/^v//' | sort -t. -k1,1n -k2,2n -k3,3n | tail -1 || true)"
 if [ -n "$VERSION_BRANCH" ]; then
     plutil -replace CFBundleShortVersionString -string "$VERSION_BRANCH" "$APP/Contents/Info.plist"
