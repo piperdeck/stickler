@@ -11,7 +11,6 @@ SMALL_SIZE="${SMALL_SIZE:-no}"
 # Stickler folder is made inside it. Left empty, that's your home folder.
 # Changing it later downloads a fresh copy there; the old Stickler folder can then be deleted.
 REPO_LOCATION=""
-REPO_LOCATION="${REPO_LOCATION:-$HOME}/Stickler"
 
 echo "Updating Stickler…"
 
@@ -24,6 +23,8 @@ if ! xcode-select -p >/dev/null 2>&1; then
     echo "  then double-click this file again."
     exit 1
 fi
+
+REPO_LOCATION="${REPO_LOCATION:-$HOME}/Stickler"
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 if [ -x "$HERE/scripts/build.sh" ] && git -C "$HERE" rev-parse >/dev/null 2>&1; then
