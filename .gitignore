@@ -2,8 +2,6 @@
 build/
 .DS_Store
 stickler-todo.json
-CLAUDE.md
-Stickler-Sync-Spec.md
 
 # Android
 apps/android/.gradle/
