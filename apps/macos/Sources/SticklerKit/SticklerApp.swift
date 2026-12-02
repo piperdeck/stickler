@@ -1,4 +1,5 @@
 import AppKit
+import SticklerCore
 
 public enum SticklerApp {
     private static var delegate: AppDelegate?

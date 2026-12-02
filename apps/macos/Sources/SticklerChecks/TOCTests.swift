@@ -1,4 +1,5 @@
 import AppKit
+@testable import SticklerCore
 @testable import SticklerKit
 
 /// `:toc`: a table of contents of the note's headings.

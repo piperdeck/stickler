@@ -1,4 +1,5 @@
 import AppKit
+import SticklerCore
 
 /// Owns the open note windows and moves notes between windows, All Notes, the archive and the trash.
 public final class NotesController {

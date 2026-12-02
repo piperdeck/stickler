@@ -1,4 +1,5 @@
 import AppKit
+@testable import SticklerCore
 @testable import SticklerKit
 
 /// Link chips: pasted web addresses become chips, ⌘K makes one, and the editor changes them.

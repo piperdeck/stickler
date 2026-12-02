@@ -1,4 +1,5 @@
 import AppKit
+import SticklerCore
 
 /// A stand-in note, opened from Settings ▸ New Notes, that sets the size new notes start at
 /// as you resize it. Done (or Return, or Escape) puts it away.

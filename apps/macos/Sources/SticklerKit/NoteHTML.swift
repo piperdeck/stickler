@@ -1,4 +1,5 @@
 import AppKit
+import SticklerCore
 
 /// A note as an HTML document, for HTML and PDF export. The HTML says what each part of the note
 /// is (headings, lists, checkboxes, quotes, code, tables, widgets…) and leaves how it looks to

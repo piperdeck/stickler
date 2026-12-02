@@ -1,4 +1,5 @@
 import AppKit
+@testable import SticklerCore
 @testable import SticklerKit
 
 /// Horizontal rules: the `:hr` widget, `---` and Return, and `---` in and out of other apps.

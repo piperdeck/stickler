@@ -1,4 +1,5 @@
 import AppKit
+import SticklerCore
 
 enum Theme {
     /// The note "paper" of a yellow note, the default color.

@@ -1,4 +1,5 @@
 import AppKit
+import SticklerCore
 
 /// Draws list markers. The marker characters ("•", "[ ]", "[x]") stay in the text but their
 /// glyphs are never drawn; this draws a crisp bullet or round checkbox in their place.

@@ -4,7 +4,7 @@ import Foundation
 /// The text is stored as-is; this only decides how it is displayed.
 public enum CodeParser {
     /// The parts of `range` outside `code` (ranges in order, as found).
-    static func outside(_ code: [NSRange], in range: NSRange) -> [NSRange] {
+    public static func outside(_ code: [NSRange], in range: NSRange) -> [NSRange] {
         var pieces: [NSRange] = []
         var loc = range.location
         for code in code where NSIntersectionRange(code, range).length > 0 {
@@ -80,7 +80,7 @@ public enum HeadingParser {
         return level(s, at: prefix.contentStart, end: prefix.contentEnd)
     }
 
-    static func level(_ s: NSString, at start: Int, end: Int) -> Int {
+    public static func level(_ s: NSString, at start: Int, end: Int) -> Int {
         var i = start
         while i < end, s.character(at: i) == 0x23 { i += 1 }
         let hashes = i - start

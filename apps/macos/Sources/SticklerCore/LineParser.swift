@@ -1,25 +1,25 @@
-import AppKit
+import Foundation
 
 extension NSAttributedString.Key {
     /// User-applied bold. Bold, italic, strikethrough and highlight are the persisted inline formatting.
-    static let stBold = NSAttributedString.Key("app.stickler.bold")
+    public static let stBold = NSAttributedString.Key("app.stickler.bold")
     /// User-applied italic.
-    static let stItalic = NSAttributedString.Key("app.stickler.italic")
+    public static let stItalic = NSAttributedString.Key("app.stickler.italic")
     /// User-applied highlight. Its value is the `HighlightColor`'s raw value.
-    static let stHighlight = NSAttributedString.Key("app.stickler.highlight")
+    public static let stHighlight = NSAttributedString.Key("app.stickler.highlight")
     /// User-applied strikethrough.
-    static let stStrikethrough = NSAttributedString.Key("app.stickler.strikethrough")
+    public static let stStrikethrough = NSAttributedString.Key("app.stickler.strikethrough")
     /// Display-only: marks the glyphs of a list marker that the layout manager draws itself.
-    static let stMarker = NSAttributedString.Key("app.stickler.marker")
+    public static let stMarker = NSAttributedString.Key("app.stickler.marker")
     /// Display-only: a heading's "#… " marks, which take no room and are never drawn.
-    static let stHeadingMarks = NSAttributedString.Key("app.stickler.headingMarks")
+    public static let stHeadingMarks = NSAttributedString.Key("app.stickler.headingMarks")
     /// Display-only: the paragraph is part of a fenced ``` code block (fence lines included).
-    static let stCodeBlock = NSAttributedString.Key("app.stickler.codeBlock")
+    public static let stCodeBlock = NSAttributedString.Key("app.stickler.codeBlock")
     /// Display-only: inline `code`, backticks included.
-    static let stInlineCode = NSAttributedString.Key("app.stickler.inlineCode")
+    public static let stInlineCode = NSAttributedString.Key("app.stickler.inlineCode")
     /// Transient: a closing bracket or quote that was inserted automatically, so typing the
     /// same character steps over it instead of adding another. Never saved.
-    static let stAutoCloser = NSAttributedString.Key("app.stickler.autoCloser")
+    public static let stAutoCloser = NSAttributedString.Key("app.stickler.autoCloser")
 }
 
 /// A list marker or quote mark at the start of a line (after any indentation tabs).
@@ -122,7 +122,7 @@ public enum LineParser {
         return nil
     }
 
-    static func isNewline(_ c: unichar) -> Bool {
+    public static func isNewline(_ c: unichar) -> Bool {
         c == 0x0A || c == 0x0D || c == 0x2028 || c == 0x2029
     }
 
@@ -161,19 +161,19 @@ public enum LineParser {
 extension NSString {
     /// The paragraphs from the one `range` starts in up to the end of `range` (all of the
     /// string by default), each with its line break, in order.
-    func paragraphs(in range: NSRange? = nil) -> ParagraphRanges {
+    public func paragraphs(in range: NSRange? = nil) -> ParagraphRanges {
         let range = range ?? NSRange(location: 0, length: length)
         return ParagraphRanges(string: self, location: range.location, end: min(NSMaxRange(range), length))
     }
 }
 
 /// The paragraphs of a stretch of text, one after the other. See `NSString.paragraphs(in:)`.
-struct ParagraphRanges: Sequence, IteratorProtocol {
+public struct ParagraphRanges: Sequence, IteratorProtocol {
     let string: NSString
-    var location: Int
+    public var location: Int
     let end: Int
 
-    mutating func next() -> NSRange? {
+    public mutating func next() -> NSRange? {
         guard location < end else { return nil }
         let para = string.paragraphRange(for: NSRange(location: location, length: 0))
         guard NSMaxRange(para) > location else { return nil }

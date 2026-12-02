@@ -1,4 +1,5 @@
 import AppKit
+import SticklerCore
 
 public final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextViewDelegate, NSTextFieldDelegate {
     static let defaultSize = NSSize(width: 420, height: 375)

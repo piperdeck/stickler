@@ -1,4 +1,5 @@
 import AppKit
+import SticklerCore
 
 /// One of several cursors in a table: a caret (or selection) in a cell's text.
 struct CellCursor: Equatable {

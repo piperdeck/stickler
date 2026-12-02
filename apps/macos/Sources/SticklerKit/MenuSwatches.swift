@@ -1,4 +1,5 @@
 import AppKit
+import SticklerCore
 
 extension NSMenuItem {
     /// Shows `image` (a color swatch, say) before the item's title, as part of the title itself.

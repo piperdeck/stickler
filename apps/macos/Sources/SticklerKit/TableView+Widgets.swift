@@ -1,4 +1,5 @@
 import AppKit
+import SticklerCore
 
 // Date stamps and `:paste` widgets in table cells. A stamp works as it does in a note's text:
 // click it to pick another day, right-click it for its menu. A `:paste` is clicked for its

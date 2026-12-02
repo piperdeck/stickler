@@ -1,4 +1,5 @@
 import AppKit
+import SticklerCore
 
 // `:paste` widgets in table cells. One works as it does in a note's text, stepping through
 // cells instead of lines, in any of four directions: inserting, it adds a row (or column) for

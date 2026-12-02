@@ -1,4 +1,5 @@
 import AppKit
+import SticklerCore
 
 /// Keeps a note's animated images (GIFs, say) moving while it's on screen.
 final class ImageAnimator {

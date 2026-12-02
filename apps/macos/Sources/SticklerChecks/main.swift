@@ -1,4 +1,5 @@
 import AppKit
+@testable import SticklerCore
 @testable import SticklerKit
 
 /// A tiny test runner: `swift run SticklerChecks`. (The Command Line Tools' Swift Testing

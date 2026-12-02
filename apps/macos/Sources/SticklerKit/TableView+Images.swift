@@ -1,4 +1,5 @@
 import AppKit
+import SticklerCore
 
 /// Images in table cells. A cell holds an image in place of text; the image fills the column's
 /// width, so the column's maximum width is what sets its size.

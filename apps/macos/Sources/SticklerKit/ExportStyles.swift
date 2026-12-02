@@ -1,4 +1,5 @@
 import AppKit
+import SticklerCore
 
 /// The two stylesheets an exported PDF or HTML note is styled with: Stickler's own, which turns
 /// a note's parts into things a page can show (list markers, checkboxes, indentation, image

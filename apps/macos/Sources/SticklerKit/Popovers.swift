@@ -1,4 +1,5 @@
 import AppKit
+import SticklerCore
 
 extension NSViewController {
     /// Shows the controller in a popover off the top of `rect` in `view`, which closes when

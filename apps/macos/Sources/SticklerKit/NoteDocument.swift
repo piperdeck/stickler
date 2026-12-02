@@ -1,4 +1,5 @@
 import AppKit
+import SticklerCore
 
 /// Conversions between persisted notes, the editor's attributed text, and the pasteboard.
 enum NoteDocument {

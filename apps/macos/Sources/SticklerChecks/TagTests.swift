@@ -1,4 +1,5 @@
 import AppKit
+@testable import SticklerCore
 @testable import SticklerKit
 
 /// `#tags`: what counts as one, how they're shown, offered, searched and copied.

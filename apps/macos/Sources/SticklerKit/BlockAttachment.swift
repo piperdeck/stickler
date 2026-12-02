@@ -1,4 +1,5 @@
 import AppKit
+import SticklerCore
 
 /// An attachment standing for one of a note's objects (a link chip, an image, a table, a
 /// widget…): a single U+FFFC character whose cell draws its `block`.

@@ -1,4 +1,5 @@
 import AppKit
+import SticklerCore
 
 /// One of several carets (or selections) typed at together. `anchor` is where a selection
 /// started and `head` where it ends up, so extending it with Shift and an arrow moves the

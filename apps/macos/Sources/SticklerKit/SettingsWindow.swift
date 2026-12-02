@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
+import SticklerCore
 
 /// The Settings window (⌘,).
 final class SettingsWindowController: NSWindowController {

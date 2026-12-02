@@ -1,4 +1,5 @@
 import AppKit
+@testable import SticklerCore
 @testable import SticklerKit
 
 /// A drag as a note sees it: from `source`, at `point` (in the destination's coordinates).

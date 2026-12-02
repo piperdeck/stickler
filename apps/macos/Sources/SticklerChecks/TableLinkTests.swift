@@ -1,4 +1,5 @@
 import AppKit
+@testable import SticklerCore
 @testable import SticklerKit
 
 /// Link chips in table cells: pasted or made with ⌘K, edited, saved, copied and exported.

@@ -1,4 +1,5 @@
 import AppKit
+import SticklerCore
 
 extension NoteTextView {
     // MARK: Working out the numbers

@@ -1,4 +1,5 @@
 import AppKit
+import SticklerCore
 
 // MARK: - Attachment and drawing
 

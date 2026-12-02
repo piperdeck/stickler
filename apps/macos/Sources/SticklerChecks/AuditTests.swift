@@ -1,4 +1,5 @@
 import AppKit
+@testable import SticklerCore
 @testable import SticklerKit
 
 /// Checks for the restructuring audit: content taken from the editor in one pass, and saved

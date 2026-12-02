@@ -1,4 +1,5 @@
 import AppKit
+@testable import SticklerCore
 @testable import SticklerKit
 
 /// Return at the start of a heading, ⌘-double- and triple-clicks, and formatting at several cursors.

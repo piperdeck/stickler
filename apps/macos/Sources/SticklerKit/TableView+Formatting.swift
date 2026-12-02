@@ -1,4 +1,5 @@
 import AppKit
+import SticklerCore
 
 // Bold, italic, strikethrough and code in table cells, and copying and pasting cells with their formatting.
 //

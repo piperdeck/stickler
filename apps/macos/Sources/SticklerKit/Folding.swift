@@ -1,4 +1,5 @@
 import AppKit
+import SticklerCore
 
 extension NSAttributedString.Key {
     /// Display-only: on a collapsed line's last character, the room kept after it (as kerning)

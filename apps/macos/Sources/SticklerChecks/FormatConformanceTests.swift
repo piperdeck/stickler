@@ -1,4 +1,5 @@
 import Foundation
+@testable import SticklerCore
 @testable import SticklerKit
 
 /// The shared note fixtures in `format/fixtures/notes`, which every Stickler app checks: each

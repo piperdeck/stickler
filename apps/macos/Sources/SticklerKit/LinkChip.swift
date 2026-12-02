@@ -1,25 +1,7 @@
 import AppKit
 import LinkPresentation
+import SticklerCore
 
-/// A web link saved in a note. In the text it is a single attachment character (U+FFFC) at
-/// `location`; the editor shows it as a chip with the page's icon and title.
-public struct NoteLink: Codable, Equatable {
-    public var location: Int
-    public var url: String
-    public var title: String
-    /// PNG data for the chip's icon, if the page has one (or one was chosen by hand).
-    public var icon: Data?
-
-    public init(location: Int, url: String, title: String, icon: Data? = nil) {
-        self.location = location
-        self.url = url
-        self.title = title
-        self.icon = icon
-    }
-
-    /// What a chip shows as its title: the title, else the URL's host, else the URL.
-    public var displayTitle: String { LinkChip.displayTitle(title: title, url: url) }
-}
 
 /// The live, editable state of one chip. Fetching a page's details fills it in place.
 final class LinkChip: NSObject {
@@ -339,4 +321,9 @@ final class LinkChipCell: NSTextAttachmentCell {
         }
         title.draw(with: titleRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
     }
+}
+
+extension NoteLink {
+    /// What a chip shows as its title: the title, else the URL's host, else the URL.
+    public var displayTitle: String { LinkChip.displayTitle(title: title, url: url) }
 }

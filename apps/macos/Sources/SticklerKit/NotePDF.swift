@@ -1,5 +1,6 @@
 import AppKit
 import WebKit
+import SticklerCore
 
 /// Exporting a note as a PDF: the note as HTML (`NoteHTML`), styled by Stickler's stylesheet
 /// and the user's (`ExportStyles`), laid out and paginated by WebKit offscreen, and printed to

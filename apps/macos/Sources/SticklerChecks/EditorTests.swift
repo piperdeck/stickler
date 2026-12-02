@@ -1,4 +1,5 @@
 import AppKit
+@testable import SticklerCore
 @testable import SticklerKit
 
 /// Each part of what an editor saves, for checks. (The app reads them all at once, with `savedContent`.)

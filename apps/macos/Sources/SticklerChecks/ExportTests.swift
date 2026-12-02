@@ -1,6 +1,7 @@
 import AppKit
 import PDFKit
 import UniformTypeIdentifiers
+@testable import SticklerCore
 @testable import SticklerKit
 
 /// Exporting notes as Markdown files, and ⌘S.

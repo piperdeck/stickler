@@ -1,5 +1,6 @@
 import AppKit
 import UniformTypeIdentifiers
+@testable import SticklerCore
 @testable import SticklerKit
 
 /// Images in table cells: how they're kept, laid out, pasted, copied and changed.

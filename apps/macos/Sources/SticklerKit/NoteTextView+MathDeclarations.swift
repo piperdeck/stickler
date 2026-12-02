@@ -1,4 +1,5 @@
 import AppKit
+import SticklerCore
 
 /// Declaring variables in a math area: `a, b := 1, 2`. The names and values are kept one for
 /// one as they're typed: `:=` puts in an empty slot (`□`) for each name's value, and a comma

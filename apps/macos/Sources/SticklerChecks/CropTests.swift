@@ -1,5 +1,6 @@
 import AppKit
 import UniformTypeIdentifiers
+@testable import SticklerCore
 @testable import SticklerKit
 
 /// Cropping images: the crop's arithmetic, crop mode, and how a crop is saved and copied.
