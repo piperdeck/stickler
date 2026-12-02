@@ -7,10 +7,11 @@ set -euo pipefail
 # 200 MB, but every update then builds from scratch, which takes a couple of minutes.
 SMALL_SIZE="${SMALL_SIZE:-no}"
 
-# Where to keep Stickler's files when this script isn't inside them, e.g. ~/Documents/Stickler.
-# Changing it later downloads a fresh copy there; the old folder can then be deleted.
-REPO_LOCATION="${REPO_LOCATION:-$HOME/Stickler}"
-REPO_LOCATION="${REPO_LOCATION/#\~/$HOME}"
+# The folder to keep Stickler's files in: paste a folder's path between the quotes, and a
+# Stickler folder is made inside it. Left empty, that's your home folder.
+# Changing it later downloads a fresh copy there; the old Stickler folder can then be deleted.
+REPO_LOCATION=""
+REPO_LOCATION="${REPO_LOCATION:-$HOME}/Stickler"
 
 echo "Updating Stickler…"
 
