@@ -4,7 +4,7 @@ A small macOS replacement for Stickies. Designed by me (Piper Deck) and built wi
 
 ## Build and install
 
-Requires macOS 14 or later and the Xcode Command Line Tools (full Xcode is not needed).
+Requires macOS 14 or later and the Xcode Command Line Tools (full Xcode is not needed). From `apps/macos`:
 
 ```sh
 scripts/build.sh            # builds build/Stickler.app

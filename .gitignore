@@ -4,3 +4,12 @@ build/
 stickler-todo.json
 CLAUDE.md
 Stickler-Sync-Spec.md
+
+# Android
+apps/android/.gradle/
+apps/android/**/build/
+apps/android/local.properties
+apps/android/.idea/
+*.apk
+*.aab
+*.keystore
