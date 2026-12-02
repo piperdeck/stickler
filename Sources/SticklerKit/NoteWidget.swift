@@ -98,8 +98,8 @@ public struct NoteWidget: Codable, Equatable {
         }
     }
 
-    /// What a `:count` counts, and what it leaves out. Each mode uses some of the options;
-    /// `ignoreCode` and `ignoreHeadings` apply to all of them.
+    /// What a `:count` counts, and what it leaves out. Each mode uses some of the options; the
+    /// `ignore…` ones apply to all of them. Widgets, images and links never count.
     public struct CountOptions: Codable, Equatable {
         public enum Mode: String, Codable, CaseIterable {
             case words, characters, lines, sentences, regex
@@ -111,31 +111,35 @@ public struct NoteWidget: Codable, Equatable {
         public var whitespace: Bool
         /// Counting characters, whether punctuation and symbols count.
         public var punctuation: Bool
-        /// Counting characters, whether each widget, table, image or link counts as one.
-        public var widgets: Bool
         /// Counting lines, whether empty ones count.
         public var blankLines: Bool
         /// Counting regex matches, the regular expression.
         public var pattern: String
         /// Counting regex matches, whether case is ignored.
         public var ignoreCase: Bool
-        /// Text in backticks and code blocks is left out.
-        public var ignoreCode: Bool
         /// Headings are left out.
         public var ignoreHeadings: Bool
+        /// Text in backticks and code blocks is left out.
+        public var ignoreCode: Bool
+        /// Text hidden in collapsed sections is left out.
+        public var ignoreCollapsed: Bool
+        /// Text in tables' cells is left out.
+        public var ignoreTables: Bool
 
-        public init(mode: Mode = .words, whitespace: Bool = true, punctuation: Bool = true, widgets: Bool = false,
+        public init(mode: Mode = .words, whitespace: Bool = true, punctuation: Bool = true,
                     blankLines: Bool = false, pattern: String = "", ignoreCase: Bool = false,
-                    ignoreCode: Bool = false, ignoreHeadings: Bool = false) {
+                    ignoreHeadings: Bool = false, ignoreCode: Bool = false, ignoreCollapsed: Bool = false,
+                    ignoreTables: Bool = false) {
             self.mode = mode
             self.whitespace = whitespace
             self.punctuation = punctuation
-            self.widgets = widgets
             self.blankLines = blankLines
             self.pattern = pattern
             self.ignoreCase = ignoreCase
-            self.ignoreCode = ignoreCode
             self.ignoreHeadings = ignoreHeadings
+            self.ignoreCode = ignoreCode
+            self.ignoreCollapsed = ignoreCollapsed
+            self.ignoreTables = ignoreTables
         }
 
         public static let words = CountOptions()
@@ -144,7 +148,7 @@ public struct NoteWidget: Codable, Equatable {
         public var unit: String { mode == .regex ? (pattern.isEmpty ? "regex" : pattern) : mode.rawValue }
 
         private enum CodingKeys: String, CodingKey {
-            case mode, whitespace, punctuation, widgets, blankLines, pattern, ignoreCase, ignoreCode, ignoreHeadings
+            case mode, whitespace, punctuation, blankLines, pattern, ignoreCase, ignoreHeadings, ignoreCode, ignoreCollapsed, ignoreTables
             /// Before modes, counting characters rather than words.
             case characters
         }
@@ -156,12 +160,13 @@ public struct NoteWidget: Codable, Equatable {
             self.init(mode: try c.decodeIfPresent(Mode.self, forKey: .mode) ?? old,
                       whitespace: try c.decodeIfPresent(Bool.self, forKey: .whitespace) ?? d.whitespace,
                       punctuation: try c.decodeIfPresent(Bool.self, forKey: .punctuation) ?? d.punctuation,
-                      widgets: try c.decodeIfPresent(Bool.self, forKey: .widgets) ?? d.widgets,
                       blankLines: try c.decodeIfPresent(Bool.self, forKey: .blankLines) ?? d.blankLines,
                       pattern: try c.decodeIfPresent(String.self, forKey: .pattern) ?? d.pattern,
                       ignoreCase: try c.decodeIfPresent(Bool.self, forKey: .ignoreCase) ?? d.ignoreCase,
+                      ignoreHeadings: try c.decodeIfPresent(Bool.self, forKey: .ignoreHeadings) ?? d.ignoreHeadings,
                       ignoreCode: try c.decodeIfPresent(Bool.self, forKey: .ignoreCode) ?? d.ignoreCode,
-                      ignoreHeadings: try c.decodeIfPresent(Bool.self, forKey: .ignoreHeadings) ?? d.ignoreHeadings)
+                      ignoreCollapsed: try c.decodeIfPresent(Bool.self, forKey: .ignoreCollapsed) ?? d.ignoreCollapsed,
+                      ignoreTables: try c.decodeIfPresent(Bool.self, forKey: .ignoreTables) ?? d.ignoreTables)
         }
 
         public func encode(to encoder: Encoder) throws {
@@ -169,12 +174,13 @@ public struct NoteWidget: Codable, Equatable {
             try c.encode(mode, forKey: .mode)
             try c.encode(whitespace, forKey: .whitespace)
             try c.encode(punctuation, forKey: .punctuation)
-            try c.encode(widgets, forKey: .widgets)
             try c.encode(blankLines, forKey: .blankLines)
             try c.encode(pattern, forKey: .pattern)
             try c.encode(ignoreCase, forKey: .ignoreCase)
-            try c.encode(ignoreCode, forKey: .ignoreCode)
             try c.encode(ignoreHeadings, forKey: .ignoreHeadings)
+            try c.encode(ignoreCode, forKey: .ignoreCode)
+            try c.encode(ignoreCollapsed, forKey: .ignoreCollapsed)
+            try c.encode(ignoreTables, forKey: .ignoreTables)
         }
     }
 

@@ -73,9 +73,9 @@ enum WidgetEngine {
         var line: NSRange = NSRange(location: NSNotFound, length: 0)
     }
 
-    /// `tables` holds the text of each table's cells, by the table's location, for sums that
-    /// look in tables.
-    static func evaluate(_ s: NSString, widgets: [Widget], tables: [Int: [[String]]] = [:]) -> Results {
+    /// `tables` holds the text of each table's cells, by the table's location, for sums and
+    /// counts that look in tables. `folded` is the text hidden in collapsed sections.
+    static func evaluate(_ s: NSString, widgets: [Widget], tables: [Int: [[String]]] = [:], folded: [NSRange] = []) -> Results {
         var results = Results()
         guard !widgets.isEmpty else { return results }
         let sorted = widgets.sorted { $0.location < $1.location }
@@ -146,7 +146,7 @@ enum WidgetEngine {
                 results.values[widget.location] = Numbers.formatSum(numbers)
             case .count:
                 // A regex that doesn't compile counts nothing.
-                results.values[widget.location] = count(s, range, options: widget.count).map(Numbers.grouped) ?? "?"
+                results.values[widget.location] = count(s, range, options: widget.count, tables: tables, folded: folded).map(Numbers.grouped) ?? "?"
             case .math, .end, .hr, .paste, .numlist, .toc:
                 break
             }
@@ -229,9 +229,10 @@ enum WidgetEngine {
     }
 
     /// What a `:count` counts in `range`; nil for a regex that doesn't compile.
-    static func count(_ s: NSString, _ range: NSRange, options: NoteWidget.CountOptions) -> Int? {
-        let lines = countedLines(s, range, options: options)
-        // Widgets, chips and images aren't words, sentences or matches.
+    static func count(_ s: NSString, _ range: NSRange, options: NoteWidget.CountOptions,
+                      tables: [Int: [[String]]] = [:], folded: [NSRange] = []) -> Int? {
+        let lines = countedLines(s, range, options: options, tables: tables, folded: folded)
+        // Widgets, images and links aren't words, sentences or matches, but they do part words.
         let text = lines.joined(separator: "\n").replacingOccurrences(of: "\u{FFFC}", with: " ")
         switch options.mode {
         case .words:
@@ -242,8 +243,7 @@ enum WidgetEngine {
             return lines.filter { options.blankLines || !$0.allSatisfy(\.isWhitespace) }.count
         case .characters:
             return lines.joined().reduce(0) { count, ch in
-                if ch == "\u{FFFC}" { return count + (options.widgets ? 1 : 0) }
-                if ch.isNewline { return count }
+                if ch.isNewline || ch == "\u{FFFC}" { return count }
                 if ch.isWhitespace { return count + (options.whitespace ? 1 : 0) }
                 if ch.isPunctuation || ch.isSymbol { return count + (options.punctuation ? 1 : 0) }
                 return count + 1
@@ -267,12 +267,21 @@ enum WidgetEngine {
     }
 
     /// The text of each paragraph in `range`, leaving out indentation, list markers, heading
-    /// marks and line breaks, and headings or code as `options` says.
-    static func countedLines(_ s: NSString, _ range: NSRange, options: NoteWidget.CountOptions) -> [String] {
+    /// marks, line breaks and widgets (images and links too), and headings, code, collapsed
+    /// sections or tables as `options` says. A table's cells follow its line, each line of a
+    /// cell a line of its own.
+    static func countedLines(_ s: NSString, _ range: NSRange, options: NoteWidget.CountOptions,
+                             tables: [Int: [[String]]] = [:], folded: [NSRange] = []) -> [String] {
         guard range.length > 0 else { return [] }
         let blocks = options.ignoreCode ? CodeParser.fencedBlocks(s) : []
         var lines: [String] = []
+        func add(_ text: String) {
+            // A line of nothing but widgets isn't a line at all, even a blank one.
+            if text.contains("\u{FFFC}"), text.allSatisfy({ $0 == "\u{FFFC}" || $0.isWhitespace }) { return }
+            lines.append(text)
+        }
         for para in s.paragraphs(in: range) {
+            if options.ignoreCollapsed, folded.contains(where: { NSLocationInRange(para.location, $0) }) { continue }
             let prefix = LineParser.parse(s, paragraphRange: para)
             var start = max(prefix.contentStart, range.location)
             if let marks = HeadingParser.marksRange(s, prefix) {
@@ -283,7 +292,18 @@ enum WidgetEngine {
             let end = min(prefix.contentEnd, NSMaxRange(range))
             let content = NSRange(location: start, length: max(0, end - start))
             let kept = options.ignoreCode ? CodeParser.outside(CodeParser.inlineSpans(s, in: content), in: content) : [content]
-            lines.append(kept.map { s.substring(with: $0) }.joined().trimmingCharacters(in: .newlines))
+            add(kept.map { s.substring(with: $0) }.joined().trimmingCharacters(in: .newlines))
+            guard !options.ignoreTables else { continue }
+            for (location, rows) in tables.sorted(by: { $0.key < $1.key }) where NSLocationInRange(location, content) {
+                for cell in rows.joined() {
+                    let cell = cell as NSString
+                    for line in cell.paragraphs() {
+                        let content = LineParser.parse(cell, paragraphRange: line).contentRange
+                        let kept = options.ignoreCode ? CodeParser.outside(CodeParser.inlineSpans(cell, in: content), in: content) : [content]
+                        add(kept.map { cell.substring(with: $0) }.joined().trimmingCharacters(in: .newlines))
+                    }
+                }
+            }
         }
         return lines
     }

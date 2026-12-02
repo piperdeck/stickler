@@ -581,7 +581,7 @@ enum Snapshots {
             foundWindow.appearance = NSAppearance(named: appearance)
             try capture(foundWindow, to: out.appendingPathComponent("math-operations-typed-\(name).png"))
 
-            let counts = CountOptionsEditor(options: .init(mode: .characters, whitespace: true, widgets: false)) { _ in }
+            let counts = CountOptionsEditor(options: .init(mode: .characters)) { _ in }
             let countsWindow = NSWindow(contentViewController: counts)
             countsWindow.appearance = NSAppearance(named: appearance)
             try capture(countsWindow, to: out.appendingPathComponent("count-options-\(name).png"))

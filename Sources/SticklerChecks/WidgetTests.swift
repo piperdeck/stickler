@@ -355,12 +355,29 @@ struct WidgetEditorTests {
         expect(e.widgetValues == ["6"] && NoteDocument.widgets(in: e.view.textStorage!).first?.count == nil)
     }
 
-    func countingWidgetsCountsEachAsOne() {
-        let s = "a\u{FFFC}b c" as NSString
+    func countsReachIntoTablesNotWidgets() {
+        // A widget, an image or a table's own character never counts; a table's cells do.
+        let s = "a\u{FFFC}b c\n\u{FFFC}\nHidden line\nlast" as NSString
         let all = NSRange(location: 0, length: s.length)
-        expect(WidgetEngine.count(s, all, options: .init(mode: .characters, whitespace: true, widgets: false)) == 4)
-        expect(WidgetEngine.count(s, all, options: .init(mode: .characters, whitespace: true, widgets: true)) == 5)
-        expect(WidgetEngine.count(s, all, options: .init(mode: .characters, whitespace: false, widgets: true)) == 4)
+        let tables = [6: [["two words", "x"], ["one\nmore line"]]]
+        let folded = [NSRange(location: 8, length: 12)]
+        func count(_ o: NoteWidget.CountOptions) -> Int? { WidgetEngine.count(s, all, options: o, tables: tables, folded: folded) }
+        expect(count(.init(mode: .characters, ignoreCollapsed: true, ignoreTables: true)) == 8)
+        expect(count(.init(mode: .words, ignoreTables: true)) == 6)
+        expect(count(.init(mode: .words)) == 12)
+        expect(count(.init(mode: .words, ignoreCollapsed: true)) == 10)
+        // The table's own line isn't a line, blank or not; each line of each cell is.
+        expect(count(.init(mode: .lines, blankLines: true, ignoreTables: true)) == 3)
+        expect(count(.init(mode: .lines)) == 7)
+        expect(count(.init(mode: .regex, pattern: "line")) == 2)
+    }
+
+    func countInEditorSeesTableCells() {
+        let e = Editor()
+        e.loadWithTable("@table\n:count ↑", cells: [["two words", "three more words"]])
+        NoteDocument.makeWidgets(in: e.view.textStorage!)
+        e.view.refreshWidgets()
+        expect(e.widgetValues == ["5"])
     }
 
     func countModes() throws {
@@ -369,11 +386,11 @@ struct WidgetEditorTests {
         func count(_ o: NoteWidget.CountOptions) -> Int? { WidgetEngine.count(s, all, options: o) }
         expect(count(.init(mode: .lines)) == 6)
         expect(count(.init(mode: .lines, blankLines: true)) == 7)
-        expect(count(.init(mode: .lines, ignoreCode: true, ignoreHeadings: true)) == 2)
+        expect(count(.init(mode: .lines, ignoreHeadings: true, ignoreCode: true)) == 2)
         // "Title", "One.", "Two, `three`!", "code line", "four cats Cat" (fences have no letters).
         expect(count(.init(mode: .sentences)) == 5)
         expect(count(.init(mode: .words, ignoreCode: true)) == 6)
-        expect(count(.init(mode: .characters, whitespace: false, punctuation: false, ignoreCode: true, ignoreHeadings: true)) == 17)
+        expect(count(.init(mode: .characters, whitespace: false, punctuation: false, ignoreHeadings: true, ignoreCode: true)) == 17)
         expect(count(.init(mode: .regex, pattern: "cat")) == 1)
         expect(count(.init(mode: .regex, pattern: "cat", ignoreCase: true)) == 2)
         expect(count(.init(mode: .regex, pattern: "^\\w+")) == 4)
@@ -665,7 +682,8 @@ let widgetChecks: [(String, () throws -> Void)] = [
     ("WidgetEditorTests.hoveringASumHighlightsItsNumbers", { WidgetEditorTests().hoveringASumHighlightsItsNumbers() }),
     ("WidgetEditorTests.arrowFlipsDirection", { WidgetEditorTests().arrowFlipsDirection() }),
     ("WidgetEditorTests.wordCountCanCountCharacters", { WidgetEditorTests().wordCountCanCountCharacters() }),
-    ("WidgetEditorTests.countingWidgetsCountsEachAsOne", { WidgetEditorTests().countingWidgetsCountsEachAsOne() }),
+    ("WidgetEditorTests.countsReachIntoTablesNotWidgets", { WidgetEditorTests().countsReachIntoTablesNotWidgets() }),
+    ("WidgetEditorTests.countInEditorSeesTableCells", { WidgetEditorTests().countInEditorSeesTableCells() }),
     ("WidgetEditorTests.countModes", { try WidgetEditorTests().countModes() }),
     ("WidgetEditorTests.clickingAWordCountOpensItsOptions", { try WidgetEditorTests().clickingAWordCountOpensItsOptions() }),
     ("WidgetEditorTests.clickingASumOpensItsOptions", { try WidgetEditorTests().clickingASumOpensItsOptions() }),

@@ -95,7 +95,7 @@ extension NoteTextView {
             WidgetEngine.Widget(location: $0.0, kind: $0.1.block.kind, direction: $0.1.block.direction,
                                 count: $0.1.block.count, math: $0.1.block.math, sum: $0.1.block.sum)
         }, tables: Dictionary(tableAttachments.map { ($0.0, $0.1.block.content.cells) },
-                              uniquingKeysWith: { a, _ in a }))
+                              uniquingKeysWith: { a, _ in a }), folded: foldedRanges)
 
         var changed: [Int] = []
         for (location, attachment) in found {
@@ -949,13 +949,14 @@ final class CountOptionsEditor: NSViewController {
     private let mode = NSPopUpButton(frame: .zero, pullsDown: false)
     private let whitespace = NSButton(checkboxWithTitle: "Include spaces", target: nil, action: nil)
     private let punctuation = NSButton(checkboxWithTitle: "Include punctuation and symbols", target: nil, action: nil)
-    private let widgets = NSButton(checkboxWithTitle: "Count widgets", target: nil, action: nil)
     private let blankLines = NSButton(checkboxWithTitle: "Include blank lines", target: nil, action: nil)
     private let pattern = NSTextField()
     private let cheatSheet = NSButton(title: "Regular expression syntax cheat sheet", target: nil, action: nil)
-    private let ignoreCase = NSButton(checkboxWithTitle: "Ignore case", target: nil, action: nil)
-    private let ignoreCode = NSButton(checkboxWithTitle: "Ignore code", target: nil, action: nil)
+    private let ignoreCase = NSButton(checkboxWithTitle: "Case-insensitive", target: nil, action: nil)
     private let ignoreHeadings = NSButton(checkboxWithTitle: "Ignore headings", target: nil, action: nil)
+    private let ignoreCode = NSButton(checkboxWithTitle: "Ignore code", target: nil, action: nil)
+    private let ignoreCollapsed = NSButton(checkboxWithTitle: "Ignore collapsed sections", target: nil, action: nil)
+    private let ignoreTables = NSButton(checkboxWithTitle: "Ignore tables", target: nil, action: nil)
 
     static let cheatSheetURL = URL(string: "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Regular_expressions/Cheatsheet")!
 
@@ -975,11 +976,11 @@ final class CountOptionsEditor: NSViewController {
 
     override func loadView() {
         mode.addItems(withTitles: NoteWidget.CountOptions.Mode.allCases.map(\.title))
-        for control in [mode, whitespace, punctuation, widgets, blankLines, pattern, ignoreCase, ignoreCode, ignoreHeadings] as [NSControl] {
+        for control in [mode, whitespace, punctuation, blankLines, pattern, ignoreCase,
+                        ignoreHeadings, ignoreCode, ignoreCollapsed, ignoreTables] as [NSControl] {
             control.target = self
             control.action = #selector(changed(_:))
         }
-        widgets.toolTip = "Each widget, table, image and link counts as one character"
         ignoreCode.toolTip = "Leaves out text in backticks and code blocks"
         pattern.placeholderString = "Regular expression"
         pattern.font = .monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
@@ -992,7 +993,8 @@ final class CountOptionsEditor: NSViewController {
         cheatSheet.action = #selector(openCheatSheet(_:))
         cheatSheet.toolTip = Self.cheatSheetURL.absoluteString
 
-        let views: [NSView] = [mode, pattern, cheatSheet, whitespace, punctuation, widgets, blankLines, ignoreCase, ignoreCode, ignoreHeadings]
+        let views: [NSView] = [mode, pattern, cheatSheet, whitespace, punctuation, blankLines, ignoreCase,
+                               ignoreHeadings, ignoreCode, ignoreCollapsed, ignoreTables]
         let (container, stack) = Self.popoverContent(views, spacing: 6)
         stack.setCustomSpacing(12, after: mode)
         stack.setCustomSpacing(10, after: cheatSheet)
@@ -1006,16 +1008,17 @@ final class CountOptionsEditor: NSViewController {
 
     private func refresh() {
         mode.selectItem(at: NoteWidget.CountOptions.Mode.allCases.firstIndex(of: options.mode) ?? 0)
-        for (box, on) in [(whitespace, options.whitespace), (punctuation, options.punctuation), (widgets, options.widgets),
+        for (box, on) in [(whitespace, options.whitespace), (punctuation, options.punctuation),
                           (blankLines, options.blankLines), (ignoreCase, options.ignoreCase),
-                          (ignoreCode, options.ignoreCode), (ignoreHeadings, options.ignoreHeadings)] {
+                          (ignoreHeadings, options.ignoreHeadings), (ignoreCode, options.ignoreCode),
+                          (ignoreCollapsed, options.ignoreCollapsed), (ignoreTables, options.ignoreTables)] {
             box.state = on ? .on : .off
         }
         if pattern.currentEditor() == nil { pattern.stringValue = options.pattern }
         let shown: [NoteWidget.CountOptions.Mode: [NSView]] = [
-            .characters: [whitespace, punctuation, widgets], .lines: [blankLines], .regex: [pattern, cheatSheet, ignoreCase],
+            .characters: [whitespace, punctuation], .lines: [blankLines], .regex: [pattern, cheatSheet, ignoreCase],
         ]
-        for view in [whitespace, punctuation, widgets, blankLines, pattern, cheatSheet, ignoreCase] as [NSView] {
+        for view in [whitespace, punctuation, blankLines, pattern, cheatSheet, ignoreCase] as [NSView] {
             view.isHidden = !(shown[options.mode] ?? []).contains(view)
         }
         // Sized to what's showing.
@@ -1028,12 +1031,13 @@ final class CountOptionsEditor: NSViewController {
         options.mode = NoteWidget.CountOptions.Mode.allCases[max(0, mode.indexOfSelectedItem)]
         options.whitespace = whitespace.state == .on
         options.punctuation = punctuation.state == .on
-        options.widgets = widgets.state == .on
         options.blankLines = blankLines.state == .on
         options.pattern = pattern.stringValue
         options.ignoreCase = ignoreCase.state == .on
-        options.ignoreCode = ignoreCode.state == .on
         options.ignoreHeadings = ignoreHeadings.state == .on
+        options.ignoreCode = ignoreCode.state == .on
+        options.ignoreCollapsed = ignoreCollapsed.state == .on
+        options.ignoreTables = ignoreTables.state == .on
         refresh()
         onChange(options)
     }

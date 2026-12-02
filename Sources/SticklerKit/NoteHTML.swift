@@ -122,7 +122,7 @@ enum NoteHTML {
             let results = WidgetEngine.evaluate(ns, widgets: found.map {
                 WidgetEngine.Widget(location: $0.0, kind: $0.1.kind, direction: $0.1.direction,
                                     count: $0.1.count, math: $0.1.math, sum: $0.1.sum)
-            }, tables: Self.tableCells(in: s))
+            }, tables: Self.tableCells(in: s), folded: FoldParser.merged(FoldParser.sections(in: s).map(\.hidden)))
             widgetValues = results.values
             answers = Dictionary(results.answers.map { ($0.location, $0.text) }, uniquingKeysWith: { a, _ in a })
         }
