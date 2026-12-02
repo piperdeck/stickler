@@ -1543,7 +1543,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         }
         if isEditable, event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty,
            let index = widgetArrow(at: point) {
-            widgetArrowClicked(at: index, point: point)
+            toggleWidgetDirection(at: index)
             return
         }
         if isEditable, event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty,

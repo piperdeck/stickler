@@ -190,13 +190,27 @@ public struct NoteWidget: Codable, Equatable {
         }
     }
 
-    /// How a `:math` shows its answers.
+    /// How a `:math` shows its answers, and what it leaves out.
     public struct MathOptions: Codable, Equatable {
-        /// Answers that are fractions show as one too, with the decimal beside it: `3/4 (0.75)`.
+        /// Answers that are fractions show as one too, after the decimal: `3.25 (3 1/4)`.
         public var fractions: Bool
+        /// Fractions show as `13/4` rather than as a mixed number, `3 1/4`.
+        public var improper: Bool
+        /// Lines that are headings aren't worked out.
+        public var ignoreHeadings: Bool
 
-        public init(fractions: Bool = false) {
+        public init(fractions: Bool = false, improper: Bool = false, ignoreHeadings: Bool = true) {
             self.fractions = fractions
+            self.improper = improper
+            self.ignoreHeadings = ignoreHeadings
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            let d = MathOptions()
+            self.init(fractions: try c.decodeIfPresent(Bool.self, forKey: .fractions) ?? d.fractions,
+                      improper: try c.decodeIfPresent(Bool.self, forKey: .improper) ?? d.improper,
+                      ignoreHeadings: try c.decodeIfPresent(Bool.self, forKey: .ignoreHeadings) ?? d.ignoreHeadings)
         }
     }
 
@@ -210,12 +224,30 @@ public struct NoteWidget: Codable, Equatable {
         public var ignoreCode: Bool
         /// Numbers in double quotation marks are left out.
         public var ignoreQuotes: Bool
+        /// Numbers in headings are left out.
+        public var ignoreHeadings: Bool
+        /// Numbers hidden in collapsed sections are left out.
+        public var ignoreCollapsed: Bool
 
-        public init(endOfLine: Bool = false, ignoreTables: Bool = true, ignoreCode: Bool = true, ignoreQuotes: Bool = true) {
+        public init(endOfLine: Bool = false, ignoreTables: Bool = true, ignoreCode: Bool = true, ignoreQuotes: Bool = true,
+                    ignoreHeadings: Bool = false, ignoreCollapsed: Bool = false) {
             self.endOfLine = endOfLine
             self.ignoreTables = ignoreTables
             self.ignoreCode = ignoreCode
             self.ignoreQuotes = ignoreQuotes
+            self.ignoreHeadings = ignoreHeadings
+            self.ignoreCollapsed = ignoreCollapsed
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            let d = SumOptions()
+            self.init(endOfLine: try c.decodeIfPresent(Bool.self, forKey: .endOfLine) ?? d.endOfLine,
+                      ignoreTables: try c.decodeIfPresent(Bool.self, forKey: .ignoreTables) ?? d.ignoreTables,
+                      ignoreCode: try c.decodeIfPresent(Bool.self, forKey: .ignoreCode) ?? d.ignoreCode,
+                      ignoreQuotes: try c.decodeIfPresent(Bool.self, forKey: .ignoreQuotes) ?? d.ignoreQuotes,
+                      ignoreHeadings: try c.decodeIfPresent(Bool.self, forKey: .ignoreHeadings) ?? d.ignoreHeadings,
+                      ignoreCollapsed: try c.decodeIfPresent(Bool.self, forKey: .ignoreCollapsed) ?? d.ignoreCollapsed)
         }
     }
 
