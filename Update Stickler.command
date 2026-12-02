@@ -1,11 +1,16 @@
 #!/bin/bash
 # Double-click in Finder to download the latest Stickler, build it and install it.
-# Works from inside a copy of the repo, or on its own: it then keeps the repo in ~/Stickler.
+# Works from inside a copy of the repo, or on its own: it then keeps the repo in REPO_LOCATION, below.
 set -euo pipefail
 
 # Change to SMALL_SIZE=yes to delete the build files after installing. That saves about
 # 200 MB, but every update then builds from scratch, which takes a couple of minutes.
 SMALL_SIZE="${SMALL_SIZE:-no}"
+
+# Where to keep Stickler's files when this script isn't inside them, e.g. ~/Documents/Stickler.
+# Changing it later downloads a fresh copy there; the old folder can then be deleted.
+REPO_LOCATION="${REPO_LOCATION:-$HOME/Stickler}"
+REPO_LOCATION="${REPO_LOCATION/#\~/$HOME}"
 
 echo "Updating Stickler…"
 
@@ -23,7 +28,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 if [ -x "$HERE/scripts/build.sh" ] && git -C "$HERE" rev-parse >/dev/null 2>&1; then
     REPO="$HERE"
 else
-    REPO="$HOME/Stickler"
+    REPO="$REPO_LOCATION"
     if [ ! -d "$REPO/.git" ]; then
         echo "▸ Downloading Stickler into $REPO"
         git clone https://github.com/piperdeck/stickler.git "$REPO"
