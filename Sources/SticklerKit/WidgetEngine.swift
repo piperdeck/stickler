@@ -595,12 +595,12 @@ enum MathArea {
 
     /// How an answer is shown: in full, in scientific notation when it's too big or too small
     /// for that to say anything, and with its fraction after it when asked for and there is one:
-    /// `3.25 (3 1/4)`, or `3.25 (13/4)` as an improper fraction.
+    /// `3.25 (3 + 1/4)` (`-2 - 1/3` below zero), or `3.25 (13/4)` as an improper fraction.
     static func answer(_ value: Double, options: NoteWidget.MathOptions) -> String {
         let decimal = Numbers.formatAnswer(value)
         guard options.fractions, let (n, d) = Numbers.fraction(value) else { return decimal }
         guard !options.improper, Swift.abs(n) > d else { return "\(decimal) (\(n)/\(d))" }
-        return "\(decimal) (\(n / d) \(Swift.abs(n % d))/\(d))"
+        return "\(decimal) (\(n / d) \(n < 0 ? "-" : "+") \(Swift.abs(n % d))/\(d))"
     }
 }
 

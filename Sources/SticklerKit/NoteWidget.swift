@@ -192,9 +192,9 @@ public struct NoteWidget: Codable, Equatable {
 
     /// How a `:math` shows its answers, and what it leaves out.
     public struct MathOptions: Codable, Equatable {
-        /// Answers that are fractions show as one too, after the decimal: `3.25 (3 1/4)`.
+        /// Answers that are fractions show as one too, after the decimal: `3.25 (3 + 1/4)`.
         public var fractions: Bool
-        /// Fractions show as `13/4` rather than as a mixed number, `3 1/4`.
+        /// Fractions show as `13/4` rather than as a mixed number, `3 + 1/4`.
         public var improper: Bool
         /// Lines that are headings aren't worked out.
         public var ignoreHeadings: Bool

@@ -204,7 +204,7 @@ struct WidgetEngineTests {
         withFractions[0].math = .init(fractions: true)
         expect(WidgetEngine.evaluate(s, widgets: found).answers.map(\.text).prefix(5) == ["0.75", "0.5", "2", "1.4142135624", "3.25"])
         let texts = WidgetEngine.evaluate(s, widgets: withFractions).answers.map(\.text)
-        expect(texts.prefix(5) == ["0.75 (3/4)", "0.5 (1/2)", "2", "1.4142135624", "3.25 (3 1/4)"] && texts[5].hasSuffix(" (-2 1/3)"))
+        expect(texts.prefix(5) == ["0.75 (3/4)", "0.5 (1/2)", "2", "1.4142135624", "3.25 (3 + 1/4)"] && texts[5].hasSuffix(" (-2 - 1/3)"))
         withFractions[0].math = .init(fractions: true, improper: true)
         expect(WidgetEngine.evaluate(s, widgets: withFractions).answers.map(\.text)[4] == "3.25 (13/4)")
     }

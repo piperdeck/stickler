@@ -1188,7 +1188,7 @@ final class MathOptionsEditor: NSViewController {
             control.target = self
             control.action = #selector(changed(_:))
         }
-        let detail = NSTextField(wrappingLabelWithString: "Answers that are fractions show as one too, after the decimal: 3.25 (3 1/4)")
+        let detail = NSTextField(wrappingLabelWithString: "Answers that are fractions show as one too, after the decimal: 3.25 (3 + 1/4)")
         detail.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         detail.textColor = .secondaryLabelColor
         detail.preferredMaxLayoutWidth = 220
