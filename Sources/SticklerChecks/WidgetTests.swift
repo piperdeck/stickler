@@ -35,7 +35,7 @@ struct WidgetEngineTests {
     }
 
     func sumLooksDownToEnd() {
-        let (s, found) = widgets("above 100\n:sum\n1\n2.5\n:end\n1000")
+        let (s, found) = widgets("above 100\n:sum ↓\n1\n2.5\n:end\n1000")
         let results = WidgetEngine.evaluate(s, widgets: found)
         expect(results.values[found[0].location] == "3.5")
         expect(results.highlights.count == 2)
@@ -49,7 +49,7 @@ struct WidgetEngineTests {
     }
 
     func numbersKnowWhichSumsSawThem() {
-        let (s, found) = widgets("5\n:sum ↑\n:sum\n7\n:sum ↑")
+        let (s, found) = widgets("5\n:sum ↑\n:sum ↓\n7\n:sum ↑")
         let results = WidgetEngine.evaluate(s, widgets: found)
         let sums = found.map(\.location)
         expect(results.values[found[2].location] == "12")
@@ -307,7 +307,7 @@ struct WidgetEditorTests {
 
     func hoveringASumHighlightsItsNumbers() {
         let e = Editor()
-        e.loadWithWidgets(":sum\n1\n:sum\n2")
+        e.loadWithWidgets(":sum ↓\n1\n:sum ↓\n2")
         expect(e.widgetValues == ["3", "2"])
         let lm = e.view.noteLayoutManager
         expect(lm.hoveredSum == nil)
@@ -323,16 +323,20 @@ struct WidgetEditorTests {
         expect(lm.hoveredSum == nil)
     }
 
-    func arrowFlipsDirection() {
+    func arrowSetsDirection() {
         let e = Editor()
-        e.loadWithWidgets("5\n:sum\n7")
-        expect(e.widgetValues == ["7"])
-        e.event { e.view.toggleWidgetDirection(at: 2) }
-        expect(e.widget(at: 2)?.direction == .up)
-        expect(e.widgetValues == ["5"])
+        // A new widget looks both ways, up to an `:end`.
+        e.loadWithWidgets("1\n:end\n5\n:sum\n7")
+        expect(e.widget(at: 6)?.direction == .both && e.widget(at: 6)?.value == "12")
+        e.event { e.view.setWidgetDirection(.up, at: 6) }
+        expect(e.widget(at: 6)?.direction == .up && e.widget(at: 6)?.value == "5")
+        e.event { e.view.setWidgetDirection(.down, at: 6) }
+        expect(e.widget(at: 6)?.value == "7")
         e.undo.undo()
-        expect(e.widget(at: 2)?.direction == .down)
-        expect(e.widgetValues == ["7"])
+        expect(e.widget(at: 6)?.direction == .up && e.widget(at: 6)?.value == "5")
+        // Written out, only a direction other than the default shows.
+        expect(NoteWidget(location: 0, kind: .sum).text == ":sum" && NoteWidget(location: 0, kind: .sum, direction: .down).text == ":sum ↓")
+        expect(NoteWidget.parse(":count ↕")! == (.count, .both) && NoteWidget.parse(":paste ↕") == nil && NoteWidget.parse(":paste")! == (.paste, .down))
     }
 
     func wordCountCanCountCharacters() {
@@ -589,7 +593,7 @@ struct WidgetEditorTests {
     func systemMathResultsOffInMathAreas() {
         guard #available(macOS 15.0, *) else { return }
         let e = Editor()
-        e.loadWithWidgets("1 + 1\n:math\n2 + 2\n:end\n3 + 3")
+        e.loadWithWidgets("1 + 1\n:math ↓\n2 + 2\n:end\n3 + 3")
         let s = e.text as NSString
         e.select(s.range(of: "1 + 1").location + 2)
         expect(e.view.mathExpressionCompletionType == .default)
@@ -601,7 +605,7 @@ struct WidgetEditorTests {
 
     func variablesOnlyFromEarlierLinesOfTheArea() {
         let e = Editor()
-        e.loadWithWidgets("total := 3\n:math\nx := 1\n")
+        e.loadWithWidgets("total := 3\n:math ↓\nx := 1\n")
         e.select((e.text as NSString).length)
         e.type("to")
         expect(e.view.variableCompletion == nil)
@@ -680,7 +684,7 @@ let widgetChecks: [(String, () throws -> Void)] = [
     ("WidgetEditorTests.escapeDismissesUntilLineChanges", { WidgetEditorTests().escapeDismissesUntilLineChanges() }),
     ("WidgetEditorTests.sumUpdatesAsYouType", { WidgetEditorTests().sumUpdatesAsYouType() }),
     ("WidgetEditorTests.hoveringASumHighlightsItsNumbers", { WidgetEditorTests().hoveringASumHighlightsItsNumbers() }),
-    ("WidgetEditorTests.arrowFlipsDirection", { WidgetEditorTests().arrowFlipsDirection() }),
+    ("WidgetEditorTests.arrowSetsDirection", { WidgetEditorTests().arrowSetsDirection() }),
     ("WidgetEditorTests.wordCountCanCountCharacters", { WidgetEditorTests().wordCountCanCountCharacters() }),
     ("WidgetEditorTests.countsReachIntoTablesNotWidgets", { WidgetEditorTests().countsReachIntoTablesNotWidgets() }),
     ("WidgetEditorTests.countInEditorSeesTableCells", { WidgetEditorTests().countInEditorSeesTableCells() }),

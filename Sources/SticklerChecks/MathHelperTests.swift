@@ -59,7 +59,7 @@ struct MathHelperTests {
 
         // Not outside a math area, nor in an email address.
         let f = Editor()
-        f.loadWithWidgets("outside\n:math\n")
+        f.loadWithWidgets("outside\n:math ↓\n")
         f.select(7)
         f.type(" @")
         expect(f.view.operationCompletion == nil)

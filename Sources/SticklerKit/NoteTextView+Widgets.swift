@@ -405,13 +405,34 @@ extension NoteTextView {
         }
     }
 
-    /// Points the widget at `index` the other way, as one undoable step.
-    func toggleWidgetDirection(at index: Int) {
+    /// What a click on the arrow of the widget at `index` does: a `:paste` turns the other way;
+    /// the others offer a little menu of Up & Down, Up and Down, popped up at `point`.
+    func widgetArrowClicked(at index: Int, point: NSPoint) {
         guard index < ownedStorage.length,
               let old = ownedStorage.attribute(.attachment, at: index, effectiveRange: nil) as? WidgetAttachment else { return }
-        replaceWidget(at: index, actionName: old.block.direction.vertical == .down ? "Look Up" : "Look Down") { block in
-            guard block.kind.hasDirection else { return false }
-            block.direction = block.direction.flipped
+        guard old.block.kind != .paste else { return setWidgetDirection(old.block.direction.flipped, at: index) }
+        let menu = NSMenu()
+        menu.font = .menuFont(ofSize: NSFont.smallSystemFontSize)
+        for direction: NoteWidget.Direction in [.both, .up, .down] {
+            let item = NSMenuItem(title: direction.arrow + "  " + direction.title, action: #selector(chooseWidgetDirection(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = (index, direction)
+            item.state = direction == old.block.direction ? .on : .off
+            menu.addItem(item)
+        }
+        menu.popUp(positioning: menu.items.first { $0.state == .on }, at: point, in: self)
+    }
+
+    @objc private func chooseWidgetDirection(_ sender: NSMenuItem) {
+        guard let (index, direction) = sender.representedObject as? (Int, NoteWidget.Direction) else { return }
+        setWidgetDirection(direction, at: index)
+    }
+
+    /// Points the widget at `index` `direction`'s way, as one undoable step.
+    func setWidgetDirection(_ direction: NoteWidget.Direction, at index: Int) {
+        replaceWidget(at: index, actionName: "Look " + direction.title) { block in
+            guard block.kind.hasDirection, block.direction != direction else { return false }
+            block.direction = direction
             return true
         }
     }

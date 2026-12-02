@@ -211,11 +211,16 @@ enum WidgetEngine {
     }
 
     /// The text a widget can see: whole paragraphs, from beside it to the end of the note or
-    /// the nearest `:end` in its direction.
+    /// the nearest `:end` in its direction. Looking both ways, its own line is in the middle.
     static func sightline(of widget: Widget, ends: [Int], in s: NSString) -> NSRange {
         let own = s.paragraphRange(for: NSRange(location: widget.location, length: 0))
+        if widget.direction == .both {
+            var up = widget, down = widget
+            (up.direction, down.direction) = (.up, .down)
+            return NSUnionRange(sightline(of: up, ends: ends, in: s), sightline(of: down, ends: ends, in: s))
+        }
         switch widget.direction.vertical {
-        case .down, .right:
+        case .down, .right, .both:
             let start = NSMaxRange(own)
             let stop = ends.first { $0 > widget.location }
                 .map { s.paragraphRange(for: NSRange(location: $0, length: 0)).location } ?? s.length

@@ -324,7 +324,7 @@ enum ExportStyles {
      *   <figure class="image left|center|right"> <img>          an image on a line of its own
      *     <img data-background="white|light|gray|dark|black">   one with a backdrop set
      *   <hr>                                  :hr, or --- in Markdown
-     *   <div class="widget sum" data-direction="down|up">
+     *   <div class="widget sum" data-direction="both|down|up">
      *     <span class="label">Sum</span> <span class="value">42</span>
      *   <div class="widget wc">               <span class="value">120</span> <span class="label">words</span>
      *   <div class="widget math|end|paste">   hidden by Stickler's stylesheet; show with display: block

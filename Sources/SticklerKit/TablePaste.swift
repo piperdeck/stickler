@@ -77,7 +77,7 @@ extension TableContent {
         let direction = widget.direction
         let (dr, dc): (Int, Int) = {
             switch direction {
-            case .down: return (1, 0)
+            case .down, .both: return (1, 0)
             case .up: return (-1, 0)
             case .right: return (0, 1)
             case .left: return (0, -1)
@@ -93,7 +93,7 @@ extension TableContent {
             // the frozen ones with it: the new one is frozen in its place.
             let frozenBefore = (rows: frozenRows, columns: frozenColumns)
             switch direction {
-            case .down:
+            case .down, .both:
                 insertRow(at: cell.row)
                 if cell.row == frozenBefore.rows - 1 { frozenRows = frozenBefore.rows }
                 step.insertedRow = cell.row
@@ -156,7 +156,7 @@ extension TableContent {
         var step = step
         let (dr, dc): (Int, Int) = {
             switch direction {
-            case .down: return (1, 0)
+            case .down, .both: return (1, 0)
             case .up: return (-1, 0)
             case .right: return (0, 1)
             case .left: return (0, -1)
@@ -173,7 +173,7 @@ extension TableContent {
         if atEdge {
             // At the edge, a row or column is added just inside it, and the widget moves into that.
             switch direction {
-            case .down:
+            case .down, .both:
                 insertRow(at: target.row)
                 step.insertedRow = target.row
             case .right:
