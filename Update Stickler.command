@@ -3,6 +3,10 @@
 # Works from inside a copy of the repo, or on its own: it then keeps the repo in ~/Stickler.
 set -euo pipefail
 
+# Change to SMALL_SIZE=yes to delete the build files after installing. That saves about
+# 200 MB, but every update then builds from scratch, which takes a couple of minutes.
+SMALL_SIZE="${SMALL_SIZE:-no}"
+
 echo "Updating Stickler…"
 
 # git and swift come with Apple's Command Line Tools; asking for them shows the install dialog.
@@ -28,7 +32,7 @@ fi
 cd "$REPO"
 
 echo "▸ Getting the latest changes"
-if ! git pull --ff-only; then
+if ! git pull --ff-only --autostash; then
     echo
     echo "✗ Couldn't update the copy of Stickler in $REPO (see above)."
     echo "  Files in it may have been changed by hand. Ask the developer for help."
@@ -36,6 +40,10 @@ if ! git pull --ff-only; then
 fi
 
 scripts/build.sh install
+if [ "$SMALL_SIZE" = yes ]; then
+    echo "▸ Deleting build files to save space"
+    rm -rf .build build
+fi
 open -a Stickler
 echo
 echo "✓ Stickler is up to date. You can close this window."
