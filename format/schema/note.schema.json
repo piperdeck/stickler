@@ -131,62 +131,68 @@
       "required": ["location", "kind"],
       "properties": {
         "location": { "$ref": "#/$defs/offset" },
-        "kind": { "type": "string", "description": "sum count math end hr paste numlist toc, or wc (old name for count); apps keep kinds they don't know" },
-        "direction": { "enum": ["down", "up", "both", "left", "right"] },
-        "count": {
-          "type": "object",
-          "properties": {
-            "mode": { "enum": ["words", "characters", "lines", "sentences", "regex"] },
-            "characters": { "type": "boolean", "description": "Old: counting characters rather than words" },
-            "whitespace": { "type": "boolean" },
-            "punctuation": { "type": "boolean" },
-            "blankLines": { "type": "boolean" },
-            "pattern": { "type": "string" },
-            "ignoreCase": { "type": "boolean" },
-            "ignoreHeadings": { "type": "boolean" },
-            "ignoreCode": { "type": "boolean" },
-            "ignoreCollapsed": { "type": "boolean" },
-            "ignoreTables": { "type": "boolean" }
-          }
-        },
-        "sum": {
-          "type": "object",
-          "properties": {
-            "endOfLine": { "type": "boolean" },
-            "ignoreTables": { "type": "boolean" },
-            "ignoreCode": { "type": "boolean" },
-            "ignoreQuotes": { "type": "boolean" },
-            "ignoreHeadings": { "type": "boolean" },
-            "ignoreCollapsed": { "type": "boolean" }
-          }
-        },
-        "math": {
-          "type": "object",
-          "properties": {
-            "fractions": { "type": "boolean" },
-            "improper": { "type": "boolean" },
-            "ignoreHeadings": { "type": "boolean" }
-          }
-        },
-        "paste": {
-          "type": "object",
-          "properties": {
-            "overwrite": { "type": "boolean" },
-            "backAndForth": { "type": "integer", "minimum": 1, "maximum": 99 },
-            "crossed": { "type": "integer", "minimum": 0 }
-          }
-        },
-        "numlist": {
-          "type": "object",
-          "properties": {
-            "start": { "enum": ["auto", "resume", "restart"] },
-            "format": {
-              "type": "object",
-              "properties": {
-                "style": { "enum": ["numbers", "upperRoman", "lowerRoman", "upperLetters", "lowerLetters"] },
-                "punctuation": { "enum": ["period", "parenthesis", "parentheses", "dash", "none", "circle", "square"] },
-                "background": { "type": "boolean" },
-                "backgroundColor": { "type": "integer", "minimum": 0 }
+        "kind": { "type": "string", "description": "sum count math end hr paste numlist toc, or wc (old name for count); apps keep kinds they don't know" }
+      },
+      "if": { "properties": { "kind": { "enum": ["sum", "count", "math", "end", "hr", "paste", "numlist", "toc", "wc"] } } },
+      "then": {
+        "description": "Only kinds this version knows: a kind it doesn't is kept exactly as it is, so nothing past location and kind is checked",
+        "properties": {
+          "direction": { "enum": ["down", "up", "both", "left", "right"] },
+          "count": {
+            "type": "object",
+            "properties": {
+              "mode": { "enum": ["words", "characters", "lines", "sentences", "regex"] },
+              "characters": { "type": "boolean", "description": "Old: counting characters rather than words" },
+              "whitespace": { "type": "boolean" },
+              "punctuation": { "type": "boolean" },
+              "blankLines": { "type": "boolean" },
+              "pattern": { "type": "string" },
+              "ignoreCase": { "type": "boolean" },
+              "ignoreHeadings": { "type": "boolean" },
+              "ignoreCode": { "type": "boolean" },
+              "ignoreCollapsed": { "type": "boolean" },
+              "ignoreTables": { "type": "boolean" }
+            }
+          },
+          "sum": {
+            "type": "object",
+            "properties": {
+              "endOfLine": { "type": "boolean" },
+              "ignoreTables": { "type": "boolean" },
+              "ignoreCode": { "type": "boolean" },
+              "ignoreQuotes": { "type": "boolean" },
+              "ignoreHeadings": { "type": "boolean" },
+              "ignoreCollapsed": { "type": "boolean" }
+            }
+          },
+          "math": {
+            "type": "object",
+            "properties": {
+              "fractions": { "type": "boolean" },
+              "improper": { "type": "boolean" },
+              "ignoreHeadings": { "type": "boolean" }
+            }
+          },
+          "paste": {
+            "type": "object",
+            "properties": {
+              "overwrite": { "type": "boolean" },
+              "backAndForth": { "type": "integer", "minimum": 1, "maximum": 99 },
+              "crossed": { "type": "integer", "minimum": 0 }
+            }
+          },
+          "numlist": {
+            "type": "object",
+            "properties": {
+              "start": { "enum": ["auto", "resume", "restart"] },
+              "format": {
+                "type": "object",
+                "properties": {
+                  "style": { "enum": ["numbers", "upperRoman", "lowerRoman", "upperLetters", "lowerLetters"] },
+                  "punctuation": { "enum": ["period", "parenthesis", "parentheses", "dash", "none", "circle", "square"] },
+                  "background": { "type": "boolean" },
+                  "backgroundColor": { "type": "integer", "minimum": 0 }
+                }
               }
             }
           }
