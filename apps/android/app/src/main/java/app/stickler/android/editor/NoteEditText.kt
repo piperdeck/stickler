@@ -648,6 +648,19 @@ class NoteEditText(context: Context) : EditText(context) {
         }
     }
 
+    /** Puts the caret at the end of the note, on a line of its own. */
+    fun moveToEnd() {
+        val e = text ?: return
+        if (e.isNotEmpty() && e[e.length - 1] != '\n') changing { e.append("\n") }
+        setSelection(e.length)
+    }
+
+    /** Adds text at the end of the note, on new lines, as one change. */
+    fun appendText(t: String) {
+        moveToEnd()
+        changing { val e = text!!; e.append(t.replace("\r\n", "\n").replace("\uFFFC", "")); setSelection(e.length) }
+    }
+
     /** Changes an object's saved data (a link's title once it's fetched, say). */
     fun update(span: ObjectSpan, json: JsonObject) {
         val e = text ?: return

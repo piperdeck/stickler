@@ -230,15 +230,24 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
         aliases = Macro.aliases(settings.widgetAliases)
         onPasteURL = { span -> fetch(editor, span, scope) }
     }
+    // What was shared to Stickler for this note goes in at its end, as an edit that can be undone.
+    val incoming by library.incoming.collectAsState()
+    LaunchedEffect(incoming) {
+        val shared = incoming?.takeIf { it.note == id && !readOnly } ?: return@LaunchedEffect
+        library.incoming.value = null
+        shared.text?.takeIf { it.isNotBlank() }?.let { text ->
+            val url = NoteEditText.webURL(text)
+            editor.moveToEnd()
+            if (url != null) fetch(editor, editor.insertObject(Obj.Link(JsonObject(mapOf("url" to json(url), "title" to json(""))))), scope)
+            else editor.appendText(text)
+        }
+        for (file in shared.images) { editor.moveToEnd(); editor.insertObject(Obj.Image(JsonObject(mapOf("file" to json(file), "alignment" to json("left"))))) }
+    }
     LaunchedEffect(settings.spellCheck) { editor.setSpellCheck(settings.spellCheck) }
 
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         uri ?: return@rememberLauncherForActivityResult
-        val type = context.contentResolver.getType(uri) ?: "image/png"
-        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@rememberLauncherForActivityResult
-        val ext = when { type.contains("jpeg") || type.contains("jpg") -> "jpeg"; type.contains("gif") -> "gif"; type.contains("webp") -> "webp"
-            type.contains("heic") || type.contains("heif") -> "heic"; type.contains("svg") -> "svg"; else -> "png" }
-        val file = library.addImage(bytes, ext)
+        val file = library.addImage(context, uri) ?: return@rememberLauncherForActivityResult
         editor.insertObject(Obj.Image(JsonObject(mapOf("file" to json(file), "alignment" to json("left")))))
     }
 

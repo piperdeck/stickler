@@ -1,6 +1,22 @@
 package app.stickler.android
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.core.content.IntentCompat
+import app.stickler.android.format.Note
+import app.stickler.android.format.label
+import kotlinx.coroutines.flow.first
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -44,12 +60,36 @@ import app.stickler.android.ui.EditorScreen
 import app.stickler.android.ui.HomeScreen
 import app.stickler.android.ui.SettingsScreen
 
+/** Text and images shared to Stickler from another app, waiting for the user to pick a note for them. */
+data class Shared(val text: String?, val images: List<String>)
+
 class MainActivity : ComponentActivity() {
+    private val shared = mutableStateOf<Shared?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         Library.init(applicationContext)
-        setContent { SticklerTheme { App() } }
+        if (savedInstanceState == null) receive(intent)
+        setContent { SticklerTheme { App(shared.value) { shared.value = null } } }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        receive(intent)
+    }
+
+    /** Takes in what was shared: its text (with a subject, if any, above it) and copies of its images, read while Android lets us. */
+    private fun receive(intent: Intent?) {
+        intent ?: return
+        if (intent.action != Intent.ACTION_SEND && intent.action != Intent.ACTION_SEND_MULTIPLE) return
+        val uris = if (intent.action == Intent.ACTION_SEND_MULTIPLE) IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+            else listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
+        val images = if (intent.type?.startsWith("image/") == true) uris.mapNotNull { Library.shared.addImage(this, it) } else emptyList()
+        val text = intent.getStringExtra(Intent.EXTRA_TEXT)
+        val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)?.takeIf { it.isNotBlank() && text?.contains(it) != true }
+        val all = listOfNotNull(subject, text).joinToString("\n").ifBlank { null }
+        if (all != null || images.isNotEmpty()) shared.value = Shared(all, images)
     }
 }
 
@@ -69,8 +109,9 @@ fun SticklerTheme(content: @Composable () -> Unit) {
  * The screens, as a back stack: one of the drawer's sections (`home`, `archive`, `trash`) at the bottom, then
  * `settings` or `note:<id>` on top.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun App() {
+fun App(shared: Shared? = null, done: () -> Unit = {}) {
     var stack by rememberSaveable { mutableStateOf(listOf("home")) }
     fun push(screen: String) { stack = stack + screen }
     fun pop() { if (stack.size > 1) stack = stack.dropLast(1) }
@@ -101,6 +142,42 @@ fun App() {
             top == "archive" || top == "trash" -> key(top) { ArchiveScreen(trash = top == "trash", open = { push("note:$it") }, openDrawer = openDrawer) }
             top == "settings" -> SettingsScreen(back = ::pop)
             top.startsWith("note:") -> EditorScreen(id = top.removePrefix("note:"), back = ::pop, open = { push("note:$it") })
+        }
+    }
+
+    // Where something shared goes: a new note, or one picked from the list (the open one first).
+    if (shared != null) {
+        val context = LocalContext.current
+        val library = Library.shared
+        val open = top.removePrefix("note:").takeIf { top.startsWith("note:") }
+        fun into(id: String) {
+            library.incoming.value = Library.Incoming(id, shared.text, shared.images)
+            if (top != "note:$id") push("note:$id")
+            done()
+        }
+        ModalBottomSheet(done) {
+            Text("Add to Stickler", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 24.dp, bottom = 8.dp))
+            val notes = library.sorted(library.active).sortedByDescending { it.id == open }
+            LazyColumn {
+                item {
+                    ListItem(headlineContent = { Text("New note") }, leadingContent = { Icon(Icons.Filled.Add, null) },
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        modifier = Modifier.clickable {
+                            scope.launch {
+                                val s = Prefs.settings(context).first()
+                                val note = Note.new(s.defaultColor, s.defaultFont, s.defaultFontSize)
+                                library.save(note)
+                                into(note.id)
+                            }
+                        })
+                }
+                items(notes, key = { it.id }) { note ->
+                    ListItem(headlineContent = { Text(note.label.ifEmpty { "Empty note" }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        supportingContent = if (note.id == open) { { Text("Open now") } } else null,
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        modifier = Modifier.clickable { into(note.id) })
+                }
+            }
         }
     }
 }

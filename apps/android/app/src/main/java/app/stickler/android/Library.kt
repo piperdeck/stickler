@@ -70,6 +70,21 @@ class Library(root: File) {
 
     fun imageFile(name: String) = File(imagesDir, name)
 
+    /** Something shared to Stickler, on its way into a note, which the note's editor puts in when it opens. */
+    data class Incoming(val note: String, val text: String?, val images: List<String>)
+    val incoming = MutableStateFlow<Incoming?>(null)
+
+    /** Copies an image from another app into the library; null when it can't be read. */
+    fun addImage(context: Context, uri: android.net.Uri): String? {
+        val type = context.contentResolver.getType(uri) ?: "image/png"
+        val bytes = runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull() ?: return null
+        val ext = when {
+            type.contains("jpeg") || type.contains("jpg") -> "jpeg"; type.contains("gif") -> "gif"; type.contains("webp") -> "webp"
+            type.contains("heic") || type.contains("heif") -> "heic"; type.contains("svg") -> "svg"; else -> "png"
+        }
+        return addImage(bytes, ext)
+    }
+
     val active get() = _notes.value.values.filter { it.isActive }
     /** Starred first, then the rest, each most recently changed first, as in the Mac's All Notes. */
     fun sorted(notes: Collection<Note>) = notes.sortedWith(compareByDescending<Note> { it.starred }.thenByDescending { it.modifiedAt })
