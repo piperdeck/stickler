@@ -253,12 +253,14 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
                             item("Export…") { save(); dialog = "export" }
                         } else {
                             item("Set title") { dialog = "title" }
+                            item(if (current.starred) "Unstar" else "Star") { save { it.with("starred" to json(!it.starred)) } }
                             HorizontalDivider()
                             label("Font")
                             for ((key, name) in listOf("sans" to "Sans serif", "serif" to "Serif", "mono" to "Mono")) {
                                 DropdownMenuItem(text = { Text(name) }, onClick = { save { it.with("font" to json(key)) } },
                                     trailingIcon = if (current.font == key) { { Icon(Icons.Filled.Check, "Current") } } else null)
                             }
+                            item("Text size…") { dialog = "size" }
                             HorizontalDivider()
                             label("Color")
                             Box(Modifier.padding(horizontal = 8.dp).widthIn(max = 264.dp)) { ColorPicker(current.color) { c -> save { it.with("color" to json(c)) } } }
@@ -301,6 +303,12 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
             }
             Box(Modifier.padding(bottom = 24.dp))
         }
+        "size" -> AlertDialog({ dialog = null }, confirmButton = { TextButton({ dialog = null }) { Text("Done") } }, title = { Text("Text size") }, text = {
+            Column {
+                Text("${current.fontSize.toInt()} pt")
+                Slider(current.fontSize.toFloat(), { v -> save { it.with("fontSize" to json(v.toInt().toDouble())) } }, valueRange = 10f..36f)
+            }
+        })
         "link" -> LinkDialog(null, { dialog = null }) { url, title ->
             val span = editor.insertObject(Obj.Link(JsonObject(mapOf("url" to json(url), "title" to json(title)))))
             if (title.isBlank()) fetch(editor, span, scope)
