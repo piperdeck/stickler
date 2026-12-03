@@ -50,6 +50,32 @@ enum FormatConformanceTests {
         }
     }
 
+    /// Keys a newer app wrote survive editing the note here, on the note and on everything in it.
+    static func unknownKeysSurviveEditing() throws {
+        let note = try NoteStore.decoder.decode(Note.self, from: Data(contentsOf: directory.appendingPathComponent("unknown.json")))
+        expect(!note.extras.values.isEmpty)
+        let e = Editor()
+        e.view.setContent(NoteDocument.attributedString(note))
+        e.select(0)
+        e.type("Hi ")
+        var edited = note
+        edited.takeContent(from: e.view)
+        expect(edited.text.hasPrefix("Hi Future"))
+        expect(edited.extras == note.extras)
+        expect(edited.links.map(\.location) == note.links.map { $0.location + 3 })
+        expect(edited.links.map(\.extras) == note.links.map(\.extras))
+        expect(edited.images.map(\.extras) == note.images.map(\.extras))
+        expect(edited.stamps.map(\.extras) == note.stamps.map(\.extras))
+        expect(edited.widgets.map(\.extras) == note.widgets.map(\.extras))
+        expect(edited.widgets.filter { !$0.extras.values.isEmpty }.count == 2)
+        let table = try require(edited.tables.first), original = try require(note.tables.first)
+        expect(table.extras == original.extras && !table.extras.values.isEmpty)
+        expect(table.content == original.content)
+        // A cell's own row and column aren't kept as unknown keys of what's in it.
+        expect(table.content.allImages.first?.extras.values.keys.sorted() == ["caption"])
+        expect(table.content.links[0][1].first?.extras.values.keys.sorted() == ["visited"])
+    }
+
     /// `swift run SticklerChecks fixtures`: writes what the Mac saves each fixture as (to
     /// `<name>.json`, or `<name>.saved.json` where there is one) and its Markdown export.
     /// Review the diff: a change to a `.json` means the Mac didn't keep something.
@@ -67,4 +93,5 @@ enum FormatConformanceTests {
 @MainActor
 let conformanceChecks: [(String, () throws -> Void)] = [
     ("FormatConformanceTests.everyFixtureLoadsSavesAndExports", { try FormatConformanceTests.everyFixtureLoadsSavesAndExports() }),
+    ("FormatConformanceTests.unknownKeysSurviveEditing", { try FormatConformanceTests.unknownKeysSurviveEditing() }),
 ]

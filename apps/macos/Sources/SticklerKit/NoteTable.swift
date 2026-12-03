@@ -85,18 +85,28 @@ final class TableBlock: NSObject {
     }
     /// Set for a table made from pasted Markdown, whose chips' pages are still to be looked up.
     var needsLookUp = false
+    /// Keys of the saved object this version doesn't know, saved back with it.
+    var extras = UnknownKeys()
 
     init(_ content: TableContent = TableContent()) {
         self.content = content
     }
 
-    convenience init(_ table: NoteTable) { self.init(table.content) }
+    convenience init(_ table: NoteTable) {
+        self.init(table.content)
+        extras = table.extras
+    }
 
-    func noteTable(at location: Int) -> NoteTable { NoteTable(location: location, content: content) }
+    func noteTable(at location: Int) -> NoteTable {
+        var table = NoteTable(location: location, content: content)
+        table.extras = extras
+        return table
+    }
 
     func duplicate() -> TableBlock {
         let copy = TableBlock(content)
         copy.needsLookUp = needsLookUp
+        copy.extras = extras
         return copy
     }
 

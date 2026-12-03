@@ -117,6 +117,8 @@ public enum StampFormat: String, CaseIterable {
 final class StampBlock: NSObject {
     var kind: NoteStamp.Kind
     var date: Date
+    /// Keys of the saved object this version doesn't know, saved back with it.
+    var extras = UnknownKeys()
 
     init(kind: NoteStamp.Kind, date: Date = Date()) {
         self.kind = kind
@@ -125,11 +127,20 @@ final class StampBlock: NSObject {
 
     convenience init(_ stamp: NoteStamp) {
         self.init(kind: stamp.kind, date: stamp.date)
+        extras = stamp.extras
     }
 
-    func noteStamp(at location: Int) -> NoteStamp { NoteStamp(location: location, kind: kind, date: date) }
+    func noteStamp(at location: Int) -> NoteStamp {
+        var stamp = NoteStamp(location: location, kind: kind, date: date)
+        stamp.extras = extras
+        return stamp
+    }
 
-    func duplicate() -> StampBlock { StampBlock(kind: kind, date: date) }
+    func duplicate() -> StampBlock {
+        let copy = StampBlock(kind: kind, date: date)
+        copy.extras = extras
+        return copy
+    }
 
     var displayText: String { StampFormat.display(date, kind: kind) }
 }

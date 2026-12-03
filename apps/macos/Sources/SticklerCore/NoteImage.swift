@@ -69,6 +69,8 @@ public struct NoteImage: Codable, Equatable {
     public var background: Background?
     /// Nil: the whole image is shown.
     public var crop: Crop?
+    /// Keys this version doesn't know, written back as they were.
+    public var extras = UnknownKeys()
 
     public init(location: Int, file: String, maxWidth: Double? = nil, alignment: Alignment = .left,
                 background: Background? = nil, crop: Crop? = nil) {
@@ -88,9 +90,10 @@ public struct NoteImage: Codable, Equatable {
         alignment = (try? c.decodeIfPresent(Alignment.self, forKey: .alignment)) ?? .left
         background = try? c.decodeIfPresent(Background.self, forKey: .background)
         crop = (try? c.decodeIfPresent(Crop.self, forKey: .crop))?.flatMap { $0.rect.flatMap(Crop.normalized).map(Crop.init) }
+        extras = try UnknownKeys(from: decoder, known: CodingKeys.self)
     }
 
-    enum CodingKeys: String, CodingKey { case location, file, maxWidth, alignment, background, crop }
+    enum CodingKeys: String, CodingKey, CaseIterable { case location, file, maxWidth, alignment, background, crop }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
@@ -100,5 +103,6 @@ public struct NoteImage: Codable, Equatable {
         try c.encode(alignment, forKey: .alignment)
         try c.encodeIfPresent(background, forKey: .background)
         try c.encodeIfPresent(crop, forKey: .crop)
+        try extras.encode(to: encoder)
     }
 }

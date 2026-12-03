@@ -8,6 +8,8 @@ final class LinkChip: NSObject {
     var url: String
     var title: String
     var icon: NSImage?
+    /// Keys of the saved object this version doesn't know, saved back with it.
+    var extras = UnknownKeys()
 
     init(url: String, title: String = "", icon: NSImage? = nil) {
         self.url = url
@@ -17,10 +19,13 @@ final class LinkChip: NSObject {
 
     convenience init(_ link: NoteLink) {
         self.init(url: link.url, title: link.title, icon: link.icon.flatMap(NSImage.init(data:)))
+        extras = link.extras
     }
 
     func noteLink(at location: Int) -> NoteLink {
-        NoteLink(location: location, url: url, title: title, icon: icon.flatMap(LinkChip.pngData))
+        var link = NoteLink(location: location, url: url, title: title, icon: icon.flatMap(LinkChip.pngData))
+        link.extras = extras
+        return link
     }
 
     var displayTitle: String { Self.displayTitle(title: title, url: url) }

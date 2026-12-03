@@ -7,6 +7,7 @@ import Foundation
 /// a widget or a date stamp.
 protocol CellPlaced: Codable, Equatable {
     var location: Int { get }
+    var extras: UnknownKeys { get set }
 }
 
 extension NoteLink: CellPlaced {}
@@ -33,6 +34,9 @@ struct CellObject<Value: CellPlaced>: Codable {
         row = try c.decode(Int.self, forKey: .row)
         column = try c.decode(Int.self, forKey: .column)
         value = try Value(from: decoder)
+        // Its cell's keys aren't the value's own.
+        value.extras.values["row"] = nil
+        value.extras.values["column"] = nil
     }
 
     func encode(to encoder: Encoder) throws {

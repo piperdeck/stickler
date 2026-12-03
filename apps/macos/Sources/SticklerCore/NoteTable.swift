@@ -338,6 +338,8 @@ public struct TableImage: Codable, Hashable {
     public var background: NoteImage.Background?
     /// Nil: the whole image is shown.
     public var crop: NoteImage.Crop?
+    /// Keys this version doesn't know, written back as they were.
+    public var extras = UnknownKeys()
 
     public init(file: String, background: NoteImage.Background? = nil, crop: NoteImage.Crop? = nil) {
         self.file = file
@@ -345,13 +347,14 @@ public struct TableImage: Codable, Hashable {
         self.crop = crop
     }
 
-    enum CodingKeys: String, CodingKey { case file, background, crop }
+    enum CodingKeys: String, CodingKey, CaseIterable { case file, background, crop }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         file = try c.decode(String.self, forKey: .file)
         background = try? c.decodeIfPresent(NoteImage.Background.self, forKey: .background)
         crop = (try? c.decodeIfPresent(NoteImage.Crop.self, forKey: .crop))?.flatMap { $0.rect.flatMap(NoteImage.Crop.normalized).map(NoteImage.Crop.init) }
+        extras = try UnknownKeys(from: decoder, known: CodingKeys.self)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -359,6 +362,7 @@ public struct TableImage: Codable, Hashable {
         try c.encode(file, forKey: .file)
         try c.encodeIfPresent(background, forKey: .background)
         try c.encodeIfPresent(crop, forKey: .crop)
+        try extras.encode(to: encoder)
     }
 }
 
@@ -367,13 +371,15 @@ public struct TableImage: Codable, Hashable {
 public struct NoteTable: Codable, Equatable {
     public var location: Int
     public var content: TableContent
+    /// Keys this version doesn't know, written back as they were.
+    public var extras = UnknownKeys()
 
     public init(location: Int, content: TableContent) {
         self.location = location
         self.content = content
     }
 
-    enum CodingKeys: String, CodingKey { case location, cells, formatting, images, links, widgets, stamps, columnWidths, rowHeights, frozenRows, frozenColumns }
+    enum CodingKeys: String, CodingKey, CaseIterable { case location, cells, formatting, images, links, widgets, stamps, columnWidths, rowHeights, frozenRows, frozenColumns }
 
     /// An image saved with its cell's position.
     private struct PlacedImage: Codable {
@@ -394,6 +400,8 @@ public struct NoteTable: Codable, Equatable {
             row = try c.decode(Int.self, forKey: .row)
             column = try c.decode(Int.self, forKey: .column)
             image = try TableImage(from: decoder)
+            image.extras.values["row"] = nil
+            image.extras.values["column"] = nil
         }
 
         func encode(to encoder: Encoder) throws {
@@ -425,6 +433,7 @@ public struct NoteTable: Codable, Equatable {
                                rowHeights: try? c.decodeIfPresent([Double?].self, forKey: .rowHeights),
                                frozenRows: (try? c.decodeIfPresent(Int.self, forKey: .frozenRows)) ?? 0,
                                frozenColumns: (try? c.decodeIfPresent(Int.self, forKey: .frozenColumns)) ?? 0)
+        extras = try UnknownKeys(from: decoder, known: CodingKeys.self)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -450,5 +459,6 @@ public struct NoteTable: Codable, Equatable {
         if content.rowHeights.contains(where: { $0 != nil }) { try c.encode(content.rowHeights, forKey: .rowHeights) }
         if content.frozenRows > 0 { try c.encode(content.frozenRows, forKey: .frozenRows) }
         if content.frozenColumns > 0 { try c.encode(content.frozenColumns, forKey: .frozenColumns) }
+        try extras.encode(to: encoder)
     }
 }

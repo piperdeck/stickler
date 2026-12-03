@@ -38,6 +38,8 @@ final class WidgetBlock: NSObject {
     var paste: NoteWidget.PasteOptions
     /// What a `:sum` adds up.
     var sum: NoteWidget.SumOptions = .init()
+    /// Keys of the saved object this version doesn't know, saved back with it.
+    var extras = UnknownKeys()
     /// What the chip shows: a sum or a word count.
     var value: String = ""
     /// What a `:toc` lists: the note's headings, worked out after every edit.
@@ -67,14 +69,17 @@ final class WidgetBlock: NSObject {
         self.init(kind: widget.kind, direction: widget.direction, count: widget.count ?? .words,
                   math: widget.math ?? .init(), paste: widget.paste ?? .init())
         sum = widget.sum ?? .init()
+        extras = widget.extras
     }
 
     func noteWidget(at location: Int) -> NoteWidget {
-        NoteWidget(location: location, kind: kind, direction: direction,
+        var widget = NoteWidget(location: location, kind: kind, direction: direction,
                    count: kind == .count && count != .words ? count : nil,
                    math: kind == .math && math != .init() ? math : nil,
                    paste: kind == .paste && paste != .init() ? paste : nil,
                    sum: kind == .sum && sum != .init() ? sum : nil)
+        widget.extras = extras
+        return widget
     }
 
     func duplicate() -> WidgetBlock {
@@ -83,6 +88,7 @@ final class WidgetBlock: NSObject {
         copy.value = value
         copy.toc = toc
         copy.tocCurrent = tocCurrent
+        copy.extras = extras
         return copy
     }
 }

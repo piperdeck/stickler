@@ -289,6 +289,36 @@ public struct NoteWidget: Codable, Equatable {
     public var paste: PasteOptions?
     /// Where a `:numlist` item's count comes from and how it looks; nil for the defaults.
     public var numlist: NumlistOptions?
+    /// Keys this version doesn't know, written back as they were.
+    public var extras = UnknownKeys()
+
+    enum CodingKeys: String, CodingKey, CaseIterable { case location, kind, direction, count, math, sum, paste, numlist }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        location = try c.decode(Int.self, forKey: .location)
+        kind = try c.decode(Kind.self, forKey: .kind)
+        direction = try c.decode(Direction.self, forKey: .direction)
+        count = try c.decodeIfPresent(CountOptions.self, forKey: .count)
+        math = try c.decodeIfPresent(MathOptions.self, forKey: .math)
+        sum = try c.decodeIfPresent(SumOptions.self, forKey: .sum)
+        paste = try c.decodeIfPresent(PasteOptions.self, forKey: .paste)
+        numlist = try c.decodeIfPresent(NumlistOptions.self, forKey: .numlist)
+        extras = try UnknownKeys(from: decoder, known: CodingKeys.self)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(location, forKey: .location)
+        try c.encode(kind, forKey: .kind)
+        try c.encode(direction, forKey: .direction)
+        try c.encodeIfPresent(count, forKey: .count)
+        try c.encodeIfPresent(math, forKey: .math)
+        try c.encodeIfPresent(sum, forKey: .sum)
+        try c.encodeIfPresent(paste, forKey: .paste)
+        try c.encodeIfPresent(numlist, forKey: .numlist)
+        try extras.encode(to: encoder)
+    }
 
     public init(location: Int, kind: Kind, direction: Direction? = nil, count: CountOptions? = nil,
                 math: MathOptions? = nil, paste: PasteOptions? = nil, numlist: NumlistOptions? = nil, sum: SumOptions? = nil) {

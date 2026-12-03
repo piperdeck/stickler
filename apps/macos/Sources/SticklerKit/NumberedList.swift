@@ -140,14 +140,22 @@ final class NumlistBlock: NSObject {
     /// How far its item's text starts from the marker: the same for a whole succession, so
     /// its text lines up even when some labels are wider than others.
     var slotWidth: CGFloat = 0
+    /// Keys of the saved object this version doesn't know, saved back with it.
+    var extras = UnknownKeys()
 
     init(options: NumlistOptions = NumlistOptions()) {
         self.options = options
         self.format = options.format ?? NumlistFormat()
     }
 
+    convenience init(_ widget: NoteWidget) {
+        self.init(options: widget.numlist ?? NumlistOptions())
+        extras = widget.extras
+    }
+
     func duplicate() -> NumlistBlock {
         let copy = NumlistBlock(options: options)
+        copy.extras = extras
         copy.number = number
         copy.label = label
         copy.format = format
@@ -156,7 +164,9 @@ final class NumlistBlock: NSObject {
     }
 
     func noteWidget(at location: Int) -> NoteWidget {
-        NoteWidget(location: location, kind: .numlist, numlist: options == NumlistOptions() ? nil : options)
+        var widget = NoteWidget(location: location, kind: .numlist, numlist: options == NumlistOptions() ? nil : options)
+        widget.extras = extras
+        return widget
     }
 }
 

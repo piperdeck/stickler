@@ -195,6 +195,8 @@ final class ImageBlock: NSObject {
     var maxWidth: CGFloat?
     var alignment: NoteImage.Alignment
     var background: NoteImage.Background?
+    /// Keys of the saved object this version doesn't know, saved back with it.
+    var extras = UnknownKeys()
     /// The part of the image shown, in the unit square from the top left (see `NoteImage.Crop`).
     /// Nil: all of it.
     var crop: NSRect? {
@@ -235,15 +237,20 @@ final class ImageBlock: NSObject {
     convenience init(_ image: NoteImage) {
         self.init(file: image.file, maxWidth: image.maxWidth.map { CGFloat($0) }, alignment: image.alignment,
                   background: image.background, crop: image.crop?.rect)
+        extras = image.extras
     }
 
     func noteImage(at location: Int) -> NoteImage {
-        NoteImage(location: location, file: file, maxWidth: maxWidth.map { Double($0) }, alignment: alignment,
-                  background: background, crop: crop.map(NoteImage.Crop.init))
+        var image = NoteImage(location: location, file: file, maxWidth: maxWidth.map { Double($0) }, alignment: alignment,
+                              background: background, crop: crop.map(NoteImage.Crop.init))
+        image.extras = extras
+        return image
     }
 
     func duplicate() -> ImageBlock {
-        ImageBlock(file: file, maxWidth: maxWidth, alignment: alignment, background: background, crop: crop)
+        let copy = ImageBlock(file: file, maxWidth: maxWidth, alignment: alignment, background: background, crop: crop)
+        copy.extras = extras
+        return copy
     }
 
     /// A crop kept inside the unit square, or nil when it shows (all but a hair of) the whole image.

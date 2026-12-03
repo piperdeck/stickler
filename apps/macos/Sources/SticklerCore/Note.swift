@@ -141,6 +141,8 @@ public struct Note: Codable, Identifiable, Equatable {
     public var starred: Bool
     /// Smart checklists turned on or off for this note alone; nil goes by Settings.
     public var smartChecklists: Bool?
+    /// Keys this version doesn't know, written back as they were.
+    public var extras = UnknownKeys()
 
     public init(id: UUID = UUID(), text: String = "", bold: [Span] = [], italic: [Span] = [], strikethrough: [Span] = [], highlights: [Highlight] = [], links: [NoteLink] = [],
                 images: [NoteImage] = [], widgets: [NoteWidget] = [], tables: [NoteTable] = [], stamps: [NoteStamp] = [], collapsed: [Int] = [], anchors: [NoteAnchor] = [], checklist: [ChecklistMark] = [], fontSize: Double = Note.defaultFontSize, frame: CGRect? = nil, pinned: Bool = false, collapsedToBar: Bool = false,
@@ -212,9 +214,10 @@ public struct Note: Codable, Identifiable, Equatable {
         isOpen = archivedAt == nil && trashedAt == nil && !closed
         self.starred = archivedAt == nil && trashedAt == nil && starred
         smartChecklists = try? c.decodeIfPresent(Bool.self, forKey: .smartChecklists)
+        extras = try UnknownKeys(from: decoder, known: CodingKeys.self)
     }
 
-    enum CodingKeys: String, CodingKey {
+    enum CodingKeys: String, CodingKey, CaseIterable {
         case id, text, bold, italic, strikethrough, highlights, links, images, widgets, tables, stamps, collapsed, anchors, checklist, fontSize, frame, pinned, floating, collapsedToBar, color, font, customTitle
         case createdAt, modifiedAt, archivedAt, trashedAt, closed, starred, smartChecklists
     }
@@ -249,6 +252,7 @@ public struct Note: Codable, Identifiable, Equatable {
         if state == .active { try c.encode(true, forKey: .closed) }
         if starred { try c.encode(true, forKey: .starred) }
         try c.encodeIfPresent(smartChecklists, forKey: .smartChecklists)
+        try extras.encode(to: encoder)
     }
 
     /// How long a note stays in the trash before it's deleted for good.

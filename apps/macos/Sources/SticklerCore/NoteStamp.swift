@@ -42,4 +42,25 @@ public struct NoteStamp: Codable, Equatable {
         self.date = date
     }
 
+    /// Keys this version doesn't know, written back as they were.
+    public var extras = UnknownKeys()
+
+    enum CodingKeys: String, CodingKey, CaseIterable { case location, kind, date }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        location = try c.decode(Int.self, forKey: .location)
+        kind = try c.decode(Kind.self, forKey: .kind)
+        date = try c.decode(Date.self, forKey: .date)
+        extras = try UnknownKeys(from: decoder, known: CodingKeys.self)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(location, forKey: .location)
+        try c.encode(kind, forKey: .kind)
+        try c.encode(date, forKey: .date)
+        try extras.encode(to: encoder)
+    }
+
 }

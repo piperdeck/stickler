@@ -39,7 +39,7 @@ enum NoteDocument {
         for image in images { attach(image.location, ImageAttachment(ImageBlock(image))) }
         for widget in widgets {
             attach(widget.location, widget.kind == .numlist
-                ? NumlistAttachment(NumlistBlock(options: widget.numlist ?? NumlistOptions())) : WidgetAttachment(WidgetBlock(widget)))
+                ? NumlistAttachment(NumlistBlock(widget)) : WidgetAttachment(WidgetBlock(widget)))
         }
         for table in tables { attach(table.location, TableAttachment(TableBlock(table))) }
         for stamp in stamps { attach(stamp.location, StampAttachment(StampBlock(stamp))) }
