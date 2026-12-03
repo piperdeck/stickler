@@ -1,6 +1,6 @@
 # Stickler sync format
 
-**Mapping version 1.** How a note ([NoteFormat.md](NoteFormat.md)) is kept in Automerge documents for Stickler Server (`specs/Stickler Server.md`, "How notes merge"). The macOS app's `apps/macos/Sources/SticklerSync/NoteSync.swift` is the reference implementation, and the fixtures in [`fixtures/sync/`](fixtures/sync) are the tests. When this document and the fixtures disagree, the fixtures win.
+**Mapping version 1.** How a note ([NoteFormat.md](NoteFormat.md)) is kept in Automerge documents for Stickler Server (`specs/Stickler Server.md`, "How notes merge"). The macOS app's `apps/macos/Sources/SticklerSync/NoteSync.swift` is the reference implementation, Android's is `apps/android/app/src/main/java/app/stickler/android/sync/NoteSync.kt`, and the fixtures in [`fixtures/sync/`](fixtures/sync) are the tests. When this document and the fixtures disagree, the fixtures win.
 
 The server protocol will be written down here too (step 3 of "Building it").
 
@@ -35,7 +35,7 @@ props     Map    every other shared key → its JSON value
 
 All three are made with the document, so no device ever makes them concurrently with another, which would lose one side.
 
-**Offsets.** The note format counts UTF-16 code units. A document counts in whatever its text encoding is: unicode scalars for any document loaded from bytes, and for those made by `automerge-repo-swift` and `automerge-java`. Every app converts each offset in one place (the Mac's `Offsets`).
+**Offsets.** The note format counts UTF-16 code units. A document counts in whatever its text encoding is: unicode scalars for any document loaded from bytes, and for those made by `automerge-repo-swift` and `automerge-java`. Every app converts each offset in one place (`Offsets` in both apps).
 
 ### Formatting
 
@@ -66,6 +66,8 @@ Read back, each list is sorted by location (then by key).
 
 `props` holds every other shared key with its JSON value: strings, numbers (whole numbers as integers, others as floats), booleans, `null`, and objects and arrays as Automerge maps and lists. Since maps merge key by key, two people changing different keys, or different keys of the same object, both win.
 
+**Two people changing the same key at once:** Automerge keeps both values and picks one, the same one on every device, but not necessarily the later edit. That's what happens for every key but one: `modifiedAt` reads back as the **latest** of its values (they're ISO 8601 strings in UTC, so the latest sorts last), since a note that saved at 10:00 on one device and 9:00 on another was modified at 10:00. The next save writes it as a single value again.
+
 ## The personal document
 
 ```
@@ -83,7 +85,7 @@ A person with no personal document yet (a note just shared with them) reads the 
 
 On each save, a device writes its note into the documents as the **difference** from what they hold, so a save that changed one word changes one word:
 
-- `text` with Automerge's `updateText`, which diffs the text itself.
+- `text` as its difference from the document's: Automerge's `updateText` on the Mac (by grapheme), and a longest-common-subsequence diff by code point on Android, whose binding has no `updateText`. They can make different changes for the same edit, which merge the same way.
 - Formatting by comparing each character's marks with the note's ranges, and marking only the runs that differ.
 - Objects by matching the note's to the document's by list and location (after the text change has moved them). A match keeps its key, its fields are updated key by key, and its mark is moved if it isn't where it should be (a paragraph's mark that drifted). Objects with no match are added, and the document's unmatched ones removed.
 - Maps key by key, and texts in table cells with `updateText`. Other lists are replaced whole when they differ.
@@ -97,12 +99,12 @@ Reading the documents back gives a note in the format's canonical form, which is
 
 [`fixtures/sync/`](fixtures/sync) holds:
 
-- `<name>.shared.automerge` and `<name>.personal.automerge`: the Mac's documents for each note in [`fixtures/notes/`](fixtures/notes). Every app reads them back as that note, byte for byte (the device's own keys taken from the note file).
-- `merges/<scenario>/`: `base.json`, and `a.json` and `b.json` made from it on two devices at once. Every app writes `base` into new documents, saves them, applies `a` and `b` to two forks of them, merges, and reads the result back as `merged.json`, byte for byte, with the device's own keys taken from `base`. Two sides never change the same key, since which side wins then depends on the documents' random actor IDs.
+- `<name>.<app>.shared.automerge` and `<name>.<app>.personal.automerge`: each app's documents (`mac`, `android`) for each note in [`fixtures/notes/`](fixtures/notes). Every app reads **every app's** back as that note, byte for byte (the device's own keys taken from the note file), so a document one app writes in a way another misreads fails a check.
+- `merges/<scenario>/`: `base.json`, and `a.json` and `b.json` made from it on two devices at once. Every app writes `base` into new documents, saves them, applies `a` and `b` to two forks of them, merges, and reads the result back as `merged.json`, byte for byte, with the device's own keys taken from `base`. Two sides never change the same key, since which side Automerge picks then depends on the documents' random actor IDs, except `modifiedAt`, whose rule decides (`modified-at`).
 
 Every app also checks that each note fixture goes into new documents and reads back as itself, byte for byte, both in memory and after saving and loading the documents, as one change each, and that applying it again changes nothing.
 
-On the Mac, `swift run SticklerChecks Sync` runs these checks, and `swift run SticklerChecks sync-fixtures` rewrites the documents, the merge inputs (in the Mac's form) and each `merged.json`. Review the diff: the documents change on every run (new actor IDs and times), so only commit them when the mapping changed.
+On the Mac, `swift run SticklerChecks Sync` runs these checks, and `swift run SticklerChecks sync-fixtures` rewrites the Mac's documents, the merge inputs (in the Mac's form) and each `merged.json`. On Android, `./gradlew :app:testDebugUnitTest` runs them, and `STICKLER_WRITE_SYNC_FIXTURES=1 ./gradlew :app:testDebugUnitTest --tests '*SyncMappingTest*' --rerun` rewrites Android's documents. Review the diff: the documents change on every run (new actor IDs and times), so only commit them when the mapping changed, and then from every app.
 
 ## Versions
 
