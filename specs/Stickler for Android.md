@@ -58,14 +58,14 @@ The Mac writes pretty-printed JSON with sorted keys. Android should do the same,
 | `collapsed` | `[offset, …]` | UTF-16 start offsets of folded paragraphs |
 | `fontSize` | number | Points. The default is 14 |
 | `frame` | `[[x, y], [width, height]]` | The Mac's window frame. **Android never changes it but always keeps it** |
-| `pinned` | bool | |
-| `starred` | bool | Written only when `true`. Only open notes are starred: archiving a note unstars it, as on the Mac |
+| `pinned` | bool | The Mac's pin (a floating window). **Android never reads or changes it but always keeps it**: Android's pins are its own (see "Pinned notes and bubbles") |
+| `starred` | bool | Shared by every platform and synced. Written only when `true`. Only open notes are starred: archiving a note unstars it, as on the Mac |
 | `collapsedToBar` | bool | Mac only. Keep it |
 | `color` | string | `yellow coral peach mint sage fog storm dusk blossom clay chalk` |
 | `font` | string | `sans serif mono` |
 | `customTitle` | string | Written only when not empty |
 | `createdAt`, `modifiedAt`, `archivedAt?` | string | ISO 8601 in UTC with no fractional seconds: `2026-11-22T16:49:16Z` |
-| `floating` | bool | Old name for `pinned`. Read it if `pinned` is missing |
+| `floating` | bool | Old name for `pinned`. Mac only, like `pinned`: keep it |
 
 Every `location` is a UTF-16 offset of a U+FFFC character in `text` (or in a table cell's text). Kotlin `String`s are UTF-16, so offsets map directly: never convert to code points. When loading, drop any attachment whose `location` doesn't land on a U+FFFC (as the Mac does) *in what's displayed only*. Keep it in the stored data until the note is edited.
 
@@ -152,11 +152,13 @@ The Markdown, HTML and copied text that Stickler *exports* still match the Mac e
 
 On the Mac, `pinned` keeps a note's window floating above other apps. On Android, it means the note has **its own bubble**, using Android's bubbles.
 
+Pins belong to the platform. A note pinned on Android isn't pinned on the Mac, and a note pinned on the Mac isn't pinned on Android. Android keeps its pins locally (a set of note IDs in DataStore), never in the note file, so pinning doesn't change the note or mark it as modified, and never syncs. Starring is the opposite: it's part of the note and syncs everywhere.
+
 - **Unpinned (the normal case).** If the user sends Stickler itself to a bubble (where their version of Android lets them bubble any app), the bubble shows All Notes, and opening a note replaces All Notes in that bubble, just as it does in the full app. Nothing special is needed for this beyond letting the main activity be resized and embedded.
 - **Pinned.** The note gets its own window and its own bubble. Pinning (from the editor's ⋮ menu or a card's long-press menu) posts a bubble for that note, and the bubble opens straight into that note's editor; Back there doesn't lead to All Notes. Opening a pinned note from All Notes opens it in its own window, as a separate task in Recents, rather than replacing All Notes. Opening the same note again reuses its window. Unpinning removes the bubble and its notification.
 - **How.** Bubbles need a notification that Android treats as a conversation: a long-lived dynamic shortcut per pinned note (ID = the note's UUID, label = its title), a quiet "Pinned notes" notification channel that allows bubbles, and `BubbleMetadata` whose intent opens a note activity declared with `allowEmbedded`, `resizeableActivity` and `documentLaunchMode="always"`. Suppress the notification itself so only the bubble shows. Check the current Android bubbles documentation before building this, as the requirements have changed between versions. Ask for the notification permission (Android 13+) the first time a note is pinned.
 - **Keeping them.** Notifications don't survive a reboot or a force-stop, so re-post the bubbles of every pinned note when the app starts and after the device boots. Update the shortcut's label when a note's title changes, and remove its shortcut and bubble when the note is archived or deleted.
-- **When bubbles aren't available** (below Android 11, or the user has turned bubbles off for Stickler): the note still stores `pinned` and still opens in its own window, and the Pin menu item says that bubbles are off, with a link to the system setting.
+- **When bubbles aren't available** (below Android 11, or the user has turned bubbles off for Stickler): the note stays pinned and still opens in its own window, and the Pin menu item says that bubbles are off, with a link to the system setting.
 - **Choice made without asking, to confirm with the user:** dismissing a pinned note's bubble (dragging it to ✕) unpins the note.
 
 ## Home screen widget (phase 4)
@@ -170,7 +172,7 @@ Android syncs through Stickler Sync, as described in `specs/Stickler Sync.md`. T
 - **Folder layout and manifest:** Q17. **Format version and unknown keys:** Q16, which Android follows from day one anyway.
 - **Change detection:** per-note revisions, and a local record of the revision last synced (Q9). Never decide anything by comparing clocks (Q8).
 - **Conflicts:** keep the local note and save the remote version as a separate "(from <device>)" note, flagged on both (Q7, option 1).
-- **Deletes:** tombstones (Q11). **Per-device fields:** `frame`, `pinned` and `collapsedToBar` (Q14). Android keeps its own `pinned` locally if Q14 says it's per device, and never drops the Mac's values from the file.
+- **Deletes:** tombstones (Q11). **Per-device fields:** `frame`, `pinned` and `collapsedToBar` (Q14). Android's pins are local and never in the file (see "Pinned notes and bubbles"); it syncs the file's `pinned` untouched and never drops the Mac's values. `starred` syncs like the content.
 - **Images:** content-addressed, uploaded once. On mobile data, download them only when a note that uses them is opened, unless the user turns that off (Q28).
 
 ## Providers on Android
@@ -235,6 +237,6 @@ Every Stickler app shares one version line. A version that ships on several plat
 # Answered questions
 
 1. **Tables:** the full-screen table editor is fine for now.
-2. **Pinned:** a pinned note gets its own window and its own bubble. See "Pinned notes and bubbles".
+2. **Pinned:** a pinned note gets its own window and its own bubble. Pins are per platform and don't sync; stars do. See "Pinned notes and bubbles".
 3. **Versions:** shared across platforms, with platform-only bug fixes in the third digit. See "Versions".
 4. **Cloud registration:** not decided, and nothing is registered anywhere yet. See "Providers on Android".
