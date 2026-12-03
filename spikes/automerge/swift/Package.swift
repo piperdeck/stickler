@@ -5,8 +5,9 @@ let package = Package(
     name: "Spike",
     platforms: [.macOS(.v14)],
     dependencies: [
-        // 0.7.2 plus Cursor(bytes:) (spec Q29), until that's released: a local checkout for now.
-        .package(path: "../../../../automerge-swift"),
+        // 0.7.2 plus Cursor(bytes:) (spec Q29), until that's released upstream: .swiftpm/configuration/mirrors.json
+        // sends this URL to our fork (github.com/piperdeck/automerge-swift), for automerge-repo-swift's use of it too.
+        .package(url: "https://github.com/automerge/automerge-swift", revision: "72d288c81f7f93fffc77910a8ad8b92884afd1f2"),
         .package(url: "https://github.com/automerge/automerge-repo-swift", exact: "0.3.2"),
     ],
     targets: [
