@@ -1,6 +1,6 @@
 package app.stickler.android.ui
 
-import androidx.compose.foundation.clickable
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,20 +13,15 @@ import androidx.compose.foundation.lazy.staggeredgrid.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Archive
-import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.outlined.Tag
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -35,6 +30,7 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
@@ -52,7 +48,6 @@ import app.stickler.android.Library
 import app.stickler.android.Prefs
 import app.stickler.android.format.Note
 import app.stickler.android.format.TagParser
-import app.stickler.android.format.json
 import app.stickler.android.format.matches
 import app.stickler.android.format.tags
 import kotlinx.coroutines.flow.first
@@ -71,7 +66,7 @@ fun HomeScreen(open: (String) -> Unit, archive: () -> Unit, settings: () -> Unit
     var query by rememberSaveable { mutableStateOf("") }
     var tag by rememberSaveable { mutableStateOf<String?>(null) }
     var tagMenu by remember { mutableStateOf(false) }
-    var sheetFor by remember { mutableStateOf<String?>(null) }
+    var selected by remember { mutableStateOf(setOf<String>()) }
 
     val terms = query.split(Regex("\\s+")).filter { it.isNotEmpty() }
     val notes = library.sorted(all.values.filter { it.isActive }).filter { note ->
@@ -91,7 +86,7 @@ fun HomeScreen(open: (String) -> Unit, archive: () -> Unit, settings: () -> Unit
             Column {
                 TopAppBar(
                     title = { Text(tag?.let { "#$it" } ?: "Stickler") },
-                    actions = {
+                    actions = if (selected.isNotEmpty()) { { TextButton({ selected = emptySet() }) { Text("Cancel") } } } else { {
                         IconButton({ searching = !searching; if (!searching) query = "" }) { Icon(if (searching) Icons.Filled.Close else Icons.Outlined.Search, "Search") }
                         Box {
                             IconButton({ tagMenu = true }) { Icon(Icons.Outlined.Tag, "Filter by tag") }
@@ -99,7 +94,7 @@ fun HomeScreen(open: (String) -> Unit, archive: () -> Unit, settings: () -> Unit
                         }
                         IconButton(archive) { Icon(Icons.Outlined.Archive, "Archive") }
                         IconButton(settings) { Icon(Icons.Outlined.Settings, "Settings") }
-                    },
+                    } },
                 )
                 if (searching) SearchField(query, { query = it })
             }
@@ -131,31 +126,16 @@ fun HomeScreen(open: (String) -> Unit, archive: () -> Unit, settings: () -> Unit
         ) {
             items(notes, key = { it.id }) { note ->
                 val swipe = rememberSwipeToDismissBoxState()
-                SwipeToDismissBox(swipe, backgroundContent = {}, onDismiss = {
+                SwipeToDismissBox(swipe, backgroundContent = {}, gesturesEnabled = selected.isEmpty(), onDismiss = {
                     // Swiping a card away archives it.
                     if (it != SwipeToDismissBoxValue.Settled) change(note, note.archived(), "Note archived")
                 }) {
-                    NoteCard(note, onClick = { open(note.id) }, onLongClick = { sheetFor = note.id })
+                    fun toggle() { selected = if (note.id in selected) selected - note.id else selected + note.id }
+                    NoteCard(note, note.id in selected, onClick = { if (selected.isEmpty()) open(note.id) else toggle() }, onLongClick = ::toggle)
                 }
             }
         }
     }
 
-    sheetFor?.let { id ->
-        val note = all[id] ?: return@let
-        ModalBottomSheet(onDismissRequest = { sheetFor = null }) {
-            ListItem(headlineContent = { Text(if (note.starred) "Unstar" else "Star") },
-                leadingContent = { Icon(if (note.starred) Icons.Outlined.StarBorder else Icons.Filled.Star, null) },
-                modifier = Modifier.clickable { change(note, note.with("starred" to json(!note.starred)), null); sheetFor = null })
-            ListItem(headlineContent = { Text("Color") }, supportingContent = {
-                ColorPicker(note.color) { change(note, note.with("color" to json(it)), null) }
-            })
-            ListItem(headlineContent = { Text("Archive") }, leadingContent = { Icon(Icons.Outlined.Archive, null) },
-                modifier = Modifier.clickable { change(note, note.archived(), "Note archived"); sheetFor = null })
-            ListItem(headlineContent = { Text("Delete") }, supportingContent = { Text("Moves it to the trash for 30 days") },
-                leadingContent = { Icon(Icons.Outlined.Delete, null) },
-                modifier = Modifier.clickable { change(note, note.trashed(), "Note moved to the trash"); sheetFor = null })
-            Box(Modifier.padding(bottom = 24.dp))
-        }
-    }
+    BackHandler(selected.isNotEmpty()) { selected = emptySet() }
 }

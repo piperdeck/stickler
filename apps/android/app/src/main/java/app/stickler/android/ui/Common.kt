@@ -62,7 +62,7 @@ fun NoteCard(note: Note, selected: Boolean = false, onClick: () -> Unit, onLongC
     Card(
         colors = CardDefaults.cardColors(containerColor = Palette.note(note.color, dark), contentColor = Palette.onNote(dark)),
         modifier = modifier.fillMaxWidth()
-            .then(if (selected) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, CardDefaults.shape) else Modifier)
+            .then(if (selected) Modifier.border(5.dp, Palette.selection, CardDefaults.shape) else Modifier)
             .clip(CardDefaults.shape)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
     ) {
