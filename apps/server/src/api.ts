@@ -153,7 +153,7 @@ export function apiRoutes(s: Server): Router<ApiCtx> {
   })
 
   r.on("POST", "/api/password", async (c) => {
-    const { user, device } = auth(c, true)
+    const { user } = auth(c, true)
     const b = await jsonBody(c.req)
     if (!(await verifyPassword(String(b.current ?? ""), user.password))) {
       s.userLimit.fail(user.username.toLowerCase())
@@ -163,7 +163,6 @@ export function apiRoutes(s: Server): Router<ApiCtx> {
     if (problem) throw new HttpError(400, "bad_request", problem)
     s.store.run("UPDATE users SET password = ?, must_change_password = 0 WHERE id = ?", await hashPassword(b.new), user.id)
     json(c.res, 200, meJson(s.store.user(user.id)!))
-    void device
   })
 
   // Devices
