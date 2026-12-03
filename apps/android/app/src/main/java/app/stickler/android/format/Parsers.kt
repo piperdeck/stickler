@@ -1,0 +1,236 @@
+package app.stickler.android.format
+
+// Ports of the Mac's LineParser, CodeParser, HeadingParser, QuoteParser and TagParser
+// (apps/macos/Sources/SticklerCore), with the same names, so the two can be read side by side.
+// Ranges are Spans: UTF-16 location and length.
+
+/** A list marker or quote mark at the start of a line (after any indentation tabs). */
+enum class Marker(val text: String) {
+    BULLET("• "), UNCHECKED("[ ] "), CHECKED("[x] "), QUOTE("> "), NUMBERED("\uFFFC\u2002");
+
+    val length get() = text.length
+    val isCheckbox get() = this == UNCHECKED || this == CHECKED
+}
+
+/** The structural prefix of one paragraph: `\t* (marker)?`. */
+data class LinePrefix(
+    /** Paragraph range including its terminating newline, if any. */
+    val paragraphRange: Span,
+    /** End of the paragraph's text, before the newline. */
+    val contentEnd: Int,
+    val indent: Int,
+    val marker: Marker?,
+) {
+    val start get() = paragraphRange.location
+    val markerLocation get() = start + indent
+    val length get() = indent + (marker?.length ?: 0)
+    val contentStart get() = start + length
+    val contentRange get() = Span(contentStart, maxOf(0, contentEnd - contentStart))
+    val isContentEmpty get() = contentEnd <= contentStart
+    val markerRange get() = marker?.let { Span(markerLocation, it.length) }
+    val isQuote get() = marker == Marker.QUOTE
+}
+
+fun isNewline(c: Char) = c == '\n' || c == '\r' || c == '\u2028' || c == '\u2029'
+
+/** The paragraph (with its line break) holding `location`, as NSString.paragraphRange finds it. */
+fun paragraphRange(s: CharSequence, location: Int): Span {
+    val loc = location.coerceIn(0, s.length)
+    var start = loc
+    while (start > 0 && !isNewline(s[start - 1])) start--
+    var end = loc
+    while (end < s.length && !isNewline(s[end])) end++
+    if (end < s.length) end++
+    return Span(start, end - start)
+}
+
+/** Every paragraph of `s` in order, each with its line break. */
+fun paragraphs(s: CharSequence): List<Span> {
+    val out = ArrayList<Span>()
+    var loc = 0
+    while (loc < s.length) {
+        val p = paragraphRange(s, loc)
+        out += p
+        loc = p.end
+    }
+    return out
+}
+
+object LineParser {
+    const val MAX_INDENT = 10
+
+    fun parse(s: CharSequence, paragraphContaining: Int) = parse(s, paragraphRange(s, paragraphContaining))
+
+    fun parse(s: CharSequence, paragraph: Span): LinePrefix {
+        var contentEnd = paragraph.end
+        while (contentEnd > paragraph.location && isNewline(s[contentEnd - 1])) contentEnd--
+        var i = paragraph.location
+        var indent = 0
+        while (i < contentEnd && s[i] == '\t') { indent++; i++ }
+        return LinePrefix(paragraph, contentEnd, indent, markerAt(s, i, contentEnd))
+    }
+
+    fun markerAt(s: CharSequence, i: Int, end: Int): Marker? {
+        if (i + 2 <= end && s[i] == '>' && s[i + 1] == ' ') return Marker.QUOTE
+        if (i + 2 <= end && s[i] == '•' && s[i + 1] == ' ') return Marker.BULLET
+        if (i + 2 <= end && s[i] == '\uFFFC' && s[i + 1] == '\u2002') return Marker.NUMBERED
+        if (i + 4 <= end && s[i] == '[' && s[i + 2] == ']' && s[i + 3] == ' ') {
+            return when (s[i + 1]) {
+                ' ' -> Marker.UNCHECKED
+                'x', 'X' -> Marker.CHECKED
+                else -> null
+            }
+        }
+        return null
+    }
+
+    /** Each line's text with indentation and list markers removed. */
+    fun contentLines(text: String): List<String> = paragraphs(text).map {
+        val p = parse(text, it)
+        text.substring(p.contentStart, maxOf(p.contentStart, p.contentEnd))
+    }
+}
+
+object CodeParser {
+    fun isFence(s: CharSequence, prefix: LinePrefix): Boolean {
+        if (prefix.marker != null) return false
+        val content = s.subSequence(prefix.contentStart, maxOf(prefix.contentStart, prefix.contentEnd))
+        if (!content.startsWith("```")) return false
+        return content.drop(3).all { it.isLetter() || it.isDigit() || it in "+-#_." }
+    }
+
+    /** Every complete fenced block, from its opening fence through its closing one. */
+    fun fencedBlocks(s: CharSequence): List<Span> {
+        val blocks = ArrayList<Span>()
+        var open: Int? = null
+        for (para in paragraphs(s)) {
+            if (isFence(s, LineParser.parse(s, para))) {
+                val start = open
+                if (start != null) { blocks += Span(start, para.end - start); open = null } else open = para.location
+            }
+        }
+        return blocks
+    }
+
+    /** Inline code spans in `range` (one paragraph's text), backticks included. */
+    fun inlineSpans(s: CharSequence, range: Span): List<Span> {
+        val runs = ArrayList<Span>()
+        var i = range.location
+        while (i < range.end) {
+            if (s[i] != '`') { i++; continue }
+            var j = i
+            while (j < range.end && s[j] == '`') j++
+            runs += Span(i, j - i)
+            i = j
+        }
+        val spans = ArrayList<Span>()
+        var k = 0
+        while (k < runs.size) {
+            val close = (k + 1 until runs.size).firstOrNull { runs[it].length == runs[k].length }
+            if (close != null) { spans += Span(runs[k].location, runs[close].end - runs[k].location); k = close + 1 } else k++
+        }
+        return spans
+    }
+
+    /** Whether the paragraph starting at a location is in a fenced code block. */
+    fun codeTest(s: CharSequence): (Int) -> Boolean {
+        val blocks = fencedBlocks(s)
+        return { loc -> blocks.any { loc >= it.location && loc < it.end } }
+    }
+}
+
+object HeadingParser {
+    const val MAX_LEVEL = 3
+
+    /** The heading level (1…3) of a paragraph, or 0. List items are never headings. */
+    fun level(s: CharSequence, prefix: LinePrefix): Int =
+        if (prefix.marker != null) 0 else level(s, prefix.contentStart, prefix.contentEnd)
+
+    fun level(s: CharSequence, start: Int, end: Int): Int {
+        var i = start
+        while (i < end && s[i] == '#') i++
+        val hashes = i - start
+        return if (hashes in 1..MAX_LEVEL && i < end && s[i] == ' ') hashes else 0
+    }
+
+    fun marksRange(s: CharSequence, prefix: LinePrefix): Span? =
+        level(s, prefix).takeIf { it > 0 }?.let { Span(prefix.contentStart, it + 1) }
+
+    fun stripped(line: String): String = level(line, 0, line.length).let { if (it > 0) line.substring(it + 1) else line }
+}
+
+object QuoteParser {
+    data class Run(val lines: List<LinePrefix>, val base: Int)
+
+    /** Every run of consecutive quote lines in `s`. */
+    fun runs(s: CharSequence, isCode: (Int) -> Boolean): List<Run> {
+        val runs = ArrayList<Run>()
+        var current = ArrayList<LinePrefix>()
+        fun finish() {
+            if (current.isNotEmpty()) runs += Run(current, current.minOf { it.indent })
+            current = ArrayList()
+        }
+        for (para in paragraphs(s)) {
+            val line = LineParser.parse(s, para)
+            if (line.isQuote && !isCode(line.start)) current += line else finish()
+        }
+        finish()
+        return runs
+    }
+}
+
+object TagParser {
+    fun isNameCharacter(c: Char): Boolean {
+        if (c == '_' || c == '-') return true
+        if (c.isSurrogate()) return false
+        return c.isLetterOrDigit() || Character.getType(c).let {
+            it == Character.NON_SPACING_MARK.toInt() || it == Character.COMBINING_SPACING_MARK.toInt() || it == Character.ENCLOSING_MARK.toInt()
+        }
+    }
+
+    private fun canPrecede(c: Char) = c.isWhitespace() || c in "([{\"'“‘«"
+
+    fun canStart(s: CharSequence, location: Int, lineStart: Int): Boolean =
+        location < s.length && s[location] == '#' && (location == lineStart || canPrecede(s[location - 1]))
+
+    private fun tag(s: CharSequence, location: Int, lineStart: Int, end: Int, afterTag: Boolean): Span? {
+        val ok = if (afterTag) location < s.length && s[location] == '#' else canStart(s, location, lineStart)
+        if (!ok) return null
+        var i = location + 1
+        while (i < end && isNameCharacter(s[i])) i++
+        if (i - location - 1 <= 0 || s.subSequence(location + 1, i).none { it.isLetter() }) return null
+        return Span(location, i - location)
+    }
+
+    /** The tags in `range` (one paragraph's text), `#` included, skipping `code`. */
+    fun spans(s: CharSequence, range: Span, code: List<Span> = emptyList()): List<Span> {
+        val spans = ArrayList<Span>()
+        var lastEnd = -1
+        var i = range.location
+        while (i < range.end) {
+            val inCode = code.firstOrNull { i >= it.location && i < it.end }
+            if (inCode != null) { i = inCode.end; continue }
+            val t = tag(s, i, range.location, range.end, afterTag = i == lastEnd)
+            if (t != null && code.none { it.location < t.end && t.location < it.end }) {
+                spans += t
+                i = t.end
+                lastEnd = i
+            } else i++
+        }
+        return spans
+    }
+
+    /** Every tag in `s`, `#` included, outside code. */
+    fun allSpans(s: CharSequence): List<Span> {
+        val inBlock = CodeParser.codeTest(s)
+        return paragraphs(s).filter { !inBlock(it.location) }.flatMap { para ->
+            val p = LineParser.parse(s, para)
+            spans(s, p.contentRange, CodeParser.inlineSpans(s, p.contentRange))
+        }
+    }
+
+    /** Every tag in a note's text, without its `#`, each spelling once. */
+    fun tags(text: String): List<String> = allSpans(text).map { text.substring(it.location + 1, it.end) }.distinct()
+
+    fun key(name: String) = name.lowercase()
+}

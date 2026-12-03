@@ -1,0 +1,41 @@
+plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.compose)
+}
+
+// versionName comes from the newest android/v* branch HEAD contains, as on the Mac (see the Monorepo spec).
+val sticklerVersion: String = runCatching {
+    ProcessBuilder("git", "branch", "-a", "--merged", "HEAD", "--format=%(refname:short)", "--list", "android/v*", "*/android/v*")
+        .directory(rootDir).start().inputStream.bufferedReader().readText().lines()
+        .mapNotNull { Regex("""android/v([\d.]+)$""").find(it.trim())?.groupValues?.get(1) }
+        .maxWithOrNull(compareBy({ it.split(".").map(String::toInt).let { v -> v.getOrElse(0) { 0 } * 1_000_000 + v.getOrElse(1) { 0 } * 1_000 + v.getOrElse(2) { 0 } } }))
+}.getOrNull() ?: "0.0"
+
+android {
+    namespace = "app.stickler.android"
+    compileSdk = 37
+
+    defaultConfig {
+        applicationId = "app.stickler.android"
+        minSdk = 26
+        targetSdk = 37
+        versionCode = 1
+        versionName = sticklerVersion
+    }
+
+    buildFeatures { compose = true }
+    testOptions { unitTests.isReturnDefaultValues = true }
+}
+
+dependencies {
+    implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.androidx.lifecycle.viewmodel.compose)
+    implementation(platform(libs.compose.bom))
+    implementation(libs.compose.material3)
+    implementation(libs.compose.material.icons)
+    implementation(libs.kotlinx.serialization.json)
+    implementation(libs.datastore.preferences)
+    testImplementation(libs.junit)
+}
