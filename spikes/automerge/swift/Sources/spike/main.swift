@@ -5,6 +5,7 @@ import Foundation
 // swift run spike roundtrip <fixtures> <out>   every fixture → document → saved bytes → loaded → note, compared
 // swift run spike load <fixtures> <out>        the JVM's saved documents, loaded and compared
 // swift run spike merge <out>                  a concurrent edit here merged with the JVM's edit of the same note
+// swift run spike folds <out>                 a fold saved as a cursor in a personal document; reads the JVM's back
 // swift run spike repo-put <ws> <fixture>      a note into a new document on an automerge-repo server; prints its URL
 // swift run spike repo-get <ws> <url> <expect> finds that document and checks its text contains <expect>
 
@@ -93,6 +94,39 @@ case "merge":
     let anchor = (note["anchors"] as? [[String: Any]])?.first?["location"] as? Int
     check(anchor.map { merged[String.Index(utf16Offset: $0, in: merged)...].hasPrefix("## Target heading") } ?? false,
           "the anchor still starts its heading")
+
+case "folds":
+    // Folds live in a personal document, as cursors into the shared one's text (spec Q29). Each side writes
+    // one for "## Target heading" in objects.swift.automerge and reads the other side's back.
+    let out = URL(fileURLWithPath: args[2])
+    let shared = try Document(Data(contentsOf: out.appendingPathComponent("objects.swift.automerge")))
+    guard case let .Object(textId, _)? = try shared.get(obj: .ROOT, key: "text") else { fatalError() }
+    let text = try shared.text(obj: textId)
+    let off = Offsets(text: text, encoding: shared.textEncoding)
+    let heading = text.utf16.count - "## Target heading".utf16.count
+    let mine = try shared.cursor(obj: textId, position: UInt64(off.toDoc(heading)))
+    let personal = Document()
+    let folds = try personal.putObject(obj: .ROOT, key: "collapsed", ty: .List)
+    try personal.insert(obj: folds, index: 0, value: .Bytes(Data(mine.bytes)))
+    try personal.save().write(to: out.appendingPathComponent("personal.swift.automerge"))
+    // The same checks as the upstream tests (XCTest isn't available without Xcode):
+    let reloaded = try Document(shared.save())
+    check(try reloaded.position(obj: textId, cursor: Cursor(bytes: mine.bytes)) == UInt64(off.toDoc(heading)),
+          "a cursor rebuilt from its bytes finds its place in the document loaded again")
+    check((try? reloaded.position(obj: textId, cursor: Cursor(bytes: [0xFF, 0x00]))) == nil, "invalid bytes throw")
+
+    let theirs = out.appendingPathComponent("personal.jvm.automerge")
+    if FileManager.default.fileExists(atPath: theirs.path) {
+        let loaded = try Document(Data(contentsOf: theirs))
+        guard case let .Object(list, _)? = try loaded.get(obj: .ROOT, key: "collapsed"),
+              case let .Scalar(.Bytes(bytes))? = try loaded.get(obj: list, index: 0) else { fatalError() }
+        let cursor = Cursor(bytes: Array(bytes))
+        check(cursor == mine, "the JVM's cursor for the heading has the same bytes as this one")
+        check(off.fromDoc(Int(try shared.position(obj: textId, cursor: cursor))) == heading, "the JVM's fold, rebuilt here, finds the heading")
+        try shared.spliceText(obj: textId, start: 0, delete: 0, value: "🎉 ")
+        let moved = Offsets(text: try shared.text(obj: textId), encoding: shared.textEncoding)
+        check(moved.fromDoc(Int(try shared.position(obj: textId, cursor: cursor))) == heading + 3, "and follows it when text goes in above")
+    }
 
 case "repo-put":
     let repo = Repo(sharePolicy: SharePolicy.agreeable)

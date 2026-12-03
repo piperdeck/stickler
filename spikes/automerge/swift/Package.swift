@@ -5,7 +5,8 @@ let package = Package(
     name: "Spike",
     platforms: [.macOS(.v14)],
     dependencies: [
-        .package(url: "https://github.com/automerge/automerge-swift", exact: "0.7.2"),
+        // 0.7.2 plus Cursor(bytes:) (spec Q29), until that's released: a local checkout for now.
+        .package(path: "../../../../automerge-swift"),
         .package(url: "https://github.com/automerge/automerge-repo-swift", exact: "0.3.2"),
     ],
     targets: [

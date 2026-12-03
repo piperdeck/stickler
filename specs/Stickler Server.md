@@ -284,7 +284,7 @@ Checked on 2026-12-03 against the bindings' source, then tried in `spikes/autome
 | --- | --- | --- |
 | Text with marks (bold, italic, a highlight color as the mark's value) | `mark(obj:start:end:expand:name:value:)`, `marks(obj:)` | `mark(…, markName, value, ExpandMark)`, `unmark`, `marks(obj)` |
 | Places for objects: one-character marks | `mark(…, expand: .none, …)`, `marks(obj:)` | `mark(…, ExpandMark.NONE)`, `marks(obj)` |
-| Stable positions (folded paragraphs, from the personal document) | `cursor(obj:position:)`, `position(obj:cursor:)`, but no way to rebuild a saved `Cursor` (Q29) | `makeCursor`, `lookupCursorIndex`, `Cursor.fromBytes` |
+| Stable positions (folded paragraphs, from the personal document) | `cursor(obj:position:)`, `position(obj:cursor:)`, and `Cursor(bytes:)` from our fork until it's released (Q29) | `makeCursor`, `lookupCursorIndex`, `Cursor.fromBytes` |
 | The sync protocol | `SyncState`, `generateSyncMessage`, `receiveSyncMessage` | `SyncState`, `generateSyncMessage`, `receiveSyncMessage` |
 | Version History (reading a note as it was) | `heads`, `getHistory`, `forkAt(heads:)`, `marksAt` | `getHeads`, `fork(heads)`, `text(obj, heads)`, `marks(obj, heads)`, `diff` |
 | Android | n/a | Prebuilt for `arm64-v8a` and `armeabi-v7a` |
@@ -295,17 +295,15 @@ So everything the design needs is there, with these catches:
 - **`automerge-java` is pre-1.0 and lags the core** (0.8 against Swift's 0.12). The spike checks that documents pass between them both ways. If it ever falls too far behind, building its JNI library ourselves against a newer core, with the `utf16-indexing` feature on, would fix both catches.
 - **A cursor survives its character being deleted** (it moves to a neighbour), which is one reason objects use marks: a deleted U+FFFC takes its mark with it. A folded paragraph's cursor that lands mid-paragraph means that paragraph.
 - **Mark expansion** (whether typing at the edge of a bold run is bold) is chosen per mark. Use what the Mac does today, in both apps.
-- **Swift can't rebuild a saved cursor:** `Cursor` has no public initializer (0.7.2 or main). Objects don't need one (they use marks), but folded paragraphs do (Q29).
+- **Swift can't rebuild a saved cursor:** `Cursor` has no public initializer (0.7.2 or main). Objects don't need one (they use marks), but folded paragraphs do, so we're adding `Cursor(bytes:)` upstream (Q29).
 - **Presence:** `org.automerge.repo` 0.0.9 has no public API for ephemeral messages, and in the spike no ephemeral message left `automerge-repo-swift` either. So presence and notices have their own WebSocket (`/api/live`, see "The API").
 - **A burst of separate changes stalls the stock server.** Changes made one at a time in a repo's document each sync separately. In the spike, 137 of them left the stock server's copy stuck loading until it timed out, and the timeout crashed it. Hence one change per save, and a server that survives the timeout.
 - Both also have an `automerge-repo` layer (`automerge-repo-swift`, and `org.automerge.repo` with `automerge-websocket` in Java 0.0.9), wire-compatible with the JavaScript `automerge-repo` sync server, which the server is built on (Q28).
 
 # Questions and suggestions
 
-Q1 to Q28 are answered, and the spec above follows the answers.
+Q1 to Q29 are answered, and the spec above follows the answers.
 
-**Q29.** Folded paragraphs (`collapsed`) are personal, so they live in the personal document but point into the shared one's text. A mark can't do that, so they need Automerge cursors. The Mac can make cursors but, in `automerge-swift` 0.7.2, can't turn saved bytes back into one. Which would you like?
+**Q29.** Folded paragraphs (`collapsed`) are personal, so they live in the personal document but point into the shared one's text, which needs Automerge cursors. `automerge-swift` 0.7.2 can make a cursor but can't rebuild one from saved bytes.
 
-- **(a)** Open a pull request on `automerge-swift` adding `Cursor.init(bytes:)` (a few lines: `Cursor` is only its bytes), and use a fork pinned to that commit until it's released. *Suggested: it's small, and the fork is temporary.*
-- **(b)** Reinterpret the saved bytes as a `Cursor` (`unsafeBitCast`), the workaround the spike's first version used. No dependency on anyone, but it breaks silently if the library changes `Cursor`'s layout.
-- **(c)** Store folds by paragraph instead: in the personal document, an ID, with a one-character mark carrying that ID on the folded paragraph in the shared document. No cursors at all, but every person's folds then show up as marks in the shared note for everyone's devices to carry.
+**Answered:** fix it upstream. A pull request to `automerge-swift` makes `Cursor.bytes` public and adds `Cursor(bytes:)`, and the Mac uses a fork of 0.7.2 with that commit until it's released. The spike checks it (`folds` in `spikes/automerge/run.sh`): a cursor made in Swift and one made in Java for the same character have the same bytes, and each side rebuilds the other's and finds the paragraph, following it through edits. The fork's address and the pull request are still to come.
