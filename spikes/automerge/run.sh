@@ -20,6 +20,7 @@ echo "== JVM round trip";              $J roundtrip $fixtures $out
 echo "== JVM loads Swift's documents"; $J load $fixtures $out
 echo "== Swift loads JVM's documents"; $S load $fixtures $out
 echo "== Concurrent edits";            $J edit $out && $S merge $out
+echo "== Folds as cursors, across bindings"; $S folds $out && $J folds $out && $S folds $out
 
 echo "== Through an automerge-repo server"
 (cd server && DATA=$out/server PORT=3031 node server.mjs > $out/server.log 2>&1) &

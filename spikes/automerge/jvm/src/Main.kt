@@ -4,6 +4,7 @@ import kotlinx.serialization.json.jsonObject
 import org.automerge.AmValue
 import org.automerge.Document
 import org.automerge.ObjectId
+import org.automerge.ObjectType
 import org.automerge.repo.AutomergeUrl
 import org.automerge.repo.Repo
 import org.automerge.repo.websocket.WebSocketDialer
@@ -14,6 +15,7 @@ import kotlin.system.exitProcess
 // roundtrip <fixtures> <out>        every fixture → document → saved bytes → loaded → note, compared
 // load <fixtures> <out>             Swift's saved documents, loaded and compared
 // edit <out>                        objects.swift.automerge with "🎉 " inserted at the start → objects.jvm-edit.automerge
+// folds <out>                      writes a fold for the heading as a cursor, reads Swift's back (see Swift's "folds")
 // repo-get <ws> <url> <fixture>     finds Swift's document on the server, compares it, then appends a line to it
 
 var failures = 0
@@ -61,6 +63,28 @@ fun main(args: Array<String>) {
             doc.change { it.spliceText(textId, 0, 0, "🎉 ") }
             File(args[1], "objects.jvm-edit.automerge").writeBytes(doc.save())
             println("wrote objects.jvm-edit.automerge")
+        }
+        "folds" -> {
+            // The JVM's half of Swift's "folds": write a fold for the heading, read Swift's back.
+            val out = File(args[1])
+            val shared = Document.load(File(out, "objects.swift.automerge").readBytes())
+            val textId = (shared.get(ObjectId.ROOT, "text").get() as AmValue.Text).id
+            val text = shared.text(textId).get()
+            val off = Offsets(text)
+            val heading = text.length - "## Target heading".length
+            val mine = shared.makeCursor(textId, off.toDoc(heading))
+            val personal = Document()
+            personal.change { tx ->
+                val folds = tx.set(ObjectId.ROOT, "collapsed", ObjectType.LIST)
+                tx.insert(folds, 0, mine.toBytes())
+            }
+            File(out, "personal.jvm.automerge").writeBytes(personal.save())
+            val loaded = Document.load(File(out, "personal.swift.automerge").readBytes())
+            val list = (loaded.get(ObjectId.ROOT, "collapsed").get() as AmValue.List).id
+            val bytes = (loaded.get(list, 0).get() as AmValue.Bytes).value
+            check(bytes.contentEquals(mine.toBytes()), "Swift's cursor for the heading has the same bytes as this one")
+            check(off.fromDoc(shared.lookupCursorIndex(textId, org.automerge.Cursor.fromBytes(bytes))) == heading,
+                "Swift's fold, rebuilt here, finds the heading")
         }
         "repo-get" -> {
             val repo = Repo.load()
