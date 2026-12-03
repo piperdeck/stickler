@@ -1,0 +1,229 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/piperdeck/stickler/format/schema/note.schema.json",
+  "title": "Stickler note, formatVersion 1",
+  "description": "What a Stickler app must be able to read. See format/NoteFormat.md. Unknown keys are allowed everywhere.",
+  "type": "object",
+  "required": ["id"],
+  "properties": {
+    "id": { "$ref": "#/$defs/uuid" },
+    "text": { "type": "string" },
+    "bold": { "$ref": "#/$defs/spans" },
+    "italic": { "$ref": "#/$defs/spans" },
+    "strikethrough": { "$ref": "#/$defs/spans" },
+    "highlights": {
+      "type": "array",
+      "items": {
+        "type": "array",
+        "prefixItems": [{ "$ref": "#/$defs/offset" }, { "$ref": "#/$defs/offset" }, { "type": "string" }],
+        "minItems": 2,
+        "maxItems": 3
+      }
+    },
+    "links": { "type": "array", "items": { "$ref": "#/$defs/link" } },
+    "images": { "type": "array", "items": { "$ref": "#/$defs/image" } },
+    "widgets": { "type": "array", "items": { "$ref": "#/$defs/widget" } },
+    "tables": { "type": "array", "items": { "$ref": "#/$defs/table" } },
+    "stamps": { "type": "array", "items": { "$ref": "#/$defs/stamp" } },
+    "collapsed": { "type": "array", "items": { "$ref": "#/$defs/offset" } },
+    "anchors": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["location", "id"],
+        "properties": { "location": { "$ref": "#/$defs/offset" }, "id": { "type": "string" } }
+      }
+    },
+    "checklist": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["location", "kind"],
+        "properties": {
+          "location": { "$ref": "#/$defs/offset" },
+          "kind": { "enum": ["done", "item", "copy"] },
+          "id": { "type": "string" },
+          "text": { "type": "string" }
+        }
+      }
+    },
+    "fontSize": { "type": "number", "exclusiveMinimum": 0 },
+    "frame": {
+      "type": "array",
+      "prefixItems": [
+        { "type": "array", "prefixItems": [{ "type": "number" }, { "type": "number" }], "minItems": 2, "maxItems": 2 },
+        { "type": "array", "prefixItems": [{ "type": "number" }, { "type": "number" }], "minItems": 2, "maxItems": 2 }
+      ],
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "pinned": { "type": "boolean" },
+    "floating": { "type": "boolean", "description": "Old name for pinned" },
+    "collapsedToBar": { "type": "boolean" },
+    "color": { "type": "string" },
+    "font": { "type": "string" },
+    "customTitle": { "type": "string" },
+    "createdAt": { "$ref": "#/$defs/date" },
+    "modifiedAt": { "$ref": "#/$defs/date" },
+    "archivedAt": { "$ref": "#/$defs/date" },
+    "trashedAt": { "$ref": "#/$defs/date" },
+    "closed": { "type": "boolean" },
+    "starred": { "type": "boolean" },
+    "smartChecklists": { "type": "boolean" }
+  },
+  "$defs": {
+    "uuid": { "type": "string", "pattern": "^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$" },
+    "date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$" },
+    "offset": { "type": "integer", "minimum": 0 },
+    "spans": {
+      "type": "array",
+      "items": { "type": "array", "prefixItems": [{ "$ref": "#/$defs/offset" }, { "$ref": "#/$defs/offset" }], "minItems": 2, "maxItems": 2 }
+    },
+    "imageFile": { "type": "string", "pattern": "^[0-9a-f]{32}\\.[a-z]+$" },
+    "background": { "enum": ["white", "light", "gray", "dark", "black"] },
+    "crop": {
+      "type": "object",
+      "required": ["x", "y", "width", "height"],
+      "properties": {
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "width": { "type": "number" },
+        "height": { "type": "number" }
+      }
+    },
+    "cell": {
+      "properties": { "row": { "type": "integer", "minimum": 0 }, "column": { "type": "integer", "minimum": 0 } },
+      "required": ["row", "column"]
+    },
+    "link": {
+      "type": "object",
+      "required": ["location", "url", "title"],
+      "properties": {
+        "location": { "$ref": "#/$defs/offset" },
+        "url": { "type": "string" },
+        "title": { "type": "string" },
+        "icon": { "type": "string", "contentEncoding": "base64" }
+      }
+    },
+    "image": {
+      "type": "object",
+      "required": ["location", "file"],
+      "properties": {
+        "location": { "$ref": "#/$defs/offset" },
+        "file": { "$ref": "#/$defs/imageFile" },
+        "maxWidth": { "type": "number", "exclusiveMinimum": 0 },
+        "alignment": { "enum": ["left", "center", "right"] },
+        "background": { "$ref": "#/$defs/background" },
+        "crop": { "$ref": "#/$defs/crop" }
+      }
+    },
+    "stamp": {
+      "type": "object",
+      "required": ["location", "kind", "date"],
+      "properties": {
+        "location": { "$ref": "#/$defs/offset" },
+        "kind": { "enum": ["now", "today"] },
+        "date": { "$ref": "#/$defs/date" }
+      }
+    },
+    "widget": {
+      "type": "object",
+      "required": ["location", "kind"],
+      "properties": {
+        "location": { "$ref": "#/$defs/offset" },
+        "kind": { "type": "string", "description": "sum count math end hr paste numlist toc, or wc (old name for count); apps keep kinds they don't know" },
+        "direction": { "enum": ["down", "up", "both", "left", "right"] },
+        "count": {
+          "type": "object",
+          "properties": {
+            "mode": { "enum": ["words", "characters", "lines", "sentences", "regex"] },
+            "characters": { "type": "boolean", "description": "Old: counting characters rather than words" },
+            "whitespace": { "type": "boolean" },
+            "punctuation": { "type": "boolean" },
+            "blankLines": { "type": "boolean" },
+            "pattern": { "type": "string" },
+            "ignoreCase": { "type": "boolean" },
+            "ignoreHeadings": { "type": "boolean" },
+            "ignoreCode": { "type": "boolean" },
+            "ignoreCollapsed": { "type": "boolean" },
+            "ignoreTables": { "type": "boolean" }
+          }
+        },
+        "sum": {
+          "type": "object",
+          "properties": {
+            "endOfLine": { "type": "boolean" },
+            "ignoreTables": { "type": "boolean" },
+            "ignoreCode": { "type": "boolean" },
+            "ignoreQuotes": { "type": "boolean" },
+            "ignoreHeadings": { "type": "boolean" },
+            "ignoreCollapsed": { "type": "boolean" }
+          }
+        },
+        "math": {
+          "type": "object",
+          "properties": {
+            "fractions": { "type": "boolean" },
+            "improper": { "type": "boolean" },
+            "ignoreHeadings": { "type": "boolean" }
+          }
+        },
+        "paste": {
+          "type": "object",
+          "properties": {
+            "overwrite": { "type": "boolean" },
+            "backAndForth": { "type": "integer", "minimum": 1, "maximum": 99 },
+            "crossed": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "numlist": {
+          "type": "object",
+          "properties": {
+            "start": { "enum": ["auto", "resume", "restart"] },
+            "format": {
+              "type": "object",
+              "properties": {
+                "style": { "enum": ["numbers", "upperRoman", "lowerRoman", "upperLetters", "lowerLetters"] },
+                "punctuation": { "enum": ["period", "parenthesis", "parentheses", "dash", "none", "circle", "square"] },
+                "background": { "type": "boolean" },
+                "backgroundColor": { "type": "integer", "minimum": 0 }
+              }
+            }
+          }
+        }
+      }
+    },
+    "table": {
+      "type": "object",
+      "required": ["location", "cells"],
+      "properties": {
+        "location": { "$ref": "#/$defs/offset" },
+        "cells": { "type": "array", "minItems": 1, "items": { "type": "array", "minItems": 1, "items": { "type": "string" } } },
+        "formatting": {
+          "type": "array",
+          "items": { "type": "array", "items": { "type": "object", "additionalProperties": { "$ref": "#/$defs/spans" } } }
+        },
+        "images": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/cell",
+            "type": "object",
+            "required": ["file"],
+            "properties": {
+              "file": { "$ref": "#/$defs/imageFile" },
+              "background": { "$ref": "#/$defs/background" },
+              "crop": { "$ref": "#/$defs/crop" }
+            }
+          }
+        },
+        "links": { "type": "array", "items": { "allOf": [{ "$ref": "#/$defs/cell" }, { "$ref": "#/$defs/link" }] } },
+        "widgets": { "type": "array", "items": { "allOf": [{ "$ref": "#/$defs/cell" }, { "$ref": "#/$defs/widget" }] } },
+        "stamps": { "type": "array", "items": { "allOf": [{ "$ref": "#/$defs/cell" }, { "$ref": "#/$defs/stamp" }] } },
+        "columnWidths": { "type": "array", "items": { "type": ["number", "null"] } },
+        "rowHeights": { "type": "array", "items": { "type": ["number", "null"] } },
+        "frozenRows": { "type": "integer", "minimum": 0, "maximum": 3 },
+        "frozenColumns": { "type": "integer", "minimum": 0, "maximum": 3 }
+      }
+    }
+  }
+}

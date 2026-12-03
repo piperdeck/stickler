@@ -27,7 +27,7 @@ fi
 REPO_LOCATION="${REPO_LOCATION:-$HOME}/Stickler"
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-if [ -x "$HERE/scripts/build.sh" ] && git -C "$HERE" rev-parse >/dev/null 2>&1; then
+if [ -x "$HERE/apps/macos/scripts/build.sh" ] && git -C "$HERE" rev-parse >/dev/null 2>&1; then
     REPO="$HERE"
 else
     REPO="$REPO_LOCATION"
@@ -46,10 +46,10 @@ if ! git pull --ff-only --autostash; then
     exit 1
 fi
 
-scripts/build.sh install
+apps/macos/scripts/build.sh install
 if [ "$SMALL_SIZE" = yes ]; then
     echo "▸ Deleting build files to save space"
-    rm -rf .build build
+    rm -rf apps/macos/.build apps/macos/build
 fi
 open -a Stickler
 echo

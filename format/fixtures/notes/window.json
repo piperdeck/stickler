@@ -1,0 +1,29 @@
+{
+  "bold" : [
+
+  ],
+  "collapsedToBar" : true,
+  "color" : "dusk",
+  "createdAt" : "2026-11-22T16:49:16Z",
+  "customTitle" : "Custom title",
+  "font" : "mono",
+  "fontSize" : 17.5,
+  "frame" : [
+    [
+      120.5,
+      340
+    ],
+    [
+      300,
+      260
+    ]
+  ],
+  "id" : "00000000-0000-4000-8000-000000000006",
+  "italic" : [
+
+  ],
+  "modifiedAt" : "2026-11-23T09:05:00Z",
+  "pinned" : true,
+  "smartChecklists" : false,
+  "text" : "Window things\nA note with every window setting."
+}

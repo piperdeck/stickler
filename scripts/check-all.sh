@@ -1,0 +1,35 @@
+#!/bin/bash
+# Runs every app's tests and the note-format checks. Skips (with a message) any whose toolchain
+# isn't installed, and exits with an error if anything that ran failed.
+cd "$(dirname "$0")/.."
+failed=()
+
+run() {  # run <name> <command…>
+    echo "▸ $1"
+    if ! "${@:2}"; then failed+=("$1"); fi
+}
+
+if command -v swift >/dev/null && [ "$(uname)" = Darwin ]; then
+    run "macOS checks" bash -c 'cd apps/macos && swift run SticklerChecks'
+else
+    echo "▸ Skipping the macOS checks: Swift on macOS isn't available"
+fi
+
+if [ -x apps/android/gradlew ]; then
+    run "Android tests" bash -c 'cd apps/android && ./gradlew :app:testDebugUnitTest'
+else
+    echo "▸ Skipping the Android tests: apps/android/gradlew isn't there yet"
+fi
+
+if command -v npx >/dev/null; then
+    run "Note fixtures against the schema" npx --yes ajv-cli@5.0.0 validate --spec=draft2020 \
+        -s format/schema/note.schema.json -d 'format/fixtures/notes/*.json'
+else
+    echo "▸ Skipping the schema check: npx (Node.js) isn't installed"
+fi
+
+if [ ${#failed[@]} -gt 0 ]; then
+    printf '✗ Failed: %s\n' "${failed[@]}"
+    exit 1
+fi
+echo "✓ Everything that ran passed"

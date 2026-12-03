@@ -26,14 +26,15 @@ public final class NoteStore {
     /// True when some note file couldn't be read on the last load.
     public private(set) var hadUnreadableNotes = false
 
-    private let encoder: JSONEncoder = {
+    /// How every note file is written; the shared format fixtures check these bytes.
+    static let encoder: JSONEncoder = {
         let e = JSONEncoder()
         e.outputFormatting = [.prettyPrinted, .sortedKeys]
         e.dateEncodingStrategy = .iso8601
         return e
     }()
 
-    private let decoder: JSONDecoder = {
+    static let decoder: JSONDecoder = {
         let d = JSONDecoder()
         d.dateDecodingStrategy = .iso8601
         return d
@@ -54,7 +55,7 @@ public final class NoteStore {
         let files = (try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
         for url in files where url.pathExtension == "json" {
             guard let data = try? Data(contentsOf: url),
-                  let note = try? decoder.decode(Note.self, from: data) else {
+                  let note = try? Self.decoder.decode(Note.self, from: data) else {
                 NSLog("Stickler: skipping unreadable note at \(url.path)")
                 hadUnreadableNotes = true
                 continue
@@ -108,7 +109,7 @@ public final class NoteStore {
         notes[note.id] = note
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            let data = try encoder.encode(note)
+            let data = try Self.encoder.encode(note)
             try data.write(to: url(for: note.id), options: .atomic)
         } catch {
             NSLog("Stickler: failed to save note \(note.id): \(error)")

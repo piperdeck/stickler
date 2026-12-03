@@ -1,0 +1,69 @@
+import Foundation
+@testable import SticklerKit
+
+/// The shared note fixtures in `format/fixtures/notes`, which every Stickler app checks: each
+/// `<name>.json` loads, saves back as the same bytes (or as `<name>.saved.json`, for old files
+/// the format has moved on from), and exports as `<name>.expected.md`.
+@MainActor
+enum FormatConformanceTests {
+    /// `apps/macos/Sources/SticklerChecks/` → `format/fixtures/notes/`.
+    static let directory = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        .appendingPathComponent("../../../../format/fixtures/notes").standardized
+
+    static var fixtures: [URL] {
+        let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+        return files.filter { $0.pathExtension == "json" && !$0.lastPathComponent.hasSuffix(".saved.json") }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+    }
+
+    static func sibling(_ url: URL, _ suffix: String) -> URL {
+        url.deletingPathExtension().appendingPathExtension(suffix)
+    }
+
+    /// The Markdown export as the fixtures expect it: stamps in UTC, in the default ISO format.
+    static func markdown(_ note: Note) -> String {
+        let zone = NSTimeZone.default
+        let format = Settings.shared.stampFormat
+        NSTimeZone.default = TimeZone(identifier: "UTC")!
+        Settings.shared.stampFormat = .iso
+        defer { NSTimeZone.default = zone; Settings.shared.stampFormat = format }
+        return NoteDocument.markdown(for: note)
+    }
+
+    static func everyFixtureLoadsSavesAndExports() throws {
+        expect(fixtures.count >= 5)
+        for url in fixtures {
+            let name = url.lastPathComponent
+            guard let note = try? NoteStore.decoder.decode(Note.self, from: Data(contentsOf: url)) else {
+                failures.append("\(currentCheck) — \(name) doesn't load")
+                continue
+            }
+            let saved = FileManager.default.fileExists(atPath: sibling(url, "saved.json").path) ? sibling(url, "saved.json") : url
+            if try NoteStore.encoder.encode(note) != Data(contentsOf: saved) {
+                failures.append("\(currentCheck) — \(name) doesn't save back as \(saved.lastPathComponent) (`swift run SticklerChecks fixtures` shows how)")
+            }
+            let md = sibling(url, "expected.md")
+            if FileManager.default.fileExists(atPath: md.path), try markdown(note) != String(contentsOf: md, encoding: .utf8) {
+                failures.append("\(currentCheck) — \(name) doesn't export as \(md.lastPathComponent)")
+            }
+        }
+    }
+
+    /// `swift run SticklerChecks fixtures`: writes what the Mac saves each fixture as (to
+    /// `<name>.json`, or `<name>.saved.json` where there is one) and its Markdown export.
+    /// Review the diff: a change to a `.json` means the Mac didn't keep something.
+    static func regenerate() throws {
+        for url in fixtures {
+            let note = try NoteStore.decoder.decode(Note.self, from: Data(contentsOf: url))
+            let saved = FileManager.default.fileExists(atPath: sibling(url, "saved.json").path) ? sibling(url, "saved.json") : url
+            try NoteStore.encoder.encode(note).write(to: saved)
+            try markdown(note).write(to: sibling(url, "expected.md"), atomically: true, encoding: .utf8)
+            print("▸ \(url.lastPathComponent)")
+        }
+    }
+}
+
+@MainActor
+let conformanceChecks: [(String, () throws -> Void)] = [
+    ("FormatConformanceTests.everyFixtureLoadsSavesAndExports", { try FormatConformanceTests.everyFixtureLoadsSavesAndExports() }),
+]
