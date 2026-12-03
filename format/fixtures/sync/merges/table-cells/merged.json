@@ -1,0 +1,174 @@
+{
+  "bold" : [
+
+  ],
+  "color" : "yellow",
+  "createdAt" : "2026-11-22T16:49:16Z",
+  "font" : "sans",
+  "fontSize" : 14,
+  "id" : "00000000-0000-4000-8000-000000000004",
+  "italic" : [
+
+  ],
+  "modifiedAt" : "2026-11-23T09:05:00Z",
+  "pinned" : false,
+  "tables" : [
+    {
+      "cells" : [
+        [
+          "Item",
+          "Prices",
+          "When"
+        ],
+        [
+          "Tea ￼",
+          "3.50",
+          "￼"
+        ],
+        [
+          "￼",
+          "",
+          "xyz"
+        ],
+        [
+          "Scone",
+          "2.00",
+          ""
+        ]
+      ],
+      "columnWidths" : [
+        120,
+        null,
+        80.5
+      ],
+      "formatting" : [
+        [
+          {
+            "bold" : [
+              [
+                0,
+                4
+              ]
+            ]
+          },
+          {
+            "bold" : [
+              [
+                0,
+                5
+              ]
+            ]
+          },
+          {
+
+          }
+        ],
+        [
+          {
+            "highlight-pink" : [
+              [
+                0,
+                3
+              ]
+            ],
+            "italic" : [
+              [
+                0,
+                3
+              ]
+            ]
+          },
+          {
+            "strikethrough" : [
+              [
+                0,
+                4
+              ]
+            ]
+          },
+          {
+
+          }
+        ],
+        [
+          {
+
+          },
+          {
+
+          },
+          {
+
+          }
+        ],
+        [
+          {
+
+          },
+          {
+
+          },
+          {
+
+          }
+        ]
+      ],
+      "frozenColumns" : 1,
+      "frozenRows" : 1,
+      "images" : [
+        {
+          "background" : "white",
+          "column" : 1,
+          "crop" : {
+            "height" : 0.5,
+            "width" : 1,
+            "x" : 0,
+            "y" : 0.5
+          },
+          "file" : "fedcba9876543210fedcba9876543210.jpeg",
+          "row" : 2
+        }
+      ],
+      "links" : [
+        {
+          "column" : 0,
+          "location" : 4,
+          "row" : 1,
+          "title" : "Tea",
+          "url" : "https:\/\/example.com\/tea"
+        }
+      ],
+      "location" : 7,
+      "rowHeights" : [
+        null,
+        44,
+        null,
+        null
+      ],
+      "stamps" : [
+        {
+          "column" : 2,
+          "date" : "2026-11-22T16:49:16Z",
+          "kind" : "today",
+          "location" : 0,
+          "row" : 1
+        }
+      ],
+      "widgets" : [
+        {
+          "column" : 0,
+          "direction" : "right",
+          "kind" : "paste",
+          "location" : 0,
+          "paste" : {
+            "backAndForth" : 3,
+            "crossed" : 1,
+            "overwrite" : true
+          },
+          "row" : 2
+        }
+      ]
+    }
+  ],
+  "text" : "Prices\n￼\nafter the table"
+}
