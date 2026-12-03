@@ -131,6 +131,8 @@ public struct NoteWidget: Codable, Equatable {
         public var ignoreCollapsed: Bool
         /// Text in tables' cells is left out.
         public var ignoreTables: Bool
+        /// Keys this version doesn't know, written back as they were.
+        public var extras = UnknownKeys()
 
         public init(mode: Mode = .words, whitespace: Bool = true, punctuation: Bool = true,
                     blankLines: Bool = false, pattern: String = "", ignoreCase: Bool = false,
@@ -153,7 +155,7 @@ public struct NoteWidget: Codable, Equatable {
         /// What the chip says it counts: the mode, or for a regex, the regex itself.
         public var unit: String { mode == .regex ? (pattern.isEmpty ? "regex" : pattern) : mode.rawValue }
 
-        private enum CodingKeys: String, CodingKey {
+        enum CodingKeys: String, CodingKey, CaseIterable {
             case mode, whitespace, punctuation, blankLines, pattern, ignoreCase, ignoreHeadings, ignoreCode, ignoreCollapsed, ignoreTables
             /// Before modes, counting characters rather than words.
             case characters
@@ -173,6 +175,8 @@ public struct NoteWidget: Codable, Equatable {
                       ignoreCode: try c.decodeIfPresent(Bool.self, forKey: .ignoreCode) ?? d.ignoreCode,
                       ignoreCollapsed: try c.decodeIfPresent(Bool.self, forKey: .ignoreCollapsed) ?? d.ignoreCollapsed,
                       ignoreTables: try c.decodeIfPresent(Bool.self, forKey: .ignoreTables) ?? d.ignoreTables)
+            // `widgets` is an option counts no longer have.
+            extras = try UnknownKeys(from: decoder, known: CodingKeys.self, alsoKnown: ["widgets"])
         }
 
         public func encode(to encoder: Encoder) throws {
@@ -187,6 +191,7 @@ public struct NoteWidget: Codable, Equatable {
             try c.encode(ignoreCode, forKey: .ignoreCode)
             try c.encode(ignoreCollapsed, forKey: .ignoreCollapsed)
             try c.encode(ignoreTables, forKey: .ignoreTables)
+            try extras.encode(to: encoder)
         }
     }
 
@@ -198,6 +203,19 @@ public struct NoteWidget: Codable, Equatable {
         public var improper: Bool
         /// Lines that are headings aren't worked out.
         public var ignoreHeadings: Bool
+
+        /// Keys this version doesn't know, written back as they were.
+        public var extras = UnknownKeys()
+
+        enum CodingKeys: String, CodingKey, CaseIterable { case fractions, improper, ignoreHeadings }
+
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(fractions, forKey: .fractions)
+            try c.encode(improper, forKey: .improper)
+            try c.encode(ignoreHeadings, forKey: .ignoreHeadings)
+            try extras.encode(to: encoder)
+        }
 
         public init(fractions: Bool = false, improper: Bool = false, ignoreHeadings: Bool = true) {
             self.fractions = fractions
@@ -211,6 +229,7 @@ public struct NoteWidget: Codable, Equatable {
             self.init(fractions: try c.decodeIfPresent(Bool.self, forKey: .fractions) ?? d.fractions,
                       improper: try c.decodeIfPresent(Bool.self, forKey: .improper) ?? d.improper,
                       ignoreHeadings: try c.decodeIfPresent(Bool.self, forKey: .ignoreHeadings) ?? d.ignoreHeadings)
+            extras = try UnknownKeys(from: decoder, known: CodingKeys.self)
         }
     }
 
@@ -228,6 +247,22 @@ public struct NoteWidget: Codable, Equatable {
         public var ignoreHeadings: Bool
         /// Numbers hidden in collapsed sections are left out.
         public var ignoreCollapsed: Bool
+
+        /// Keys this version doesn't know, written back as they were.
+        public var extras = UnknownKeys()
+
+        enum CodingKeys: String, CodingKey, CaseIterable { case endOfLine, ignoreTables, ignoreCode, ignoreQuotes, ignoreHeadings, ignoreCollapsed }
+
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(endOfLine, forKey: .endOfLine)
+            try c.encode(ignoreTables, forKey: .ignoreTables)
+            try c.encode(ignoreCode, forKey: .ignoreCode)
+            try c.encode(ignoreQuotes, forKey: .ignoreQuotes)
+            try c.encode(ignoreHeadings, forKey: .ignoreHeadings)
+            try c.encode(ignoreCollapsed, forKey: .ignoreCollapsed)
+            try extras.encode(to: encoder)
+        }
 
         public init(endOfLine: Bool = false, ignoreTables: Bool = true, ignoreCode: Bool = true, ignoreQuotes: Bool = true,
                     ignoreHeadings: Bool = false, ignoreCollapsed: Bool = false) {
@@ -248,6 +283,7 @@ public struct NoteWidget: Codable, Equatable {
                       ignoreQuotes: try c.decodeIfPresent(Bool.self, forKey: .ignoreQuotes) ?? d.ignoreQuotes,
                       ignoreHeadings: try c.decodeIfPresent(Bool.self, forKey: .ignoreHeadings) ?? d.ignoreHeadings,
                       ignoreCollapsed: try c.decodeIfPresent(Bool.self, forKey: .ignoreCollapsed) ?? d.ignoreCollapsed)
+            extras = try UnknownKeys(from: decoder, known: CodingKeys.self)
         }
     }
 
@@ -260,6 +296,27 @@ public struct NoteWidget: Codable, Equatable {
         public var backAndForth: Int?
         /// Going back and forth, how many cells it has written in this row so far; nil for none.
         public var crossed: Int?
+
+        /// Keys this version doesn't know, written back as they were.
+        public var extras = UnknownKeys()
+
+        enum CodingKeys: String, CodingKey, CaseIterable { case overwrite, backAndForth, crossed }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            overwrite = try c.decode(Bool.self, forKey: .overwrite)
+            backAndForth = try c.decodeIfPresent(Int.self, forKey: .backAndForth)
+            crossed = try c.decodeIfPresent(Int.self, forKey: .crossed)
+            extras = try UnknownKeys(from: decoder, known: CodingKeys.self)
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(overwrite, forKey: .overwrite)
+            try c.encodeIfPresent(backAndForth, forKey: .backAndForth)
+            try c.encodeIfPresent(crossed, forKey: .crossed)
+            try extras.encode(to: encoder)
+        }
 
         public init(overwrite: Bool = false, backAndForth: Int? = nil, crossed: Int? = nil) {
             self.overwrite = overwrite || backAndForth != nil

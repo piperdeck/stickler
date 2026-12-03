@@ -36,6 +36,20 @@ public struct NumlistFormat: Codable, Equatable {
     /// The background's color: one of `WidgetColors`, or nil for grey.
     public var backgroundColor: Int?
 
+    /// Keys this version doesn't know, written back as they were.
+    public var extras = UnknownKeys()
+
+    enum CodingKeys: String, CodingKey, CaseIterable { case style, punctuation, background, backgroundColor }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(style, forKey: .style)
+        try c.encode(punctuation, forKey: .punctuation)
+        try c.encode(background, forKey: .background)
+        try c.encodeIfPresent(backgroundColor, forKey: .backgroundColor)
+        try extras.encode(to: encoder)
+    }
+
     /// The names of the background colors: grey, then each of `WidgetColors`.
     public static let colorNames = ["Grey", "Orange", "Blue", "Green", "Purple", "Pink", "Teal"]
 
@@ -52,6 +66,7 @@ public struct NumlistFormat: Codable, Equatable {
         punctuation = (try? c.decodeIfPresent(Punctuation.self, forKey: .punctuation)) ?? .period
         background = (try? c.decodeIfPresent(Bool.self, forKey: .background)) ?? true
         backgroundColor = (try? c.decodeIfPresent(Int.self, forKey: .backgroundColor)) ?? nil
+        extras = try UnknownKeys(from: decoder, known: CodingKeys.self)
     }
 
     /// What typing a list's first label (`1.`, `a)`, `(i)`…) at the start of a line asks
@@ -161,6 +176,18 @@ public struct NumlistOptions: Codable, Equatable {
     /// Nil for the default in Settings for the item's indentation.
     public var format: NumlistFormat?
 
+    /// Keys this version doesn't know, written back as they were.
+    public var extras = UnknownKeys()
+
+    enum CodingKeys: String, CodingKey, CaseIterable { case start, format }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(start, forKey: .start)
+        try c.encodeIfPresent(format, forKey: .format)
+        try extras.encode(to: encoder)
+    }
+
     public init(start: Start = .auto, format: NumlistFormat? = nil) {
         self.start = start
         self.format = format
@@ -170,5 +197,6 @@ public struct NumlistOptions: Codable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         start = (try? c.decodeIfPresent(Start.self, forKey: .start)) ?? .auto
         format = try? c.decodeIfPresent(NumlistFormat.self, forKey: .format)
+        extras = try UnknownKeys(from: decoder, known: CodingKeys.self)
     }
 }

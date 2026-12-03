@@ -353,7 +353,7 @@ public struct TableImage: Codable, Hashable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         file = try c.decode(String.self, forKey: .file)
         background = try? c.decodeIfPresent(NoteImage.Background.self, forKey: .background)
-        crop = (try? c.decodeIfPresent(NoteImage.Crop.self, forKey: .crop))?.flatMap { $0.rect.flatMap(NoteImage.Crop.normalized).map(NoteImage.Crop.init) }
+        crop = (try? c.decodeIfPresent(NoteImage.Crop.self, forKey: .crop))?.flatMap(\.loaded)
         extras = try UnknownKeys(from: decoder, known: CodingKeys.self)
     }
 

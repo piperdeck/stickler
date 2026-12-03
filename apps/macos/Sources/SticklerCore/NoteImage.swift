@@ -33,6 +33,29 @@ public struct NoteImage: Codable, Equatable {
         public var width: Double
         public var height: Double
 
+        /// Keys this version doesn't know, written back as they were.
+        public var extras = UnknownKeys()
+
+        enum CodingKeys: String, CodingKey, CaseIterable { case x, y, width, height }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            x = try c.decode(Double.self, forKey: .x)
+            y = try c.decode(Double.self, forKey: .y)
+            width = try c.decode(Double.self, forKey: .width)
+            height = try c.decode(Double.self, forKey: .height)
+            extras = try UnknownKeys(from: decoder, known: CodingKeys.self)
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(x, forKey: .x)
+            try c.encode(y, forKey: .y)
+            try c.encode(width, forKey: .width)
+            try c.encode(height, forKey: .height)
+            try extras.encode(to: encoder)
+        }
+
         public init(x: Double, y: Double, width: Double, height: Double) {
             self.x = x
             self.y = y
@@ -44,9 +67,16 @@ public struct NoteImage: Codable, Equatable {
             self.init(x: Double(rect.minX), y: Double(rect.minY), width: Double(rect.width), height: Double(rect.height))
         }
 
+        /// `crop` kept inside the unit square: unchanged when it's already in it (clipping it
+        /// anyway would round it), clipped otherwise.
+        static func clipped(_ crop: CGRect) -> CGRect {
+            let unit = CGRect(x: 0, y: 0, width: 1, height: 1)
+            return crop.minX >= 0 && crop.minY >= 0 && crop.maxX <= 1 && crop.maxY <= 1 ? crop : crop.intersection(unit)
+        }
+
         /// A crop kept inside the unit square, or nil when it shows (all but a hair of) the whole image.
         public static func normalized(_ crop: CGRect) -> CGRect? {
-            let r = crop.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+            let r = clipped(crop)
             guard r.width > 0, r.height > 0 else { return nil }
             let whole: CGFloat = 0.0005
             return r.minX < whole && r.minY < whole && r.maxX > 1 - whole && r.maxY > 1 - whole ? nil : r
@@ -55,8 +85,17 @@ public struct NoteImage: Codable, Equatable {
         /// As a rect in the unit square, kept inside it; nil when it's empty or not a number.
         public var rect: CGRect? {
             guard [x, y, width, height].allSatisfy(\.isFinite) else { return nil }
-            let r = CGRect(x: x, y: y, width: width, height: height).intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+            let r = Self.clipped(CGRect(x: x, y: y, width: width, height: height))
             return r.width > 0 && r.height > 0 ? r : nil
+        }
+
+        /// The crop as it's loaded: kept inside the unit square, with its unknown keys, or nil
+        /// when it's empty or shows the whole image.
+        public var loaded: Crop? {
+            guard let r = rect.flatMap(Self.normalized) else { return nil }
+            var crop = Crop(r)
+            crop.extras = extras
+            return crop
         }
     }
 
@@ -89,7 +128,7 @@ public struct NoteImage: Codable, Equatable {
         maxWidth = try c.decodeIfPresent(Double.self, forKey: .maxWidth)
         alignment = (try? c.decodeIfPresent(Alignment.self, forKey: .alignment)) ?? .left
         background = try? c.decodeIfPresent(Background.self, forKey: .background)
-        crop = (try? c.decodeIfPresent(Crop.self, forKey: .crop))?.flatMap { $0.rect.flatMap(Crop.normalized).map(Crop.init) }
+        crop = (try? c.decodeIfPresent(Crop.self, forKey: .crop))?.flatMap(\.loaded)
         extras = try UnknownKeys(from: decoder, known: CodingKeys.self)
     }
 

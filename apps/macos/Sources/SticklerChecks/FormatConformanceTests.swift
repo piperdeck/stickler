@@ -60,20 +60,35 @@ enum FormatConformanceTests {
         e.type("Hi ")
         var edited = note
         edited.takeContent(from: e.view)
+        // The editor saves widgets in the order they're in the text.
+        let widgets = note.widgets.sorted { $0.location < $1.location }
         expect(edited.text.hasPrefix("Hi Future"))
         expect(edited.extras == note.extras)
         expect(edited.links.map(\.location) == note.links.map { $0.location + 3 })
         expect(edited.links.map(\.extras) == note.links.map(\.extras))
         expect(edited.images.map(\.extras) == note.images.map(\.extras))
         expect(edited.stamps.map(\.extras) == note.stamps.map(\.extras))
-        expect(edited.widgets.map(\.extras) == note.widgets.map(\.extras))
+        expect(edited.widgets.map(\.extras) == widgets.map(\.extras))
         expect(edited.widgets.filter { !$0.extras.values.isEmpty }.count == 2)
+        // And on the smaller pieces: widget options, a numbered list's format, an anchor, a Done
+        // header and crops.
+        expect(edited.widgets.map { $0.sum?.extras } == widgets.map { $0.sum?.extras })
+        expect(edited.widgets.map { $0.count?.extras } == widgets.map { $0.count?.extras })
+        expect(edited.widgets.map { $0.numlist?.extras } == widgets.map { $0.numlist?.extras })
+        expect(edited.widgets.map { $0.numlist?.format?.extras } == widgets.map { $0.numlist?.format?.extras })
+        expect(edited.widgets.compactMap { $0.sum?.extras.values["round"] } == [.int(2)])
+        expect(edited.anchors.map(\.extras) == note.anchors.map(\.extras) && edited.anchors.count == 1)
+        expect(edited.checklist.map(\.extras) == note.checklist.map(\.extras) && edited.checklist.count == 1)
+        expect(edited.images.first?.crop?.extras.values["unit"] == .string("fraction"))
+        expect(edited.images.first?.crop == note.images.first?.crop)
         let table = try require(edited.tables.first), original = try require(note.tables.first)
         expect(table.extras == original.extras && !table.extras.values.isEmpty)
         expect(table.content == original.content)
         // A cell's own row and column aren't kept as unknown keys of what's in it.
         expect(table.content.allImages.first?.extras.values.keys.sorted() == ["caption"])
         expect(table.content.links[0][1].first?.extras.values.keys.sorted() == ["visited"])
+        expect(table.content.widgets[1][1].first?.paste?.extras.values.keys.sorted() == ["clearFirst"])
+        expect(table.content.allImages.first?.crop?.extras.values["unit"] == .string("fraction"))
     }
 
     /// `swift run SticklerChecks fixtures`: writes what the Mac saves each fixture as (to

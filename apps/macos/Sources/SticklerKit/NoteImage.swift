@@ -197,6 +197,8 @@ final class ImageBlock: NSObject {
     var background: NoteImage.Background?
     /// Keys of the saved object this version doesn't know, saved back with it.
     var extras = UnknownKeys()
+    /// Keys of the saved crop this version doesn't know, saved back with it.
+    var cropExtras = UnknownKeys()
     /// The part of the image shown, in the unit square from the top left (see `NoteImage.Crop`).
     /// Nil: all of it.
     var crop: NSRect? {
@@ -238,18 +240,21 @@ final class ImageBlock: NSObject {
         self.init(file: image.file, maxWidth: image.maxWidth.map { CGFloat($0) }, alignment: image.alignment,
                   background: image.background, crop: image.crop?.rect)
         extras = image.extras
+        cropExtras = image.crop?.extras ?? UnknownKeys()
     }
 
     func noteImage(at location: Int) -> NoteImage {
         var image = NoteImage(location: location, file: file, maxWidth: maxWidth.map { Double($0) }, alignment: alignment,
                               background: background, crop: crop.map(NoteImage.Crop.init))
         image.extras = extras
+        image.crop?.extras = cropExtras
         return image
     }
 
     func duplicate() -> ImageBlock {
         let copy = ImageBlock(file: file, maxWidth: maxWidth, alignment: alignment, background: background, crop: crop)
         copy.extras = extras
+        copy.cropExtras = cropExtras
         return copy
     }
 

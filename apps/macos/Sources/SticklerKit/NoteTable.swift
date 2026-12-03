@@ -589,7 +589,12 @@ final class TableAttachmentCell: NSTextAttachmentCell {
 
 extension TableImage {
     /// The image as one in a note's text would be, for drawing, copying and saving it.
-    var block: ImageBlock { ImageBlock(file: file, background: background, crop: crop?.rect) }
+    var block: ImageBlock {
+        let block = ImageBlock(file: file, background: background, crop: crop?.rect)
+        block.extras = extras
+        block.cropExtras = crop?.extras ?? UnknownKeys()
+        return block
+    }
 
     /// Its height for each point of width, as it's shown (cropped, if it is).
     var aspect: CGFloat {
@@ -599,5 +604,7 @@ extension TableImage {
 
     init(_ block: ImageBlock) {
         self.init(file: block.file, background: block.background, crop: block.crop.map(NoteImage.Crop.init))
+        extras = block.extras
+        crop?.extras = block.cropExtras
     }
 }
