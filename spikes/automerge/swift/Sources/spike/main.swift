@@ -8,6 +8,7 @@ import Foundation
 // swift run spike folds <out>                 a fold saved as a cursor in a personal document; reads the JVM's back
 // swift run spike repo-put <ws> <fixture>      a note into a new document on an automerge-repo server; prints its URL
 // swift run spike repo-get <ws> <url> <expect> finds that document and checks its text contains <expect>
+// swift run spike repo-import|repo-type|repo-format …  the simulations in simulate.sh (see each below)
 
 var failures = 0
 func check(_ ok: Bool, _ what: String) {
@@ -31,6 +32,43 @@ func compare(_ note: [String: Any], _ fixture: URL, _ label: String) throws {
         try got.write(to: URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("\(name(fixture)).got.json"))
     }
     if got != original { print("        (differs from the fixture file itself)") }
+}
+
+// Helpers for the repo-* simulations (simulate.sh).
+
+func env(_ key: String) -> String? { ProcessInfo.processInfo.environment[key] }
+
+/// Where a word starts (or ends) in the text, counted in unicode scalars as the document counts.
+func scalarIndex(_ text: String, of word: String, after: Bool = false) -> Int? {
+    guard let r = text.range(of: word) else { return nil }
+    return text.unicodeScalars.distance(from: text.unicodeScalars.startIndex, to: after ? r.upperBound : r.lowerBound)
+}
+
+/// A repo connected to a server. `.default` reconnects on errors; `reconnectOnError: false` would drop
+/// the connection after one message (automerge-repo-swift 0.3.2).
+func connect(_ url: String) async throws -> (Repo, WebSocketProvider) {
+    let repo = Repo(sharePolicy: SharePolicy.agreeable)
+    let ws = WebSocketProvider(.default)
+    await repo.addNetworkAdapter(adapter: ws)
+    try await ws.connect(to: URL(string: url)!)
+    return (repo, ws)
+}
+
+func waitForStart() async throws {
+    guard let at = env("START_AT").flatMap(Double.init) else { return }
+    let wait = at - Date().timeIntervalSince1970
+    if wait > 0 { try await Task.sleep(for: .seconds(wait)) }
+}
+
+/// Waits until the document hasn't changed for QUIET seconds (default 3).
+func waitQuiet(_ doc: Document) async throws {
+    let quiet = Double(env("QUIET") ?? "3")!
+    var heads = Set<ChangeHash>()
+    while true {
+        try await Task.sleep(for: .seconds(quiet))
+        if doc.heads() == heads { return }
+        heads = doc.heads()
+    }
 }
 
 let args = CommandLine.arguments
@@ -165,43 +203,82 @@ case "repo-get":
     check(text.contains(args[4]), "the document from the server holds \"\(args[4])\"")
     await ws.disconnect()
 
+case "repo-import":
+    // repo-import <ws> <document file> <note UUID>: uploads a document as it is (a fixture from
+    // format/fixtures/sync, made by the real mapping) as that note's shared document.
+    let (repo, ws) = try await connect(args[2])
+    let doc = try Document(Data(contentsOf: URL(fileURLWithPath: args[3])))
+    _ = try await repo.import(handle: DocHandle(id: DocumentId(UUID(uuidString: args[4])!), doc: doc))
+    try await Task.sleep(for: .seconds(3))
+    await ws.disconnect()
+
 case "repo-type":
-    // repo-type <ws> <url> <label> <out>: types "[<label>:…]" one character per change at the end of the
-    // first line, as someone typing would, while another client does the same; then writes the text it
-    // ends with to <out> once nothing has changed for a few seconds.
-    let repo = Repo(sharePolicy: SharePolicy.agreeable)
-    // Not `reconnectOnError: false`: in automerge-repo-swift 0.3.2 that ends the receive loop after one
-    // message and drops the connection, so nothing typed afterwards is sent.
-    let ws = WebSocketProvider(.default)
-    await repo.addNetworkAdapter(adapter: ws)
-    try await ws.connect(to: URL(string: args[2])!)
-    if ProcessInfo.processInfo.environment["TRACE"] != nil { await repo.setLogLevel(.repo, to: .tracing); await repo.setLogLevel(.network, to: .tracing) }
-    let handle = try await repo.find(id: DocumentId(String(args[3].dropFirst("automerge:".count)))!)
-    let doc = handle.doc
+    // repo-type <ws> <url> <label> <out>: types "[<label>:…]" one character per change, as someone typing
+    // would, then saves the document to <out> once nothing has changed for QUIET seconds. Settings:
+    //   ANCHOR=word     type right after this word (default "things", which ends the fixture's first line)
+    //   START_AT=time   start typing at this Unix time, so several clients type at once
+    //   DELAY_MS=n      between characters (default 40)
+    //   OFFLINE=a-b     disconnect before character a and reconnect before character b
+    //   DELETE=word     delete this word, while offline if OFFLINE is set (otherwise at character DELETE_AT)
+    let (repo, ws) = try await connect(args[2])
+    let doc = try await repo.find(id: DocumentId(String(args[3].dropFirst("automerge:".count)))!).doc
     guard case let .Object(textId, .Text)? = try doc.get(obj: .ROOT, key: "text") else { fatalError("no text") }
+    let anchor = env("ANCHOR") ?? "things"
     // The caret is kept on the character before it (the one just typed), as an editor should keep it: a
     // caret tied to the character after it would interleave two people typing at the same spot.
-    // Both clients start after the same character, the "s" ending the fixture's first line, whenever they start.
-    let text = try doc.text(obj: textId)
-    let things = text.unicodeScalars.distance(from: text.unicodeScalars.startIndex, to: text.range(of: "things")!.upperBound)
-    var before = try doc.cursor(obj: textId, position: UInt64(things - 1))
+    var before = try doc.cursor(obj: textId, position: UInt64(scalarIndex(try doc.text(obj: textId), of: anchor, after: true)! - 1))
+    try await waitForStart()
     let typed = " [\(args[4]):Swift types here 🎉 one character at a time]"
+    let offline = env("OFFLINE")?.split(separator: "-").compactMap { Int($0) }
+    let deleteAt = offline?.first ?? Int(env("DELETE_AT") ?? "-1")!
     let started = Date().timeIntervalSince1970
-    for ch in typed.unicodeScalars {
+    for (i, ch) in typed.unicodeScalars.enumerated() {
+        if let o = offline, i == o[0] { await ws.disconnect(); print("offline at character \(i)") }
+        if i == deleteAt, let word = env("DELETE"), let at = scalarIndex(try doc.text(obj: textId), of: word) {
+            try doc.spliceText(obj: textId, start: UInt64(at), delete: Int64(word.unicodeScalars.count))
+            print("deleted \"\(word)\"")
+        }
+        if let o = offline, i == o[1] { try await ws.connect(to: URL(string: args[2])!); print("back online at character \(i)") }
         let at = try doc.position(obj: textId, cursor: before) + 1
         try doc.spliceText(obj: textId, start: at, delete: 0, value: String(ch))
         before = try doc.cursor(obj: textId, position: at)
-        try await Task.sleep(for: .milliseconds(40))
+        try await Task.sleep(for: .milliseconds(Int(env("DELAY_MS") ?? "40")!))
     }
     print(String(format: "typed from %.2f to %.2f", started, Date().timeIntervalSince1970))
-    var heads = Set<ChangeHash>()
-    while true {
-        try await Task.sleep(for: .seconds(3))
-        if doc.heads() == heads { break }
-        heads = doc.heads()
-    }
-    try doc.text(obj: textId).write(toFile: args[5], atomically: true, encoding: .utf8)
+    try await waitQuiet(doc)
+    try doc.save().write(to: URL(fileURLWithPath: args[5]))
     check(try doc.text(obj: textId).contains(typed), "what was typed here is in one piece")
+    await ws.disconnect()
+
+case "repo-format":
+    // repo-format <ws> <url> <out>: formats the first lines while others type in and around them: bold
+    // "Links", highlight "things" green, italic "Links and things", then not "and", strike "See … details".
+    // Places are cursors taken before anyone types, so they follow the text as it changes.
+    let (repo, ws) = try await connect(args[2])
+    let doc = try await repo.find(id: DocumentId(String(args[3].dropFirst("automerge:".count)))!).doc
+    guard case let .Object(textId, .Text)? = try doc.get(obj: .ROOT, key: "text") else { fatalError("no text") }
+    let text = try doc.text(obj: textId)
+    // A word's first character and its last, as cursors; a range ends after the last.
+    func word(_ w: String) throws -> (Cursor, Cursor) {
+        let s = scalarIndex(text, of: w)!
+        return (try doc.cursor(obj: textId, position: UInt64(s)), try doc.cursor(obj: textId, position: UInt64(s + w.unicodeScalars.count - 1)))
+    }
+    let links = try word("Links"), and = try word("and"), things = try word("things"), see = try word("See"), details = try word("details")
+    func mark(_ from: (Cursor, Cursor), _ to: (Cursor, Cursor), _ name: String, _ value: ScalarValue, _ expand: ExpandMark = .after) async throws {
+        let start = try doc.position(obj: textId, cursor: from.0), end = try doc.position(obj: textId, cursor: to.1) + 1
+        try doc.mark(obj: textId, start: start, end: end, expand: expand, name: name, value: value)
+        print("\(name) \(value) on \(start)..<\(end)")
+        try await Task.sleep(for: .milliseconds(400))
+    }
+    try await waitForStart()
+    try await Task.sleep(for: .milliseconds(300))
+    try await mark(links, links, "bold", .Boolean(true))
+    try await mark(things, things, "highlight", .String("green"))
+    try await mark(links, things, "italic", .Boolean(true))
+    try await mark(and, and, "italic", .Null, .none)
+    try await mark(see, details, "strikethrough", .Boolean(true))
+    try await waitQuiet(doc)
+    try doc.save().write(to: URL(fileURLWithPath: args[4]))
     await ws.disconnect()
 
 default:
