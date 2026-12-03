@@ -228,6 +228,7 @@ export class Server {
 
   /** A note's shared document changed: index the images it uses, and tell everyone when the owner trashes it. */
   private noteChanged(docId: string) {
+    if (!this.db.isOpen) return
     const note = this.store.noteByDoc(docId)
     const doc = note && this.document(docId)
     if (!note || !doc) return

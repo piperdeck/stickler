@@ -17,6 +17,7 @@ export class SqliteStorage implements StorageAdapterInterface {
   }
 
   async save(key: StorageKey, data: Uint8Array): Promise<void> {
+    if (!this.db.isOpen) return // a debounced save arriving after shutdown; the repo flushed before it
     this.db.prepare("INSERT INTO chunks (key, doc, data) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET data = excluded.data")
       .run(key.join("/"), key[0], data)
     if (key[1] === "incremental" || key[1] === "snapshot") this.onSave(key[0])
