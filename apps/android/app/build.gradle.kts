@@ -25,6 +25,8 @@ android {
     }
 
     buildFeatures { compose = true }
+    // automerge's jar carries native libraries for desktops (the unit tests use them); devices get androidnative's.
+    packaging { resources.excludes += "native/**" }
     testOptions { unitTests.isReturnDefaultValues = true }
     // The shared format fixtures, for the instrumented editor tests.
     sourceSets["androidTest"].assets.directories += "../../../format/fixtures/notes"
@@ -41,6 +43,8 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.datastore.preferences)
     implementation(libs.documentfile)
+    implementation(libs.automerge)
+    implementation(libs.automerge.androidnative)
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.runner)

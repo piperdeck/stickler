@@ -1,0 +1,27 @@
+{
+  "bold" : [
+
+  ],
+  "checklist" : [
+    {
+      "kind" : "done",
+      "location" : 19
+    }
+  ],
+  "collapsed" : [
+    19
+  ],
+  "color" : "yellow",
+  "createdAt" : "2026-11-22T16:49:16Z",
+  "customTitle" : "Errands",
+  "font" : "mono",
+  "fontSize" : 14,
+  "id" : "00000000-0000-4000-8000-000000000005",
+  "italic" : [
+
+  ],
+  "modifiedAt" : "2026-11-24T10:00:00Z",
+  "pinned" : false,
+  "smartChecklists" : true,
+  "text" : "[ ] milk\n[ ] flour\n￼\n[x] eggs\n"
+}

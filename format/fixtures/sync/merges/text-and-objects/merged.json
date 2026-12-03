@@ -1,0 +1,151 @@
+{
+  "anchors" : [
+    {
+      "id" : "target",
+      "location" : 143
+    }
+  ],
+  "bold" : [
+    [
+      5,
+      5
+    ]
+  ],
+  "color" : "yellow",
+  "createdAt" : "2026-11-22T16:49:16Z",
+  "font" : "sans",
+  "fontSize" : 14,
+  "id" : "00000000-0000-4000-8000-000000000003",
+  "images" : [
+    {
+      "alignment" : "center",
+      "background" : "dark",
+      "crop" : {
+        "height" : 0.75,
+        "width" : 0.5,
+        "x" : 0.25,
+        "y" : 0
+      },
+      "file" : "0123456789abcdef0123456789abcdef.png",
+      "location" : 46,
+      "maxWidth" : 240
+    }
+  ],
+  "italic" : [
+
+  ],
+  "links" : [
+    {
+      "location" : 43,
+      "title" : "Target heading",
+      "url" : "stickler:\/\/note\/00000000-0000-4000-8000-000000000003#target"
+    }
+  ],
+  "modifiedAt" : "2026-11-23T09:05:00Z",
+  "pinned" : false,
+  "stamps" : [
+    {
+      "date" : "2026-11-22T16:49:16Z",
+      "kind" : "today",
+      "location" : 58
+    },
+    {
+      "date" : "2026-11-23T09:05:00Z",
+      "kind" : "now",
+      "location" : 63
+    }
+  ],
+  "text" : "🎉 # Links and things\nSee  for details, or ￼.\n￼\nBought on ￼ at ￼.\n3 apples\n4 pears\n￼\n￼\n2 + 3 =\nhalf = 1\/2\n￼\n￼\n￼\n￼\n￼ first\n￼ second\n\t￼ nested\n￼\n## Target heading",
+  "widgets" : [
+    {
+      "direction" : "both",
+      "kind" : "sum",
+      "location" : 83,
+      "sum" : {
+        "endOfLine" : true,
+        "ignoreCode" : true,
+        "ignoreCollapsed" : true,
+        "ignoreHeadings" : false,
+        "ignoreQuotes" : false,
+        "ignoreTables" : true
+      }
+    },
+    {
+      "count" : {
+        "blankLines" : false,
+        "ignoreCase" : true,
+        "ignoreCode" : false,
+        "ignoreCollapsed" : false,
+        "ignoreHeadings" : true,
+        "ignoreTables" : false,
+        "mode" : "regex",
+        "pattern" : "\\d+",
+        "punctuation" : true,
+        "whitespace" : true
+      },
+      "direction" : "up",
+      "kind" : "count",
+      "location" : 85
+    },
+    {
+      "direction" : "down",
+      "kind" : "math",
+      "location" : 106,
+      "math" : {
+        "fractions" : true,
+        "ignoreHeadings" : true,
+        "improper" : false
+      }
+    },
+    {
+      "direction" : "down",
+      "kind" : "end",
+      "location" : 108
+    },
+    {
+      "direction" : "down",
+      "kind" : "hr",
+      "location" : 110
+    },
+    {
+      "direction" : "down",
+      "kind" : "paste",
+      "location" : 112,
+      "paste" : {
+        "overwrite" : true
+      }
+    },
+    {
+      "direction" : "down",
+      "kind" : "numlist",
+      "location" : 114
+    },
+    {
+      "direction" : "down",
+      "kind" : "numlist",
+      "location" : 122,
+      "numlist" : {
+        "format" : {
+          "background" : false,
+          "backgroundColor" : 2,
+          "punctuation" : "parenthesis",
+          "style" : "upperRoman"
+        },
+        "start" : "auto"
+      }
+    },
+    {
+      "direction" : "down",
+      "kind" : "numlist",
+      "location" : 132,
+      "numlist" : {
+        "start" : "restart"
+      }
+    },
+    {
+      "direction" : "down",
+      "kind" : "toc",
+      "location" : 141
+    }
+  ]
+}
