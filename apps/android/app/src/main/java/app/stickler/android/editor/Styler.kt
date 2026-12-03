@@ -205,7 +205,7 @@ object Styler {
             val at = s.getSpanStart(o)
             if (o.obj is Obj.Widget && before[at] != results.values[at]) { s.removeSpan(o); s.setSpan(o, at, at + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
         }
-        for (a in results.answers) if (a.location in text.indices && text[a.location] != '\uFFFC') add(Answer(a.text, colors.accent), a.location, a.location + 1)
+        for (a in results.answers) if (a.location in text.indices && text[a.location] != '\uFFFC') add(Answer(a.text, colors.onNote), a.location, a.location + 1)
 
         val inCode = CodeParser.codeTest(text)
         for (block in CodeParser.fencedBlocks(text)) {

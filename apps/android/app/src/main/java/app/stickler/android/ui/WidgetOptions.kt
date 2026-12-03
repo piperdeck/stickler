@@ -13,6 +13,8 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -97,7 +99,7 @@ fun WidgetOptionsSheet(editor: NoteEditText, span: ObjectSpan, dismiss: () -> Un
                 }
             }
             @Composable fun toggle(label: String, on: Boolean, enabled: Boolean = true, set: (Boolean) -> Unit) =
-                ListItem(headlineContent = { Text(label) }, trailingContent = { Switch(on, set, enabled = enabled) },
+                ListItem(headlineContent = { Text(label) }, colors = ListItemDefaults.colors(containerColor = Color.Transparent), trailingContent = { Switch(on, set, enabled = enabled) },
                     modifier = Modifier.clickable(enabled = enabled) { set(!on) })
             fun sub(key: String, o: JsonObject) = change(widget.with(key to o))
             when (kind) {

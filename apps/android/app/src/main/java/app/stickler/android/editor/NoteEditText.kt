@@ -50,6 +50,7 @@ class NoteEditText(context: Context) : EditText(context) {
     var onObjectLongPress: (ObjectSpan) -> Unit = {}
     /** A tap on a widget chip that has options (a sum, count, math or paste). */
     var onWidgetTap: (ObjectSpan) -> Unit = {}
+    var onStampTap: (ObjectSpan) -> Unit = {}
     /** Aliases for widget names, from Settings. */
     var aliases: Map<String, List<String>> = emptyMap()
     /** What the widgets show and math's answers, as of the last change. */
@@ -540,6 +541,7 @@ class NoteEditText(context: Context) : EditText(context) {
             val span = objectAt(event.x, event.y)
             val obj = span?.obj
             if (obj is Obj.Link) { obj.json.str("url")?.let(onLinkTap); return true }
+            if (obj is Obj.Stamp && !readOnly) { onStampTap(span); return true }
             if (obj is Obj.Widget && !readOnly && obj.json.str("kind") in listOf("sum", "count", "math", "paste")) { onWidgetTap(span); return true }
         }
         return super.onTouchEvent(event)

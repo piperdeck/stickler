@@ -145,6 +145,7 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
     var dialog by remember { mutableStateOf<String?>(null) }
     var editing by remember { mutableStateOf<ObjectSpan?>(null) }
     var widgetOptions by remember { mutableStateOf<ObjectSpan?>(null) }
+    var stampSheet by remember { mutableStateOf<ObjectSpan?>(null) }
     val paper = Palette.note(current.color, dark)
     val ink = Palette.onNote(dark)
     val markdown = Markdown(settings.stampFormat, noteTitle = { t -> library.note(t.note)?.label })
@@ -217,8 +218,10 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
             if (target != null) { save(); if (library.note(target.note) != null) open(target.note) }
             else try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: ActivityNotFoundException) {}
         }
-        onObjectLongPress = { if (!readOnly) { if (it.obj is Obj.Widget && it.obj.json.str("kind") in listOf("sum", "count", "math", "paste")) widgetOptions = it else editing = it } }
+        onObjectLongPress = { if (!readOnly) { if (it.obj is Obj.Widget && it.obj.json.str("kind") in listOf("sum", "count", "math", "paste")) widgetOptions = it
+            else if (it.obj is Obj.Stamp) stampSheet = it else editing = it } }
         onWidgetTap = { widgetOptions = it }
+        onStampTap = { stampSheet = it }
         aliases = Macro.aliases(settings.widgetAliases)
         onPasteURL = { span -> fetch(editor, span, scope) }
     }
@@ -321,6 +324,7 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
             confirmButton = { TextButton({ dialog = null; library.delete(current.id); back() }) { Text("Delete") } },
             dismissButton = { TextButton({ dialog = null }) { Text("Cancel") } })
     }
+    stampSheet?.let { StampSheet(editor, it, settings.stampFormat) { stampSheet = null } }
     widgetOptions?.let { WidgetOptionsSheet(editor, it) { widgetOptions = null } }
     editing?.let { span ->
         val obj = span.obj
