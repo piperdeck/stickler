@@ -2,10 +2,13 @@ import Automerge
 import Foundation
 
 // The spike's note ↔ document mapping. The JVM side (jvm/src/Mapping.kt) is the same, line for line.
-// Not the real mapping (that's step 2): just enough to exercise text, marks, cursors, maps and lists.
+// Not the real mapping (that's step 2): just enough to exercise text, marks, maps and lists.
 //
 // root.text     Text, with marks bold/italic/strikethrough (true) and highlight (the color)
-// root.objects  {key: [ {at: cursor bytes | "end", …the object's other fields} ]}, for keys with locations
+// root.objects  {key: {id: {…the object's other fields, end: true if it sits at the very end}}}, for keys with
+//               locations. Each object's place is a one-character mark "obj:<id>" on its U+FFFC (or, for
+//               anchors, checklist items and folds, on its paragraph's first character): marks move with
+//               the text, and deleting the character deletes the mark, so the object goes too.
 // root.props    every other note key, as plain Automerge values
 
 let rangeMarks = ["bold": "bold", "italic": "italic", "strikethrough": "strikethrough", "highlights": "highlight"]
@@ -13,10 +16,9 @@ let locatedKeys = ["links", "images", "widgets", "tables", "stamps", "checklist"
 
 enum SpikeError: Error { case bad(String) }
 
-// shortcut: automerge-swift 0.7.2 has no public way to rebuild a Cursor from saved bytes; Cursor's only
-// stored property is `bytes: [UInt8]`, so this rebuilds one. Needs an upstream `init(bytes:)` before real use.
-func cursor(fromBytes bytes: [UInt8]) -> Cursor { unsafeBitCast(bytes, to: Cursor.self) }
-func bytes(of cursor: Cursor) -> [UInt8] { unsafeBitCast(cursor, to: [UInt8].self) }
+let objectMark = "obj:"
+
+func newObjectId() -> String { String(UUID().uuidString.prefix(8)) }
 
 /// UTF-16 offset ↔ the document's own index, whichever text encoding the document was made or loaded with.
 struct Offsets {
@@ -66,17 +68,17 @@ func fill(_ doc: Document, from note: [String: Any]) throws {
     let length = Int(doc.length(obj: textId))
     for key in locatedKeys {
         guard let list = note[key] as? [Any] else { continue }
-        let listId = try doc.putObject(obj: objects, key: key, ty: .List)
-        for (i, item) in list.enumerated() {
+        let mapId = try doc.putObject(obj: objects, key: key, ty: .Map)
+        for item in list {
             var fields = item as? [String: Any] ?? [:]
             let loc = (fields.removeValue(forKey: "location") ?? item) as! NSNumber
-            let element = try doc.insertObject(obj: listId, index: UInt64(i), ty: .Map)
+            let id = newObjectId()
+            let element = try doc.putObject(obj: mapId, key: id, ty: .Map)
             let at = off.toDoc(loc.intValue)
             if at >= length {
-                try doc.put(obj: element, key: "at", value: .String("end"))
+                try doc.put(obj: element, key: "end", value: .Boolean(true))
             } else {
-                let c = try doc.cursor(obj: textId, position: UInt64(at))
-                try doc.put(obj: element, key: "at", value: .Bytes(Data(bytes(of: c))))
+                try doc.mark(obj: textId, start: UInt64(at), end: UInt64(at + 1), expand: .none, name: objectMark + id, value: .Boolean(true))
             }
             for (k, v) in fields { try put(doc, element, key: k, v) }
         }
@@ -133,7 +135,12 @@ func render(_ doc: Document) throws -> [String: Any] {
     }
 
     var ranges: [String: [[Any]]] = [:]
+    var places: [String: Int] = [:]  // object ID → UTF-16 location
     for mark in try doc.marks(obj: textId) {
+        if mark.name.hasPrefix(objectMark) {
+            places[String(mark.name.dropFirst(objectMark.count))] = off.fromDoc(Int(mark.start))
+            continue
+        }
         guard let key = rangeMarks.first(where: { $0.value == mark.name })?.key else { continue }
         let loc = off.fromDoc(Int(mark.start)), len = off.fromDoc(Int(mark.end)) - loc
         switch mark.value {
@@ -146,29 +153,24 @@ func render(_ doc: Document) throws -> [String: Any] {
     for (key, list) in ranges { note[key] = list.sorted { ($0[0] as! Int) < ($1[0] as! Int) } }
 
     if case let .Object(objects, _)? = try doc.get(obj: .ROOT, key: "objects") {
-        for (key, listValue) in try doc.mapEntries(obj: objects) {
-            guard case let .Object(listId, _) = listValue else { continue }
-            var out: [Any] = []
-            for element in try doc.values(obj: listId) {
+        let u = Array(text.utf16)
+        for (key, mapValue) in try doc.mapEntries(obj: objects) {
+            guard case let .Object(mapId, _) = mapValue else { continue }
+            var out: [(Int, Any)] = []
+            for (id, element) in try doc.mapEntries(obj: mapId) {
                 guard case let .Object(e, _) = element else { continue }
                 var fields: [String: Any] = [:]
-                var location: Int?
-                for (k, v) in try doc.mapEntries(obj: e) {
-                    if k == "at" {
-                        if case let .Scalar(.Bytes(b)) = v {
-                            let pos = try doc.position(obj: textId, cursor: cursor(fromBytes: Array(b)))
-                            location = off.fromDoc(Int(pos))
-                        } else {
-                            location = text.utf16.count
-                        }
-                    } else {
-                        fields[k] = try value(doc, v)
-                    }
+                for (k, v) in try doc.mapEntries(obj: e) where k != "end" { fields[k] = try value(doc, v) }
+                let atEnd = try doc.get(obj: e, key: "end") != nil
+                // No mark: its character was deleted, so the object was too.
+                guard var location = atEnd ? u.count : places[id] else { continue }
+                // Not on a U+FFFC: it marks a paragraph, so it's wherever that paragraph now starts.
+                if !atEnd && u[location] != 0xFFFC {
+                    while location > 0 && u[location - 1] != 0x0A { location -= 1 }
                 }
-                guard let location else { continue }
-                if key == "collapsed" { out.append(location) } else { fields["location"] = location; out.append(fields) }
+                if key == "collapsed" { out.append((location, location)) } else { fields["location"] = location; out.append((location, fields)) }
             }
-            if !out.isEmpty { note[key] = out }
+            if !out.isEmpty { note[key] = out.sorted { $0.0 < $1.0 }.map(\.1) }
         }
     }
     return note

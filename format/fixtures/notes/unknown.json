@@ -154,6 +154,22 @@
       }
     },
     {
+      "direction" : "down",
+      "futureNumlist" : 1,
+      "kind" : "numlist",
+      "location" : 19,
+      "numlist" : {
+        "format" : {
+          "background" : true,
+          "bold" : true,
+          "punctuation" : "period",
+          "style" : "numbers"
+        },
+        "skip" : 2,
+        "start" : "restart"
+      }
+    },
+    {
       "count" : {
         "blankLines" : false,
         "ignoreCase" : false,
@@ -170,22 +186,6 @@
       "direction" : "up",
       "kind" : "count",
       "location" : 28
-    },
-    {
-      "direction" : "down",
-      "futureNumlist" : 1,
-      "kind" : "numlist",
-      "location" : 19,
-      "numlist" : {
-        "format" : {
-          "background" : true,
-          "bold" : true,
-          "punctuation" : "period",
-          "style" : "numbers"
-        },
-        "skip" : 2,
-        "start" : "restart"
-      }
     }
   ]
 }

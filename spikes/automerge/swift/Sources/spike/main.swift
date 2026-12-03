@@ -81,9 +81,8 @@ case "merge":
     let u = Array(merged.utf16)
     let links = note["links"] as? [[String: Any]] ?? []
     print("        links now at \(links.map { $0["location"]! }), bold \(note["bold"]!)")
-    // The deleted chip's cursor moves to a neighbour, so the mapping must drop objects not on a U+FFFC.
-    let onChip = links.filter { u[$0["location"] as! Int] == 0xFFFC }
-    check(onChip.count == 1, "one link still on a U+FFFC (the other's character was deleted)")
+    // Deleting a chip's U+FFFC deletes its mark, so the object goes with it.
+    check(links.count == 1 && u[links[0]["location"] as! Int] == 0xFFFC, "the deleted link is gone, the other is on its U+FFFC")
     check((note["bold"] as! [[Any]]).first.map { ($0[0] as! Int) == 5 && ($0[1] as! Int) == 5 } ?? false,
           "bold \"Links\" moved by the 3 UTF-16 units the JVM inserted")
     var everyObject = true
@@ -91,6 +90,9 @@ case "merge":
         for o in note[key] as? [[String: Any]] ?? [] where u[o["location"] as! Int] != 0xFFFC { everyObject = false }
     }
     check(everyObject, "every other object still lands on its U+FFFC")
+    let anchor = (note["anchors"] as? [[String: Any]])?.first?["location"] as? Int
+    check(anchor.map { merged[String.Index(utf16Offset: $0, in: merged)...].hasPrefix("## Target heading") } ?? false,
+          "the anchor still starts its heading")
 
 case "repo-put":
     let repo = Repo(sharePolicy: SharePolicy.agreeable)
