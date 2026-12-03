@@ -106,6 +106,26 @@ object NoteContent {
         )
     }
 
+    /** Styled text (pasted, say) as the editor's spans. */
+    fun spannable(styled: Styled, highlightColor: (String) -> Int): SpannableStringBuilder {
+        val s = SpannableStringBuilder(styled.toString())
+        val flags = Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+        for ((a, b) in runsOf(styled.length) { styled.attrs[it].bold }) s.setSpan(BoldMark(), a, b, flags)
+        for ((a, b) in runsOf(styled.length) { styled.attrs[it].italic }) s.setSpan(ItalicMark(), a, b, flags)
+        for ((a, b) in runsOf(styled.length) { styled.attrs[it].strike }) s.setSpan(StrikeMark(), a, b, flags)
+        var i = 0
+        while (i < styled.length) {
+            val c = styled.attrs[i].highlight
+            if (c == null) { i++; continue }
+            var j = i
+            while (j < styled.length && styled.attrs[j].highlight == c) j++
+            s.setSpan(HighlightMark(c, highlightColor(c)), i, j, flags)
+            i = j
+        }
+        for ((loc, obj) in styled.objects()) s.setSpan(ObjectSpan(obj), loc, loc + 1, flags)
+        return s
+    }
+
     /** The runs of indexes where `on` holds, as [start, end) pairs. */
     fun runsOf(count: Int, on: (Int) -> Boolean): List<Pair<Int, Int>> {
         val out = ArrayList<Pair<Int, Int>>()

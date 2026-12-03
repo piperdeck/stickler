@@ -227,6 +227,7 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
         onWidgetTap = { widgetOptions = it }
         onStampTap = { stampSheet = it }
         onLinkShortcut = { dialog = "link" }
+        stampFormat = settings.stampFormat
         aliases = Macro.aliases(settings.widgetAliases)
         onPasteURL = { span -> fetch(editor, span, scope) }
     }

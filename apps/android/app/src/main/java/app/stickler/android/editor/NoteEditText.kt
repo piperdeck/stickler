@@ -1,6 +1,7 @@
 package app.stickler.android.editor
 
 import android.annotation.SuppressLint
+import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.text.Editable
@@ -13,6 +14,12 @@ import android.view.MotionEvent
 import android.widget.EditText
 import app.stickler.android.format.CodeParser
 import app.stickler.android.format.Completions
+import app.stickler.android.format.Markdown
+import app.stickler.android.format.NoteHtml
+import app.stickler.android.format.Paste
+import app.stickler.android.format.StampFormat
+import app.stickler.android.format.Styled
+import app.stickler.android.Library
 import app.stickler.android.format.Folding
 import app.stickler.android.format.Macro
 import app.stickler.android.format.Span
@@ -723,26 +730,99 @@ class NoteEditText(context: Context) : EditText(context) {
 
     // MARK: Paste
 
+    /** How stamps are written in copied text. */
+    var stampFormat = StampFormat.ISO
+
     override fun onTextContextMenuItem(id: Int): Boolean {
         if (id == android.R.id.undo) { undo(); return true }
         if (id == android.R.id.redo) { redo(); return true }
-        if (id != android.R.id.paste && id != android.R.id.pasteAsPlainText) return super.onTextContextMenuItem(id)
-        val clip = (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip ?: return true
-        val pasted = (0 until clip.itemCount).joinToString("\n") { clip.getItemAt(it).coerceToText(context).toString() }
-        val url = webURL(pasted)
-        if (url != null) {
-            onPasteURL(insertObject(Obj.Link(JsonObject(mapOf("url" to json(url), "title" to json(""))))))
+        if (id == android.R.id.copy || id == android.R.id.cut) {
+            val start = selectionStart; val end = selectionEnd
+            if (start < 0 || end <= start) return super.onTextContextMenuItem(id)
+            copy(start, end)
+            if (id == android.R.id.cut && !readOnly) changing { text!!.delete(start, end) }
             return true
         }
-        // shortcut: pasted text is plain (objects from a copy are left out); Markdown paste and rich copy come in phase 2.
-        changing {
-            val e = text!!
-            val start = selectionStart.coerceAtLeast(0); val end = selectionEnd.coerceAtLeast(start)
-            val clean = pasted.replace("\uFFFC", "").replace("\r\n", "\n")
-            e.replace(start, end, clean)
-            setSelection(start + clean.length)
-        }
+        if (id != android.R.id.paste && id != android.R.id.pasteAsPlainText) return super.onTextContextMenuItem(id)
+        if (readOnly) return true
+        val clip = (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip ?: return true
+        paste(clip, plain = id == android.R.id.pasteAsPlainText)
         return true
+    }
+
+    /**
+     * Puts the selection on the clipboard: Markdown for other apps' plain text, HTML for their rich text, and the
+     * note fragment itself (in the clip's extras) so a paste into Stickler gets everything back.
+     */
+    private fun copy(start: Int, end: Int) {
+        val e = text ?: return
+        // From the start of a heading's text, its hidden marks come too, so it's still a heading when pasted.
+        val p = LineParser.parse(e, paragraphRange(e, start))
+        val from = HeadingParser.marksRange(e, p)?.takeIf { start == it.end && end >= p.contentEnd }?.location ?: start
+        val fragment = NoteContent.note(Note.new(), e.subSequence(from, end) as Spanned)
+        var markdown = Markdown(stampFormat).export(fragment)
+        if (markdown.endsWith("\n") && !e.substring(from, end).endsWith("\n")) markdown = markdown.dropLast(1)
+        val clip = ClipData.newHtmlText("Note", markdown, NoteHtml.of(fragment, Markdown(stampFormat)))
+        clip.description.extras = android.os.PersistableBundle().apply { putString(FRAGMENT, fragment.encode()) }
+        (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(clip)
+    }
+
+    private fun paste(clip: ClipData, plain: Boolean) {
+        val e = text!!
+        val start = selectionStart.coerceAtLeast(0); val end = selectionEnd.coerceAtLeast(start)
+        val p = LineParser.parse(e, paragraphRange(e, start))
+        val inCode = CodeParser.codeTest(e)(p.start) || CodeParser.inlineSpans(e, p.contentRange).any { start > it.location && start < it.end }
+        // Copied from Stickler: everything as it was.
+        val fragment = if (plain) null else clip.description.extras?.getString(FRAGMENT)?.let(Note::load)
+        val incoming: SpannableStringBuilder
+        val links = ArrayList<Obj.Link>()
+        if (fragment != null) {
+            incoming = NoteContent.editable(fragment, highlightColor)
+            incoming.getSpans(0, incoming.length, PlaceMark::class.java).forEach(incoming::removeSpan)
+        } else {
+            // Images: each on a line of its own.
+            val images = (0 until clip.itemCount).mapNotNull { i -> clip.getItemAt(i).uri?.takeIf { context.contentResolver.getType(it)?.startsWith("image/") == true } }
+            if (images.isNotEmpty()) {
+                for (uri in images) Library.shared.addImage(context, uri)?.let { insertObject(Obj.Image(JsonObject(mapOf("file" to json(it), "alignment" to json("left"))))) }
+                return
+            }
+            val html = if (plain) null else (0 until clip.itemCount).firstNotNullOfOrNull { clip.getItemAt(it).htmlText }
+            val styled = if (html != null) fromHtml(html) else Styled(Paste.sanitize((0 until clip.itemCount).joinToString("\n") { clip.getItemAt(it).coerceToText(context).toString() }))
+            // Plain text takes on what's being typed, as typing would.
+            if (html == null) typingFormat(start).let { f -> styled.update(Span(0, styled.length)) { a -> a.copy(bold = f.bold, italic = f.italic, strike = f.strike, highlight = if (inCode) null else f.highlight) } }
+            val mode = when (start) {
+                p.start -> Paste.FirstLine.CONVERT
+                p.contentStart -> if (p.marker == null) Paste.FirstLine.CONVERT else Paste.FirstLine.STRIP
+                else -> Paste.FirstLine.KEEP
+            }
+            links += Paste.convert(styled, mode, inCode, stampFormat) { a -> aliases.entries.firstOrNull { a in it.value }?.key }
+            incoming = NoteContent.spannable(styled, highlightColor)
+        }
+        changing {
+            e.replace(start, end, incoming)
+            setSelection((start + incoming.length).coerceAtMost(e.length))
+        }
+        // Pasted addresses get their pages' titles and icons.
+        for (span in e.getSpans(start, start + incoming.length, ObjectSpan::class.java)) if (links.any { it === span.obj }) onPasteURL(span)
+    }
+
+    /** Rich text from another app: its characters, with bold, italic and strikethrough. */
+    private fun fromHtml(html: String): Styled {
+        val spanned = android.text.Html.fromHtml(html, android.text.Html.FROM_HTML_MODE_COMPACT)
+        val raw = spanned.toString()
+        val s = Styled(raw)
+        for (span in spanned.getSpans(0, spanned.length, Any::class.java)) {
+            val a = spanned.getSpanStart(span); val b = spanned.getSpanEnd(span)
+            when {
+                span is android.text.style.StyleSpan && span.style and android.graphics.Typeface.BOLD != 0 -> s.update(Span(a, b - a)) { it.copy(bold = true) }
+                span is android.text.style.StyleSpan && span.style and android.graphics.Typeface.ITALIC != 0 -> s.update(Span(a, b - a)) { it.copy(italic = true) }
+                span is android.text.style.StrikethroughSpan -> s.update(Span(a, b - a)) { it.copy(strike = true) }
+            }
+        }
+        // Line breaks made plain (keeping each character's formatting), and trailing blank lines from paragraphs dropped.
+        for (i in s.length - 1 downTo 0) if (s.chars[i] in "\r\u2028\u2029\uFFFC\u0000") s.replace(i, 1, if (s.chars[i] == '\uFFFC' || s.chars[i] == '\u0000') "" else "\n", s.attrs[i])
+        while (s.length > 0 && s.chars[s.length - 1] == '\n') s.replace(s.length - 1, 1, "")
+        return s
     }
 
     /** Set by the editor screen to fetch a pasted link's title and icon. */
@@ -839,6 +919,9 @@ class NoteEditText(context: Context) : EditText(context) {
     }
 
     companion object {
+        /** The key of a copied note fragment in a clip's extras. */
+        const val FRAGMENT = "app.stickler.fragment"
+
         /** The address if `text` is nothing but one web address. */
         fun webURL(text: String): String? = text.trim().takeIf { Regex("""(?i)https?://\S+""").matches(it) }
     }
