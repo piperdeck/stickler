@@ -150,6 +150,7 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
     var widgetOptions by remember { mutableStateOf<ObjectSpan?>(null) }
     var stampSheet by remember { mutableStateOf<ObjectSpan?>(null) }
     var imageSheet by remember { mutableStateOf<ObjectSpan?>(null) }
+    var tableEditing by remember { mutableStateOf<ObjectSpan?>(null) }
     val paper = Palette.note(current.color, dark)
     val ink = Palette.onNote(dark)
     val markdown = Markdown(settings.stampFormat, noteTitle = { t -> library.note(t.note)?.label })
@@ -226,9 +227,11 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
             else try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: ActivityNotFoundException) {}
         }
         onObjectLongPress = { if (!readOnly) { if (it.obj is Obj.Widget && it.obj.json.str("kind") in listOf("sum", "count", "math", "paste")) widgetOptions = it
-            else if (it.obj is Obj.Stamp) stampSheet = it else if (it.obj is Obj.Image) imageSheet = it else editing = it } }
+            else if (it.obj is Obj.Stamp) stampSheet = it else if (it.obj is Obj.Image) imageSheet = it
+            else if (it.obj is Obj.Table) tableEditing = it else editing = it } }
         onWidgetTap = { widgetOptions = it }
         onStampTap = { stampSheet = it }
+        onTableTap = { tableEditing = it }
         onLinkShortcut = { dialog = "link" }
         stampFormat = settings.stampFormat
         aliases = Macro.aliases(settings.widgetAliases)
@@ -346,6 +349,7 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
             confirmButton = { TextButton({ dialog = null; library.delete(current.id); back() }) { Text("Delete") } },
             dismissButton = { TextButton({ dialog = null }) { Text("Cancel") } })
     }
+    tableEditing?.let { span -> TableEditor((span.obj as Obj.Table).json, settings) { edited -> if (edited != span.obj.json) editor.update(span, edited); tableEditing = null } }
     imageSheet?.let { ImageSheet(editor, it) { imageSheet = null } }
     stampSheet?.let { StampSheet(editor, it, settings.stampFormat) { stampSheet = null } }
     widgetOptions?.let { WidgetOptionsSheet(editor, it) { widgetOptions = null } }
@@ -394,7 +398,7 @@ private fun fetch(editor: NoteEditText, span: ObjectSpan, scope: kotlinx.corouti
 /** The formatting toolbar, docked above the keyboard. */
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun Toolbar(editor: NoteEditText, selection: Int, linkDialog: () -> Unit, image: () -> Unit) {
+internal fun Toolbar(editor: NoteEditText, selection: Int, linkDialog: () -> Unit, image: () -> Unit) {
     // Compose only recomposes for parameters that are read: `selection` counts changes to the editor's selection.
     if (selection < 0) return
     var colors by remember { mutableStateOf(false) }

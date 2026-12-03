@@ -60,6 +60,9 @@ class NoteEditText(context: Context) : EditText(context) {
     /** A tap on a widget chip that has options (a sum, count, math or paste). */
     var onWidgetTap: (ObjectSpan) -> Unit = {}
     var onStampTap: (ObjectSpan) -> Unit = {}
+    var onTableTap: (ObjectSpan) -> Unit = {}
+    /** In a table cell: tab-separated text pasted here fills cells instead; returns whether it did. */
+    var onPasteGrid: ((String) -> Boolean)? = null
     /** Aliases for widget names, from Settings. */
     var aliases: Map<String, List<String>> = emptyMap()
     /** What the widgets show and math's answers, as of the last change. */
@@ -788,6 +791,8 @@ class NoteEditText(context: Context) : EditText(context) {
                 for (uri in images) Library.shared.addImage(context, uri)?.let { insertObject(Obj.Image(JsonObject(mapOf("file" to json(it), "alignment" to json("left"))))) }
                 return
             }
+            val pastedText = (0 until clip.itemCount).joinToString("\n") { clip.getItemAt(it).coerceToText(context).toString() }
+            if ('\t' in pastedText && onPasteGrid?.invoke(Paste.sanitize(pastedText)) == true) return
             val html = if (plain) null else (0 until clip.itemCount).firstNotNullOfOrNull { clip.getItemAt(it).htmlText }
             val styled = if (html != null) fromHtml(html) else Styled(Paste.sanitize((0 until clip.itemCount).joinToString("\n") { clip.getItemAt(it).coerceToText(context).toString() }))
             // Plain text takes on what's being typed, as typing would.
@@ -851,6 +856,7 @@ class NoteEditText(context: Context) : EditText(context) {
             val obj = span?.obj
             if (obj is Obj.Link) { obj.json.str("url")?.let(onLinkTap); return true }
             if (obj is Obj.Stamp && !readOnly) { onStampTap(span); return true }
+            if (obj is Obj.Table && !readOnly) { onTableTap(span); return true }
             if (obj is Obj.Widget && !readOnly && obj.json.str("kind") in listOf("sum", "count", "math", "paste")) { onWidgetTap(span); return true }
         }
         return super.onTouchEvent(event)
