@@ -66,6 +66,8 @@ public protocol DocumentTransport: AnyObject, Sendable {
     /// Each note's documents' heads when the engine last wrote or read them, to tell others' changes from its own.
     private var seen: [UUID: [Set<ChangeHash>]] = [:]
     private var watchers: [UUID: AnyCancellable] = [:]
+    /// Documents the transport already holds (fetched from it, or added): adding one again would merge it into itself.
+    private var attached: Set<String> = []
     private var pendingRenders: Set<UUID> = []
     /// While the engine itself saves a note into the store.
     private var applying = false
@@ -156,10 +158,15 @@ public protocol DocumentTransport: AnyObject, Sendable {
         for (id, entry) in remote {
             state.entries[id] = entry
             if docs[id] == nil {
-                let shared = try await transport.fetch(id: entry.document)
-                let personal = try await transport.fetch(id: entry.personalDocument)
+                let shared = try await fetch(entry.document)
+                let personal = try await fetch(entry.personalDocument)
                 hold(id, shared: shared, personal: personal)
-                if store.note(id) != nil { writeIntoDocs(id) } else { render(id) }
+                if store.note(id) != nil {
+                    writeIntoDocs(id)
+                } else {
+                    seen[id] = nil  // Nothing on this device has read them yet.
+                }
+                render(id)
             } else {
                 try await attach(id)
                 render(id)
@@ -183,23 +190,30 @@ public protocol DocumentTransport: AnyObject, Sendable {
         state.entries[id] = entry
         let shared = try NoteSync.newSharedDocument()
         // The server made the personal document, so no two devices make one at once.
-        let personal = try await transport.fetch(id: entry.personalDocument)
+        let personal = try await fetch(entry.personalDocument)
         hold(id, shared: shared, personal: personal)
         writeIntoDocs(id)
         try await attach(id)
         saveState()
     }
 
+    private func fetch(_ doc: String) async throws -> Document {
+        let fetched = try await transport.fetch(id: doc)
+        attached.insert(doc)
+        return fetched
+    }
+
     private func attach(_ id: UUID) async throws {
-        guard let entry = state.entries[id], let pair = docs[id] else { return }
-        let shared = try await transport.add(pair.shared, id: entry.document)
-        let personal = try await transport.add(pair.personal, id: entry.personalDocument)
-        if shared !== pair.shared || personal !== pair.personal { hold(id, shared: shared, personal: personal) }
+        guard let entry = state.entries[id], var pair = docs[id] else { return }
+        if attached.insert(entry.document).inserted { pair.shared = try await transport.add(pair.shared, id: entry.document) }
+        if attached.insert(entry.personalDocument).inserted { pair.personal = try await transport.add(pair.personal, id: entry.personalDocument) }
+        if pair.shared !== docs[id]?.shared || pair.personal !== docs[id]?.personal { hold(id, shared: pair.shared, personal: pair.personal) }
     }
 
     /// Takes a note off this device: it was deleted for everyone, or this person was taken off it.
     public func remove(_ id: UUID) async {
         if let entry = state.entries[id] {
+            attached.subtract([entry.document, entry.personalDocument])
             await transport.remove(id: entry.document)
             await transport.remove(id: entry.personalDocument)
         }
