@@ -93,6 +93,24 @@ On each save, a device writes its note into the documents as the **difference** 
 
 All of it is **one change** per document (one commit), so a save syncs as one message. Applying a note that hasn't changed changes nothing.
 
+**One change, even with a repo watching.** A repo library (`automerge-repo-swift`, `org.automerge.repo`) syncs a document as soon as it changes, and generating a sync message commits whatever is pending. So a save written straight into the repo's document could go out as several changes, without its message. A burst of separate changes stalled the stock server in the spike, and Stickler Server survives one, but a save is still one change. So a device writes each save into a **fork** of the repo's document that nothing watches, commits it there once, with its message, and then merges the fork back into the repo's document. The repo then sees one finished change. The same goes for changes that aren't saves, such as a fold or a restore from Version History.
+
+### Who made a change
+
+Every change a device makes carries a **commit message** saying who made it, for Version History (`specs/Stickler Server.md`, "Keeping notes safe"), whose design is still to come. The message is a JSON object:
+
+```json
+{"user":"piper","device":"3f2a9c1b77d04e15"}
+```
+
+`user` is the account's username, and `device` is the device's ID, as `GET /api/devices` lists it. A later version may add keys; readers ignore keys they don't know. The change's own time is the time it was made (Automerge records it with the change).
+
+The server writes `{"server":true}` on the only changes it makes, the empty personal documents. A change with no message, or one that isn't such an object, was made before this rule (the documents in `fixtures/sync/`, or made before a device connected): Version History shows it without a person.
+
+The server doesn't check messages: a device can pass on changes other devices made, so the sender isn't always the author. Attribution is as trustworthy as the devices, like everything on a server whose people trust each other.
+
+`automerge-java` 0.0.9 can't set a commit message (its `Transaction.commit()` takes none, down to its native layer), so Android can't do this yet: see "Automerge support" in the spec.
+
 Reading the documents back gives a note in the format's canonical form, which is how every app writes its note file.
 
 ## Protocol

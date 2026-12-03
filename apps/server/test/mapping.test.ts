@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { write } from "../src/appleJson.ts"
-import { note } from "../src/mapping.ts"
+import { newPersonalDocument, note } from "../src/mapping.ts"
 
 const format = new URL("../../../format/fixtures/", import.meta.url).pathname
 const notes = readdirSync(format + "notes").filter((f) => f.endsWith(".json") && !f.endsWith(".saved.json"))
@@ -54,4 +54,12 @@ test("a note without its personal document has the format's defaults and no devi
   assert.equal(n.fontSize, 14)
   assert.equal(n.pinned, false)
   assert.ok(!("frame" in n) && !("collapsedToBar" in n))
+})
+
+test("the server's empty personal document is one change, which says the server made it", () => {
+  const doc = A.load(newPersonalDocument())
+  assert.deepEqual(doc, { props: {}, collapsed: [] })
+  const changes = A.getAllChanges(doc).map((c) => A.decodeChange(c))
+  assert.equal(changes.length, 1)
+  assert.deepEqual(JSON.parse(changes[0].message!), { server: true })
 })

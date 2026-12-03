@@ -1,0 +1,43 @@
+{
+  "autoPairs" : true,
+  "autoPairsOff" : [
+    "angleBrackets",
+    "backticks"
+  ],
+  "codeLineNumbers" : true,
+  "defaultColor" : "mint",
+  "defaultFont" : "serif",
+  "defaultFontSize" : 16,
+  "highlightColor" : "green",
+  "numlistLevels" : [
+    {
+      "background" : true,
+      "punctuation" : "period",
+      "style" : "numbers"
+    },
+    {
+      "background" : false,
+      "punctuation" : "parenthesis",
+      "style" : "upperLetters"
+    },
+    {
+      "background" : true,
+      "backgroundColor" : 2,
+      "punctuation" : "circle",
+      "style" : "lowerRoman"
+    }
+  ],
+  "smartChecklists" : true,
+  "spellChecking" : false,
+  "stampCustomDate" : "d MMM yyyy",
+  "stampCustomDateTime" : "d MMM yyyy HH:mm",
+  "stampFormat" : "custom",
+  "tagColors" : {
+    "food-2026" : "green",
+    "shopping" : "orange"
+  },
+  "widgetAliases" : {
+    "sum" : "total, tot",
+    "table" : "grid"
+  }
+}

@@ -47,11 +47,57 @@ public enum NoteSync {
         return id
     }
 
+    // MARK: Saving, as one change by someone
+
+    /// Who makes a change: each change's commit message says, for Version History
+    /// (`format/SyncFormat.md`, "Who made a change").
+    public struct Author: Equatable, Sendable {
+        /// The account's username.
+        public let user: String
+        /// The device's ID, as the server lists it.
+        public let device: String
+
+        public init(user: String, device: String) {
+            self.user = user
+            self.device = device
+        }
+
+        /// The commit message: `{"device":"…","user":"…"}`.
+        public var message: String {
+            let data = try! JSONSerialization.data(withJSONObject: ["user": user, "device": device], options: [.sortedKeys, .withoutEscapingSlashes])
+            return String(decoding: data, as: UTF8.self)
+        }
+
+        /// The author a change's message names; nil for a change without one (older changes, the server's).
+        public init?(message: String?) {
+            guard let data = message?.data(using: .utf8),
+                  let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let user = o["user"] as? String, let device = o["device"] as? String else { return nil }
+            self.init(user: user, device: device)
+        }
+    }
+
+    /// Saves `note` into a repo's documents as one change each, made by `author`: written into forks
+    /// that nothing watches, committed there once with the author's message, then merged back, so a
+    /// repo syncing as soon as its document changes sees one finished change (`format/SyncFormat.md`,
+    /// "Saving"). The forks take each document's own actor, so saving adds no actors to its history.
+    public static func save(_ note: Note, to shared: Document, personal: Document, owner: Bool = true, by author: Author, at time: Date = Date()) throws {
+        let s = shared.fork(), p = personal.fork()
+        s.actor = shared.actor
+        p.actor = personal.actor
+        try apply(note, to: s, personal: p, owner: owner)
+        s.commitWith(message: author.message, timestamp: time)
+        p.commitWith(message: author.message, timestamp: time)
+        try shared.merge(other: s)
+        try personal.merge(other: p)
+    }
+
     // MARK: Note → documents
 
     /// Writes `note` into its documents, changing only what differs. Nothing is committed: commit (or
-    /// save) each document once afterwards, so a save is one change. `owner` says whether this person
-    /// owns the note, which decides where `trashedAt` goes.
+    /// save) each document once afterwards, so a save is one change; for a repo's documents, use `save`,
+    /// which also says who made it. `owner` says whether this person owns the note, which decides where
+    /// `trashedAt` goes.
     public static func apply(_ note: Note, to shared: Document, personal: Document, owner: Bool = true) throws {
         let json = try self.json(note)
         let textId = try root(shared, "text", .Text)

@@ -31,6 +31,8 @@ fi
 if command -v npx >/dev/null; then
     run "Note fixtures against the schema" npx --yes ajv-cli@5.0.0 validate --spec=draft2020 \
         -s format/schema/note.schema.json -d 'format/fixtures/notes/*.json'
+    run "Settings fixture against its schema" npx --yes ajv-cli@5.0.0 validate --spec=draft2020 \
+        -s format/schema/settings.schema.json -d 'format/fixtures/settings/*.json'
 else
     echo "▸ Skipping the schema check: npx (Node.js) isn't installed"
 fi

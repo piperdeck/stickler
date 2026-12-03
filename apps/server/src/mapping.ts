@@ -17,9 +17,12 @@ const deviceKeys = ["frame", "pinned", "collapsedToBar"]
 type Doc = A.Doc<any>
 type JsonObject = { [key: string]: Json }
 
-/** A new, empty personal document: the only document the server ever writes. */
+/** A new, empty personal document: the only document the server ever writes, so its one change says so. */
 export function newPersonalDocument(): Uint8Array {
-  return A.save(A.from<any>({ props: {}, collapsed: [] }))
+  return A.save(A.change(A.init<any>(), { message: JSON.stringify({ server: true }) }, (d) => {
+    d.props = {}
+    d.collapsed = []
+  }))
 }
 
 /** A plain JSON value from a document value (Automerge's strings, texts, lists and maps). */
