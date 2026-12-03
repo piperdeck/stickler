@@ -1,4 +1,5 @@
 import AppKit
+@testable import SticklerCore
 @testable import SticklerKit
 
 /// Several cursors, added with ⌘-click, typed at together.

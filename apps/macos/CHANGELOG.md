@@ -11,6 +11,8 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 
 ### Bugs
 
+- Notes keep what newer versions of Stickler (or Stickler for other devices) save in them, instead of losing it when they're edited and saved here.
+- A widget from a newer version of Stickler shows as "Unknown Widget: <its name>" and is kept as it is. Before, one such widget made a note lose the settings of all its widgets.
 - Return at the start of a heading moves it down a line, rather than turning it into body text.
 - ⌘-double-click adds a word, and ⌘-triple-click a paragraph, as another selection (dragging on adds whole words or paragraphs), in notes and table cells.
 - Bold, italic, strikethrough, highlighting, Clear Formatting, lists and headings apply at every selection made with ⌘-click, not just the last one, in table cells too.

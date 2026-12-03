@@ -1,4 +1,5 @@
 import AppKit
+@testable import SticklerCore
 @testable import SticklerKit
 
 /// The `:paste` widget: what's copied is written where it points, and it moves on.

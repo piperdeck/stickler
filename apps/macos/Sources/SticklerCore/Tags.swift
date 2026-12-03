@@ -8,7 +8,7 @@ import Foundation
 /// object (`TagAttachment`), made from the text as it's loaded, pasted or typed.
 public enum TagParser {
     /// Whether `c` can be part of a tag's name.
-    static func isNameCharacter(_ c: unichar) -> Bool {
+    public static func isNameCharacter(_ c: unichar) -> Bool {
         if c == 0x5F || c == 0x2D { return true }  // _ -
         guard let scalar = UnicodeScalar(c) else { return false }
         return CharacterSet.alphanumerics.contains(scalar)
@@ -21,7 +21,7 @@ public enum TagParser {
     }
 
     /// Whether a `#` at `location` could start a tag, judging by what's before it.
-    static func canStart(_ s: NSString, at location: Int, lineStart: Int) -> Bool {
+    public static func canStart(_ s: NSString, at location: Int, lineStart: Int) -> Bool {
         guard location < s.length, s.character(at: location) == 0x23 else { return false }
         return location == lineStart || canPrecede(s.character(at: location - 1))
     }
@@ -67,7 +67,7 @@ public enum TagParser {
 
     /// The tags in the paragraphs `range` touches, `#` included, skipping inline code and any
     /// paragraph `inCodeBlock` says is in a code block.
-    static func spans(_ ns: NSString, inParagraphsOf range: NSRange, isTag: ((Int) -> Bool)? = nil,
+    public static func spans(_ ns: NSString, inParagraphsOf range: NSRange, isTag: ((Int) -> Bool)? = nil,
                       inCodeBlock: (NSRange) -> Bool) -> [NSRange] {
         guard ns.length > 0 else { return [] }
         let start = min(range.location, ns.length)
@@ -82,7 +82,7 @@ public enum TagParser {
     }
 
     /// Every tag in `ns`, `#` included, outside code.
-    static func allSpans(_ ns: NSString) -> [NSRange] {
+    public static func allSpans(_ ns: NSString) -> [NSRange] {
         let blocks = CodeParser.fencedBlocks(ns)
         return spans(ns, inParagraphsOf: NSRange(location: 0, length: ns.length)) { para in
             blocks.contains { NSLocationInRange(para.location, $0) }

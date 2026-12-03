@@ -1,4 +1,5 @@
 import AppKit
+import SticklerCore
 
 extension NSAttributedString.Key {
     /// Display-only: a number seen by one or more sums. The value is where the sums are, `[Int]`.

@@ -1,5 +1,6 @@
 import AppKit
 import UniformTypeIdentifiers
+import SticklerCore
 
 /// Images in the editor, and dragging text and images within a note, between notes and in from
 /// other apps.

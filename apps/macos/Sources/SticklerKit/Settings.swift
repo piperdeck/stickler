@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import SticklerCore
 
 /// App-wide preferences, stored in user defaults. Open notes follow every change at once:
 /// observe `Settings.didChange`.

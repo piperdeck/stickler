@@ -1,4 +1,5 @@
 import AppKit
+@testable import SticklerCore
 @testable import SticklerKit
 
 /// Syntax highlighting, line numbers, the quote and bracket pairs one by one, and smart

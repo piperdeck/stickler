@@ -1,4 +1,5 @@
 import AppKit
+@testable import SticklerCore
 @testable import SticklerKit
 
 /// Math helpers: the numbers math works with, picking an operation, and its empty slots.

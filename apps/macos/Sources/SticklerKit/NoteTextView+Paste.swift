@@ -1,4 +1,5 @@
 import AppKit
+import SticklerCore
 
 /// Watches the clipboard for a note holding a `:paste`. It runs while the note is open (on
 /// screen or not: hidden with the app, say), and only looks at the clipboard's change count

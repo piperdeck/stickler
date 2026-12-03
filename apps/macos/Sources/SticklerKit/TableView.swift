@@ -1,4 +1,5 @@
 import AppKit
+import SticklerCore
 
 /// A table in a note, laid over the attachment character that holds its place in the text.
 /// It spans the note's full width, so a table wider than the note runs on under the note's

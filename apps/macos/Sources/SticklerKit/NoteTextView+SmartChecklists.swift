@@ -1,4 +1,5 @@
 import AppKit
+import SticklerCore
 
 /// Smart checklists in the editor: checking an item moves it (and everything under it) to its
 /// group's Done section, which can be expanded and unchecked from but not otherwise edited.

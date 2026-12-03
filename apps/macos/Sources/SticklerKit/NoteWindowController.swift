@@ -1,4 +1,5 @@
 import AppKit
+import SticklerCore
 
 public final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextViewDelegate, NSTextFieldDelegate {
     static let defaultSize = NSSize(width: 420, height: 375)
@@ -1855,7 +1856,17 @@ extension Note {
         tables = content.tables
         stamps = content.stamps
         collapsed = content.collapsed
-        anchors = content.anchors
-        checklist = content.checklist
+        // The editor keeps anchors and checklist marks as attributes, without keys it doesn't
+        // know, so those come from the ones saved before: by id, and Done headers in order.
+        let anchorExtras = Dictionary(anchors.map { ($0.id, $0.extras) }, uniquingKeysWith: { a, _ in a })
+        anchors = content.anchors.map { var a = $0; a.extras = anchorExtras[a.id] ?? a.extras; return a }
+        let markExtras = Dictionary(checklist.compactMap { m in m.id.map { ("\(m.kind)/\($0)", m.extras) } }, uniquingKeysWith: { a, _ in a })
+        var doneExtras = checklist.filter { $0.kind == .done }.map(\.extras)[...]
+        checklist = content.checklist.map { mark in
+            var mark = mark
+            if mark.kind == .done { mark.extras = doneExtras.popFirst() ?? mark.extras }
+            else if let id = mark.id { mark.extras = markExtras["\(mark.kind)/\(id)"] ?? mark.extras }
+            return mark
+        }
     }
 }

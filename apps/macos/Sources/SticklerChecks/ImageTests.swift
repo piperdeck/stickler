@@ -1,5 +1,6 @@
 import AppKit
 import UniformTypeIdentifiers
+@testable import SticklerCore
 @testable import SticklerKit
 
 /// Images: pasting them, how they're laid out, changing them, and copying, saving and loading them.

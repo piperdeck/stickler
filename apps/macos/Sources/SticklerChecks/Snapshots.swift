@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+@testable import SticklerCore
 @testable import SticklerKit
 
 /// `swift run SticklerChecks snapshot <dir>` renders the app's windows to PNGs for a visual check.

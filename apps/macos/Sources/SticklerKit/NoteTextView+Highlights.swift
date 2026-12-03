@@ -1,4 +1,5 @@
 import AppKit
+import SticklerCore
 
 /// What a highlight menu item applies to: the ranges it was offered for (the selection, or the
 /// highlight that was right-clicked), and the color it sets (nil removes the highlight).

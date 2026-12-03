@@ -1,5 +1,6 @@
 import AppKit
 import UniformTypeIdentifiers
+import SticklerCore
 
 /// The popover for editing a chip's icon, title and address. Return or clicking away keeps
 /// the changes; Escape throws them away.

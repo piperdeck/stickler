@@ -1,5 +1,6 @@
 import AppKit
 import JavaScriptCore
+import SticklerCore
 
 /// Colors code in fenced blocks whose opening fence names a language (```swift), using
 /// highlight.js (Resources/highlight, BSD-3-Clause) run in JavaScriptCore.

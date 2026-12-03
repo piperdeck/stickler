@@ -1,0 +1,60 @@
+{
+  "bold" : [
+
+  ],
+  "color" : "yellow",
+  "createdAt" : "2026-11-22T16:49:16Z",
+  "font" : "sans",
+  "fontSize" : 14,
+  "id" : "00000000-0000-4000-8000-00000000000B",
+  "italic" : [
+
+  ],
+  "modifiedAt" : "2026-11-23T09:05:00Z",
+  "pinned" : false,
+  "tables" : [
+    {
+      "cells" : [
+        [
+          "￼",
+          "x"
+        ]
+      ],
+      "location" : 8,
+      "widgets" : [
+        {
+          "column" : 0,
+          "kind" : "sparkline",
+          "location" : 0,
+          "points" : [
+            3,
+            1,
+            2
+          ],
+          "row" : 0
+        }
+      ]
+    }
+  ],
+  "text" : "1\n2\n￼\n￼\n￼\nafter",
+  "widgets" : [
+    {
+      "direction" : "up",
+      "kind" : "sum",
+      "location" : 4
+    },
+    {
+      "direction" : "sideways",
+      "graph" : {
+        "series" : [
+          1,
+          2
+        ],
+        "style" : "bars"
+      },
+      "height" : 120,
+      "kind" : "graph",
+      "location" : 6
+    }
+  ]
+}

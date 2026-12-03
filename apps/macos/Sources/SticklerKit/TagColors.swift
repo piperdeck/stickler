@@ -1,4 +1,5 @@
 import AppKit
+import SticklerCore
 
 /// A color given to a tag, shown behind it wherever it appears.
 public enum TagColor: String, CaseIterable {

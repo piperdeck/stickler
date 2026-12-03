@@ -1,4 +1,5 @@
 import AppKit
+import SticklerCore
 
 /// The menu bar icon shown while any `:paste` is watching the clipboard. Its menu says how many
 /// are, and can bring Stickler forward or delete them all. Each time one writes what was copied,

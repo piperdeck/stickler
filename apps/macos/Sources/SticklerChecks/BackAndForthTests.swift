@@ -1,4 +1,5 @@
 import AppKit
+@testable import SticklerCore
 @testable import SticklerKit
 
 /// A table's `:paste` going back and forth: overwriting along the row so many cells, then back

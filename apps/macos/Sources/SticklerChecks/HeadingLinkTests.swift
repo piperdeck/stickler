@@ -1,4 +1,5 @@
 import AppKit
+@testable import SticklerCore
 @testable import SticklerKit
 
 /// Links to headings: in the same note or another one, kept by anchors that survive edits,

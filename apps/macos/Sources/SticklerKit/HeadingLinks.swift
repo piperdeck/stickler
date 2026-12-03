@@ -1,4 +1,5 @@
 import AppKit
+import SticklerCore
 
 extension NSAttributedString.Key {
     /// Persisted: the paragraph holding it can be linked to, by this id (a String). It covers
@@ -7,17 +8,6 @@ extension NSAttributedString.Key {
     static let stAnchor = NSAttributedString.Key("app.stickler.anchor")
 }
 
-/// A paragraph that links point to (a heading, when it was linked to), saved as where it
-/// starts in the text and its id.
-public struct NoteAnchor: Codable, Equatable {
-    public var location: Int
-    public var id: String
-
-    public init(location: Int, id: String) {
-        self.location = location
-        self.id = id
-    }
-}
 
 /// A heading in a note, as links find it.
 struct NoteHeading: Equatable {

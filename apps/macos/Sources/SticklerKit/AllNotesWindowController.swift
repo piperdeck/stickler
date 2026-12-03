@@ -1,4 +1,5 @@
 import AppKit
+import SticklerCore
 
 /// The parts of All Notes: active notes (with a window or without), the archive, and the trash.
 enum AllNotesSection: Int, CaseIterable {

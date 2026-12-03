@@ -1,4 +1,5 @@
 import AppKit
+import SticklerCore
 
 /// Date stamps (`:now`, `:today`) in the editor. Unlike widgets they sit inline, in the text,
 /// like link chips: typing `:now ` anywhere a word could start makes one.

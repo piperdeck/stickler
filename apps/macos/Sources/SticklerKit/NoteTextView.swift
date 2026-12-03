@@ -1,5 +1,6 @@
 import AppKit
 import UniformTypeIdentifiers
+import SticklerCore
 
 /// The note editor. Plain text plus bold/italic, with Markdown-ish list shortcuts:
 /// "* " or "- " starts a bullet, "-[" starts a checklist item, "1. " or "a) " a numbered list,

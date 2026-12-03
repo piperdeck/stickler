@@ -1,4 +1,5 @@
 import AppKit
+import SticklerCore
 
 /// A note as an HTML document, for HTML and PDF export. The HTML says what each part of the note
 /// is (headings, lists, checkboxes, quotes, code, tables, widgets…) and leaves how it looks to
@@ -382,6 +383,8 @@ enum NoteHTML {
                     out += "<li class=\"level-\(heading.level - base + 1)\"><a href=\"#\(escape(heading.slug))\">\(escape(heading.text))</a></li>\n"
                 }
                 return out + "</ul></nav>\n"
+            case .unknown:
+                return "<div \(attrs)\(indent)><span class=\"label\">Unknown Widget: \(escape(widget.name))</span></div>\n"
             }
         }
 

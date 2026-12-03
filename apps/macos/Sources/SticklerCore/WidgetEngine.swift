@@ -2,80 +2,92 @@ import Foundation
 
 /// Works out what every widget in a note shows. Each widget looks up or down the note,
 /// paragraph by paragraph, to the end of the note or the first `:end` in the way.
-enum WidgetEngine {
-    struct Widget {
-        var location: Int
+public enum WidgetEngine {
+    public struct Widget {
+        public var location: Int
         var kind: NoteWidget.Kind
         var direction: NoteWidget.Direction
         var count: NoteWidget.CountOptions = .words
         var math: NoteWidget.MathOptions = .init()
         var sum: NoteWidget.SumOptions = .init()
+
+        public init(location: Int, kind: NoteWidget.Kind, direction: NoteWidget.Direction, count: NoteWidget.CountOptions = .words,
+                    math: NoteWidget.MathOptions = .init(), sum: NoteWidget.SumOptions = .init()) {
+            self.location = location
+            self.kind = kind
+            self.direction = direction
+            self.count = count
+            self.math = math
+            self.sum = sum
+        }
     }
 
-    struct Results: Equatable {
+    public struct Results: Equatable {
+        public init() {}
+
         /// What each widget shows, by its location.
-        var values: [Int: String] = [:]
+        public var values: [Int: String] = [:]
         /// Numbers sums have seen, each with the location of every sum that saw it, in order.
-        var highlights: [Highlight] = []
+        public var highlights: [Highlight] = []
         /// Numbers in tables' cells that sums have seen, with the location of every sum that saw each.
-        var tableHighlights: [TableSpot: [Int]] = [:]
+        public var tableHighlights: [TableSpot: [Int]] = [:]
         /// Answers to `… =` lines: the answer and the character it is drawn after.
-        var answers: [Answer] = []
+        public var answers: [Answer] = []
         /// The sums that added each answer up (rather than the numbers in its line), by the
         /// answer's location.
-        var answerSums: [Int: [Int]] = [:]
+        public var answerSums: [Int: [Int]] = [:]
         /// Every variable set in a math area, in the order they're set.
-        var variables: [Variable] = []
+        public var variables: [Variable] = []
         /// The numbers math works with, and the empty slots waiting for one, in order.
-        var terms: [Term] = []
+        public var terms: [Term] = []
         /// The text each `:math` can see.
-        var mathAreas: [NSRange] = []
+        public var mathAreas: [NSRange] = []
     }
 
     /// A number a math line works with, or an empty slot (`□`) for one.
-    struct Term: Equatable {
-        var range: NSRange
-        var isPlaceholder: Bool
+    public struct Term: Equatable {
+        public var range: NSRange
+        public var isPlaceholder: Bool
     }
 
-    struct Variable: Equatable {
+    public struct Variable: Equatable {
         /// As first typed, with single spaces.
-        var name: String
-        var value: Double
+        public var name: String
+        public var value: Double
         /// The start of the line that sets it.
-        var line: Int
+        public var line: Int
         /// The math area it belongs to.
-        var area: NSRange
+        public var area: NSRange
 
-        var key: String { name.lowercased() }
+        public var key: String { name.lowercased() }
     }
 
     /// A number in a table's cell: the table's location, the cell, and where in its text.
-    struct TableSpot: Hashable {
-        var table: Int
-        var row: Int
-        var column: Int
-        var range: NSRange
+    public struct TableSpot: Hashable {
+        public var table: Int
+        public var row: Int
+        public var column: Int
+        public var range: NSRange
     }
 
-    struct Highlight: Equatable {
-        var range: NSRange
+    public struct Highlight: Equatable {
+        public var range: NSRange
         /// Where each sum that saw it is.
-        var sums: [Int]
+        public var sums: [Int]
     }
 
-    struct Answer: Equatable {
-        var location: Int
-        var text: String
+    public struct Answer: Equatable {
+        public var location: Int
+        public var text: String
         /// What it works out to; nil for `err`.
-        var value: Double? = nil
+        public var value: Double? = nil
         /// The line's content, which a sum that sees the answer adds up as just the answer.
-        var line: NSRange = NSRange(location: NSNotFound, length: 0)
+        public var line: NSRange = NSRange(location: NSNotFound, length: 0)
     }
 
     /// `tables` holds the text of each table's cells, by the table's location, for sums and
     /// counts that look in tables. `folded` is the text hidden in collapsed sections.
-    static func evaluate(_ s: NSString, widgets: [Widget], tables: [Int: [[String]]] = [:], folded: [NSRange] = []) -> Results {
+    public static func evaluate(_ s: NSString, widgets: [Widget], tables: [Int: [[String]]] = [:], folded: [NSRange] = []) -> Results {
         var results = Results()
         guard !widgets.isEmpty else { return results }
         let sorted = widgets.sorted { $0.location < $1.location }
@@ -150,7 +162,7 @@ enum WidgetEngine {
             case .count:
                 // A regex that doesn't compile counts nothing.
                 results.values[widget.location] = count(s, range, options: widget.count, tables: tables, folded: folded).map(Numbers.grouped) ?? "?"
-            case .math, .end, .hr, .paste, .numlist, .toc:
+            case .math, .end, .hr, .paste, .numlist, .toc, .unknown:
                 break
             }
         }
@@ -319,10 +331,10 @@ enum WidgetEngine {
 
 // MARK: - Numbers
 
-enum Numbers {
+public enum Numbers {
     struct Found {
-        var range: NSRange
-        var value: Double
+        public var range: NSRange
+        public var value: Double
         var decimals: Int
     }
 
@@ -348,7 +360,7 @@ enum Numbers {
     }
 
     /// With exactly `decimals` places, or up to `maxDecimals` when `decimals` is nil.
-    static func format(_ value: Double, decimals: Int? = nil, maxDecimals: Int = 10) -> String {
+    public static func format(_ value: Double, decimals: Int? = nil, maxDecimals: Int = 10) -> String {
         let formatter = NumberFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.numberStyle = .decimal
@@ -417,22 +429,22 @@ enum Numbers {
 /// A line of a math area, read by its `:=`: `names := values` declares variables, and any other
 /// line ending in `=` asks for its answer. Ranges are in the note's text, each without the
 /// spaces around it.
-struct MathLine {
+public struct MathLine {
     /// Has a `:=`, so it sets the variables named before it.
-    var isDeclaration = false
+    public var isDeclaration = false
     /// The names before `:=`, split at its commas (an empty one is a zero-length range).
-    var names: [NSRange] = []
+    public var names: [NSRange] = []
     /// The `:=`.
-    var assignment = NSRange(location: NSNotFound, length: 0)
+    public var assignment = NSRange(location: NSNotFound, length: 0)
     /// What's after `:=` (up to an `=` ending the line), split at commas; none while there's
     /// nothing there.
-    var values: [NSRange] = []
+    public var values: [NSRange] = []
     /// On a line that isn't a declaration, what's before the `=` ending it.
     var expression = NSRange(location: NSNotFound, length: 0)
     /// Ends in `=` (not the `=` of `:=`), asking for the line's answer.
     var asks = false
 
-    init(_ s: NSString, _ prefix: LinePrefix) {
+    public init(_ s: NSString, _ prefix: LinePrefix) {
         var start = prefix.contentStart
         // A heading's marks aren't part of the math.
         if let marks = HeadingParser.marksRange(s, prefix) { start = max(start, NSMaxRange(marks)) }
@@ -463,13 +475,13 @@ struct MathLine {
     }
 
     /// Which name the caret at `location` (before the `:=`) is in.
-    func nameIndex(at location: Int) -> Int {
+    public func nameIndex(at location: Int) -> Int {
         names.lastIndex { $0.location <= location } ?? 0
     }
 
-    static func isSpace(_ c: unichar) -> Bool { c == 0x20 || c == 0x09 }
+    public static func isSpace(_ c: unichar) -> Bool { c == 0x20 || c == 0x09 }
 
-    static func trimmed(_ s: NSString, _ range: NSRange) -> NSRange {
+    public static func trimmed(_ s: NSString, _ range: NSRange) -> NSRange {
         var a = range.location, b = NSMaxRange(range)
         while a < b, isSpace(s.character(at: a)) { a += 1 }
         while b > a, isSpace(s.character(at: b - 1)) { b -= 1 }
@@ -478,7 +490,7 @@ struct MathLine {
 
     /// `range` cut at its commas outside parentheses, each piece trimmed. With
     /// `digitGrouping`, a comma between two digits (`1,200`) groups them instead.
-    static func split(_ s: NSString, _ range: NSRange, digitGrouping: Bool) -> [NSRange] {
+    public static func split(_ s: NSString, _ range: NSRange, digitGrouping: Bool) -> [NSRange] {
         func isDigit(_ i: Int) -> Bool {
             guard i >= range.location, i < NSMaxRange(range) else { return false }
             let c = s.character(at: i)
@@ -502,16 +514,16 @@ struct MathLine {
     }
 }
 
-enum MathArea {
+public enum MathArea {
     struct Result {
-        var answers: [WidgetEngine.Answer] = []
-        var variables: [WidgetEngine.Variable] = []
-        var terms: [WidgetEngine.Term] = []
+        public var answers: [WidgetEngine.Answer] = []
+        public var variables: [WidgetEngine.Variable] = []
+        public var terms: [WidgetEngine.Term] = []
     }
 
     /// An empty slot in a math line, left by a chosen operation for a number to be typed in.
-    static let placeholder = "\u{25A1}"
-    static let placeholderCharacter: unichar = 0x25A1
+    public static let placeholder = "\u{25A1}"
+    public static let placeholderCharacter: unichar = 0x25A1
 
     /// Walks the lines a math widget can see, top to bottom. `name := expression` sets a
     /// variable (`a, b := 1, 2` several), and a line ending in `=` gets its answer drawn after
@@ -606,7 +618,7 @@ enum MathArea {
 
 /// Arithmetic: + − × ÷ (or * and /), ^, %, ! (factorial), parentheses, variables, a few functions
 /// (sqrt, abs, round, floor, ceil, ln, log, exp, sin, cos, tan) and pi.
-enum MathExpression {
+public enum MathExpression {
     enum Token: Equatable {
         case number(Double)
         case word(String)
@@ -633,7 +645,7 @@ enum MathExpression {
 
     /// A variable's name in its canonical form (lowercased, single spaces), if `text` is one:
     /// words of letters, digits and underscores, starting with a letter.
-    static func variableName(_ text: String) -> String? {
+    public static func variableName(_ text: String) -> String? {
         let words = text.split(whereSeparator: \.isWhitespace).map { $0.lowercased() }
         guard !words.isEmpty, let first = words.first?.first, first.isLetter || first == "_",
               words.allSatisfy({ $0.allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" } }) else { return nil }
@@ -653,7 +665,7 @@ enum MathExpression {
 
     /// Where the numbers in `text` are, and the names of `variables` it uses, read as math
     /// reads them: the longest run of words that names a variable is one name.
-    static func termRanges(in text: String, variables: [String: Double]) -> [NSRange] {
+    public static func termRanges(in text: String, variables: [String: Double]) -> [NSRange] {
         let chars = Array(text)
         var offsets: [Int] = [0]  // the UTF-16 offset of each character
         for c in chars { offsets.append(offsets[offsets.count - 1] + c.utf16.count) }
@@ -725,7 +737,7 @@ enum MathExpression {
     /// Whether `inserted`, put between `before` and `after` (the rest of the expression on
     /// either side), needs parentheses to be worked out as one piece: `□ + □` before `^ 2`
     /// does, and so does anything looser than a product after `−` or `÷`.
-    static func needsParentheses(_ inserted: String, before: String, after: String) -> Bool {
+    public static func needsParentheses(_ inserted: String, before: String, after: String) -> Bool {
         let left = scan(Array(before), lenient: true)?.map(\.token) ?? []
         let right = scan(Array(after), lenient: true)?.map(\.token) ?? []
         var needed = Binding.sum
@@ -819,7 +831,7 @@ enum MathExpression {
         return tokens
     }
 
-    static func evaluate(_ text: String, variables: [String: Double] = [:]) -> Double? {
+    public static func evaluate(_ text: String, variables: [String: Double] = [:]) -> Double? {
         guard let tokens = tokenize(text), !tokens.isEmpty else { return nil }
         var parser = Parser(tokens: tokens, variables: variables)
         guard let value = parser.expression(), parser.index == tokens.count, value.isFinite else { return nil }
@@ -828,7 +840,7 @@ enum MathExpression {
 
     private struct Parser {
         let tokens: [Token]
-        let variables: [String: Double]
+        public let variables: [String: Double]
         var index = 0
 
         var next: Token? { index < tokens.count ? tokens[index] : nil }

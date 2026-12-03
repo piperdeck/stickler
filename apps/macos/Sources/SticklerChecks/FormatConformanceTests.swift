@@ -1,4 +1,5 @@
 import Foundation
+@testable import SticklerCore
 @testable import SticklerKit
 
 /// The shared note fixtures in `format/fixtures/notes`, which every Stickler app checks: each
@@ -49,6 +50,76 @@ enum FormatConformanceTests {
         }
     }
 
+    /// Keys a newer app wrote survive editing the note here, on the note and on everything in it.
+    static func unknownKeysSurviveEditing() throws {
+        let note = try NoteStore.decoder.decode(Note.self, from: Data(contentsOf: directory.appendingPathComponent("unknown.json")))
+        expect(!note.extras.values.isEmpty)
+        let e = Editor()
+        e.view.setContent(NoteDocument.attributedString(note))
+        e.select(0)
+        e.type("Hi ")
+        var edited = note
+        edited.takeContent(from: e.view)
+        // The editor saves widgets in the order they're in the text.
+        let widgets = note.widgets.sorted { $0.location < $1.location }
+        expect(edited.text.hasPrefix("Hi Future"))
+        expect(edited.extras == note.extras)
+        expect(edited.links.map(\.location) == note.links.map { $0.location + 3 })
+        expect(edited.links.map(\.extras) == note.links.map(\.extras))
+        expect(edited.images.map(\.extras) == note.images.map(\.extras))
+        expect(edited.stamps.map(\.extras) == note.stamps.map(\.extras))
+        expect(edited.widgets.map(\.extras) == widgets.map(\.extras))
+        expect(edited.widgets.filter { !$0.extras.values.isEmpty }.count == 2)
+        // And on the smaller pieces: widget options, a numbered list's format, an anchor, a Done
+        // header and crops.
+        expect(edited.widgets.map { $0.sum?.extras } == widgets.map { $0.sum?.extras })
+        expect(edited.widgets.map { $0.count?.extras } == widgets.map { $0.count?.extras })
+        expect(edited.widgets.map { $0.numlist?.extras } == widgets.map { $0.numlist?.extras })
+        expect(edited.widgets.map { $0.numlist?.format?.extras } == widgets.map { $0.numlist?.format?.extras })
+        expect(edited.widgets.compactMap { $0.sum?.extras.values["round"] } == [.int(2)])
+        expect(edited.anchors.map(\.extras) == note.anchors.map(\.extras) && edited.anchors.count == 1)
+        expect(edited.checklist.map(\.extras) == note.checklist.map(\.extras) && edited.checklist.count == 1)
+        expect(edited.images.first?.crop?.extras.values["unit"] == .string("fraction"))
+        expect(edited.images.first?.crop == note.images.first?.crop)
+        let table = try require(edited.tables.first), original = try require(note.tables.first)
+        expect(table.extras == original.extras && !table.extras.values.isEmpty)
+        expect(table.content == original.content)
+        // A cell's own row and column aren't kept as unknown keys of what's in it.
+        expect(table.content.allImages.first?.extras.values.keys.sorted() == ["caption"])
+        expect(table.content.links[0][1].first?.extras.values.keys.sorted() == ["visited"])
+        expect(table.content.widgets[1][1].first?.paste?.extras.values.keys.sorted() == ["clearFirst"])
+        expect(table.content.allImages.first?.crop?.extras.values["unit"] == .string("fraction"))
+    }
+
+    /// A widget of a kind this version doesn't know shows as "Unknown Widget: <its name>", is
+    /// saved back exactly as it was after the note is edited, and can still be deleted.
+    static func unknownWidgetsAreKept() throws {
+        let url = directory.appendingPathComponent("unknown-widget.json")
+        let note = try NoteStore.decoder.decode(Note.self, from: Data(contentsOf: url))
+        expect(note.widgets.map(\.kind) == [.sum, .unknown])
+        let e = Editor()
+        e.view.setContent(NoteDocument.attributedString(note))
+        let graphAt = note.widgets[1].location
+        let chip = try require(e.view.textStorage?.attribute(.attachment, at: graphAt, effectiveRange: nil) as? WidgetAttachment)
+        expect(WidgetCell(block: chip.block).label(.systemFont(ofSize: 14)).string == "Unknown Widget: graph")
+        // Edited, the note saves the widget (and the one in the table) back as it was.
+        e.select((e.text as NSString).length)
+        e.type("!")
+        var edited = note
+        edited.takeContent(from: e.view)
+        expect(edited.text.hasSuffix("after!"))
+        let saved = String(decoding: try NoteStore.encoder.encode(edited), as: UTF8.self)
+        let original = try String(contentsOf: url, encoding: .utf8)
+        expect(saved == original.replacingOccurrences(of: "after\",", with: "after!\","))
+        // Deleted like any other chip.
+        e.select(graphAt, 1)
+        e.event { e.view.delete(nil) }
+        edited.takeContent(from: e.view)
+        expect(edited.widgets.map(\.kind) == [.sum])
+        // It can't be typed: `:unknown` is just text.
+        expect(NoteWidget.parse(":unknown") == nil)
+    }
+
     /// `swift run SticklerChecks fixtures`: writes what the Mac saves each fixture as (to
     /// `<name>.json`, or `<name>.saved.json` where there is one) and its Markdown export.
     /// Review the diff: a change to a `.json` means the Mac didn't keep something.
@@ -66,4 +137,6 @@ enum FormatConformanceTests {
 @MainActor
 let conformanceChecks: [(String, () throws -> Void)] = [
     ("FormatConformanceTests.everyFixtureLoadsSavesAndExports", { try FormatConformanceTests.everyFixtureLoadsSavesAndExports() }),
+    ("FormatConformanceTests.unknownKeysSurviveEditing", { try FormatConformanceTests.unknownKeysSurviveEditing() }),
+    ("FormatConformanceTests.unknownWidgetsAreKept", { try FormatConformanceTests.unknownWidgetsAreKept() }),
 ]

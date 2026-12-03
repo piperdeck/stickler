@@ -1,4 +1,5 @@
 import AppKit
+import SticklerCore
 
 /// A note or heading the link editor's Link field offers as its address is typed.
 struct LinkSuggestion {

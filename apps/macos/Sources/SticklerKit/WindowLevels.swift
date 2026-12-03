@@ -1,4 +1,5 @@
 import AppKit
+import SticklerCore
 
 /// Which of Stickler's windows float above other apps' windows.
 ///

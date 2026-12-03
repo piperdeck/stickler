@@ -1,4 +1,5 @@
 import AppKit
+import SticklerCore
 
 /// The tags offered while a `#tag` is typed: the ones already used, in this note or any other.
 struct TagCompletion: Equatable {
