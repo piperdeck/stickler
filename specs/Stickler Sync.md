@@ -97,6 +97,7 @@ Each item has a question, then a suggestion in *italics*. They're numbered so ot
 ## What syncs and what stays on each device
 
 **Q14. Which properties of a note belong to the device, not the note?** `frame` is a window position in this Mac's screen coordinates, and it means nothing on a phone or on a Mac with different displays. `pinned` and `collapsedToBar` are arguably per-device too. `collapsed` (folded paragraphs) is a judgment call.
+*Answered in part (2026-12-02): pins are per platform. Android keeps its own pins locally and never touches the file's `pinned`, which stays the Mac's. `starred` is part of the note and syncs. Whether two Macs share `pinned` is still open.*
 *Suggestion: sync the content and the look (`text`, ranges, attachments, `color`, `font`, `fontSize`, `customTitle`, dates, `archivedAt`). Keep `frame`, `pinned` and `collapsedToBar` per device: they live in a local sidecar, keyed by note ID, not in the synced file. A note that arrives from another device for the first time opens with the default size, cascaded like a new note. Either way, a device must never drop these fields from the synced file just because it doesn't use them (see Q16).*
 
 **Q15. Do settings sync?** These include default color, font and size, font families, widget aliases, stamp formats, auto-pairs and spell checking.
