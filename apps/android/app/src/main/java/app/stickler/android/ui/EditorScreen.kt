@@ -162,6 +162,7 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
             onChanged = { changes++ }
             onSelection = { selection++ }
             onHistory = { history++ }
+            markClipboardSeen()
         }
     }
 
@@ -187,10 +188,17 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
     LaunchedEffect(changes) { if (changes > 0) { delay(500); save() } }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle) {
-        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) save() }
+        // `:paste` widgets write what was copied elsewhere when the note comes back, and copies made while it's open.
+        val clipboard = context.getSystemService(ClipboardManager::class.java)
+        val clipListener = ClipboardManager.OnPrimaryClipChangedListener { editor.checkClipboard() }
+        clipboard.addPrimaryClipChangedListener(clipListener)
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) save()
+            if (event == Lifecycle.Event.ON_RESUME) editor.checkClipboard()
+        }
         lifecycle.addObserver(observer)
         onDispose {
-            lifecycle.removeObserver(observer); save()
+            lifecycle.removeObserver(observer); clipboard.removePrimaryClipChangedListener(clipListener); save()
             // The editor's view goes away while it has the keyboard, which would otherwise stay up over the next screen.
             (context as? Activity)?.window?.let { WindowCompat.getInsetsController(it, it.decorView).hide(WindowInsetsCompat.Type.ime()) }
         }
@@ -233,6 +241,10 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
         onStampTap = { stampSheet = it }
         onTableTap = { tableEditing = it }
         onLinkShortcut = { dialog = "link" }
+        onPasteWidgetAdded = {
+            val prefs = context.getSharedPreferences("once", Context.MODE_PRIVATE)
+            if (!prefs.getBoolean("pasteExplained", false)) { prefs.edit().putBoolean("pasteExplained", true).apply(); dialog = "pasteExplained" }
+        }
         stampFormat = settings.stampFormat
         aliases = Macro.aliases(settings.widgetAliases)
         onPasteURL = { span -> fetch(editor, span, scope) }
@@ -345,6 +357,9 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
             val span = editor.insertObject(Obj.Link(JsonObject(mapOf("url" to json(url), "title" to json(title)))))
             if (title.isBlank()) fetch(editor, span, scope)
         }
+        "pasteExplained" -> AlertDialog({ dialog = null }, title = { Text("Paste widget") },
+            text = { Text("Android only lets Stickler read the clipboard while this note is open. Copy something in another app, come back to this note, and it's written here.") },
+            confirmButton = { TextButton({ dialog = null }) { Text("OK") } })
         "deleteForever" -> AlertDialog({ dialog = null }, title = { Text("Delete this note permanently?") }, text = { Text("This can't be undone.") },
             confirmButton = { TextButton({ dialog = null; library.delete(current.id); back() }) { Text("Delete") } },
             dismissButton = { TextButton({ dialog = null }) { Text("Cancel") } })

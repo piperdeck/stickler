@@ -88,7 +88,7 @@ class ObjectRenderer(private val density: Float, private val availableWidth: () 
         val kind = w.str("kind") ?: "?"
         if (kind !in Note.WIDGET_KINDS) return "Unknown Widget: $kind" to ""
         val arrow = markdown.widgetText(w).substringAfter(' ', "")
-        val value = results.values[start] ?: ""
+        val value = if (kind == "paste") (if (w.obj("paste")?.let { it["overwrite"]?.toString() == "true" } == true) "overwrite" else "insert") else results.values[start] ?: ""
         return when (kind) {
             "sum" -> "Sum"
             "count" -> "Count  " + (w.obj("count")?.let { c -> if (c.str("mode") == "regex") c.str("pattern")?.ifEmpty { "regex" } else c.str("mode") } ?: "words")

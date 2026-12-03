@@ -147,10 +147,16 @@ fun WidgetOptionsSheet(editor: NoteEditText, span: ObjectSpan, dismiss: () -> Un
                     toggle("Leave out collapsed sections", o.ignoreCollapsed) { sub("count", base.set("ignoreCollapsed", it)) }
                     toggle("Leave out tables", o.ignoreTables) { sub("count", base.set("ignoreTables", it)) }
                 }
-                "paste" -> Box(Modifier.padding(24.dp)) {
-                    Text("Android only lets Stickler read what you copy while this note is open on screen, so a paste widget writes out copies made then.",
-                        style = MaterialTheme.typography.bodyMedium)
+                "paste" -> {
+                    val overwrite = widget.obj("paste")?.let { it["overwrite"]?.toString() == "true" } == true
+                    toggle("Overwrite the next line", overwrite) { on ->
+                        sub("paste", JsonObject((widget.obj("paste") ?: JsonObject(emptyMap())) + ("overwrite" to json(on)) - "backAndForth" - "crossed"))
+                    }
                 }
+            }
+            if (kind == "paste") Box(Modifier.padding(24.dp)) {
+                Text("Android only lets Stickler read the clipboard while this note is open. Copy something in another app, come back to this note, and it's written here.",
+                    style = MaterialTheme.typography.bodyMedium)
             }
         }
     }
