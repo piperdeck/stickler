@@ -13,6 +13,7 @@ import android.view.MotionEvent
 import android.widget.EditText
 import app.stickler.android.format.CodeParser
 import app.stickler.android.format.Completions
+import app.stickler.android.format.Folding
 import app.stickler.android.format.Macro
 import app.stickler.android.format.Span
 import app.stickler.android.format.WidgetText
@@ -75,6 +76,8 @@ class NoteEditText(context: Context) : EditText(context) {
     init {
         gravity = Gravity.TOP or Gravity.START
         background = null
+        // Room in the left margin for folding chevrons.
+        setPadding((density * 24).toInt(), paddingTop, paddingRight, paddingBottom)
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
         setHorizontallyScrolling(false)
         addTextChangedListener(object : TextWatcher {
@@ -126,12 +129,44 @@ class NoteEditText(context: Context) : EditText(context) {
         val was = applying
         applying = true
         try { change() } finally { applying = was }
-        if (!was) { restyle(); onChanged() }
+        if (!was) { dropStaleFolds(); restyle(); onChanged() }
+    }
+
+    // MARK: Folding
+
+    /** A collapsed paragraph left with nothing under it isn't collapsed any more (after an edit, never just on opening). */
+    private fun dropStaleFolds() {
+        val e = text ?: return
+        val s = e.toString()
+        for (m in e.getSpans(0, e.length, PlaceMark::class.java)) if (m.key == "collapsed" && Folding.hidden(s, e.getSpanStart(m)) == null) e.removeSpan(m)
+    }
+
+    /** Collapses or expands the paragraph starting at `start`; a caret it would hide goes to the end of that paragraph. */
+    fun toggleFold(start: Int) {
+        val e = text ?: return
+        val marks = e.getSpans(start, start, PlaceMark::class.java).filter { it.key == "collapsed" && e.getSpanStart(it) == start }
+        changing {
+            if (marks.isNotEmpty()) marks.forEach(e::removeSpan)
+            else e.setSpan(PlaceMark("collapsed", JsonObject(emptyMap())), start, start, Spanned.SPAN_MARK_MARK)
+        }
+        keepCaretVisible()
+    }
+
+    /** Moves a caret inside a collapsed section to the end of the line that hides it. */
+    private fun keepCaretVisible() {
+        val e = text ?: return
+        val at = selectionStart
+        val hidden = renderer.folded.firstOrNull { at >= it.location && at < it.end } ?: return
+        setSelection(LineParser.parse(e, hidden.location - 1).contentEnd)
     }
 
     override fun onSelectionChanged(selStart: Int, selEnd: Int) {
         super.onSelectionChanged(selStart, selEnd)
         if (selStart != pendingAt) pending = null
+        // EditText reports a selection from its own constructor, before the renderer exists.
+        @Suppress("SENSELESS_COMPARISON", "UNNECESSARY_SAFE_CALL")
+        val folded = (renderer as ObjectRenderer?)?.folded ?: return
+        if (selStart == selEnd && folded.any { selStart >= it.location && selStart < it.end }) { keepCaretVisible(); return }
         onSelection?.invoke()
     }
 
@@ -536,6 +571,11 @@ class NoteEditText(context: Context) : EditText(context) {
     override fun onTouchEvent(event: MotionEvent): Boolean {
         lastTouchX = event.x; lastTouchY = event.y
         if (event.action == MotionEvent.ACTION_DOWN) downAt = event.eventTime
+        // A tap on a chevron is the margin's alone: the text doesn't see it, so nothing gets selected.
+        if (foldAt(event.x, event.y) != null) {
+            if (event.action == MotionEvent.ACTION_UP && event.eventTime - downAt < 400) foldAt(event.x, event.y)?.let(::toggleFold)
+            return true
+        }
         if (event.action == MotionEvent.ACTION_UP && event.eventTime - downAt < 400) {
             if (toggleCheckbox(event.x, event.y)) return true
             val span = objectAt(event.x, event.y)
@@ -548,6 +588,37 @@ class NoteEditText(context: Context) : EditText(context) {
     }
 
     private fun offsetAt(x: Float, y: Float): Int = getOffsetForPosition(x, y)
+
+    /** Material's expand_more (open) or chevron_right (collapsed), in the left margin beside each paragraph with lines under it. */
+    override fun onDraw(canvas: android.graphics.Canvas) {
+        super.onDraw(canvas)
+        val l = layout ?: return
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = renderer.colors.muted; style = android.graphics.Paint.Style.STROKE; strokeWidth = density * 2
+            strokeCap = android.graphics.Paint.Cap.ROUND; strokeJoin = android.graphics.Paint.Join.ROUND
+        }
+        val d = density * 3.5f
+        val cx = totalPaddingLeft - density * 12
+        for (start in renderer.foldable) {
+            if (renderer.folded.any { start >= it.location && start < it.end }) continue
+            val line = l.getLineForOffset(start)
+            val cy = totalPaddingTop + l.getLineBaseline(line) - textSize * 0.35f
+            val path = android.graphics.Path()
+            if (start in renderer.collapsed) { path.moveTo(cx - d / 2, cy - d); path.lineTo(cx + d / 2, cy); path.lineTo(cx - d / 2, cy + d) }
+            else { path.moveTo(cx - d, cy - d / 2); path.lineTo(cx, cy + d / 2); path.lineTo(cx + d, cy - d / 2) }
+            canvas.drawPath(path, paint)
+        }
+    }
+
+    /** The paragraph whose chevron is under a point in the left margin, if it can be collapsed. */
+    private fun foldAt(x: Float, y: Float): Int? {
+        if (x > totalPaddingLeft + density * 8) return null
+        val e = text ?: return null
+        val l = layout ?: return null
+        val line = l.getLineForVertical((y - totalPaddingTop + scrollY).toInt())
+        val start = paragraphRange(e, l.getLineStart(line)).location
+        return start.takeIf { it in renderer.foldable && l.getLineForOffset(it) == line }
+    }
 
     /** A tap on a checklist box (anywhere in its 48dp target) checks or unchecks it. */
     private fun toggleCheckbox(x: Float, y: Float): Boolean {

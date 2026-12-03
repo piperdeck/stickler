@@ -28,6 +28,7 @@ import app.stickler.android.format.WidgetEngine
 import app.stickler.android.format.array
 import app.stickler.android.format.obj
 import app.stickler.android.format.paragraphs
+import app.stickler.android.format.Span
 import app.stickler.android.format.str
 
 /** A span the Styler adds and takes away again: how the text looks, never saved. */
@@ -132,8 +133,8 @@ class CheckBox(private val checked: Boolean, private val accent: Int, private va
 }
 
 /** A math line's answer, drawn a space after its last character (its `=`), which takes the room along with it. */
-private class Answer(private val answer: String, private val color: Int) : ReplacementSpan(), Display {
-    private fun bold(p: Paint) = Paint(p).apply { isFakeBoldText = true; color = this@Answer.color }
+private class Answer(private val answer: String, private val color: () -> Int) : ReplacementSpan(), Display {
+    private fun bold(p: Paint) = Paint(p).apply { isFakeBoldText = true; color = this@Answer.color() }
     override fun getSize(p: Paint, t: CharSequence?, s: Int, e: Int, fm: Paint.FontMetricsInt?): Int {
         if (fm != null) p.getFontMetricsInt(fm)
         return (p.measureText(t, s, e) + p.measureText(" ") + bold(p).measureText(answer)).toInt() + 1
@@ -142,6 +143,11 @@ private class Answer(private val answer: String, private val color: Int) : Repla
         c.drawText(t!!, s, e, x, y.toFloat(), p)
         c.drawText(answer, x + p.measureText(t, s, e) + p.measureText(" "), y.toFloat(), bold(p))
     }
+}
+
+/** A line inside a collapsed section: no height at all. */
+private class ZeroHeight : android.text.style.LineHeightSpan, Display {
+    override fun chooseHeight(t: CharSequence?, s: Int, e: Int, v: Int, h: Int, fm: Paint.FontMetricsInt) { fm.top = 0; fm.ascent = 0; fm.descent = 0; fm.bottom = 0 }
 }
 
 /** A U+FFFC with nothing saved for it: a small placeholder box. */
@@ -205,7 +211,7 @@ object Styler {
             val at = s.getSpanStart(o)
             if (o.obj is Obj.Widget && before[at] != results.values[at]) { s.removeSpan(o); s.setSpan(o, at, at + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
         }
-        for (a in results.answers) if (a.location in text.indices && text[a.location] != '\uFFFC') add(Answer(a.text, colors.onNote), a.location, a.location + 1)
+        for (a in results.answers) if (a.location in text.indices && text[a.location] != '\uFFFC') add(Answer(a.text) { renderer.colors.onNote }, a.location, a.location + 1)
 
         val inCode = CodeParser.codeTest(text)
         for (block in CodeParser.fencedBlocks(text)) {
@@ -238,6 +244,21 @@ object Styler {
         }
         for (run in QuoteParser.runs(text, inCode)) for (line in run.lines) {
             add(QuoteBar(line.indent - run.base + 1, colors.accent, (density * 16).toInt(), density * 4), line.start, line.paragraphRange.end)
+        }
+
+        // Folding: a chevron beside every paragraph with something under it, and collapsed sections' lines hidden.
+        // Added last, so a hidden line's own replacement (a chip or an image) gives way to Hidden.
+        val collapsedStarts = s.getSpans(0, s.length, PlaceMark::class.java).filter { it.key == "collapsed" }.map { s.getSpanStart(it) }.toSet()
+        val foldable = HashSet<Int>()
+        for (para in paragraphs(text)) if (Folding.hidden(text, para.location, isDone) != null) {
+            foldable += para.location
+        }
+        renderer.foldable = foldable
+        renderer.collapsed = collapsedStarts
+        renderer.folded = folded
+        for (range in folded) for (para in paragraphs(text, range)) {
+            add(ZeroHeight(), para.location, para.end)
+            add(Hidden(), para.location, para.end - if (para.end > para.location && text[para.end - 1] == '\n') 1 else 0)
         }
     }
 

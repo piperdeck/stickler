@@ -289,7 +289,7 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
                 }
             },
         )
-        AndroidView({ editor }, Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp))
+        AndroidView({ editor }, Modifier.weight(1f).fillMaxWidth().padding(end = 16.dp))
         if (!readOnly) {
             Suggestions(editor, selection) { TagSuggestions(editor, selection) }
             Toolbar(editor, selection, linkDialog = { dialog = "link" }, image = {

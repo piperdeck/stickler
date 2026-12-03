@@ -64,6 +64,10 @@ class ObjectRenderer(private val density: Float, private val availableWidth: () 
     var noteTitle: (String) -> String? = { null }
     /** What the widgets show and math's answers, worked out by the Styler after every change. */
     var results = WidgetEngine.Results()
+    /** Where paragraphs that can be collapsed start, and the text collapsed sections hide. */
+    var foldable: Set<Int> = emptySet()
+    var folded: List<app.stickler.android.format.Span> = emptyList()
+    var collapsed: Set<Int> = emptySet()
 
     private fun dp(v: Float) = v * density
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
