@@ -1,8 +1,8 @@
 #spec #stickler
 
-The Stickler repo is currently a single macOS app: a Swift package at the root, with `Sources/`, `Resources/` and `scripts/`. This spec turns it into a monorepo that holds every Stickler app (macOS now, Android next, and later iOS, Windows and Linux), plus the things they share: the note format, the Stickler Sync format, and the tests that prove each app follows them.
+The Stickler repo is currently a single macOS app: a Swift package at the root, with `Sources/`, `Resources/` and `scripts/`. This spec turns it into a monorepo that holds every Stickler app (macOS now, Android next, and later iOS, Windows and Linux), plus Stickler Server, and the things they share: the note format, the sync format, and the tests that prove each app and the server follow them.
 
-Stickler Sync isn't a server. It's a folder layout and a set of rules (see `specs/Stickler Sync.md`). So the monorepo doesn't gain a backend. It gains a **format** that every app implements, and **fixtures** that every app tests against.
+Sync goes through **Stickler Server** (see `specs/Stickler Server.md`), a self-hosted server that runs as a Docker container. So the monorepo gains a backend, in `apps/server/`. It also gains a **format** that every app implements, and **fixtures** that every app and the server test against. Folder-based sync (`specs/Stickler Sync.md`) is on pause.
 
 # Target layout
 
@@ -13,11 +13,11 @@ stickler/
   specs/                    feature specs, as now (committed: see "First steps")
   format/
     NoteFormat.md           the note file format, platform-neutral: the source of truth
-    SyncFormat.md           the sync folder layout, manifest, revisions, tombstones (from the Sync spec, once settled)
+    SyncFormat.md           how a note maps to an Automerge document, and the server protocol (from the Server spec)
     CHANGELOG.md            one entry per formatVersion
     schema/note.schema.json a JSON Schema for a note file, for validating fixtures
     fixtures/notes/         synthetic notes (.json), each with its Markdown export (.expected.md)
-    fixtures/sync/          sync scenarios as data: starting states, events, expected end states
+    fixtures/sync/          note ↔ Automerge document round trips, and sync scenarios as data: starting states, events, expected end states
   apps/
     macos/
       Package.swift
@@ -29,6 +29,8 @@ stickler/
       CLAUDE.md             Mac-only notes: how to build, install and run the checks
     android/                see "Stickler for Android.md"
       README.md, CHANGELOG.md, CLAUDE.md, settings.gradle.kts, app/, scripts/build.sh
+    server/                 see "Stickler Server.md": the Docker image, admin panel and tests
+      README.md, CHANGELOG.md, CLAUDE.md, Dockerfile, docker-compose.yml
     ios/                    later
     windows/                later
     linux/                  later
@@ -67,7 +69,9 @@ Write `format/NoteFormat.md` from the Swift model. The Android spec describes it
 
 Every app has a conformance test that loads every fixture, checks that saving an unchanged note gives back identical bytes, and checks that the Markdown export matches. On the Mac this goes in `SticklerChecks`, which reads the fixtures through a path relative to the package (`../../format/fixtures`). On Android it's a JVM test that reads them as test resources from the same folder (point `sourceSets.test.resources` at it rather than copying them).
 
-Changing the format means changing `NoteFormat.md` and the fixtures **in the same commit** as the code, and the same rule applies to the sync format.
+Changing the format means changing `NoteFormat.md` and the fixtures **in the same commit** as the code, and the same rule applies to the sync format and the server protocol.
+
+The server doesn't read notes (it relays Automerge changes), so it doesn't run the note fixtures. It does run the protocol's scenarios in `format/fixtures/sync/`.
 
 ## 4. Versions, branches and changelogs per app
 
@@ -78,6 +82,7 @@ Today each version is a branch (`v0.3`, `v0.3.1`, …), and `scripts/build.sh` f
 - In `apps/macos/scripts/build.sh`, change the lookup to search both patterns:
   `git for-each-ref --merged HEAD --format='%(refname:short)' 'refs/heads/v[0-9]*' 'refs/heads/macos/v[0-9]*' | sed 's|^macos/||; s/^v//' | …`
   Android's build reads `android/v*` in the same way, for `versionName`, and uses the commit count for `versionCode`.
+- The server is versioned the same way, with `server/v*` branches, but it doesn't take part in the shared version line: whether a device and a server work together is decided by the **protocol version**, which `format/SyncFormat.md` records, not by their app versions.
 - Each app has its own `CHANGELOG.md`, with its own "## Unreleased". The merging convention (add the feature to the changelog under "## Unreleased" first, then `git merge --no-ff`) applies to the changelog of whichever app the branch changes. A branch that changes the format adds to `format/CHANGELOG.md` too.
 - Feature branches name their platform when they're for one: `feature/android-tables`, `feature/macos-sync`. Unprefixed names (`feature/sync`) are for work that spans apps.
 
@@ -88,6 +93,7 @@ Claude Code reads a `CLAUDE.md` in each folder it works in, as well as the root 
 - **The root `CLAUDE.md`** keeps the commit and 🛎️/💬 rules, which apply everywhere. Its build rule becomes: "Before you finish a piece of work that involved changes, build and reinstall each app you changed, as its own CLAUDE.md describes. If it won't install because it's running, quit it cleanly and relaunch it afterwards. If you changed `format/`, run `scripts/check-all.sh`."
 - **`apps/macos/CLAUDE.md`** says how: `scripts/build.sh install`, quitting Stickler with `osascript -e 'quit app "Stickler"'` if it's running, then `open /Applications/Stickler.app`, and running the checks with `swift run SticklerChecks`.
 - **`apps/android/CLAUDE.md`** gives the Gradle and `adb` commands from the Android spec.
+- **`apps/server/CLAUDE.md`** says how to run its tests, build the Docker image, and run it locally (with a throwaway `/data` volume) so the Mac and Android apps can connect to it. "Reinstall" for the server means rebuilding the image and restarting the local container.
 
 `CLAUDE.md` is listed in `.gitignore` today. If you'd like these files to be shared through the repo, which a monorepo with several apps benefits from, remove that line. If they're meant to stay private, keep it, and add `**/CLAUDE.md` so the per-app ones stay out too.
 
@@ -108,19 +114,19 @@ The Mac's patterns (`.build/`, `build/`) already work in subfolders. The line `S
 
 ## 7. `scripts/check-all.sh`
 
-One command that runs, for each app whose toolchain is installed (skipping, with a message, any that isn't): the Mac's `swift run SticklerChecks` in `apps/macos`; Android's `./gradlew :app:testDebugUnitTest` in `apps/android`; and the schema validation of `format/fixtures`. It exits with an error if any of them fail. Later, CI can run the same script (a GitHub Actions job on a macOS runner can do all three), but CI isn't part of this spec.
+One command that runs, for each app whose toolchain is installed (skipping, with a message, any that isn't): the Mac's `swift run SticklerChecks` in `apps/macos`; Android's `./gradlew :app:testDebugUnitTest` in `apps/android`; the server's tests in `apps/server`; and the schema validation of `format/fixtures`. It exits with an error if any of them fail. Later, CI can run the same script (a GitHub Actions job on a macOS runner can do all three), but CI isn't part of this spec.
 
 # Shared code beyond the format
 
 Each app is written in its platform's own language, and the apps share the format, the fixtures and the sync scenarios, not code. The exception is Swift: `SticklerCore` (step 2) is shared by the macOS app and a future iOS app, as a local package dependency.
 
-The sync engine is the one piece where writing it more than once is a real risk: it's subtle, and a bug in one copy loses data. With two implementations (Swift and Kotlin), the shared `format/fixtures/sync/` scenarios are enough protection. **If a third platform that can't use Swift or Kotlin is added** (Windows in C#, say), reconsider writing the sync engine and model once in Rust, with bindings generated by UniFFI for Swift, Kotlin and C#, in a `core/` folder. Don't do that yet.
+The sync engine is the one piece where writing it more than once is a real risk: it's subtle, and a bug in one copy loses data. Automerge takes most of that risk away: the merging itself is one Rust library, which the Mac uses through `automerge-swift` and Android through `automerge-java`. What each app writes for itself is the mapping between a note and its Automerge document, and the connection to the server. The shared `format/fixtures/sync/` round trips and scenarios protect those. **If a third platform that can't use Swift or Kotlin is added** (Windows in C#, say), reconsider writing the mapping once in Rust on top of Automerge, with bindings generated by UniFFI, in a `core/` folder. Don't do that yet.
 
 # Future apps
 
 These are placeholders, so that the layout leaves room for them. Each gets its own spec before it's started.
 
-- **`apps/ios/`:** SwiftUI around a UIKit `UITextView` editor (TextKit 2), sharing `SticklerCore`. iCloud sync fits naturally here.
+- **`apps/ios/`:** SwiftUI around a UIKit `UITextView` editor (TextKit 2), sharing `SticklerCore`, and syncing through Stickler Server like the other apps.
 - **`apps/windows/`:** WinUI 3 (C#), or Kotlin Multiplatform with Compose for Desktop, reusing Android's model and sync engine. Decide in its spec. Compose for Desktop would also cover Linux.
 - **`apps/linux/`:** GTK 4, or Compose for Desktop as above.
 

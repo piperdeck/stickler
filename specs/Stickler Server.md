@@ -24,9 +24,8 @@ A device has **one account on one server**. To use another, sign out first. A de
 
 ## Finding servers
 
-- The server advertises itself with Bonjour/mDNS (`_stickler._tcp`) on the local network.
-- It should also be found over VPNs like Tailscale, where mDNS doesn't reach. See Q22.
-- Typing an address always works, whether or not anything was found.
+- The server advertises itself with Bonjour/mDNS (`_stickler._tcp`) on the local network, and devices list what they find.
+- That's all the discovery there is. Over a VPN like Tailscale, or across the internet, you type the address.
 
 ## Encrypted and unencrypted connections
 
@@ -41,6 +40,7 @@ While connected, Settings ▸ Sync shows:
 - the server's name and address,
 - **your profile**: display name, photo and color, each changeable here. The photo and color are what other people see on your cursor and in a note's sync indicator. With no photo, your initials on your color are used.
 - **this device's name**, editable. It's what you see on your other devices' cursors and on `:paste` widgets, and what the admin sees in the device list. It defaults to the system's device name.
+- the notice "Notes on this server can be read by whoever runs it." (see "Keeping notes safe"),
 - the connection state: **Connected**, **Connecting…**, **Offline · changes saved here**, or an error (signed out, account locked, server too old or too new, storage full),
 - "Last synced: 2 minutes ago", and the last error when there is one,
 - **storage used**, when the account has a quota: a progress bar with "1.2 GB of 5 GB",
@@ -67,7 +67,7 @@ At the bottom right of every note (replacing the indicator in Sync Q1 to Q3), a 
 
 Clicking it (tapping on Android) opens a small popover (a bottom sheet on Android) listing who's in the note and on which device, and a **Pause Syncing for This Note** button, which turns into **Resume Syncing**.
 
-While a note is paused, its changes stay on the device and changes from others don't arrive. Others see you leave the note. Resuming merges both ways, as after being offline. A paused note stays paused across relaunches until resumed.
+While a note is paused, its changes stay on the device and changes from others don't arrive. Others just see you leave the note, nothing more. Anyone can pause a note, editor or viewer, on any device, and it pauses for that device only. Resuming merges both ways, as after being offline. A paused note stays paused across relaunches until resumed.
 
 ## Signing out
 
@@ -98,6 +98,7 @@ Sharing only works between accounts on the same server, and only with individual
 
 - A note's ⋯ menu (and right-click in All Notes) has **Share…**. It opens a small panel: a field to type a username (it suggests matching usernames and display names on the server), and a list of who has the note already, with their photos.
 - Each person gets one of two permissions: **Can edit** or **Can view**. The owner can change it or remove the person at any time.
+- The suggestions are the only place you see who has an account on the server. Nobody can see who's online, except in a note you're both in.
 - Only the owner shares a note or changes who it's shared with. Editors can't reshare.
 - The owner can **Make Owner** someone it's shared with. The old owner becomes an editor.
 
@@ -129,12 +130,12 @@ Sharing only works between accounts on the same server, and only with individual
 | Pinned (`pinned`) | Personal, and per device |
 | Collapsed note (`collapsedToBar`) | Personal, and per device |
 
-"Personal" means each person has their own value, and it syncs between that person's devices. A note's personal values start as the owner's when it's shared (see Q24). Keys a device doesn't know are shared (they're kept and written back unchanged, as the format requires).
+"Personal" means each person has their own value, and it syncs between that person's devices. When a note is shared with you, its personal values start as yours would for a new note: your default color and text size for new notes, not archived, trashed or starred, nothing folded, the default size, and not pinned. (It's also `closed`: see "Receiving a shared note".) Keys a device doesn't know are shared (they're kept and written back unchanged, as the format requires).
 
 Trashing:
 
 - **When the owner trashes a note**, it's trashed for everyone, and each of them sees "Alex deleted this note". Restoring it restores it for everyone. When it leaves the owner's trash, it's gone for everyone.
-- **When someone else trashes a shared note**, it goes to their own trash only. Restoring it brings it back. When it leaves their trash (emptied, or after 30 days), they're removed from the note, and the owner sees that they left. See Q26.
+- **When someone else trashes a shared note**, it goes to their own trash only. Restoring it brings it back. When it leaves their trash (emptied, or after 30 days), they're removed from the note, and the owner sees that they left. The confirmation says so: "Move to Trash? You'll stop getting Alex's changes when it's deleted from your Trash."
 
 ## Links between notes
 
@@ -188,7 +189,7 @@ docker run -d --name stickler-server \
 ```
 
 - **One container, one volume.** Everything it keeps is in `/data`: an SQLite database (accounts, devices, sharing, settings, note documents) and an `images/` folder.
-- It listens on one port, for its API, its WebSocket and the admin panel. HTTPS comes from a reverse proxy in front of it (Caddy, Traefik, nginx), and the README shows a Caddy example and a Tailscale one. It trusts `X-Forwarded-Proto` only from the proxies listed in `STICKLER_TRUSTED_PROXIES`.
+- It listens on one port, for its API, its WebSocket and the admin panel. HTTPS comes from a reverse proxy in front of it (Caddy, Traefik, nginx), and the README shows a Caddy example. It trusts `X-Forwarded-Proto` only from the proxies listed in `STICKLER_TRUSTED_PROXIES`.
 - Settings are environment variables: `STICKLER_SERVER_NAME`, `STICKLER_PUBLIC_URL`, `STICKLER_TRUSTED_PROXIES`, `STICKLER_ALLOW_HTTP` (default `false`), `STICKLER_MAX_IMAGE_MB` (default 25), `STICKLER_USER_QUOTA_GB` (default none; the admin can set one per user), `STICKLER_ADVERTISE` (default `true`: Bonjour, which needs host networking).
 - A `docker-compose.yml` example in the README, with the reverse proxy.
 - Images for `linux/amd64` and `linux/arm64` (a Raspberry Pi or a NAS), tagged with the full version, the major version and `latest`.
@@ -213,12 +214,20 @@ A small web UI at `/admin`, for admins only, signed in with their Stickler usern
 - **Users**: every account, with display name, storage used (and quota, which the admin can set per user), last seen, and status. For each user:
   - their **devices**: name, platform, app version, protocol version and last seen, with a warning on any device too old for the server, and **Sign Out** for each,
   - **Lock**: signs out all their devices and stops them signing in, until unlocked or until a chosen date. Their notes stay, and notes they share stay usable by others.
-  - **Delete** (see Q23), after typing their username to confirm,
+  - **Delete**, after typing their username to confirm. Their notes aren't deleted with them (see "When a user is deleted").
   - **Reset password**, which gives a new temporary password,
   - **Make admin** / **Remove admin**. There's always at least one admin.
+- **Orphaned notes**: notes left behind by deleted users with nobody to pass them to (see "When a user is deleted"), with their title, old owner and size. For each, **Assign to…** a user, who becomes its owner, or **Delete**.
 - **Invites**: make a code, see unused codes and when they expire, cancel one.
 - **Create user**: username, display name, temporary password.
 - **Server**: its version, the protocol versions it speaks, storage used, and the backup and export commands.
+
+## When a user is deleted
+
+- Each note they own that's shared goes to the person it was shared with first (by when it was shared with them), who becomes its owner. If that person has been deleted too, it goes to the next, and so on. Everyone else keeps their permission.
+- Notes they own that weren't shared, or whose sharees have all been deleted, are kept as **orphaned notes** until the admin deletes them or assigns them to a user (see "The admin panel").
+- They're removed from notes other people shared with them. Their devices are signed out, and their account, profile and settings are deleted.
+- Their images stay while any note uses them, and count against the quota of the note's new owner.
 
 ## The API
 
@@ -245,7 +254,7 @@ Every request but `/api/info`, sign-in and accepting an invite carries the devic
 
 # Building it
 
-1. **Check Automerge first.** Before anything else, confirm that `automerge-swift` and `automerge-java` both support marks on text, cursors, and the sync protocol, and that a note round-trips through both byte for byte. If one can't, stop and report back.
+1. **Spike Automerge first** (see "Automerge support"): a note round-trips through both bindings byte for byte, with UTF-16 offsets on both sides, and a document saved by one loads in the other. If it doesn't, stop and report back.
 2. The note ↔ document mapping, `format/SyncFormat.md` and its fixtures, implemented on the Mac.
 3. The server: accounts, devices, the API, the WebSocket, storage, the admin panel, Docker image.
 4. Mac sync: connecting, uploading and downloading, live changes, the indicator, settings, sharing, presence.
@@ -264,24 +273,29 @@ Not now, but don't make any of these harder:
 - **Mentions** (`@username` in a note, notifying them). No comments or suggestions. Maybe an inline mark showing who wrote some text.
 - **A hosted, paid version** that scales to any number of users and notes. Keep storage behind interfaces (SQLite → Postgres, the images folder → object storage), and keep a note's live editing in one process at a time, so it could be spread over many servers later.
 
+# Automerge support
+
+Checked on 2026-12-03 against the bindings' source.
+
+| Needed | `automerge-swift` 0.6.1 (Oct 2026, core 0.12) | `automerge-java` 0.0.9 (Apr 2026, core 0.8), for Android |
+| --- | --- | --- |
+| Text with marks (bold, italic, a highlight color as the mark's value) | `mark(obj:start:end:expand:name:value:)`, `marks(obj:)` | `mark(…, markName, value, ExpandMark)`, `unmark`, `marks(obj)` |
+| Stable positions for objects | `cursor(obj:position:)`, `position(obj:cursor:)` | `makeCursor`, `lookupCursorIndex` |
+| The sync protocol | `SyncState`, `generateSyncMessage`, `receiveSyncMessage` | `SyncState`, `generateSyncMessage`, `receiveSyncMessage` |
+| Version History (reading a note as it was) | `heads`, `getHistory`, `forkAt(heads:)`, `marksAt` | `getHeads`, `fork(heads)`, `text(obj, heads)`, `marks(obj, heads)`, `diff` |
+| Android | n/a | Prebuilt for `arm64-v8a` and `armeabi-v7a` |
+
+So everything the design needs is there, with these catches:
+
+- **Offsets on Android are in code points, not UTF-16.** The format uses UTF-16 offsets everywhere. Swift can choose UTF-16 (`Document(textEncoding: .utf16)`); `automerge-java` can't (it uses the Rust library's default, Unicode code points). Android's mapping converts every offset with `String.offsetByCodePoints` and `codePointCount`, in one place, and the fixtures include emoji outside the Basic Multilingual Plane to prove it. The documents themselves don't depend on this: it's only how positions are counted in the API.
+- **`automerge-java` is pre-1.0 and lags the core** (0.8 against Swift's 0.12). The spike checks that documents pass between them both ways. If it ever falls too far behind, building its JNI library ourselves against a newer core, with the `utf16-indexing` feature on, would fix both catches.
+- **An object's cursor survives its U+FFFC being deleted** (it moves to a neighbour). So when rendering a document into a note, an object whose cursor doesn't land on a U+FFFC is dropped, as the format already says.
+- **Mark expansion** (whether typing at the edge of a bold run is bold) is chosen per mark. Use what the Mac does today, in both apps.
+- Both also have an `automerge-repo` layer (`automerge-repo-swift`, and `org.automerge.repo` with `automerge-websocket` in Java 0.0.9), wire-compatible with the JavaScript `automerge-repo` sync server. See Q28.
+
 # Questions and suggestions
 
-Q1 to Q21 are answered, and the spec above follows the answers. These are new, numbered on so they don't clash. Each has a question, then a suggestion in *italics*.
+Q1 to Q27 are answered, and the spec above follows the answers. The question has a suggestion in *italics*.
 
-**Q22. How should devices find a server over Tailscale?** mDNS doesn't cross Tailscale (or most VPNs), and apps on iOS and Android can't ask the Tailscale app for its list of machines.
-*Suggestion: besides mDNS, each device tries a few well-known names when the Stickler Server screen opens: `stickler`, `stickler-server` and `notes` (which MagicDNS, or a home network's DNS, resolves if a machine has that name), on ports 443 and 8080. The README's Tailscale example names the server's machine `stickler`. On the Mac, if the `tailscale` command is installed, also ask it for the tailnet's machines and try each.*
-
-**Q23. What happens to a deleted user's notes?** In particular, notes they own that are shared with others.
-*Suggestion: the admin panel asks. For each note they share, either give it to the person with the earliest share (as owner), or delete it for everyone. Their unshared notes are deleted. Their images are deleted once no note uses them. Default: give shared notes away.*
-
-**Q24. What color and text size does a shared note have for the person receiving it?** Color and text size are personal.
-*Suggestion: the owner's at the moment it's shared. After that, each person's changes are their own.*
-
-**Q25. When a note is paused, do others see anything?** And can a viewer, or someone on a phone, pause?
-*Suggestion: others just see you leave. Anyone can pause, on any device, for that device only.*
-
-**Q26. Is "trash it to leave it" right for a note shared with you?** The table makes trashing personal, so I've made a shared note you trash go to your trash, and you leave the note when it leaves your trash.
-*Suggestion: yes, and the confirmation says so: "Move to Trash? You'll stop getting Alex's changes when it's deleted from your Trash."*
-
-**Q27. Can you see who's online on the server, outside of notes?**
-*Suggestion: no. You see people only in a note you're both in.*
+**Q28. Should the server speak `automerge-repo`'s protocol, and be written in TypeScript?** `automerge-repo` is Automerge's reference sync server (Node). The Swift and Java repo libraries speak its WebSocket protocol, including ephemeral messages, which can carry cursors and presence. Using it means the apps get connection handling, catching up and offline queues from those libraries instead of writing them.
+*Suggestion: yes. Write the server in TypeScript on `automerge-repo`, adding sign-in, device tokens, the per-note permission check (its share policy), personal documents, images and the admin panel around it. The cost: the apps depend on the youngest parts of each binding (Java's repo layer is new in 0.0.9), so the spike in "Building it" tries them too. If they aren't ready, the apps speak the plain sync protocol over our own WebSocket messages, as "The API" describes, and the server stays the same.*
