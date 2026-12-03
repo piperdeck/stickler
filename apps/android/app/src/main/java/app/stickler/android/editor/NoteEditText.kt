@@ -24,6 +24,7 @@ import app.stickler.android.format.Folding
 import app.stickler.android.format.Macro
 import app.stickler.android.format.Span
 import app.stickler.android.format.WidgetText
+import app.stickler.android.format.with
 import app.stickler.android.format.isoDate
 import kotlinx.serialization.json.JsonArray
 import java.time.Instant
@@ -237,6 +238,7 @@ class NoteEditText(context: Context) : EditText(context) {
         // EditText reports a selection from its own constructor, before the renderer exists.
         @Suppress("SENSELESS_COMPARISON", "UNNECESSARY_SAFE_CALL")
         val folded = (renderer as ObjectRenderer?)?.folded ?: return
+        invalidate()
         if (selStart == selEnd && folded.any { selStart >= it.location && selStart < it.end }) { keepCaretVisible(); return }
         onSelection?.invoke()
     }
@@ -836,6 +838,7 @@ class NoteEditText(context: Context) : EditText(context) {
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         lastTouchX = event.x; lastTouchY = event.y
+        if (resize(event)) return true
         if (event.action == MotionEvent.ACTION_DOWN) downAt = event.eventTime
         // A tap on a chevron is the margin's alone: the text doesn't see it, so nothing gets selected.
         if (foldAt(event.x, event.y) != null) {
@@ -874,6 +877,89 @@ class NoteEditText(context: Context) : EditText(context) {
             else { path.moveTo(cx - d, cy - d / 2); path.lineTo(cx, cy + d / 2); path.lineTo(cx + d, cy - d / 2) }
             canvas.drawPath(path, paint)
         }
+        // The resize handle of an image beside the caret.
+        resizing?.let { (span, r) ->
+            val w = resizeWidth ?: return@let
+            val left = when (span.obj.json.str("alignment")) { "center" -> r.centerX() - w / 2; "right" -> r.right - w; else -> r.left }
+            val outline = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = renderer.colors.accent; style = android.graphics.Paint.Style.STROKE; strokeWidth = density * 2 }
+            canvas.drawRect(left, r.top, left + w, r.top + r.height() * w / r.width(), outline)
+        }
+        // The handle can sit in the system's back-gesture zone at the screen's edge: dragging it mustn't go Back.
+        val near = imageNearCaret()
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            val g = (density * 32).toInt()
+            systemGestureExclusionRects = near?.let { (span, r) -> handlePoint(span, r).let { h ->
+                listOf(android.graphics.Rect(h.x.toInt() - g, h.y.toInt() - scrollY - g, h.x.toInt() + g, h.y.toInt() - scrollY + g)) } } ?: emptyList()
+        }
+        near?.let { (span, r) ->
+            val h = handlePoint(span, r)
+            val fill = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = renderer.colors.accent }
+            canvas.drawCircle(h.x, h.y, density * 7, fill)
+            fill.color = 0xFFFFFFFF.toInt()
+            canvas.drawCircle(h.x, h.y, density * 3, fill)
+        }
+    }
+
+    // MARK: Resizing images
+
+    /** An image beside the caret, with where it's drawn on screen (view coordinates, less scrolling). */
+    private fun imageNearCaret(): Pair<ObjectSpan, android.graphics.RectF>? {
+        val e = text ?: return null
+        val l = layout ?: return null
+        if (readOnly || selectionStart != selectionEnd) return null
+        for (i in listOf(selectionStart, selectionStart - 1)) {
+            if (i < 0 || i >= e.length || e[i] != '\uFFFC') continue
+            val span = e.getSpans(i, i + 1, ObjectSpan::class.java).firstOrNull()?.takeIf { it.obj is Obj.Image } ?: continue
+            val r = renderer.imageRect(span.obj.json, renderer.blockWidth())
+            val line = l.getLineForOffset(i)
+            r.offset(totalPaddingLeft + l.getPrimaryHorizontal(i), (totalPaddingTop + l.getLineBaseline(line)).toFloat() - r.height())
+            return span to r
+        }
+        return null
+    }
+
+    /** Where an image's resize handle is: its bottom corner, the left one for an image aligned right. */
+    private fun handlePoint(span: ObjectSpan, r: android.graphics.RectF) =
+        android.graphics.PointF(if (span.obj.json.str("alignment") == "right") r.left else r.right, r.bottom)
+
+    private var resizing: Pair<ObjectSpan, android.graphics.RectF>? = null
+    /** The width an image being resized would have, drawn as an outline until the drag ends. */
+    private var resizeWidth: Float? = null
+
+    /** Dragging an image's handle sets its width, in points (1 pt = 1 dp), or the note's full width. */
+    private fun resize(event: MotionEvent): Boolean {
+        when (event.action) {
+            MotionEvent.ACTION_DOWN -> {
+                val (span, r) = imageNearCaret() ?: return false
+                val h = handlePoint(span, r)
+                if (kotlin.math.hypot(event.x - h.x, event.y + scrollY - h.y) > density * 28) return false
+                resizing = span to r
+                parent?.requestDisallowInterceptTouchEvent(true)
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val (span, r) = resizing ?: return false
+                val x = event.x
+                val width = when (span.obj.json.str("alignment")) { "center" -> 2 * (x - r.centerX()); "right" -> r.right - x; else -> x - r.left }
+                resizeWidth = width.coerceIn(density * 48, renderer.blockWidth().toFloat())
+                invalidate()
+                return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                val (span, _) = resizing ?: return false
+                resizing = null
+                val w = resizeWidth
+                resizeWidth = null
+                // Only a finished drag changes the image: laying the note out again mid-drag would end the touch.
+                if (event.action == MotionEvent.ACTION_UP && w != null) {
+                    val full = renderer.blockWidth().toFloat()
+                    update(span, if (w >= full - density) span.obj.json.with("maxWidth" to null) else span.obj.json.with("maxWidth" to json((w / density).toInt().toDouble())))
+                }
+                invalidate()
+                return true
+            }
+        }
+        return resizing != null
     }
 
     /** The paragraph whose chevron is under a point in the left margin, if it can be collapsed. */

@@ -149,6 +149,7 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
     var editing by remember { mutableStateOf<ObjectSpan?>(null) }
     var widgetOptions by remember { mutableStateOf<ObjectSpan?>(null) }
     var stampSheet by remember { mutableStateOf<ObjectSpan?>(null) }
+    var imageSheet by remember { mutableStateOf<ObjectSpan?>(null) }
     val paper = Palette.note(current.color, dark)
     val ink = Palette.onNote(dark)
     val markdown = Markdown(settings.stampFormat, noteTitle = { t -> library.note(t.note)?.label })
@@ -209,7 +210,9 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
         if (typeface != face) typeface = face
         val size = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, current.fontSize.toFloat(), resources.displayMetrics)
         if (textSize != size) setTextSize(TypedValue.COMPLEX_UNIT_SP, current.fontSize.toFloat())
-        if (lineSpacingMultiplier != 1.25f) setLineSpacing(0f, 1.25f)
+        // Extra room between lines as a fixed amount: a multiplier would also stretch an image's line by a quarter of its height.
+        val spacing = size * 0.3f
+        if (lineSpacingExtra != spacing || lineSpacingMultiplier != 1f) setLineSpacing(spacing, 1f)
         highlightColor = { Palette.highlight(it, dark) }
         val accent = MaterialTheme.colorScheme.primary.toArgb()
         renderer.colors = EditorColors(
@@ -223,7 +226,7 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
             else try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: ActivityNotFoundException) {}
         }
         onObjectLongPress = { if (!readOnly) { if (it.obj is Obj.Widget && it.obj.json.str("kind") in listOf("sum", "count", "math", "paste")) widgetOptions = it
-            else if (it.obj is Obj.Stamp) stampSheet = it else editing = it } }
+            else if (it.obj is Obj.Stamp) stampSheet = it else if (it.obj is Obj.Image) imageSheet = it else editing = it } }
         onWidgetTap = { widgetOptions = it }
         onStampTap = { stampSheet = it }
         onLinkShortcut = { dialog = "link" }
@@ -343,6 +346,7 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
             confirmButton = { TextButton({ dialog = null; library.delete(current.id); back() }) { Text("Delete") } },
             dismissButton = { TextButton({ dialog = null }) { Text("Cancel") } })
     }
+    imageSheet?.let { ImageSheet(editor, it) { imageSheet = null } }
     stampSheet?.let { StampSheet(editor, it, settings.stampFormat) { stampSheet = null } }
     widgetOptions?.let { WidgetOptionsSheet(editor, it) { widgetOptions = null } }
     editing?.let { span ->

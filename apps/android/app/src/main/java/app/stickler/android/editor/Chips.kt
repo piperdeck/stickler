@@ -134,6 +134,9 @@ class ObjectRenderer(private val density: Float, private val availableWidth: () 
         return (dp(12f) * 2 + iconWidth + label.measureText(chipText(o)) + valueWidth(o, start)).toInt() + dp(4f).toInt()
     }
 
+    /** The width a block (an image, say) has to fit in. */
+    fun blockWidth() = max(availableWidth() - dp(2f).toInt(), dp(48f).toInt())
+
     /** The width and height of a block (an image, table or rule): always the whole line, so it can be aligned. */
     private fun blockSize(o: Obj, paint: Paint): Pair<Int, Int> {
         val width = max(availableWidth() - dp(2f).toInt(), dp(48f).toInt())
@@ -236,7 +239,7 @@ class ObjectRenderer(private val density: Float, private val availableWidth: () 
     }
 
     /** Where the image is drawn within a line `width` wide, from the line's top. */
-    private fun imageRect(image: JsonObject, width: Int): RectF {
+    fun imageRect(image: JsonObject, width: Int): RectF {
         val file = image.str("file") ?: ""
         val max = image.double("maxWidth")?.let { dp(it.toFloat()) } ?: Float.MAX_VALUE
         val w = min(width.toFloat(), max)
