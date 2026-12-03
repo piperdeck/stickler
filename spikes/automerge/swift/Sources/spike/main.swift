@@ -135,9 +135,15 @@ case "repo-put":
     try await ws.connect(to: URL(string: args[2])!)
     // Filled first and imported whole, as a save would be: filling a repo's document in place sends one
     // sync message per change (137 for objects.json), and the server's copy then never left "loading".
+    // An optional 5th argument is the note's UUID, which Stickler Server needs (POST /api/notes first).
+    // BURST=1 fills the document in place instead, one change at a time: what stalled the stock server.
+    let id = args.count > 4 ? DocumentId(UUID(uuidString: args[4])!) : DocumentId()
+    let note = try parseNote(Data(contentsOf: URL(fileURLWithPath: args[3])))
+    let burst = ProcessInfo.processInfo.environment["BURST"] != nil
     let doc = Document(textEncoding: .utf16)
-    try fill(doc, from: parseNote(Data(contentsOf: URL(fileURLWithPath: args[3]))))
-    let handle = try await repo.import(handle: DocHandle(id: DocumentId(), doc: doc))
+    if !burst { try fill(doc, from: note) }
+    let handle = try await repo.import(handle: DocHandle(id: id, doc: doc))
+    if burst { try fill(handle.doc, from: note) }
     print("repo document's text encoding: \(handle.doc.textEncoding)")
     try await Task.sleep(for: .seconds(3))
     print("automerge:\(handle.id)")

@@ -61,7 +61,8 @@ export class Server {
     const port = (this.http.address() as { port: number }).port
     if (this.store.userCount() === 0) {
       this.setupToken = newToken()
-      const base = this.config.publicUrl ?? `http://localhost:${port}`
+      // Without plain HTTP, the link only works through the HTTPS proxy, whose address we may not know.
+      const base = this.config.publicUrl ?? (this.config.allowHttp ? `http://localhost:${port}` : "https://<your server's address>")
       console.log(`\nNo accounts yet. Open this link to make the first one, an admin:\n\n  ${base}/admin/setup/${this.setupToken}\n`)
     }
     if (this.config.advertise) {
