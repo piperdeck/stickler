@@ -4,6 +4,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -13,11 +15,18 @@ import androidx.compose.foundation.lazy.staggeredgrid.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Tag
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FabPosition
+import androidx.compose.material3.Surface
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -48,6 +57,7 @@ import app.stickler.android.Library
 import app.stickler.android.Prefs
 import app.stickler.android.format.Note
 import app.stickler.android.format.TagParser
+import app.stickler.android.format.json
 import app.stickler.android.format.matches
 import app.stickler.android.format.tags
 import kotlinx.coroutines.flow.first
@@ -67,19 +77,22 @@ fun HomeScreen(open: (String) -> Unit, archive: () -> Unit, settings: () -> Unit
     var tag by rememberSaveable { mutableStateOf<String?>(null) }
     var tagMenu by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf(setOf<String>()) }
+    var colorDialog by remember { mutableStateOf(false) }
 
     val terms = query.split(Regex("\\s+")).filter { it.isNotEmpty() }
     val notes = library.sorted(all.values.filter { it.isActive }).filter { note ->
         (terms.isEmpty() || note.matches(terms)) && (tag == null || note.tags().any { TagParser.key(it) == TagParser.key(tag!!) })
     }
 
-    /** Saves a change made from here, with Undo. */
-    fun change(note: Note, changed: Note, message: String?) {
-        library.save(changed)
+    /** Saves a change made from here to each of `notes`, with Undo when there's a message. */
+    fun change(notes: List<Note>, message: String?, changed: (Note) -> Note) {
+        notes.forEach { library.save(changed(it)) }
         if (message != null) scope.launch {
-            if (snackbar.showSnackbar(message, "Undo", duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) library.save(note)
+            if (snackbar.showSnackbar(message, "Undo", duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) notes.forEach(library::save)
         }
     }
+    val picked = selected.mapNotNull { all[it] }
+    fun plural(n: Int) = if (n == 1) "Note" else "$n notes"
 
     Scaffold(
         topBar = {
@@ -99,8 +112,20 @@ fun HomeScreen(open: (String) -> Unit, archive: () -> Unit, settings: () -> Unit
                 if (searching) SearchField(query, { query = it })
             }
         },
+        floatingActionButtonPosition = if (selected.isEmpty()) FabPosition.End else FabPosition.Center,
         floatingActionButton = {
-            FloatingActionButton({
+            if (selected.isNotEmpty()) Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer, shadowElevation = 6.dp) {
+                // shortcut: Material 3's HorizontalFloatingToolbar isn't public in 1.4; switch to it once the BOM gives us 1.5.
+                Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
+                    val allStarred = picked.all { it.starred }
+                    IconButton({ change(picked, null) { it.with("starred" to json(!allStarred)) } }) {
+                        Icon(if (allStarred) Icons.Outlined.StarBorder else Icons.Filled.Star, if (allStarred) "Unstar" else "Star")
+                    }
+                    IconButton({ colorDialog = true }) { Icon(Icons.Outlined.Palette, "Color") }
+                    IconButton({ change(picked, "${plural(picked.size)} archived") { it.archived() }; selected = emptySet() }) { Icon(Icons.Outlined.Archive, "Archive") }
+                    IconButton({ change(picked, "${plural(picked.size)} moved to the trash") { it.trashed() }; selected = emptySet() }) { Icon(Icons.Outlined.Delete, "Delete") }
+                }
+            } else FloatingActionButton({
                 scope.launch {
                     val s = Prefs.settings(context).first()
                     val note = Note.new(s.defaultColor, s.defaultFont, s.defaultFontSize)
@@ -128,7 +153,7 @@ fun HomeScreen(open: (String) -> Unit, archive: () -> Unit, settings: () -> Unit
                 val swipe = rememberSwipeToDismissBoxState()
                 SwipeToDismissBox(swipe, backgroundContent = {}, gesturesEnabled = selected.isEmpty(), onDismiss = {
                     // Swiping a card away archives it.
-                    if (it != SwipeToDismissBoxValue.Settled) change(note, note.archived(), "Note archived")
+                    if (it != SwipeToDismissBoxValue.Settled) change(listOf(note), "Note archived") { it.archived() }
                 }) {
                     fun toggle() { selected = if (note.id in selected) selected - note.id else selected + note.id }
                     NoteCard(note, note.id in selected, onClick = { if (selected.isEmpty()) open(note.id) else toggle() }, onLongClick = ::toggle)
@@ -138,4 +163,8 @@ fun HomeScreen(open: (String) -> Unit, archive: () -> Unit, settings: () -> Unit
     }
 
     BackHandler(selected.isNotEmpty()) { selected = emptySet() }
+    if (colorDialog && picked.isNotEmpty()) AlertDialog({ colorDialog = false }, confirmButton = { TextButton({ colorDialog = false }) { Text("Done") } },
+        title = { Text("Color") }, text = {
+            ColorPicker(picked.map { it.color }.distinct().singleOrNull() ?: "") { c -> change(picked, null) { it.with("color" to json(c)) } }
+        })
 }
