@@ -6,34 +6,48 @@ Stickler Server is a self-hosted server that syncs Stickler between devices. It 
 - lets people who keep their notes on the same server share notes with each other,
 - lets several people edit the same note at once, live, with each other's cursors showing, like Google Docs.
 
-It's another choice in Settings ▸ Sync, next to the folder-based options in `specs/Stickler Sync.md`. A device syncs with one of them at a time, never both.
-
-The answers to many of the Sync spec's questions apply here too. Where this spec says "Sync Q7", it means question 7 in that spec.
+It's a choice in Settings ▸ Sync. **It's the golden path for sync.** The folder-based sync in `specs/Stickler Sync.md` is on pause: nothing in this spec should make it impossible later (see "Later"), but nothing is built for it now. Where this spec says "Sync Q7", it means question 7 in that spec, whose answers mostly carry over.
 
 # On a device
 
 ## Connecting
 
 1. In Settings ▸ Sync, choose **Stickler Server**.
-2. Type the server's address. Accept any of `notes.example.com`, `notes.example.com:8443`, `https://notes.example.com/stickler` or an IP address. With no scheme, assume `https://`.
-3. Stickler looks for the server by requesting `GET <address>/api/info`. While it looks, it shows a spinner and "Looking for server…". When it finds one, it shows the server's name (set by whoever runs it) and asks for a **username** and **password**. If it can't, it says why in plain words: "No server at this address", "This is a Stickler Server, but it needs a newer version of Stickler", "The server's certificate isn't trusted" (see Q6), or "Can't reach this address".
+2. Below the address field, Stickler lists servers it finds nearby (see "Finding servers"). Choose one, or type an address. Accept any of `notes.example.com`, `notes.example.com:8443`, `https://notes.example.com/stickler` or an IP address. With no scheme, assume `https://`.
+3. Stickler looks for the server by requesting `GET <address>/api/info`. While it looks, it shows a spinner and "Looking for server…". When it finds one, it shows the server's name (set by whoever runs it) and asks for a **username** and **password**, with **Have an invite code?** below for someone joining for the first time (see "Accounts"). If it can't find one, it says why in plain words: "No server at this address", "This is a Stickler Server, but it needs a newer version of Stickler", "The server's certificate isn't trusted", "This server doesn't accept unencrypted connections", or "Can't reach this address".
 4. Signing in exchanges the username and password for a **device token**. The password is never stored. The token goes in the Keychain (Apple) or Keystore-backed storage (Android), as in Sync Q21. The device sends its name and platform ("Piper's MacBook Air, macOS") so it can be listed and revoked later.
 5. Stickler shows what's about to happen, as in Sync Q22: "Upload 31 notes from this Mac and download 12 from the server?", with **Sync** and **Cancel**. When the server account is empty it skips straight to uploading. It also offers "Replace this Mac's notes with the server's", for a device that should start fresh.
 6. Before either, Stickler copies its local library to a dated backup folder.
 7. It then uploads every note and image on the device that the server doesn't have, and downloads every note and image on the server that the device doesn't have. Notes are matched by UUID. A note that exists on both sides is merged (see "How notes merge"), never duplicated.
 
+A device has **one account on one server**. To use another, sign out first. A device that later moves to another kind of sync (once folder sync exists) goes through the same steps 5 to 7.
+
+## Finding servers
+
+- The server advertises itself with Bonjour/mDNS (`_stickler._tcp`) on the local network.
+- It should also be found over VPNs like Tailscale, where mDNS doesn't reach. See Q22.
+- Typing an address always works, whether or not anything was found.
+
+## Encrypted and unencrypted connections
+
+- Devices expect `https://`. HTTPS normally comes from a reverse proxy in front of the server (see "Running it").
+- A server with a self-signed certificate works: Stickler shows the certificate's fingerprint and asks whether to trust it. If you do, it trusts that certificate for that server only, and warns if it ever changes.
+- **Plain HTTP is off unless the server allows it** (`STICKLER_ALLOW_HTTP=true`). A server that doesn't allow it refuses requests that didn't arrive over HTTPS. Even when the server allows it, a device warns once before connecting over plain HTTP, and only to a private address (192.168.x.x, 10.x.x.x, 100.64.0.0/10 for Tailscale, `.local`, `.ts.net`).
+
 ## Connected
 
 While connected, Settings ▸ Sync shows:
 
-- the server's name and address, and the signed-in username,
-- the connection state: **Connected**, **Connecting…**, **Offline · changes saved here**, or an error (signed out, server too old or too new, storage full),
+- the server's name and address,
+- **your profile**: display name, photo and color, each changeable here. The photo and color are what other people see on your cursor and in a note's sync indicator. With no photo, your initials on your color are used.
+- **this device's name**, editable. It's what you see on your other devices' cursors and on `:paste` widgets, and what the admin sees in the device list. It defaults to the system's device name.
+- the connection state: **Connected**, **Connecting…**, **Offline · changes saved here**, or an error (signed out, account locked, server too old or too new, storage full),
 - "Last synced: 2 minutes ago", and the last error when there is one,
-- **Sync Now**,
-- **Change Password…**,
-- **Sign Out** (see "Signing out").
+- **storage used**, when the account has a quota: a progress bar with "1.2 GB of 5 GB",
+- **Devices…**: your other devices, with name, platform, app version and when each was last online, and **Sign Out** for each,
+- **Sync Now**, **Change Password…** and **Sign Out**.
 
-There's no sync interval setting: the device keeps a live connection to the server while the app is running, so changes arrive as soon as they're made. The interval in the Sync spec is only for folder sync.
+There's no sync interval setting: the device keeps a live connection to the server while the app is running.
 
 ## When changes go up and come down
 
@@ -42,32 +56,85 @@ There's no sync interval setting: the device keeps a live connection to the serv
 - **Down:** the server pushes changes to every connected device as they happen. On launch, on waking and on reconnecting, the device catches up on everything it missed.
 - **In the background:** the Mac keeps its connection while it runs. Android can't hold a connection in the background, so it catches up on opening, and with WorkManager at most every 15 minutes otherwise, as in the Android spec.
 
+## The sync indicator in a note
+
+At the bottom right of every note (replacing the indicator in Sync Q1 to Q3), a small indicator shows:
+
+- **Online**: a green dot. When anyone else is in the note, their badges (photo, or initials on their color) sit next to it, one per person, plus one per other device of yours with its device name.
+- **Offline**: "Last online 5 min ago".
+- **Paused**: "Sync paused".
+- the error states from Sync Q2, where they apply.
+
+Clicking it (tapping on Android) opens a small popover (a bottom sheet on Android) listing who's in the note and on which device, and a **Pause Syncing for This Note** button, which turns into **Resume Syncing**.
+
+While a note is paused, its changes stay on the device and changes from others don't arrive. Others see you leave the note. Resuming merges both ways, as after being offline. A paused note stays paused across relaunches until resumed.
+
 ## Signing out
 
 Sign Out keeps every note you own on the device, as local notes. Notes other people shared with you are removed from the device, since they aren't yours. Stickler says so before signing out: "Notes shared with you (3) will be removed from this Mac." The device's token is revoked on the server.
 
+# Settings
+
+Most settings sync through the server, stored per account. Some belong to each device.
+
+| Synced | Per device |
+| --- | --- |
+| Default note color, font and text size | Appearance (light, dark, match system) |
+| Auto-pairs, and which pairs are off | Font families (they differ between platforms) |
+| Spell checking | Default note size (it's in points on a screen) |
+| Smart checklists | Auto-hide title bars |
+| Code line numbers | PDF stylesheet path |
+| Widget aliases | Global keyboard shortcuts |
+| Date stamp formats, including custom ones | The device name |
+| Numbered list formats per level | |
+
+A new setting is synced unless it's about the device's screen, platform, files or keyboard.
+
 # Sharing
 
-Sharing only works between accounts on the same server.
+Sharing only works between accounts on the same server, and only with individual people.
 
 ## Sharing a note
 
-- A note's ⋯ menu (and right-click in All Notes) has **Share…**. It opens a small panel: a field to type a username (it suggests matching usernames and display names on the server), and a list of who has the note already.
+- A note's ⋯ menu (and right-click in All Notes) has **Share…**. It opens a small panel: a field to type a username (it suggests matching usernames and display names on the server), and a list of who has the note already, with their photos.
 - Each person gets one of two permissions: **Can edit** or **Can view**. The owner can change it or remove the person at any time.
-- Only the owner can share a note or change who it's shared with.
+- Only the owner shares a note or changes who it's shared with. Editors can't reshare.
+- The owner can **Make Owner** someone it's shared with. The old owner becomes an editor.
 
 ## Receiving a shared note
 
-- A note shared with you appears in All Notes with a small shared badge and "Shared by Alex" in place of where it's from. It doesn't open a window on the Mac by itself.
-- The first time a note is shared with you, Stickler shows a notification: "Alex shared “Groceries” with you".
+- A note shared with you arrives as an active note without a window (`closed`), listed in All Notes with a small shared badge and "Shared by Alex". It doesn't open a window by itself.
+- Stickler shows a notification: "Alex shared “Groceries” with you". Clicking it opens the note.
 - A **Can view** note opens read-only: you can select, copy, follow links and fold, but not edit. Widgets still show their results.
-- **Remove from My Notes** takes a shared note out of your library without affecting anyone else. The owner sees that you left.
 
 ## What's shared and what's yours
 
-Each person keeps their own copy of how they arrange a shared note. Shared, the same for everyone: the text, formatting, objects (links, images, widgets, tables, stamps), smart checklist marks, anchors, `customTitle`, `color`, `font` and `fontSize`. Per person: `archivedAt`, `trashedAt`, `closed`, `starred`, `collapsed` (folding), and the per-device fields from Sync Q14 (`frame`, `pinned`, `collapsedToBar`). So archiving a shared note archives it only for you.
+| Attribute | Syncs |
+| --- | --- |
+| Text (`text`) | Shared |
+| Formatting (bold, italic, strikethrough, highlights) | Shared |
+| Objects (links, images, widgets, tables, stamps) | Shared |
+| Checklist marks, smart or not | Shared |
+| Anchors | Shared |
+| Title (`customTitle`) | Shared |
+| Font (`font`) | Shared |
+| Color (`color`) | Personal |
+| Text size (`fontSize`) | Personal |
+| Archived (`archivedAt`) | Personal |
+| Trashed (`trashedAt`) | Personal, except when the owner trashes it |
+| Active without a window (`closed`) | Personal |
+| Starred (`starred`) | Personal |
+| Folded text (`collapsed`) | Personal |
+| Window frame (`frame`) | Personal, and per device (Sync Q14) |
+| Pinned (`pinned`) | Personal, and per device |
+| Collapsed note (`collapsedToBar`) | Personal, and per device |
 
-When the owner trashes a note, it's trashed for everyone it's shared with, and each of them sees "Alex deleted this note". Restoring it restores it for everyone. When the trash empties, it's gone for everyone.
+"Personal" means each person has their own value, and it syncs between that person's devices. A note's personal values start as the owner's when it's shared (see Q24). Keys a device doesn't know are shared (they're kept and written back unchanged, as the format requires).
+
+Trashing:
+
+- **When the owner trashes a note**, it's trashed for everyone, and each of them sees "Alex deleted this note". Restoring it restores it for everyone. When it leaves the owner's trash, it's gone for everyone.
+- **When someone else trashes a shared note**, it goes to their own trash only. Restoring it brings it back. When it leaves their trash (emptied, or after 30 days), they're removed from the note, and the owner sees that they left. See Q26.
 
 ## Links between notes
 
@@ -75,25 +142,34 @@ A shared note can link to a note (`stickler://note/<UUID>`) that the reader can'
 
 ## Images
 
-Images stay content-addressed (`<hash>.<ext>`, as in `format/NoteFormat.md`), and the server keeps one copy of each, however many notes use it. A user can download an image if any note they can see uses it.
+Images stay content-addressed (`<hash>.<ext>`, as in `format/NoteFormat.md`), and the server keeps one copy of each, however many notes use it. A user can download an image if any note they can see uses it. An image counts against the quota of the person who uploaded it.
+
+An image that would go over the uploader's quota, or over the server's size limit, stays in the note on that device with a small "Not synced: too large" (or "Not synced: storage full") badge. The rest of the note syncs. Others see a placeholder in its place.
 
 # Live editing
 
-- While two or more people have a note open, each sees the others' **cursors and selections**, in a color per person, with their name in a small flag above the cursor that fades after a couple of seconds without movement.
-- The note shows who else is in it: small initials circles at the top right (on Android, in the top app bar). Hovering or tapping one shows the full name and their device.
+- While two or more people have a note open, each sees the others' **cursors and selections**, in each person's color, with their name in a small flag above the cursor that fades after a couple of seconds without movement. Their badges show in the sync indicator.
 - Your own devices count too: the same note open on your Mac and your phone shows both cursors, labeled with the device name.
+- Nothing else about a note changes because it's shared or being edited together. There's no per-paragraph authorship, and Version History covers "who changed this".
 - **Undo** undoes only your own changes, never someone else's.
 - Widgets (`:sum`, `:count`, `:math`, `:toc`, numbered lists) are computed on each device from the shared text, so everyone sees the same answers without the server running them.
-- A `:paste` widget only writes on the device where it was last clicked or created (Sync Q27). Everywhere else it shows as paused, with that person's or device's name.
 - Smart checklists' moves (checking an item sends it to the Done section) are ordinary edits, so they merge like any other.
+
+## `:paste` widgets
+
+A `:paste` widget only writes on the device where it was created, or last clicked (Sync Q27). On every other device it looks different: no pulsing dot, and its label is
+
+- **Paste: \<username\>** when it's someone else's,
+- **Paste: \<device name\>** when it's yours on another device.
+
+Clicking it there (in a note you can edit) makes this device the one that writes. This needs two new keys on the widget's `paste` object, `device` and `user` (the device ID and username that writes). That's a minor format version: older apps keep them as unknown keys.
 
 # How notes merge
 
-Folder sync can only detect conflicts (Sync Q7). Live editing needs more: two people typing in the same paragraph at the same time have to end up with the same note, without either losing a character. This needs a CRDT: a data structure that merges concurrent edits the same way on every device, in any order.
+Every note is an **Automerge** document: a CRDT, so concurrent edits merge the same way on every device, in any order, without either side losing a character.
 
-Suggestion (see Q1): **Automerge**. It has rich text with marks, stable cursors, and official, maintained bindings for Swift (`automerge-swift`) and for the JVM (`automerge-java`), plus a JavaScript sync server (`automerge-repo`).
-
-- Each note is one Automerge document. `text` is an Automerge text with **marks** for bold, italic, strikethrough and highlights, so formatting moves with the text instead of being stored as offsets. Objects sitting on a U+FFFC (links, images, widgets, tables, stamps, checklist marks, anchors) are kept in a map by object ID, each with an Automerge **cursor** in place of `location`. Table cells are their own texts. Note properties are map keys, merged field by field.
+- `text` is an Automerge text with **marks** for bold, italic, strikethrough and highlights, so formatting moves with the text instead of being stored as offsets. Objects sitting on a U+FFFC (links, images, widgets, tables, stamps, checklist marks, anchors) are kept in a map by object ID, each with an Automerge **cursor** in place of `location`. Table cells are their own texts. Note properties are map keys, merged field by field.
+- Personal attributes (see "What's shared and what's yours") aren't in the shared document. They're in a small per-person document on the server that only that person's devices sync.
 - **Unknown keys survive** (the format's "Unknown data" rule): every key a device doesn't know is stored in the document as its JSON value and written back unchanged.
 - **The note file doesn't change.** Each device keeps its notes in `Notes/<UUID>.json` exactly as today, and keeps the Automerge document beside it (`Notes/Sync/<UUID>.automerge`). On save, it diffs the note against the document and applies the difference as changes. On receiving changes, it renders the document back into the note. So the editors, widgets, export and fixtures keep working on the format they know.
 - **The server doesn't read notes.** It stores and relays Automerge changes, and checks only who's allowed to send and receive them. So a new note format version needs no server update.
@@ -111,118 +187,101 @@ docker run -d --name stickler-server \
   ghcr.io/<owner>/stickler-server:1
 ```
 
-- **One container, one volume.** Everything it keeps is in `/data`: an SQLite database (accounts, devices, sharing, note documents) and an `images/` folder.
-- It listens on plain HTTP on one port, for both its API and its WebSocket. HTTPS comes from a reverse proxy in front of it (Caddy, Traefik, nginx), and the README shows a Caddy example. See Q6.
-- Settings are environment variables: `STICKLER_SERVER_NAME`, `STICKLER_PUBLIC_URL`, `STICKLER_MAX_IMAGE_MB` (default 25), `STICKLER_USER_QUOTA_GB` (default none), `STICKLER_ALLOW_SIGNUP` (default `false`).
+- **One container, one volume.** Everything it keeps is in `/data`: an SQLite database (accounts, devices, sharing, settings, note documents) and an `images/` folder.
+- It listens on one port, for its API, its WebSocket and the admin panel. HTTPS comes from a reverse proxy in front of it (Caddy, Traefik, nginx), and the README shows a Caddy example and a Tailscale one. It trusts `X-Forwarded-Proto` only from the proxies listed in `STICKLER_TRUSTED_PROXIES`.
+- Settings are environment variables: `STICKLER_SERVER_NAME`, `STICKLER_PUBLIC_URL`, `STICKLER_TRUSTED_PROXIES`, `STICKLER_ALLOW_HTTP` (default `false`), `STICKLER_MAX_IMAGE_MB` (default 25), `STICKLER_USER_QUOTA_GB` (default none; the admin can set one per user), `STICKLER_ADVERTISE` (default `true`: Bonjour, which needs host networking).
 - A `docker-compose.yml` example in the README, with the reverse proxy.
 - Images for `linux/amd64` and `linux/arm64` (a Raspberry Pi or a NAS), tagged with the full version, the major version and `latest`.
+- **Updating** is pulling a new image and restarting. The database is migrated automatically on start, after a backup copy of it is made in `/data/backups/`.
+- **Size:** built for a family or a small team: up to about 50 accounts and 10,000 notes each, on a Raspberry Pi 4. A note's document is in memory only while a device has it open or is syncing it.
 
-## First run and accounts
+## Accounts
 
-- On first start with an empty `/data`, the server prints a one-time setup link to its log. Opening it creates the first account, which is the **admin**.
-- The admin adds people (see Q4). There's no open sign-up unless `STICKLER_ALLOW_SIGNUP` is `true`.
-- An account has a username (unique, case-insensitive, letters, digits, `.`, `_`, `-`), a display name, and a password (at least 10 characters, hashed with Argon2id).
-- Each account has a list of its devices, with name, platform, app version and last seen. A device's token can be revoked (from another device's Settings ▸ Sync ▸ Devices…, or by the admin), which signs that device out.
+- On first start with an empty `/data`, the server prints a one-time setup link to its log. Opening it creates the first account, which is an **admin**.
+- An account has a username (unique, case-insensitive, letters, digits, `.`, `_`, `-`), a display name, a photo, a color, and a password (at least 10 characters, hashed with Argon2id). Display names, photos and colors are visible to everyone on the server.
+- People join in one of two ways:
+  - **Invite code.** The admin makes one in the admin panel and gives it to them. On a device, "Have an invite code?" asks for the code, then a username, display name and password. A code works once, and expires after 7 days.
+  - **Made by the admin**, with a temporary password that must be changed at the first sign-in.
 - Signing in is rate-limited per username and per IP address.
+- A device's token can be revoked from another of the user's devices, or by the admin, which signs that device out.
+- Passkeys come later (see "Later"). The sign-in screen should leave room for them.
+
+## The admin panel
+
+A small web UI at `/admin`, for admins only, signed in with their Stickler username and password. It has:
+
+- **Users**: every account, with display name, storage used (and quota, which the admin can set per user), last seen, and status. For each user:
+  - their **devices**: name, platform, app version, protocol version and last seen, with a warning on any device too old for the server, and **Sign Out** for each,
+  - **Lock**: signs out all their devices and stops them signing in, until unlocked or until a chosen date. Their notes stay, and notes they share stay usable by others.
+  - **Delete** (see Q23), after typing their username to confirm,
+  - **Reset password**, which gives a new temporary password,
+  - **Make admin** / **Remove admin**. There's always at least one admin.
+- **Invites**: make a code, see unused codes and when they expire, cancel one.
+- **Create user**: username, display name, temporary password.
+- **Server**: its version, the protocol versions it speaks, storage used, and the backup and export commands.
 
 ## The API
 
 A small HTTP API for everything but note editing, and one WebSocket per device for note changes.
 
-- `GET /api/info`: server name, server version, the protocol versions it speaks, and whether sign-up is open. No sign-in needed. It's how a device "finds" a server.
-- `POST /api/sessions`: username, password, device name and platform → device token.
-- `GET /api/notes`: every note the account can see, with its role (owner, editor, viewer) and the account's per-person fields.
+- `GET /api/info`: server name, server version, the protocol versions it speaks, and whether it accepts plain HTTP. No sign-in needed. It's how a device "finds" a server.
+- `POST /api/sessions`: username, password, device name and platform → device token. `POST /api/invites/<code>/accept`: the same, creating the account.
+- `GET /api/notes`: every note the account can see, with its role (owner, editor, viewer).
 - `PUT /api/images/<name>` and `GET /api/images/<name>`. The server checks that an uploaded image's hash matches its name.
-- `GET/PUT/DELETE /api/notes/<id>/shares`, `GET /api/users?query=`, `GET/DELETE /api/devices`, `POST /api/password`.
-- `GET /api/ws`: the WebSocket. It carries Automerge sync messages per note, presence (cursors, selections, who's in a note), and notices (a note shared with you, removed, trashed).
+- `GET/PUT/DELETE /api/notes/<id>/shares`, `GET /api/users?query=`, `GET/PATCH /api/me` (profile, quota and usage), `GET/PATCH/DELETE /api/devices`, `GET/PUT /api/settings`, `POST /api/password`.
+- `GET /api/ws`: the WebSocket. It carries Automerge sync messages for each note and for the personal documents, presence (cursors, selections, who's in a note, on which device), and notices (a note shared with you, removed, trashed; this account locked).
 
-Every request but `/api/info` and sign-in carries the device token. The **protocol version** is separate from the app and server versions. A server keeps speaking older protocol versions for at least a year, and a device that's too old or too new gets a clear message, not broken sync.
+Every request but `/api/info`, sign-in and accepting an invite carries the device token. The **protocol version** is separate from the app and server versions. A server keeps speaking older protocol versions for at least a year. A device that's drifted too far gets a clear message ("The server needs updating" or "Update Stickler to keep syncing") and keeps saving locally.
 
 ## Keeping notes safe
 
+- Notes on the server are **not end-to-end encrypted**. The server is self-hosted, so whoever runs it is trusted, and connections are encrypted (see "Encrypted and unencrypted connections"). Settings ▸ Sync says so plainly: "Notes on this server can be read by whoever runs it." For encryption at rest, use the host's disk encryption.
 - The server keeps every note's full history (Automerge keeps it anyway). A note's ⋯ menu has **Version History…** (Sync Q30), listing versions by time and person, with **Restore**, which is itself a new change, so restoring can be undone.
 - **Backups:** back up the `/data` volume. The container also has `stickler-server backup <file>`, which writes a consistent snapshot while the server runs, and `stickler-server export <user> <folder>`, which writes a user's notes as ordinary note files and images, readable by any Stickler without the server.
-- The database is migrated automatically on start, after a backup copy of it is made in `/data/backups/`.
 
 # Where it lives
 
-`apps/server/`, with its own `CLAUDE.md` (how to build, test and run the container locally) and its own tests. The clients' sync code lives in each app. The protocol and the note ↔ document mapping are in `format/`, with fixtures every app and the server test against. This changes the Monorepo spec, which says the monorepo doesn't gain a backend.
+`apps/server/`, with its own `CLAUDE.md` (how to build, test and run the container locally) and its own tests. The clients' sync code lives in each app. The protocol and the note ↔ document mapping are in `format/`, with fixtures every app and the server test against. Update the Monorepo spec, which says the monorepo doesn't gain a backend.
+
+# Building it
+
+1. **Check Automerge first.** Before anything else, confirm that `automerge-swift` and `automerge-java` both support marks on text, cursors, and the sync protocol, and that a note round-trips through both byte for byte. If one can't, stop and report back.
+2. The note ↔ document mapping, `format/SyncFormat.md` and its fixtures, implemented on the Mac.
+3. The server: accounts, devices, the API, the WebSocket, storage, the admin panel, Docker image.
+4. Mac sync: connecting, uploading and downloading, live changes, the indicator, settings, sharing, presence.
+5. Android sync, the same.
+
+Each stage gets tests: the server against scripted clients, and each app's sync engine against an in-memory fake server that can delay, drop and reorder messages and go offline (as in Sync Q29).
+
+# Later
+
+Not now, but don't make any of these harder:
+
+- **Folder sync.** Keep the sync engine's transport behind an interface, so a folder that stores the same Automerge documents (`Notes/<UUID>.automerge`) can be another transport, without live editing, sharing or presence.
+- **A web app**, served by the server. Automerge runs in the browser; keep the API free of native-client assumptions.
+- **Passkeys**, after username and password.
+- **Sharing by tag**: settings to share everything with a tag with certain people. No groups.
+- **Mentions** (`@username` in a note, notifying them). No comments or suggestions. Maybe an inline mark showing who wrote some text.
+- **A hosted, paid version** that scales to any number of users and notes. Keep storage behind interfaces (SQLite → Postgres, the images folder → object storage), and keep a note's live editing in one process at a time, so it could be spread over many servers later.
 
 # Questions and suggestions
 
-Each item has a question, then a suggestion in *italics*. Everything above already follows the suggestions; answering differently changes the spec.
+Q1 to Q21 are answered, and the spec above follows the answers. These are new, numbered on so they don't clash. Each has a question, then a suggestion in *italics*.
 
-## Big decisions
+**Q22. How should devices find a server over Tailscale?** mDNS doesn't cross Tailscale (or most VPNs), and apps on iOS and Android can't ask the Tailscale app for its list of machines.
+*Suggestion: besides mDNS, each device tries a few well-known names when the Stickler Server screen opens: `stickler`, `stickler-server` and `notes` (which MagicDNS, or a home network's DNS, resolves if a machine has that name), on ports 443 and 8080. The README's Tailscale example names the server's machine `stickler`. On the Mac, if the `tailscale` command is installed, also ask it for the tailnet's machines and try each.*
 
-**Q1. Is a CRDT acceptable, and is it Automerge?** Live, Google Docs-style editing isn't possible with whole-note saves and conflict detection. Every client has to keep a CRDT document per note and turn its edits into CRDT changes. It's the biggest piece of work in this spec, and it touches the Mac and Android editors.
-*Suggestion: Automerge, as described in "How notes merge", because of its official Swift and JVM bindings. The alternative is Yjs (via `yrs`, the Rust port), whose Swift and Kotlin bindings are less mature. Build the note ↔ document mapping and its fixtures first, before any server code.*
+**Q23. What happens to a deleted user's notes?** In particular, notes they own that are shared with others.
+*Suggestion: the admin panel asks. For each note they share, either give it to the person with the earliest share (as owner), or delete it for everyone. Their unshared notes are deleted. Their images are deleted once no note uses them. Default: give shared notes away.*
 
-**Q2. Does folder sync still happen at all?** Building CRDT-based sync for the server and conflict-detecting sync for folders means two sync engines.
-*Suggestion: one engine. Folder sync stores the same Automerge documents in the folder (`Notes/<UUID>.automerge`), and merges them when it fetches. Then folders get real merges too (Sync Q7, option 3), and Sync Q7 to Q11 are answered for both. Folder sync just has no live editing, sharing or presence.*
+**Q24. What color and text size does a shared note have for the person receiving it?** Color and text size are personal.
+*Suggestion: the owner's at the moment it's shared. After that, each person's changes are their own.*
 
-**Q3. Is there a web app?** A server could serve Stickler in a browser, which would make sharing with someone who doesn't have a Mac or Android phone possible.
-*Suggestion: not in the first version. Leave room for it: Automerge runs in the browser, and the API doesn't assume a native client.*
+**Q25. When a note is paused, do others see anything?** And can a viewer, or someone on a phone, pause?
+*Suggestion: others just see you leave. Anyone can pause, on any device, for that device only.*
 
-## Accounts
+**Q26. Is "trash it to leave it" right for a note shared with you?** The table makes trashing personal, so I've made a shared note you trash go to your trash, and you leave the note when it leaves your trash.
+*Suggestion: yes, and the confirmation says so: "Move to Trash? You'll stop getting Alex's changes when it's deleted from your Trash."*
 
-**Q4. How do people get accounts?** The spec only says devices sign in.
-*Suggestion: the admin creates invite links (one use, 7 days) from a small admin page the server serves at `/admin`, or with `docker exec stickler-server stickler-server invite`. Opening the link sets a username and password. The admin can also reset passwords and disable accounts. Open sign-up only with `STICKLER_ALLOW_SIGNUP`.*
-
-**Q5. Do you want two-factor sign-in or passkeys?** It's a self-hosted server, probably reachable from the internet so phones can sync away from home.
-*Suggestion: not in the first version, but rate limiting from day one. Passkeys could come later; they fit "username, then password" with one more screen.*
-
-## Connecting
-
-**Q6. Should the server do HTTPS itself?** A reverse proxy is the usual answer, but it's an extra step for someone who just wants to run one container. And on a home network, people often use plain HTTP or a self-signed certificate.
-*Suggestion: HTTPS through a reverse proxy, documented. Devices refuse plain `http://` except to a private address (192.168.x.x, 10.x.x.x, `.local`), and then warn once. For a self-signed certificate, show its fingerprint and let the person trust it for that server only (pinned, never all certificates).*
-
-**Q7. Should devices find a server on the local network on their own?** "Once it's found" could mean a search.
-*Suggestion: also advertise the server over Bonjour (`_stickler._tcp`) when the container runs with host networking, and list servers found nearby under the address field. Typing an address always works.*
-
-**Q8. Can one device be signed in to more than one account or server?**
-*Suggestion: no. One sync destination per device, as with folders (Sync Q25).*
-
-**Q9. What happens to notes when a device switches from folder sync to the server, or back?**
-*Suggestion: the same as joining for the first time (step 5 of "Connecting"): show the upload and download summary, back up, and merge. The old folder is left as it was.*
-
-## Sharing
-
-**Q10. Is my split between shared and per-person fields right?** In particular: should `color` be per person (so I can make your shared note blue on my screen), and should folding be shared?
-*Suggestion: as in "What's shared and what's yours": color shared, folding per person.*
-
-**Q11. Can people share with groups, or share a whole tag or folder of notes?**
-*Suggestion: single notes with single people for now. A shared tag would be a natural next step ("share everything tagged #family with Alex").*
-
-**Q12. Can an editor reshare, and can the owner hand a note over?**
-*Suggestion: only the owner shares. The owner can make someone else the owner, which makes the old owner an editor.*
-
-**Q13. When a note is shared with you, does it open on your screen?** On the Mac, an active note has a window.
-*Suggestion: no. It arrives as an active note without a window (`closed`), listed in All Notes, with a notification you can click to open it.*
-
-**Q14. Should mentions or comments exist?** Google Docs-style collaboration often brings comments with it.
-*Suggestion: no. Out of scope.*
-
-## Limits and running it
-
-**Q15. What happens when someone's image uploads would go over a quota, or an image is bigger than the server allows?**
-*Suggestion: the image stays in the note on that device and shows a small "Not synced: too large" badge. The rest of the note syncs.*
-
-**Q16. How many people and notes should one server handle?**
-*Suggestion: design for a family or a small team: up to about 50 accounts and 10,000 notes each, on a Raspberry Pi 4. SQLite is plenty for that. Load a note's document into memory only while a device has it open or is syncing it.*
-
-**Q17. Should the server's notes be end-to-end encrypted?** With a server that merges, the server has to be able to read the changes it merges, unless the clients do all the merging and the server only relays encrypted blobs, which makes sharing and catch-up much harder.
-*Suggestion: no end-to-end encryption on the server. It's self-hosted, so the person running it is trusted, and connections are HTTPS. Say so plainly in Settings ▸ Sync: "Notes on this server can be read by whoever runs it." Encrypt `/data` at rest with the host's disk encryption if needed.*
-
-**Q18. How does the server get updated, and what if a device is older than the server?**
-*Suggestion: pull a new image and restart. The protocol version (see "The API") keeps old devices working for a year. Devices show "The server needs updating" or "Update Stickler to keep syncing" when they've drifted too far apart, and keep saving locally either way.*
-
-## Smaller things
-
-**Q19. Does anything about the note itself change because it's shared?** For example, should a note show who last edited each paragraph?
-*Suggestion: no, apart from the presence circles and cursors. Version History covers "who changed this".*
-
-**Q20. What does the sync indicator in a note show?** The Sync spec gives a note an indicator in the bottom right (Sync Q1 to Q3).
-*Suggestion: the same indicator and states, plus the presence circles while others are in the note. "Offline · changes saved here" matters most for live notes, since you might think others can see your typing.*
-
-**Q21. Should settings sync through the server?**
-*Suggestion: yes, the same settings as Sync Q15, stored per account.*
+**Q27. Can you see who's online on the server, outside of notes?**
+*Suggestion: no. You see people only in a note you're both in.*
