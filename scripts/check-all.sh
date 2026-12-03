@@ -16,7 +16,8 @@ else
 fi
 
 if [ -x apps/android/gradlew ]; then
-    run "Android tests" bash -c 'cd apps/android && ./gradlew :app:testDebugUnitTest'
+    jbr="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
+    run "Android tests" bash -c 'cd apps/android && if [ -z "$JAVA_HOME" ] && [ -d "$1" ]; then export JAVA_HOME="$1"; fi && ./gradlew -q :app:testDebugUnitTest' _ "$jbr"
 else
     echo "▸ Skipping the Android tests: apps/android/gradlew isn't there yet"
 fi

@@ -1,0 +1,386 @@
+package app.stickler.android.ui
+
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.graphics.Typeface
+import android.net.Uri
+import android.util.TypedValue
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.FormatIndentDecrease
+import androidx.compose.material.icons.automirrored.filled.FormatIndentIncrease
+import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
+import androidx.compose.material.icons.filled.BorderColor
+import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.FormatBold
+import androidx.compose.material.icons.filled.FormatItalic
+import androidx.compose.material.icons.filled.FormatQuote
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Title
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconToggleButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import app.stickler.android.AppSettings
+import app.stickler.android.Library
+import app.stickler.android.LinkFetcher
+import app.stickler.android.Prefs
+import app.stickler.android.editor.EditorColors
+import app.stickler.android.editor.NoteEditText
+import app.stickler.android.editor.ObjectSpan
+import app.stickler.android.format.Markdown
+import app.stickler.android.format.Marker
+import app.stickler.android.format.Note
+import app.stickler.android.format.NoteLinkTarget
+import app.stickler.android.format.Obj
+import app.stickler.android.format.TagParser
+import app.stickler.android.format.isBlank
+import app.stickler.android.format.isoDate
+import app.stickler.android.format.json
+import app.stickler.android.format.str
+import app.stickler.android.format.title
+import app.stickler.android.format.with
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
+import java.time.Instant
+
+/** A note, full screen in its color. Archived and trashed notes open read-only, with Restore. */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@Composable
+fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
+    val library = Library.shared
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val dark = isSystemInDarkTheme()
+    val settings by Prefs.settings(context).collectAsState(AppSettings())
+    var note by remember { mutableStateOf(library.note(id)) }
+    val current = note ?: run { LaunchedEffect(Unit) { back() }; return }
+    val readOnly = !current.isActive
+    var changes by remember { mutableIntStateOf(0) }
+    var selection by remember { mutableIntStateOf(0) }
+    var menu by remember { mutableStateOf(false) }
+    var dialog by remember { mutableStateOf<String?>(null) }
+    var editing by remember { mutableStateOf<ObjectSpan?>(null) }
+    val paper = Palette.note(current.color, dark)
+    val ink = Palette.onNote(dark)
+    val markdown = Markdown(settings.stampFormat, noteTitle = { t -> library.note(t.note)?.title })
+
+    val editor = remember {
+        NoteEditText(context).apply {
+            highlightColor = { Palette.highlight(it, dark) }
+            load(current)
+            onChanged = { changes++ }
+            onSelection = { selection++ }
+        }
+    }
+
+    /** Takes the editor's text into the note and saves it, if anything changed. */
+    fun save(change: (Note) -> Note = { it }) {
+        val base = note ?: return
+        val edited = change(if (readOnly) base else editor.content(base))
+        if (edited == base) return
+        note = edited.with("modifiedAt" to json(isoDate(Instant.now())))
+        library.save(note!!)
+    }
+
+    fun leave() {
+        save()
+        // A new note left empty goes away again.
+        note?.let { if (it.isBlank && it.customTitle.isBlank() && it.createdAt == it.modifiedAt) library.delete(it.id) }
+        back()
+    }
+
+    LaunchedEffect(changes) { if (changes > 0) { delay(500); save() } }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) save() }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer); save() }
+    }
+    androidx.activity.compose.BackHandler { leave() }
+
+    editor.apply {
+        this.readOnly = readOnly
+        // Setting a key listener resets the input type, so only ever take it away (for archived notes).
+        if (readOnly && keyListener != null) keyListener = null
+        autoPairs = settings.autoPairs
+        setTextColor(ink.toArgb())
+        setHintTextColor(ink.copy(alpha = 0.5f).toArgb())
+        hint = "Note"
+        typeface = when (current.font) { "serif" -> Typeface.SERIF; "mono" -> Typeface.MONOSPACE; else -> Typeface.SANS_SERIF }
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, current.fontSize.toFloat())
+        setLineSpacing(0f, 1.25f)
+        highlightColor = { Palette.highlight(it, dark) }
+        val accent = MaterialTheme.colorScheme.primary.toArgb()
+        renderer.colors = EditorColors(
+            onNote = ink.toArgb(), muted = ink.copy(alpha = 0.6f).toArgb(), outline = ink.copy(alpha = 0.3f).toArgb(),
+            tonal = ink.copy(alpha = 0.09f).toArgb(), accent = accent, code = ink.copy(alpha = 0.06f).toArgb(),
+            disabled = ink.copy(alpha = 0.38f).toArgb(), divider = ink.copy(alpha = 0.14f).toArgb())
+        renderer.noteTitle = { library.note(it)?.title }
+        onLinkTap = { url ->
+            val target = NoteLinkTarget.parse(url)
+            if (target != null) { save(); if (library.note(target.note) != null) open(target.note) }
+            else try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: ActivityNotFoundException) {}
+        }
+        onObjectLongPress = { if (!readOnly) editing = it }
+        onPasteURL = { span -> fetch(editor, span, scope) }
+    }
+    LaunchedEffect(settings.spellCheck) { editor.setSpellCheck(settings.spellCheck) }
+
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) { uri ->
+        uri ?: return@rememberLauncherForActivityResult
+        save()
+        context.contentResolver.openOutputStream(uri)?.use { it.write(markdown.export(note!!).toByteArray()) }
+    }
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        uri ?: return@rememberLauncherForActivityResult
+        val type = context.contentResolver.getType(uri) ?: "image/png"
+        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@rememberLauncherForActivityResult
+        val ext = when { type.contains("jpeg") || type.contains("jpg") -> "jpeg"; type.contains("gif") -> "gif"; type.contains("webp") -> "webp"
+            type.contains("heic") || type.contains("heif") -> "heic"; type.contains("svg") -> "svg"; else -> "png" }
+        val file = library.addImage(bytes, ext)
+        editor.insertObject(Obj.Image(JsonObject(mapOf("file" to json(file), "alignment" to json("left")))))
+    }
+
+    Column(Modifier.fillMaxSize().background(paper).imePadding()) {
+        TopAppBar(
+            colors = TopAppBarDefaults.topAppBarColors(containerColor = paper, titleContentColor = ink, navigationIconContentColor = ink, actionIconContentColor = ink),
+            navigationIcon = { IconButton(::leave) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+            title = {
+                Text(current.title.ifEmpty { "New note" }, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.clickable(enabled = !readOnly) { dialog = "title" })
+            },
+            actions = {
+                Box {
+                    IconButton({ menu = true }) { Icon(Icons.Filled.MoreVert, "More") }
+                    DropdownMenu(menu, { menu = false }) {
+                        @Composable fun item(label: String, action: () -> Unit) = DropdownMenuItem(text = { Text(label) }, onClick = { menu = false; action() })
+                        if (readOnly) {
+                            item("Restore") { save { it.restored() }; back() }
+                            item("Delete permanently") { dialog = "deleteForever" }
+                        } else {
+                            item("Color") { dialog = "color" }
+                            item("Font") { dialog = "font" }
+                            item("Text size") { dialog = "size" }
+                            item(if (current.starred) "Unstar" else "Star") { save { it.with("starred" to json(!it.starred)) } }
+                        }
+                        item("Export as Markdown") { save(); exportLauncher.launch(current.title.ifEmpty { "Note" }.take(60) + ".md") }
+                        item("Share") {
+                            save()
+                            val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, markdown.export(note!!))
+                            context.startActivity(Intent.createChooser(send, null))
+                        }
+                        if (!readOnly) {
+                            item("Archive") { save { it.archived() }; back() }
+                            item("Delete") { save { it.trashed() }; back() }
+                        }
+                    }
+                }
+            },
+        )
+        AndroidView({ editor }, Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp))
+        if (!readOnly) {
+            TagSuggestions(editor, selection)
+            Toolbar(editor, selection, linkDialog = { dialog = "link" }, image = {
+                imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            })
+        } else Box(Modifier.navigationBarsPadding())
+    }
+
+    when (dialog) {
+        "title" -> TextDialog("Title", current.customTitle, "Leave empty to use the first line", { dialog = null }) { t ->
+            save { it.with("customTitle" to json(t.trim())) }
+        }
+        "color" -> AlertDialog({ dialog = null }, confirmButton = { TextButton({ dialog = null }) { Text("Done") } }, title = { Text("Color") },
+            text = { ColorPicker(current.color) { c -> save { it.with("color" to json(c)) } } })
+        "font" -> AlertDialog({ dialog = null }, confirmButton = { TextButton({ dialog = null }) { Text("Done") } }, title = { Text("Font") }, text = {
+            Column {
+                for ((key, name) in listOf("sans" to "Sans-Serif", "serif" to "Serif", "mono" to "Monospaced")) {
+                    DropdownMenuItem(text = { Text(name + if (current.font == key) "  ✓" else "") }, onClick = { save { it.with("font" to json(key)) } })
+                }
+            }
+        })
+        "size" -> AlertDialog({ dialog = null }, confirmButton = { TextButton({ dialog = null }) { Text("Done") } }, title = { Text("Text size") }, text = {
+            Column {
+                Text("${current.fontSize.toInt()} pt")
+                Slider(current.fontSize.toFloat(), { v -> save { it.with("fontSize" to json(v.toInt().toDouble())) } }, valueRange = 10f..36f)
+            }
+        })
+        "link" -> LinkDialog(null, { dialog = null }) { url, title ->
+            val span = editor.insertObject(Obj.Link(JsonObject(mapOf("url" to json(url), "title" to json(title)))))
+            if (title.isBlank()) fetch(editor, span, scope)
+        }
+        "deleteForever" -> AlertDialog({ dialog = null }, title = { Text("Delete this note permanently?") }, text = { Text("This can't be undone.") },
+            confirmButton = { TextButton({ dialog = null; library.delete(current.id); back() }) { Text("Delete") } },
+            dismissButton = { TextButton({ dialog = null }) { Text("Cancel") } })
+    }
+    editing?.let { span ->
+        val obj = span.obj
+        if (obj is Obj.Link) LinkDialog(obj.json, { editing = null }, remove = { editor.remove(span) }) { url, title ->
+            editor.update(span, obj.json.with("url" to json(url), "title" to json(title)))
+        } else AlertDialog({ editing = null }, title = { Text(objectName(obj)) },
+            text = { Text("Editing this comes in a later version of Stickler for Android.") },
+            confirmButton = { TextButton({ editing = null }) { Text("Done") } },
+            dismissButton = { TextButton({ editor.remove(span); editing = null }) { Text("Remove") } })
+    }
+}
+
+private fun objectName(o: Obj) = when (o) {
+    is Obj.Image -> "Image"; is Obj.Table -> "Table"; is Obj.Stamp -> "Date stamp"; is Obj.Widget -> "Widget"; is Obj.Check -> "Checklist"; is Obj.Link -> "Link"
+}
+
+/** Fetches a link's title and icon, and puts them in its chip. */
+private fun fetch(editor: NoteEditText, span: ObjectSpan, scope: kotlinx.coroutines.CoroutineScope) {
+    val url = span.obj.json.str("url") ?: return
+    scope.launch {
+        val page = LinkFetcher.fetch(url)
+        val json = span.obj.json
+        if (page.title == null && page.icon == null) return@launch
+        editor.update(span, json.with(
+            "title" to (if ((json.str("title") ?: "").isBlank() && page.title != null) json(page.title) else json["title"]),
+            "icon" to (page.icon?.let { json(it) } ?: json["icon"])))
+    }
+}
+
+/** The formatting toolbar above the keyboard. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun Toolbar(editor: NoteEditText, @Suppress("UNUSED_PARAMETER") selection: Int, linkDialog: () -> Unit, image: () -> Unit) {
+    var colors by remember { mutableStateOf(false) }
+    val dark = isSystemInDarkTheme()
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.horizontalScroll(rememberScrollState()).navigationBarsPadding(), verticalAlignment = Alignment.CenterVertically) {
+            IconToggleButton(editor.isOn("bold"), { editor.toggle("bold") }) { Icon(Icons.Filled.FormatBold, "Bold") }
+            IconToggleButton(editor.isOn("italic"), { editor.toggle("italic") }) { Icon(Icons.Filled.FormatItalic, "Italic") }
+            Box {
+                Box(Modifier.size(48.dp).clip(CircleShape).combinedClickable(onClick = { editor.toggle("highlight") }, onLongClick = { colors = true },
+                    onClickLabel = "Highlight", onLongClickLabel = "Highlight color"), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.BorderColor, "Highlight (long-press for its color)", tint = Color(Palette.highlight(editor.highlight, dark)).copy(alpha = 1f))
+                }
+                DropdownMenu(colors, { colors = false }) {
+                    for (c in Note.HIGHLIGHT_COLORS) DropdownMenuItem(
+                        text = { Text(c.replaceFirstChar(Char::uppercase)) },
+                        leadingIcon = { Box(Modifier.size(20.dp).clip(CircleShape).background(Color(Palette.highlight(c, dark)))) },
+                        onClick = { editor.highlight = c; colors = false; editor.toggle("highlight") })
+                }
+            }
+            IconButton(editor::toggleCode) { Icon(Icons.Filled.Code, "Code") }
+            IconButton(editor::cycleHeading) { Icon(Icons.Filled.Title, "Heading") }
+            IconButton({ editor.toggleMarker(Marker.BULLET) }) { Icon(Icons.AutoMirrored.Filled.FormatListBulleted, "Bulleted list") }
+            IconButton({ editor.toggleMarker(Marker.UNCHECKED) }) { Icon(Icons.Filled.Checklist, "Checklist") }
+            IconButton({ editor.toggleMarker(Marker.QUOTE) }) { Icon(Icons.Filled.FormatQuote, "Quote") }
+            IconButton({ editor.indent(-1) }) { Icon(Icons.AutoMirrored.Filled.FormatIndentDecrease, "Outdent") }
+            IconButton({ editor.indent(1) }) { Icon(Icons.AutoMirrored.Filled.FormatIndentIncrease, "Indent") }
+            IconButton(linkDialog) { Icon(Icons.Filled.Link, "Link") }
+            IconButton(image) { Icon(Icons.Outlined.Image, "Image") }
+        }
+    }
+}
+
+/** The tags used in any note, offered while a `#tag` is typed. */
+@Composable
+private fun TagSuggestions(editor: NoteEditText, @Suppress("UNUSED_PARAMETER") selection: Int) {
+    val text = editor.text ?: return
+    val caret = editor.selectionStart
+    if (caret < 1 || caret != editor.selectionEnd) return
+    var start = caret
+    while (start > 0 && TagParser.isNameCharacter(text[start - 1])) start--
+    if (start < 1 || text[start - 1] != '#') return
+    val hash = start - 1
+    if (!(hash == 0 || text[hash - 1].isWhitespace() || text[hash - 1] in "([{\"'“‘«#")) return
+    val typed = text.substring(start, caret)
+    val tags = Library.shared.tagCounts().map { it.first }.filter { TagParser.key(it).startsWith(TagParser.key(typed)) && it != typed }.take(12)
+    if (tags.isEmpty()) return
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp)) {
+        for (tag in tags) AssistChip(onClick = {
+            text.replace(start, caret, "$tag ")
+            editor.setSelection((start + tag.length + 1).coerceAtMost(text.length))
+        }, label = { Text("#$tag") }, modifier = Modifier.padding(end = 8.dp))
+    }
+}
+
+@Composable
+private fun TextDialog(title: String, initial: String, hint: String, dismiss: () -> Unit, done: (String) -> Unit) {
+    var value by remember { mutableStateOf(initial) }
+    AlertDialog(dismiss, title = { Text(title) }, text = { OutlinedTextField(value, { value = it }, placeholder = { Text(hint) }, singleLine = true) },
+        confirmButton = { TextButton({ done(value); dismiss() }) { Text("Save") } }, dismissButton = { TextButton(dismiss) { Text("Cancel") } })
+}
+
+/** Adds a link, or edits one: its address and title. */
+@Composable
+private fun LinkDialog(link: JsonObject?, dismiss: () -> Unit, remove: (() -> Unit)? = null, done: (String, String) -> Unit) {
+    var url by remember { mutableStateOf(link?.str("url") ?: "") }
+    var title by remember { mutableStateOf(link?.str("title") ?: "") }
+    AlertDialog(dismiss, title = { Text(if (link == null) "Add link" else "Edit link") }, text = {
+        Column {
+            OutlinedTextField(url, { url = it }, label = { Text("Address") }, singleLine = true)
+            OutlinedTextField(title, { title = it }, label = { Text("Title") }, placeholder = { Text("From the page") }, singleLine = true,
+                modifier = Modifier.padding(top = 8.dp))
+        }
+    }, confirmButton = {
+        TextButton({ if (url.isNotBlank()) done(if (url.contains("://")) url.trim() else "https://" + url.trim(), title); dismiss() }) { Text("Save") }
+    }, dismissButton = {
+        Row {
+            if (remove != null) TextButton({ remove(); dismiss() }) { Text("Remove") }
+            TextButton(dismiss) { Text("Cancel") }
+        }
+    })
+}

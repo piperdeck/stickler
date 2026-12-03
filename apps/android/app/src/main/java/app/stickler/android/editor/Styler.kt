@@ -1,0 +1,235 @@
+package app.stickler.android.editor
+
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
+import android.text.Layout
+import android.text.Spannable
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.text.style.LeadingMarginSpan
+import android.text.style.LineBackgroundSpan
+import android.text.style.RelativeSizeSpan
+import android.text.style.ReplacementSpan
+import android.text.style.StyleSpan
+import android.text.style.TabStopSpan
+import android.text.style.TypefaceSpan
+import android.graphics.Typeface
+import app.stickler.android.format.CodeParser
+import app.stickler.android.format.HeadingParser
+import app.stickler.android.format.LineParser
+import app.stickler.android.format.Marker
+import app.stickler.android.format.NumberedLists
+import app.stickler.android.format.Obj
+import app.stickler.android.format.QuoteParser
+import app.stickler.android.format.TagParser
+import app.stickler.android.format.obj
+import app.stickler.android.format.paragraphs
+import app.stickler.android.format.str
+
+/** A span the Styler adds and takes away again: how the text looks, never saved. */
+interface Display
+
+private class HeadingSize(size: Float) : RelativeSizeSpan(size), Display
+private class HeadingWeight : StyleSpan(Typeface.BOLD), Display
+private class Mono : TypefaceSpan("monospace"), Display
+private class Faded(color: Int) : ForegroundColorSpan(color), Display
+private class Tabs(width: Int) : TabStopSpan.Standard(width), Display
+
+/** Takes no room: a heading's `#` marks and a quote's `> `, which stay in the text. */
+private class Hidden : ReplacementSpan(), Display {
+    override fun getSize(p: Paint, t: CharSequence?, s: Int, e: Int, fm: Paint.FontMetricsInt?) = 0
+    override fun draw(c: Canvas, t: CharSequence?, s: Int, e: Int, x: Float, top: Int, y: Int, bottom: Int, p: Paint) {}
+}
+
+/** A quote's rounded leading bar, one per level of nesting. */
+private class QuoteBar(private val levels: Int, private val color: Int, private val step: Int, private val bar: Float) : LeadingMarginSpan, Display {
+    override fun getLeadingMargin(first: Boolean) = levels * step
+    override fun drawLeadingMargin(c: Canvas, p: Paint, x: Int, dir: Int, top: Int, baseline: Int, bottom: Int, text: CharSequence?, start: Int, end: Int, first: Boolean, layout: Layout?) {
+        val old = p.color; val style = p.style
+        p.color = color; p.style = Paint.Style.FILL
+        for (i in 0 until levels) {
+            val left = x + i * step * dir
+            c.drawRoundRect(RectF(left.toFloat(), top.toFloat(), left + bar * dir, bottom.toFloat()), bar / 2, bar / 2, p)
+        }
+        p.color = old; p.style = style
+    }
+}
+
+/** A code block's rounded panel, drawn line by line. */
+private class CodePanel(private val color: Int, private val radius: Float, private val blockStart: Int, private val blockEnd: Int) : LineBackgroundSpan, Display {
+    override fun drawBackground(c: Canvas, p: Paint, left: Int, right: Int, top: Int, baseline: Int, bottom: Int, text: CharSequence, start: Int, end: Int, line: Int) {
+        val old = p.color
+        p.color = color
+        val r = RectF(left.toFloat(), top.toFloat(), right.toFloat(), bottom.toFloat())
+        val first = start <= blockStart
+        val last = end >= blockEnd
+        c.drawRoundRect(r, radius, radius, p)
+        // Square off the corners that join the lines above and below.
+        if (!first) c.drawRect(r.left, r.top, r.right, r.top + radius, p)
+        if (!last) c.drawRect(r.left, r.bottom - radius, r.right, r.bottom, p)
+        p.color = old
+    }
+}
+
+/** Inline code: a tinted, rounded background with small corners. */
+private class InlineCode(private val color: Int, private val radius: Float) : ReplacementSpan(), Display {
+    override fun getSize(p: Paint, t: CharSequence?, s: Int, e: Int, fm: Paint.FontMetricsInt?): Int {
+        val mono = Paint(p).apply { typeface = Typeface.MONOSPACE }
+        return (mono.measureText(t, s, e) + radius * 2).toInt()
+    }
+    override fun draw(c: Canvas, t: CharSequence?, s: Int, e: Int, x: Float, top: Int, y: Int, bottom: Int, p: Paint) {
+        val mono = Paint(p).apply { typeface = Typeface.MONOSPACE }
+        val w = mono.measureText(t, s, e)
+        val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = this@InlineCode.color }
+        c.drawRoundRect(RectF(x, y + p.ascent() - radius / 2, x + w + radius * 2, y + p.descent() + radius / 2), radius, radius, bg)
+        c.drawText(t!!, s, e, x + radius, y.toFloat(), mono)
+    }
+}
+
+/** A tag, drawn as a Material chip but still its text, `#name`. */
+private class TagChip(private val fill: Int, private val textColor: Int, private val radius: Float) : ReplacementSpan(), Display {
+    override fun getSize(p: Paint, t: CharSequence?, s: Int, e: Int, fm: Paint.FontMetricsInt?) = (p.measureText(t, s, e) + radius * 2.5f).toInt()
+    override fun draw(c: Canvas, t: CharSequence?, s: Int, e: Int, x: Float, top: Int, y: Int, bottom: Int, p: Paint) {
+        val w = p.measureText(t, s, e)
+        val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = fill }
+        c.drawRoundRect(RectF(x + radius * 0.25f, y + p.ascent() - radius / 3, x + w + radius * 2.25f, y + p.descent() + radius / 3), radius, radius, bg)
+        val old = p.color
+        p.color = textColor
+        c.drawText(t!!, s, e, x + radius * 1.25f, y.toFloat(), p)
+        p.color = old
+    }
+}
+
+/** A checklist box over `[ ] ` or `[x] `: a Material checkbox. */
+class CheckBox(private val checked: Boolean, private val accent: Int, private val outline: Int, private val density: Float) : ReplacementSpan(), Display {
+    override fun getSize(p: Paint, t: CharSequence?, s: Int, e: Int, fm: Paint.FontMetricsInt?) = (density * 30).toInt()
+    override fun draw(c: Canvas, t: CharSequence?, s: Int, e: Int, x: Float, top: Int, y: Int, bottom: Int, p: Paint) {
+        val size = density * 18
+        val cy = y + (p.ascent() + p.descent()) / 2
+        val r = RectF(x + density * 2, cy - size / 2, x + density * 2 + size, cy + size / 2)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        if (checked) {
+            paint.color = accent
+            c.drawRoundRect(r, density * 2, density * 2, paint)
+            paint.color = 0xFFFFFFFF.toInt(); paint.style = Paint.Style.STROKE; paint.strokeWidth = density * 2
+            paint.strokeCap = Paint.Cap.ROUND; paint.strokeJoin = Paint.Join.ROUND
+            val path = android.graphics.Path().apply {
+                moveTo(r.left + size * 0.22f, r.top + size * 0.52f); lineTo(r.left + size * 0.42f, r.top + size * 0.72f); lineTo(r.left + size * 0.78f, r.top + size * 0.3f)
+            }
+            c.drawPath(path, paint)
+        } else {
+            paint.color = outline; paint.style = Paint.Style.STROKE; paint.strokeWidth = density * 2
+            r.inset(density, density)
+            c.drawRoundRect(r, density * 2, density * 2, paint)
+        }
+    }
+}
+
+/** A U+FFFC with nothing saved for it: a small placeholder box. */
+private class Placeholder(private val color: Int, private val density: Float) : ReplacementSpan(), Display {
+    override fun getSize(p: Paint, t: CharSequence?, s: Int, e: Int, fm: Paint.FontMetricsInt?) = (density * 14).toInt()
+    override fun draw(c: Canvas, t: CharSequence?, s: Int, e: Int, x: Float, top: Int, y: Int, bottom: Int, p: Paint) {
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = this@Placeholder.color; style = Paint.Style.STROKE; strokeWidth = density }
+        c.drawRect(x + density * 2, y + p.ascent() * 0.7f, x + density * 12, y.toFloat(), paint)
+    }
+}
+
+/** How the note's text looks, worked out again from the text after every change. */
+object Styler {
+    fun restyle(s: Spannable, renderer: ObjectRenderer, density: Float) {
+        for (span in s.getSpans(0, s.length, Display::class.java)) s.removeSpan(span)
+        val colors = renderer.colors
+        val text = s.toString()
+        fun add(span: Any, start: Int, end: Int) { if (end > start) s.setSpan(span, start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
+        val objects = s.getSpans(0, s.length, ObjectSpan::class.java)
+        objects.forEach { it.renderer = renderer }
+        val withObject = objects.map { s.getSpanStart(it) }.toSet()
+        text.forEachIndexed { i, ch -> if (ch == '\uFFFC' && i !in withObject) add(Placeholder(colors.outline, density), i, i + 1) }
+
+        // Numbered items' labels.
+        val items = HashMap<Int, String>()
+        val formats = HashMap<Int, Pair<String, String>>()
+        val ends = ArrayList<Int>()
+        for (o in objects) {
+            val w = (o.obj as? Obj.Widget)?.json ?: continue
+            val at = s.getSpanStart(o)
+            when (w.str("kind")) {
+                "numlist" -> {
+                    val n = w.obj("numlist")
+                    items[at] = n?.str("start") ?: "auto"
+                    val f = n?.obj("format")
+                    formats[at] = (f?.str("style") ?: "numbers") to (f?.str("punctuation") ?: "period")
+                }
+                "end" -> ends += at
+            }
+        }
+        renderer.numberLabels = NumberedLists.numbers(text, items, ends).mapValues { (at, n) ->
+            // Missing format: the Mac's default for the item's indentation (NumlistFormat.levelDefaults).
+            val levels = listOf("numbers", "lowerLetters", "lowerRoman")
+            val (style, punctuation) = formats[at]?.takeIf { s.getSpans(at, at + 1, ObjectSpan::class.java).any { (it.obj as? Obj.Widget)?.json?.obj("numlist")?.obj("format") != null } }
+                ?: (levels[LineParser.parse(text, at).indent % 3] to "period")
+            numberLabel(n, style, punctuation)
+        }
+
+        val inCode = CodeParser.codeTest(text)
+        for (block in CodeParser.fencedBlocks(text)) {
+            add(CodePanel(colors.code, density * 8, block.location, block.end), block.location, block.end)
+            add(Mono(), block.location, block.end)
+        }
+        val tab = (density * 28).toInt()
+        for (para in paragraphs(text)) {
+            val p = LineParser.parse(text, para)
+            if (p.indent > 0) for (k in 1..p.indent) add(Tabs(k * tab), para.location, para.end)
+            if (inCode(para.location)) continue
+            when (p.marker) {
+                Marker.UNCHECKED, Marker.CHECKED -> {
+                    add(CheckBox(p.marker == Marker.CHECKED, colors.accent, colors.muted, density), p.markerLocation, p.markerLocation + p.marker.length)
+                    if (p.marker == Marker.CHECKED) add(Faded(colors.disabled), p.contentStart, p.contentEnd)
+                }
+                Marker.QUOTE -> add(Hidden(), p.markerLocation, p.markerLocation + 2)
+                else -> {}
+            }
+            HeadingParser.marksRange(text, p)?.let { marks ->
+                val level = HeadingParser.level(text, p)
+                add(Hidden(), marks.location, marks.end)
+                // Material's Headline Small, Title Large and Title Medium, scaled from the body size.
+                add(HeadingSize(when (level) { 1 -> 1.5f; 2 -> 1.375f; else -> 1.125f }), marks.end, p.contentEnd)
+                if (level == 3) add(HeadingWeight(), marks.end, p.contentEnd)
+            }
+            val code = CodeParser.inlineSpans(text, p.contentRange)
+            for (c in code) add(InlineCode(colors.code, density * 4), c.location, c.end)
+            for (t in TagParser.spans(text, p.contentRange, code)) add(TagChip(colors.tonal, colors.onNote, density * 8), t.location, t.end)
+        }
+        for (run in QuoteParser.runs(text, inCode)) for (line in run.lines) {
+            add(QuoteBar(line.indent - run.base + 1, colors.accent, (density * 16).toInt(), density * 4), line.start, line.paragraphRange.end)
+        }
+    }
+
+    /** NumlistFormat.label: the counter in its style, with its punctuation. */
+    fun numberLabel(n: Int, style: String, punctuation: String): String {
+        val counter = when (style) {
+            "upperRoman" -> roman(n) ?: n.toString()
+            "lowerRoman" -> roman(n)?.lowercase() ?: n.toString()
+            "upperLetters" -> letters(n).uppercase()
+            "lowerLetters" -> letters(n)
+            else -> n.toString()
+        }
+        return when (punctuation) { "parenthesis" -> "$counter)"; "parentheses" -> "($counter)"; "dash" -> "$counter–"; "period" -> "$counter."; else -> counter }
+    }
+
+    private fun letters(n: Int): String {
+        if (n <= 0) return n.toString()
+        var k = n
+        val out = StringBuilder()
+        while (k > 0) { k--; out.append('a' + k % 26); k /= 26 }
+        return out.reverse().toString()
+    }
+
+    private fun roman(n: Int): String? {
+        if (n !in 1..3999) return null
+        val values = listOf(1000 to "M", 900 to "CM", 500 to "D", 400 to "CD", 100 to "C", 90 to "XC", 50 to "L", 40 to "XL", 10 to "X", 9 to "IX", 5 to "V", 4 to "IV", 1 to "I")
+        var k = n
+        return buildString { for ((v, s) in values) while (k >= v) { append(s); k -= v } }
+    }
+}

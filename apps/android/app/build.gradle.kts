@@ -21,10 +21,13 @@ android {
         targetSdk = 37
         versionCode = 1
         versionName = sticklerVersion
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildFeatures { compose = true }
     testOptions { unitTests.isReturnDefaultValues = true }
+    // The shared format fixtures, for the instrumented editor tests.
+    sourceSets["androidTest"].assets.directories += "../../../format/fixtures/notes"
 }
 
 dependencies {
@@ -37,5 +40,8 @@ dependencies {
     implementation(libs.compose.material.icons)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.datastore.preferences)
+    implementation(libs.documentfile)
     testImplementation(libs.junit)
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.test.runner)
 }
