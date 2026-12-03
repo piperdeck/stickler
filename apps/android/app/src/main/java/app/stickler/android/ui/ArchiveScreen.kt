@@ -12,8 +12,8 @@ import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.FileDownload
@@ -24,9 +24,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -54,12 +52,12 @@ import app.stickler.android.format.title
 /** Archived notes, newest first, and the trash. Tap to read; long-press to select several. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ArchiveScreen(open: (String) -> Unit, back: () -> Unit) {
+/** The archive or the trash, newest first. */
+fun ArchiveScreen(trash: Boolean, open: (String) -> Unit, openDrawer: () -> Unit) {
     val library = Library.shared
     val all by library.notes.collectAsState()
     val context = LocalContext.current
     val settings by Prefs.settings(context).collectAsState(AppSettings())
-    var trash by rememberSaveable { mutableStateOf(false) }
     var searching by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var tag by rememberSaveable { mutableStateOf<String?>(null) }
@@ -87,7 +85,7 @@ fun ArchiveScreen(open: (String) -> Unit, back: () -> Unit) {
         Column {
             if (selected.isEmpty()) TopAppBar(
                 title = { Text(if (trash) "Trash" else "Archive") },
-                navigationIcon = { IconButton(back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+                navigationIcon = { IconButton(openDrawer) { Icon(Icons.Filled.Menu, "Menu") } },
                 actions = {
                     IconButton({ searching = !searching; if (!searching) query = "" }) { Icon(if (searching) Icons.Filled.Close else Icons.Outlined.Search, "Search") }
                     Box {
@@ -104,10 +102,6 @@ fun ArchiveScreen(open: (String) -> Unit, back: () -> Unit) {
                     IconButton({ confirm = true }) { Icon(Icons.Outlined.Delete, "Delete permanently") }
                 },
             )
-            PrimaryTabRow(if (trash) 1 else 0) {
-                Tab(!trash, { trash = false; selected = emptySet() }, text = { Text("Archive") })
-                Tab(trash, { trash = true; selected = emptySet() }, text = { Text("Trash") })
-            }
             if (searching) SearchField(query, { query = it })
         }
     }) { padding ->

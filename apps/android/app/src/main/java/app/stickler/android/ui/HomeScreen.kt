@@ -4,34 +4,44 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridScope
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
 import androidx.compose.foundation.lazy.staggeredgrid.items
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Palette
-import androidx.compose.material.icons.outlined.StarBorder
-import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.outlined.Tag
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExpandedFullScreenSearchBar
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FabPosition
-import androidx.compose.material3.Surface
-import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingToolbarDefaults
+import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconToggleButton
+import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SearchBar
+import androidx.compose.material3.SearchBarDefaults
+import androidx.compose.material3.SearchBarValue
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -41,6 +51,7 @@ import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberSearchBarState
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -63,26 +74,27 @@ import app.stickler.android.format.tags
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
-/** All Notes: the open notes as cards, starred first, then the rest, each most recently changed first. */
-@OptIn(ExperimentalMaterial3Api::class)
+/** All Notes: the open notes as cards, starred ones in their own section above the rest, each most recently changed first. */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun HomeScreen(open: (String) -> Unit, archive: () -> Unit, settings: () -> Unit) {
+fun HomeScreen(open: (String) -> Unit, openDrawer: () -> Unit) {
     val library = Library.shared
     val all by library.notes.collectAsState()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
-    var searching by rememberSaveable { mutableStateOf(false) }
-    var query by rememberSaveable { mutableStateOf("") }
     var tag by rememberSaveable { mutableStateOf<String?>(null) }
     var tagMenu by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf(setOf<String>()) }
     var colorDialog by remember { mutableStateOf(false) }
+    val search = rememberSearchBarState()
+    val query = rememberTextFieldState()
 
-    val terms = query.split(Regex("\\s+")).filter { it.isNotEmpty() }
     val notes = library.sorted(all.values.filter { it.isActive }).filter { note ->
-        (terms.isEmpty() || note.matches(terms)) && (tag == null || note.tags().any { TagParser.key(it) == TagParser.key(tag!!) })
+        tag == null || note.tags().any { TagParser.key(it) == TagParser.key(tag!!) }
     }
+    val picked = selected.mapNotNull { all[it] }
+    fun plural(n: Int) = if (n == 1) "Note" else "$n notes"
 
     /** Saves a change made from here to each of `notes`, with Undo when there's a message. */
     fun change(notes: List<Note>, message: String?, changed: (Note) -> Note) {
@@ -91,74 +103,106 @@ fun HomeScreen(open: (String) -> Unit, archive: () -> Unit, settings: () -> Unit
             if (snackbar.showSnackbar(message, "Undo", duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) notes.forEach(library::save)
         }
     }
-    val picked = selected.mapNotNull { all[it] }
-    fun plural(n: Int) = if (n == 1) "Note" else "$n notes"
+
+    val inputField = @Composable {
+        SearchBarDefaults.InputField(
+            textFieldState = query, searchBarState = search, onSearch = {},
+            placeholder = { Text("Search all notes") },
+            leadingIcon = { Icon(Icons.Outlined.Search, null) },
+            trailingIcon = if (search.currentValue == SearchBarValue.Expanded) { {
+                IconButton({ if (query.text.isEmpty()) scope.launch { search.animateToCollapsed() } else query.clearText() }) { Icon(Icons.Filled.Close, "Clear") }
+            } } else null,
+        )
+    }
 
     Scaffold(
         topBar = {
             Column {
                 TopAppBar(
-                    title = { Text(tag?.let { "#$it" } ?: "Stickler") },
-                    actions = if (selected.isNotEmpty()) { { TextButton({ selected = emptySet() }) { Text("Cancel") } } } else { {
-                        IconButton({ searching = !searching; if (!searching) query = "" }) { Icon(if (searching) Icons.Filled.Close else Icons.Outlined.Search, "Search") }
-                        Box {
-                            IconButton({ tagMenu = true }) { Icon(Icons.Outlined.Tag, "Filter by tag") }
-                            TagMenu(tagMenu, { tagMenu = false }) { tag = it }
-                        }
-                        IconButton(archive) { Icon(Icons.Outlined.Archive, "Archive") }
-                        IconButton(settings) { Icon(Icons.Outlined.Settings, "Settings") }
-                    } },
+                    title = { Text("Stickler") },
+                    navigationIcon = { IconButton(openDrawer) { Icon(Icons.Filled.Menu, "Menu") } },
+                    actions = { if (selected.isNotEmpty()) TextButton({ selected = emptySet() }) { Text("Cancel") } },
                 )
-                if (searching) SearchField(query, { query = it })
+                SearchBar(search, inputField, Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp))
             }
         },
-        floatingActionButtonPosition = if (selected.isEmpty()) FabPosition.End else FabPosition.Center,
+        floatingActionButtonPosition = FabPosition.Center,
         floatingActionButton = {
-            if (selected.isNotEmpty()) Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer, shadowElevation = 6.dp) {
-                // shortcut: Material 3's HorizontalFloatingToolbar isn't public in 1.4; switch to it once the BOM gives us 1.5.
-                Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
-                    val allStarred = picked.all { it.starred }
-                    IconButton({ change(picked, null) { it.with("starred" to json(!allStarred)) } }) {
-                        Icon(if (allStarred) Icons.Outlined.StarBorder else Icons.Filled.Star, if (allStarred) "Unstar" else "Star")
-                    }
-                    IconButton({ colorDialog = true }) { Icon(Icons.Outlined.Palette, "Color") }
-                    IconButton({ change(picked, "${plural(picked.size)} archived") { it.archived() }; selected = emptySet() }) { Icon(Icons.Outlined.Archive, "Archive") }
-                    IconButton({ change(picked, "${plural(picked.size)} moved to the trash") { it.trashed() }; selected = emptySet() }) { Icon(Icons.Outlined.Delete, "Delete") }
+            if (selected.isNotEmpty()) HorizontalFloatingToolbar(expanded = true) {
+                val allStarred = picked.all { it.starred }
+                IconButton({ change(picked, null) { it.with("starred" to json(!allStarred)) } }) {
+                    Icon(if (allStarred) Icons.Outlined.StarBorder else Icons.Filled.Star, if (allStarred) "Unstar" else "Star")
                 }
-            } else FloatingActionButton({
-                scope.launch {
-                    val s = Prefs.settings(context).first()
-                    val note = Note.new(s.defaultColor, s.defaultFont, s.defaultFontSize)
-                    library.save(note)
-                    open(note.id)
+                IconButton({ colorDialog = true }) { Icon(Icons.Outlined.Palette, "Color") }
+                IconButton({ change(picked, "${plural(picked.size)} archived") { it.archived() }; selected = emptySet() }) { Icon(Icons.Outlined.Archive, "Archive") }
+                IconButton({ change(picked, "${plural(picked.size)} moved to the trash") { it.trashed() }; selected = emptySet() }) { Icon(Icons.Outlined.Delete, "Delete") }
+            } else HorizontalFloatingToolbar(
+                expanded = true,
+                floatingActionButton = {
+                    FloatingToolbarDefaults.VibrantFloatingActionButton({
+                        scope.launch {
+                            val s = Prefs.settings(context).first()
+                            val note = Note.new(s.defaultColor, s.defaultFont, s.defaultFontSize)
+                            library.save(note)
+                            open(note.id)
+                        }
+                    }) { Icon(Icons.Filled.Add, "New note") }
+                },
+            ) {
+                Box {
+                    IconToggleButton(tag != null, { tagMenu = true }) { Icon(Icons.Outlined.Tag, "Filter by tag") }
+                    TagMenu(tagMenu, { tagMenu = false }) { tag = it }
                 }
-            }) { Icon(Icons.Filled.Add, "New note") }
+            }
         },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
-        if (notes.isEmpty()) {
-            Box(Modifier.padding(padding).padding(32.dp)) {
-                Text(if (terms.isEmpty() && tag == null) "No notes yet. Tap + to write one." else "No notes match.",
-                    style = MaterialTheme.typography.bodyLarge)
-            }
-        }
+        val starred = notes.filter { it.starred }
+        val others = notes.filter { !it.starred }
         LazyVerticalStaggeredGrid(
             columns = StaggeredGridCells.Adaptive(168.dp),
-            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = padding.calculateTopPadding() + 4.dp, bottom = padding.calculateBottomPadding() + 88.dp),
+            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = padding.calculateTopPadding() + 4.dp, bottom = padding.calculateBottomPadding() + 104.dp),
             verticalItemSpacing = 12.dp,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
-            items(notes, key = { it.id }) { note ->
-                val swipe = rememberSwipeToDismissBoxState()
-                SwipeToDismissBox(swipe, backgroundContent = {}, gesturesEnabled = selected.isEmpty(), onDismiss = {
-                    // Swiping a card away archives it.
-                    if (it != SwipeToDismissBoxValue.Settled) change(listOf(note), "Note archived") { it.archived() }
-                }) {
-                    fun toggle() { selected = if (note.id in selected) selected - note.id else selected + note.id }
-                    NoteCard(note, note.id in selected, onClick = { if (selected.isEmpty()) open(note.id) else toggle() }, onLongClick = ::toggle)
+            tag?.let { t ->
+                item(span = StaggeredGridItemSpan.FullLine) {
+                    Box { InputChip(true, { tag = null }, label = { Text("#$t") }, trailingIcon = { Icon(Icons.Filled.Close, "Clear filter") }) }
                 }
             }
+            if (notes.isEmpty()) item(span = StaggeredGridItemSpan.FullLine) {
+                Text(if (tag == null) "No notes yet. Tap + to write one." else "No notes match.",
+                    style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(20.dp))
+            }
+            fun section(title: String, notes: List<Note>) {
+                if (notes.isEmpty()) return
+                // Headings only when there are starred notes to set apart.
+                if (starred.isNotEmpty()) item(span = StaggeredGridItemSpan.FullLine) {
+                    Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(start = 4.dp, top = 8.dp))
+                }
+                cards(notes, selected, { selected = it }, open) { note -> change(listOf(note), "Note archived") { it.archived() } }
+            }
+            section("Starred", starred)
+            section("Others", others)
+        }
+    }
+
+    // Search covers every note that isn't in the trash, archived ones included.
+    ExpandedFullScreenSearchBar(search, inputField) {
+        val terms = query.text.split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val found = if (terms.isEmpty()) emptyList() else library.sorted(all.values.filter { !it.isTrashed && it.matches(terms) })
+        LazyVerticalStaggeredGrid(
+            columns = StaggeredGridCells.Adaptive(168.dp),
+            contentPadding = PaddingValues(12.dp),
+            verticalItemSpacing = 12.dp,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (terms.isNotEmpty() && found.isEmpty()) item(span = StaggeredGridItemSpan.FullLine) {
+                Text("No notes match.", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(8.dp))
+            }
+            items(found, key = { it.id }) { note -> NoteCard(note, onClick = { open(note.id) }, onLongClick = {}) }
         }
     }
 
@@ -167,4 +211,18 @@ fun HomeScreen(open: (String) -> Unit, archive: () -> Unit, settings: () -> Unit
         title = { Text("Color") }, text = {
             ColorPicker(picked.map { it.color }.distinct().singleOrNull() ?: "") { c -> change(picked, null) { it.with("color" to json(c)) } }
         })
+}
+
+/** Note cards that open on a tap, start or extend a selection on a long press, and archive when swiped away (except while selecting). */
+@OptIn(ExperimentalMaterial3Api::class)
+private fun LazyStaggeredGridScope.cards(notes: List<Note>, selected: Set<String>, select: (Set<String>) -> Unit, open: (String) -> Unit, archive: (Note) -> Unit) {
+    items(notes, key = { it.id }) { note ->
+        val swipe = rememberSwipeToDismissBoxState()
+        SwipeToDismissBox(swipe, backgroundContent = {}, gesturesEnabled = selected.isEmpty(), onDismiss = {
+            if (it != SwipeToDismissBoxValue.Settled) archive(note)
+        }) {
+            fun toggle() = select(if (note.id in selected) selected - note.id else selected + note.id)
+            NoteCard(note, note.id in selected, onClick = { if (selected.isEmpty()) open(note.id) else toggle() }, onLongClick = ::toggle)
+        }
+    }
 }
