@@ -73,7 +73,8 @@ Changing the format means changing `NoteFormat.md` and the fixtures **in the sam
 
 Today each version is a branch (`v0.3`, `v0.3.1`, …), and `scripts/build.sh` finds the newest one that HEAD contains. With several apps, versions need a prefix:
 
-- New version branches are `macos/v0.4`, `android/v0.1`, and so on. The existing `v*` branches stay as they are, and count as macOS versions.
+- **All apps share one version line.** A release that ships on several platforms has the same number everywhere. A bug fix for one platform only bumps the third digit on that platform alone, so macOS can be on 0.5.1 while Android is on 0.5.0. A new app's first version is the next shared one, not 0.1.
+- New version branches are `macos/v0.5`, `android/v0.5`, and so on, one per app that ships that version. The existing `v*` branches stay as they are, and count as macOS versions.
 - In `apps/macos/scripts/build.sh`, change the lookup to search both patterns:
   `git for-each-ref --merged HEAD --format='%(refname:short)' 'refs/heads/v[0-9]*' 'refs/heads/macos/v[0-9]*' | sed 's|^macos/||; s/^v//' | …`
   Android's build reads `android/v*` in the same way, for `versionName`, and uses the commit count for `versionCode`.
