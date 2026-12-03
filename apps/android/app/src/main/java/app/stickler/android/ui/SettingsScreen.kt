@@ -1,5 +1,14 @@
 package app.stickler.android.ui
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import app.stickler.android.format.Macro
+
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -82,6 +91,15 @@ fun SettingsScreen(back: () -> Unit) {
                     modifier = Modifier.selectable(s.stampFormat == format, role = Role.RadioButton) { update { it.copy(stampFormat = format) } },
                 )
             }
+            item { Header("Widgets") }
+            item { Text("Other names to type a widget by, separated by commas or spaces.", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 16.dp)) }
+            for (macro in Macro.all) item(key = "alias-" + macro.name) {
+                var value by remember { mutableStateOf(s.widgetAliases[macro.name] ?: "") }
+                OutlinedTextField(value, { v -> value = v; update { it.copy(widgetAliases = it.widgetAliases + (macro.name to v)) } },
+                    label = { Text(":" + macro.name) }, placeholder = { Text("Aliases") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
+            }
+            item { Box(Modifier.padding(bottom = 32.dp)) }
         }
     }
 }

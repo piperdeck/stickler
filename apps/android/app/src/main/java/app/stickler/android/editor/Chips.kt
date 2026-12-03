@@ -20,6 +20,7 @@ import app.stickler.android.format.Links
 import app.stickler.android.format.Markdown
 import app.stickler.android.format.Note
 import app.stickler.android.format.Obj
+import app.stickler.android.format.WidgetEngine
 import app.stickler.android.format.array
 import app.stickler.android.format.double
 import app.stickler.android.format.int
@@ -61,6 +62,8 @@ class ObjectRenderer(private val density: Float, private val availableWidth: () 
     /** Numbered items' labels, by the location of their marker. */
     var numberLabels: Map<Int, String> = emptyMap()
     var noteTitle: (String) -> String? = { null }
+    /** What the widgets show and math's answers, worked out by the Styler after every change. */
+    var results = WidgetEngine.Results()
 
     private fun dp(v: Float) = v * density
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -71,15 +74,17 @@ class ObjectRenderer(private val density: Float, private val availableWidth: () 
     private fun chipText(o: Obj): String = when (o) {
         is Obj.Link -> Links.displayTitle(o.json.str("title") ?: "", o.json.str("url") ?: "") { t -> noteTitle(t.note) }
         is Obj.Stamp -> stampDisplay(parseDate(o.json.str("date")) ?: Instant.EPOCH, o.json.str("kind") ?: "now")
-        is Obj.Widget -> widgetLabel(o.json)
+        is Obj.Widget -> widgetLabel(o.json).first
         is Obj.Check -> if (o.json.str("kind") == "done") "Done" else o.json.str("text") ?: ""
         else -> ""
     }
 
-    private fun widgetLabel(w: JsonObject): String {
+    /** A widget chip's name, and what it shows (a sum's total, say), emphasized after it. */
+    private fun widgetLabel(w: JsonObject, start: Int = -1): Pair<String, String> {
         val kind = w.str("kind") ?: "?"
-        if (kind !in Note.WIDGET_KINDS) return "Unknown Widget: $kind"
+        if (kind !in Note.WIDGET_KINDS) return "Unknown Widget: $kind" to ""
         val arrow = markdown.widgetText(w).substringAfter(' ', "")
+        val value = results.values[start] ?: ""
         return when (kind) {
             "sum" -> "Sum"
             "count" -> "Count  " + (w.obj("count")?.let { c -> if (c.str("mode") == "regex") c.str("pattern")?.ifEmpty { "regex" } else c.str("mode") } ?: "words")
@@ -88,7 +93,17 @@ class ObjectRenderer(private val density: Float, private val availableWidth: () 
             "paste" -> "Paste"
             "toc" -> "Contents"
             else -> kind
-        } + if (arrow.isNotEmpty()) "  $arrow" else ""
+        } + (if (arrow.isNotEmpty()) "  $arrow" else "") to value
+    }
+
+    private val bold = TextPaint(Paint.ANTI_ALIAS_FLAG)
+
+    /** The extra width a widget's value takes in its chip. */
+    private fun valueWidth(o: Obj, start: Int): Float {
+        val value = (o as? Obj.Widget)?.let { widgetLabel(it.json, start).second } ?: ""
+        if (value.isEmpty()) return 0f
+        bold.set(label); bold.isFakeBoldText = true
+        return dp(8f) + bold.measureText(value)
     }
 
     private fun isBlock(o: Obj) = o is Obj.Image || o is Obj.Table || (o is Obj.Widget && o.json.str("kind") == "hr")
@@ -112,7 +127,7 @@ class ObjectRenderer(private val density: Float, private val availableWidth: () 
         }
         label.textSize = paint.textSize * 0.9f
         val iconWidth = if (icon(o) != null) dp(18f) + dp(6f) else 0f
-        return (dp(12f) * 2 + iconWidth + label.measureText(chipText(o))).toInt() + dp(4f).toInt()
+        return (dp(12f) * 2 + iconWidth + label.measureText(chipText(o)) + valueWidth(o, start)).toInt() + dp(4f).toInt()
     }
 
     /** The width and height of a block (an image, table or rule): always the whole line, so it can be aligned. */
@@ -139,17 +154,17 @@ class ObjectRenderer(private val density: Float, private val availableWidth: () 
             }
             o is Obj.Image -> drawImage(o.json, c, x, y - blockSize(o, paint).second.toFloat())
             o is Obj.Table -> drawTable(o.json, c, x, (y - table(o.json, paint).height).toFloat(), paint)
-            else -> drawChip(o, c, x, y, paint)
+            else -> drawChip(o, c, x, y, paint, start)
         }
     }
 
-    private fun drawChip(o: Obj, c: Canvas, x: Float, y: Int, paint: Paint) {
+    private fun drawChip(o: Obj, c: Canvas, x: Float, y: Int, paint: Paint, start: Int) {
         label.textSize = paint.textSize * 0.9f
         label.typeface = paint.typeface
         val text = chipText(o)
         val ic = icon(o)
         val iconWidth = if (ic != null) dp(18f) + dp(6f) else 0f
-        val w = dp(12f) * 2 + iconWidth + label.measureText(text)
+        val w = dp(12f) * 2 + iconWidth + label.measureText(text) + valueWidth(o, start)
         val rect = RectF(x + dp(2f), y + paint.ascent() - dp(3f), x + dp(2f) + w, y + paint.descent() + dp(3f))
         val r = dp(8f)
         val copy = o is Obj.Check && o.json.str("kind") == "copy"
@@ -168,10 +183,14 @@ class ObjectRenderer(private val density: Float, private val availableWidth: () 
             c.drawBitmap(ic, null, RectF(tx, top, tx + s, top + s), fill)
             tx += s + dp(6f)
         }
-        label.color = if (copy) colors.disabled else colors.onNote
-        label.isFakeBoldText = o is Obj.Widget
+        label.color = if (copy) colors.disabled else if (o is Obj.Widget) colors.muted else colors.onNote
         c.drawText(text, tx, y.toFloat(), label)
-        label.isFakeBoldText = false
+        // A widget's answer, in the note's own color and bold.
+        val value = (o as? Obj.Widget)?.let { widgetLabel(it.json, start).second } ?: ""
+        if (value.isNotEmpty()) {
+            bold.set(label); bold.isFakeBoldText = true; bold.color = colors.onNote
+            c.drawText(value, tx + label.measureText(text) + dp(8f), y.toFloat(), bold)
+        }
     }
 
     // Images: drawn at their maxWidth (points as dp) or the note's width, aligned, cropped and on their background.

@@ -108,6 +108,7 @@ import app.stickler.android.editor.EditorColors
 import app.stickler.android.editor.NoteContent
 import app.stickler.android.editor.NoteEditText
 import app.stickler.android.editor.ObjectSpan
+import app.stickler.android.format.Macro
 import app.stickler.android.format.Markdown
 import app.stickler.android.format.Marker
 import app.stickler.android.format.Note
@@ -143,6 +144,7 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
     var menu by remember { mutableStateOf(false) }
     var dialog by remember { mutableStateOf<String?>(null) }
     var editing by remember { mutableStateOf<ObjectSpan?>(null) }
+    var widgetOptions by remember { mutableStateOf<ObjectSpan?>(null) }
     val paper = Palette.note(current.color, dark)
     val ink = Palette.onNote(dark)
     val markdown = Markdown(settings.stampFormat, noteTitle = { t -> library.note(t.note)?.label })
@@ -215,7 +217,9 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
             if (target != null) { save(); if (library.note(target.note) != null) open(target.note) }
             else try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: ActivityNotFoundException) {}
         }
-        onObjectLongPress = { if (!readOnly) editing = it }
+        onObjectLongPress = { if (!readOnly) { if (it.obj is Obj.Widget && it.obj.json.str("kind") in listOf("sum", "count", "math", "paste")) widgetOptions = it else editing = it } }
+        onWidgetTap = { widgetOptions = it }
+        aliases = Macro.aliases(settings.widgetAliases)
         onPasteURL = { span -> fetch(editor, span, scope) }
     }
     LaunchedEffect(settings.spellCheck) { editor.setSpellCheck(settings.spellCheck) }
@@ -284,7 +288,7 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
         )
         AndroidView({ editor }, Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp))
         if (!readOnly) {
-            TagSuggestions(editor, selection)
+            Suggestions(editor, selection) { TagSuggestions(editor, selection) }
             Toolbar(editor, selection, linkDialog = { dialog = "link" }, image = {
                 imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
             })
@@ -317,6 +321,7 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
             confirmButton = { TextButton({ dialog = null; library.delete(current.id); back() }) { Text("Delete") } },
             dismissButton = { TextButton({ dialog = null }) { Text("Cancel") } })
     }
+    widgetOptions?.let { WidgetOptionsSheet(editor, it) { widgetOptions = null } }
     editing?.let { span ->
         val obj = span.obj
         if (obj is Obj.Link) LinkDialog(obj.json, { editing = null }, remove = { editor.remove(span) }) { url, title ->
@@ -362,7 +367,9 @@ private fun fetch(editor: NoteEditText, span: ObjectSpan, scope: kotlinx.corouti
 /** The formatting toolbar, docked above the keyboard. */
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun Toolbar(editor: NoteEditText, @Suppress("UNUSED_PARAMETER") selection: Int, linkDialog: () -> Unit, image: () -> Unit) {
+private fun Toolbar(editor: NoteEditText, selection: Int, linkDialog: () -> Unit, image: () -> Unit) {
+    // Compose only recomposes for parameters that are read: `selection` counts changes to the editor's selection.
+    if (selection < 0) return
     var colors by remember { mutableStateOf(false) }
     val dark = isSystemInDarkTheme()
     FlexibleBottomAppBar(horizontalArrangement = Arrangement.Start, contentPadding = PaddingValues(horizontal = 4.dp)) {
@@ -396,7 +403,8 @@ private fun Toolbar(editor: NoteEditText, @Suppress("UNUSED_PARAMETER") selectio
 
 /** The tags used in any note, offered while a `#tag` is typed. */
 @Composable
-private fun TagSuggestions(editor: NoteEditText, @Suppress("UNUSED_PARAMETER") selection: Int) {
+private fun TagSuggestions(editor: NoteEditText, selection: Int) {
+    if (selection < 0) return
     val text = editor.text ?: return
     val caret = editor.selectionStart
     if (caret < 1 || caret != editor.selectionEnd) return

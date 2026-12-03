@@ -16,6 +16,7 @@ import android.text.style.TabStopSpan
 import android.text.style.TypefaceSpan
 import android.graphics.Typeface
 import app.stickler.android.format.CodeParser
+import app.stickler.android.format.Folding
 import app.stickler.android.format.HeadingParser
 import app.stickler.android.format.LineParser
 import app.stickler.android.format.Marker
@@ -23,6 +24,8 @@ import app.stickler.android.format.NumberedLists
 import app.stickler.android.format.Obj
 import app.stickler.android.format.QuoteParser
 import app.stickler.android.format.TagParser
+import app.stickler.android.format.WidgetEngine
+import app.stickler.android.format.array
 import app.stickler.android.format.obj
 import app.stickler.android.format.paragraphs
 import app.stickler.android.format.str
@@ -128,6 +131,19 @@ class CheckBox(private val checked: Boolean, private val accent: Int, private va
     }
 }
 
+/** A math line's answer, drawn a space after its last character (its `=`), which takes the room along with it. */
+private class Answer(private val answer: String, private val color: Int) : ReplacementSpan(), Display {
+    private fun bold(p: Paint) = Paint(p).apply { isFakeBoldText = true; color = this@Answer.color }
+    override fun getSize(p: Paint, t: CharSequence?, s: Int, e: Int, fm: Paint.FontMetricsInt?): Int {
+        if (fm != null) p.getFontMetricsInt(fm)
+        return (p.measureText(t, s, e) + p.measureText(" ") + bold(p).measureText(answer)).toInt() + 1
+    }
+    override fun draw(c: Canvas, t: CharSequence?, s: Int, e: Int, x: Float, top: Int, y: Int, bottom: Int, p: Paint) {
+        c.drawText(t!!, s, e, x, y.toFloat(), p)
+        c.drawText(answer, x + p.measureText(t, s, e) + p.measureText(" "), y.toFloat(), bold(p))
+    }
+}
+
 /** A U+FFFC with nothing saved for it: a small placeholder box. */
 private class Placeholder(private val color: Int, private val density: Float) : ReplacementSpan(), Display {
     override fun getSize(p: Paint, t: CharSequence?, s: Int, e: Int, fm: Paint.FontMetricsInt?) = (density * 14).toInt()
@@ -175,6 +191,22 @@ object Styler {
             numberLabel(item.number, style, punctuation)
         }
 
+        // What the widgets show, and math's answers.
+        val widgets = objects.mapNotNull { o -> (o.obj as? Obj.Widget)?.json?.let { WidgetEngine.Widget.of(it, s.getSpanStart(o)) } }
+        val tables = objects.mapNotNull { o -> (o.obj as? Obj.Table)?.json?.let { s.getSpanStart(o) to cells(it) } }.toMap()
+        val isDone = { i: Int -> s.getSpans(i, i + 1, ObjectSpan::class.java).any { (it.obj as? Obj.Check)?.json?.str("kind") == "done" } }
+        val folded = Folding.merged(s.getSpans(0, s.length, PlaceMark::class.java).filter { it.key == "collapsed" }
+            .mapNotNull { Folding.hidden(text, s.getSpanStart(it), isDone) })
+        val results = WidgetEngine.evaluate(text, widgets, tables, folded)
+        // A chip whose value changed is measured and drawn again: Android only lays out and redraws text whose spans change.
+        val before = renderer.results.values
+        renderer.results = results
+        for (o in objects) {
+            val at = s.getSpanStart(o)
+            if (o.obj is Obj.Widget && before[at] != results.values[at]) { s.removeSpan(o); s.setSpan(o, at, at + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
+        }
+        for (a in results.answers) if (a.location in text.indices && text[a.location] != '\uFFFC') add(Answer(a.text, colors.accent), a.location, a.location + 1)
+
         val inCode = CodeParser.codeTest(text)
         for (block in CodeParser.fencedBlocks(text)) {
             add(CodePanel(colors.code, density * 8, block.location, block.end), block.location, block.end)
@@ -208,6 +240,10 @@ object Styler {
             add(QuoteBar(line.indent - run.base + 1, colors.accent, (density * 16).toInt(), density * 4), line.start, line.paragraphRange.end)
         }
     }
+
+    /** A table's cells' text, row by row. */
+    fun cells(table: kotlinx.serialization.json.JsonObject): List<List<String>> =
+        table.array("cells")?.map { row -> (row as? kotlinx.serialization.json.JsonArray)?.map { (it as? kotlinx.serialization.json.JsonPrimitive)?.content ?: "" } ?: emptyList() } ?: emptyList()
 
     /** NumlistFormat.label: the counter in its style, with its punctuation. */
     fun numberLabel(n: Int, style: String, punctuation: String): String {

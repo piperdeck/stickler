@@ -11,6 +11,11 @@ import app.stickler.android.format.Note
 import app.stickler.android.format.StampFormat
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 /** The app's settings, with the Mac's defaults (Settings.swift). */
 data class AppSettings(
@@ -20,6 +25,8 @@ data class AppSettings(
     val autoPairs: Boolean = true,
     val spellCheck: Boolean = true,
     val stampFormat: StampFormat = StampFormat.ISO,
+    /** Other names for each widget, as typed in Settings, by the name they stand for. */
+    val widgetAliases: Map<String, String> = emptyMap(),
 )
 
 private val Context.dataStore by preferencesDataStore("settings")
@@ -31,6 +38,11 @@ object Prefs {
     private val autoPairs = booleanPreferencesKey("autoPairs")
     private val spellCheck = booleanPreferencesKey("spellCheck")
     private val stampFormat = stringPreferencesKey("stampFormat")
+    private val widgetAliases = stringPreferencesKey("widgetAliases")
+
+    private fun aliases(text: String?): Map<String, String> = text?.let {
+        runCatching { Json.parseToJsonElement(it).jsonObject.mapValues { (_, v) -> v.jsonPrimitive.content } }.getOrNull()
+    } ?: emptyMap()
 
     fun settings(context: Context): Flow<AppSettings> = context.dataStore.data.map { p: Preferences ->
         val d = AppSettings()
@@ -41,6 +53,7 @@ object Prefs {
             autoPairs = p[autoPairs] ?: d.autoPairs,
             spellCheck = p[spellCheck] ?: d.spellCheck,
             stampFormat = p[stampFormat]?.let { runCatching { StampFormat.valueOf(it) }.getOrNull() } ?: d.stampFormat,
+            widgetAliases = aliases(p[widgetAliases]),
         )
     }
 
@@ -51,6 +64,7 @@ object Prefs {
                 p[color] ?: d.defaultColor, p[font] ?: d.defaultFont, p[size] ?: d.defaultFontSize,
                 p[autoPairs] ?: d.autoPairs, p[spellCheck] ?: d.spellCheck,
                 p[stampFormat]?.let { runCatching { StampFormat.valueOf(it) }.getOrNull() } ?: d.stampFormat,
+                aliases(p[widgetAliases]),
             )
             val new = change(now)
             p[color] = new.defaultColor
@@ -59,6 +73,7 @@ object Prefs {
             p[autoPairs] = new.autoPairs
             p[spellCheck] = new.spellCheck
             p[stampFormat] = new.stampFormat.name
+            p[widgetAliases] = JsonObject(new.widgetAliases.filterValues { it.isNotBlank() }.mapValues { JsonPrimitive(it.value) }).toString()
         }
     }
 }

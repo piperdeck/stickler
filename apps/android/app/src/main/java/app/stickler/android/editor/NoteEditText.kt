@@ -12,6 +12,13 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.widget.EditText
 import app.stickler.android.format.CodeParser
+import app.stickler.android.format.Completions
+import app.stickler.android.format.Macro
+import app.stickler.android.format.Span
+import app.stickler.android.format.WidgetText
+import app.stickler.android.format.isoDate
+import kotlinx.serialization.json.JsonArray
+import java.time.Instant
 import app.stickler.android.format.HeadingParser
 import app.stickler.android.format.LineParser
 import app.stickler.android.format.Marker
@@ -41,6 +48,12 @@ class NoteEditText(context: Context) : EditText(context) {
     var onSelection: (() -> Unit)? = null
     var onLinkTap: (String) -> Unit = {}
     var onObjectLongPress: (ObjectSpan) -> Unit = {}
+    /** A tap on a widget chip that has options (a sum, count, math or paste). */
+    var onWidgetTap: (ObjectSpan) -> Unit = {}
+    /** Aliases for widget names, from Settings. */
+    var aliases: Map<String, List<String>> = emptyMap()
+    /** What the widgets show and math's answers, as of the last change. */
+    val widgetResults get() = renderer.results
     var readOnly = false
         set(value) {
             field = value
@@ -242,6 +255,26 @@ class NoteEditText(context: Context) : EditText(context) {
         val ch = inserted[0]
         val p = LineParser.parse(e, paragraphRange(e, start))
         val inCode = CodeParser.codeTest(e)(p.start)
+        if (before == 0 && ch != '\n') {
+            // Typing right after a widget starts a new line first; typing right before one pushes it down a line.
+            if (start > 0 && isLineBlock(start - 1) && (start + 1 == e.length || e[start + 1] == '\n')) {
+                e.insert(start, "\n"); return
+            }
+            if (isLineBlock(start + 1) && (start == 0 || e[start - 1] == '\n')) {
+                e.insert(start + 1, "\n"); setSelection(start + 1); return
+            }
+        }
+        // A space right after a widget's whole name (`:sum `) makes the widget.
+        if (ch == ' ' && before == 0) {
+            val typedText = e.toString().removeRange(start, start + 1)
+            val c = Completions.macros(typedText, start, aliases)
+            val macro = c?.let { Completions.macroNamed(it.query, aliases) }
+            if (c != null && macro != null && macro in c.matches) {
+                e.delete(start, start + 1)
+                insertMacro(macro, c.range)
+                return
+            }
+        }
         when {
             // Typing an opener with something selected wraps it.
             before > 0 && ch in pairs && !inCode -> {
@@ -306,6 +339,57 @@ class NoteEditText(context: Context) : EditText(context) {
             }
             p.indent > 0 -> { e.insert(at + 1, tabs); setSelection(at + 1 + tabs.length) }
         }
+    }
+
+    // MARK: Widgets
+
+    /** Whether the character at `i` is a widget or a table, which keep to lines of their own. */
+    private fun isLineBlock(i: Int): Boolean {
+        val e = text ?: return false
+        if (i < 0 || i >= e.length || e[i] != '\uFFFC') return false
+        val o = e.getSpans(i, i + 1, ObjectSpan::class.java).firstOrNull()?.obj ?: return false
+        return o is Obj.Table || (o is Obj.Widget && o.json.str("kind") != "numlist")
+    }
+
+    /** Replaces `range` (what was typed) with what the macro makes: a widget on its own line, a numbered item, a table or a date stamp. */
+    fun insertMacro(macro: Macro, range: Span) = changing {
+        val e = text!!
+        when {
+            macro.isStamp -> {
+                e.replace(range.location, range.end, "\uFFFC")
+                e.setSpan(ObjectSpan(Obj.Stamp(JsonObject(mapOf("kind" to json(macro.name), "date" to json(isoDate(Instant.now())))))),
+                    range.location, range.location + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                if (range.location + 1 >= e.length || e[range.location + 1] != ' ') e.insert(range.location + 1, " ")
+                setSelection(range.location + 2)
+            }
+            macro.name == "numlist" -> {
+                val p = LineParser.parse(e, paragraphRange(e, range.location))
+                e.replace(p.contentStart, range.end, Marker.NUMBERED.text)
+                val widget = JsonObject(mapOf("kind" to json("numlist"), "direction" to json("down")))
+                e.setSpan(ObjectSpan(Obj.Widget(widget)), p.contentStart, p.contentStart + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                setSelection(p.contentStart + Marker.NUMBERED.length)
+            }
+            else -> {
+                val obj: Obj = if (macro.name == "table") Obj.Table(JsonObject(mapOf("cells" to JsonArray(listOf(JsonArray(listOf(json(""))))))))
+                    else Obj.Widget(JsonObject(mapOf("kind" to json(macro.name), "direction" to json(WidgetText.defaultDirection(macro.name)))))
+                e.replace(range.location, range.end, "\uFFFC")
+                // Formatting typed on the line doesn't go with the widget.
+                for (kind in listOf(BoldMark::class.java, ItalicMark::class.java, StrikeMark::class.java, HighlightMark::class.java)) remove(kind, range.location, range.location + 1)
+                e.setSpan(ObjectSpan(obj), range.location, range.location + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                val end = range.location + 1
+                // The caret goes on an empty line below it: the next one, if that's empty already.
+                val reuse = end < e.length && e[end] == '\n' && (end + 1 == e.length || e[end + 1] == '\n')
+                if (if (obj is Obj.Table) end >= e.length || e[end] != '\n' else !reuse) e.insert(end, "\n")
+                setSelection((range.location + 2).coerceAtMost(e.length))
+            }
+        }
+    }
+
+    /** Replaces a range with text and selects what's given: a math operation, or a variable's whole name. */
+    fun applyEdit(edit: Completions.Edit) = changing {
+        val e = text!!
+        e.replace(edit.range.location, edit.range.end, edit.text)
+        setSelection(edit.selection.location, edit.selection.end)
     }
 
     // MARK: Lines
@@ -456,6 +540,7 @@ class NoteEditText(context: Context) : EditText(context) {
             val span = objectAt(event.x, event.y)
             val obj = span?.obj
             if (obj is Obj.Link) { obj.json.str("url")?.let(onLinkTap); return true }
+            if (obj is Obj.Widget && !readOnly && obj.json.str("kind") in listOf("sum", "count", "math", "paste")) { onWidgetTap(span); return true }
         }
         return super.onTouchEvent(event)
     }
