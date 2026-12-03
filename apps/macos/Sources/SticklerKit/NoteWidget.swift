@@ -82,6 +82,9 @@ final class WidgetBlock: NSObject {
         return widget
     }
 
+    /// What its chip says it is: for a kind this version doesn't know, the name it was saved with.
+    var name: String { NoteWidget.name(of: kind, extras: extras) }
+
     func duplicate() -> WidgetBlock {
         let copy = WidgetBlock(kind: kind, direction: direction, count: count, math: math, paste: paste)
         copy.sum = sum
@@ -173,6 +176,9 @@ final class WidgetCell: NSTextAttachmentCell {
             s.append(NSAttributedString(string: "end", attributes: [
                 .font: NSFont.systemFont(ofSize: (font.pointSize * 0.75).rounded()), .foregroundColor: NSColor.tertiaryLabelColor,
             ]))
+        case .unknown:
+            s.append(NSAttributedString(string: "Unknown Widget: ", attributes: dim))
+            s.append(NSAttributedString(string: block.name, attributes: [.font: font, .foregroundColor: NSColor.labelColor]))
         }
         return s
     }
@@ -215,7 +221,8 @@ final class WidgetCell: NSTextAttachmentCell {
             return NSRect(x: 0, y: y, width: width, height: size.height)
         }
         let labelWidth = ceil(label(font).size().width)
-        let width = m.padX + leading(font) + labelWidth + m.gap + m.arrowSide + m.padX
+        let arrow = block.kind.hasDirection ? m.gap + m.arrowSide : 0
+        let width = m.padX + leading(font) + labelWidth + arrow + m.padX
         return NSRect(x: 0, y: y, width: min(width, max(40, lineWidth - 1)), height: height)
     }
 
@@ -435,7 +442,8 @@ extension NoteWidget {
         let parts = line.trimmingCharacters(in: .whitespaces).split(separator: " ", omittingEmptySubsequences: true)
         guard (1...2).contains(parts.count), parts[0].hasPrefix(":"),
               case let typed = String(parts[0].dropFirst()).lowercased(),
-              let kind = Kind(rawValue: typed == "wc" ? "count" : typed) ?? Settings.shared.widgetName(forAlias: typed).flatMap(Kind.init(rawValue:))
+              let kind = Kind(rawValue: typed == "wc" ? "count" : typed) ?? Settings.shared.widgetName(forAlias: typed).flatMap(Kind.init(rawValue:)),
+              kind != .unknown
         else { return nil }
         guard parts.count == 2 else { return (kind, kind.defaultDirection) }
         switch parts[1].lowercased() {

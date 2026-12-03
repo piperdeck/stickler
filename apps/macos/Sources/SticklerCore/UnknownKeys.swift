@@ -52,8 +52,13 @@ public struct UnknownKeys: Hashable {
 
     /// Every key of the object being decoded that isn't in `known`.
     public init<Key: CodingKey & CaseIterable>(from decoder: Decoder, known: Key.Type, alsoKnown: [String] = []) throws {
+        try self.init(from: decoder, known: Key.allCases.map(\.stringValue) + alsoKnown)
+    }
+
+    /// Every key of the object being decoded that isn't in `known`.
+    public init(from decoder: Decoder, known: [String]) throws {
         let c = try decoder.container(keyedBy: AnyKey.self)
-        let skip = Set(Key.allCases.map(\.stringValue) + alsoKnown)
+        let skip = Set(known)
         for key in c.allKeys where !skip.contains(key.stringValue) {
             values[key.stringValue] = try c.decode(JSONValue.self, forKey: key)
         }

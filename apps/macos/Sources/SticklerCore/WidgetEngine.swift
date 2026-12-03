@@ -162,7 +162,7 @@ public enum WidgetEngine {
             case .count:
                 // A regex that doesn't compile counts nothing.
                 results.values[widget.location] = count(s, range, options: widget.count, tables: tables, folded: folded).map(Numbers.grouped) ?? "?"
-            case .math, .end, .hr, .paste, .numlist, .toc:
+            case .math, .end, .hr, .paste, .numlist, .toc, .unknown:
                 break
             }
         }

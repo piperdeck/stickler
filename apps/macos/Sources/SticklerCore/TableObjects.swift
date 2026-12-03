@@ -86,7 +86,8 @@ extension TableContent {
             }
         }
         links = normalized(links)
-        widgets = normalized(widgets) { Self.cellWidgetKinds.contains($0.kind) }
+        // Widgets of a kind this version doesn't know stay where they were saved, too.
+        widgets = normalized(widgets) { Self.cellWidgetKinds.contains($0.kind) || $0.kind == .unknown }
         stamps = normalized(stamps)
     }
 

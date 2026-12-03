@@ -15,7 +15,7 @@ extension TableContent {
     public mutating func setText(_ s: NSAttributedString, row: Int, column: Int) {
         setText(s.string, formatting: CellFormatting(of: s), row: row, column: column)
         links[row][column] = NoteDocument.links(in: s)
-        widgets[row][column] = NoteDocument.widgets(in: s).filter { Self.cellWidgetKinds.contains($0.kind) }
+        widgets[row][column] = NoteDocument.widgets(in: s).filter { Self.cellWidgetKinds.contains($0.kind) || $0.kind == .unknown }
         stamps[row][column] = NoteDocument.stamps(in: s)
     }
 

@@ -22,6 +22,13 @@ public struct NoteWidget: Codable, Equatable {
         case numlist
         /// A table of contents: the note's headings, each a link to its heading.
         case toc
+        /// A kind this version doesn't know, written by a newer Stickler or another app. It's
+        /// shown as a plain chip and saved back as it was; its own name is in the widget's
+        /// `extras`, with everything else about it.
+        case unknown
+
+        /// Every kind that can be typed or picked: all but `unknown`.
+        public static var allCases: [Kind] { [.sum, .count, .math, .end, .hr, .paste, .numlist, .toc] }
 
         /// What the widget is typed as, after the colon.
         public var name: String { rawValue }
@@ -37,20 +44,18 @@ public struct NoteWidget: Codable, Equatable {
             case .paste: return "Writes out what you copy"
             case .numlist: return "An item in a numbered list"
             case .toc: return "A table of contents of the headings"
+            case .unknown: return "A widget from a newer Stickler"
             }
         }
 
         public init(from decoder: Decoder) throws {
             let raw = try decoder.singleValueContainer().decode(String.self)
             // A count was `:wc` before it could count more than words.
-            guard let kind = Kind(rawValue: raw == "wc" ? "count" : raw) else {
-                throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "No widget \(raw)"))
-            }
-            self = kind
+            self = Kind.allCases.first { $0.rawValue == (raw == "wc" ? "count" : raw) } ?? .unknown
         }
 
         /// Whether it looks up or down the note.
-        public var hasDirection: Bool { ![.end, .hr, .numlist, .toc].contains(self) }
+        public var hasDirection: Bool { ![.end, .hr, .numlist, .toc, .unknown].contains(self) }
 
         /// Which way it looks when first typed: both ways, except a `:paste`, which writes downwards.
         public var defaultDirection: Direction { hasDirection && self != .paste ? .both : .down }
@@ -355,6 +360,12 @@ public struct NoteWidget: Codable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         location = try c.decode(Int.self, forKey: .location)
         kind = try c.decode(Kind.self, forKey: .kind)
+        // A kind this version doesn't know keeps everything but where it is, as it was.
+        guard kind != .unknown else {
+            direction = .down
+            extras = try UnknownKeys(from: decoder, known: [CodingKeys.location.stringValue])
+            return
+        }
         direction = try c.decode(Direction.self, forKey: .direction)
         count = try c.decodeIfPresent(CountOptions.self, forKey: .count)
         math = try c.decodeIfPresent(MathOptions.self, forKey: .math)
@@ -367,6 +378,7 @@ public struct NoteWidget: Codable, Equatable {
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(location, forKey: .location)
+        guard kind != .unknown else { return try extras.encode(to: encoder) }
         try c.encode(kind, forKey: .kind)
         try c.encode(direction, forKey: .direction)
         try c.encodeIfPresent(count, forKey: .count)
@@ -389,10 +401,21 @@ public struct NoteWidget: Codable, Equatable {
         self.numlist = numlist
     }
 
+    /// The name an `unknown` widget was saved with (its kind's name otherwise).
+    public var name: String { Self.name(of: kind, extras: extras) }
+
+    /// The name of a widget of `kind` with `extras`: for an `unknown` one, the name it was saved with.
+    public static func name(of kind: Kind, extras: UnknownKeys) -> String {
+        guard kind == .unknown else { return kind.name }
+        if case .string(let name) = extras.values["kind"] { return name }
+        return "?"
+    }
+
     /// The widget as text, for other apps: `:sum`, or `:sum ↑` when it looks only up. A rule is
     /// Markdown's `---`.
     public var text: String {
         if kind == .hr { return "---" }
+        if kind == .unknown { return ":" + name }
         return ":" + kind.name + (kind.hasDirection && direction != kind.defaultDirection ? " " + direction.arrow : "")
     }
 

@@ -91,6 +91,35 @@ enum FormatConformanceTests {
         expect(table.content.allImages.first?.crop?.extras.values["unit"] == .string("fraction"))
     }
 
+    /// A widget of a kind this version doesn't know shows as "Unknown Widget: <its name>", is
+    /// saved back exactly as it was after the note is edited, and can still be deleted.
+    static func unknownWidgetsAreKept() throws {
+        let url = directory.appendingPathComponent("unknown-widget.json")
+        let note = try NoteStore.decoder.decode(Note.self, from: Data(contentsOf: url))
+        expect(note.widgets.map(\.kind) == [.sum, .unknown])
+        let e = Editor()
+        e.view.setContent(NoteDocument.attributedString(note))
+        let graphAt = note.widgets[1].location
+        let chip = try require(e.view.textStorage?.attribute(.attachment, at: graphAt, effectiveRange: nil) as? WidgetAttachment)
+        expect(WidgetCell(block: chip.block).label(.systemFont(ofSize: 14)).string == "Unknown Widget: graph")
+        // Edited, the note saves the widget (and the one in the table) back as it was.
+        e.select((e.text as NSString).length)
+        e.type("!")
+        var edited = note
+        edited.takeContent(from: e.view)
+        expect(edited.text.hasSuffix("after!"))
+        let saved = String(decoding: try NoteStore.encoder.encode(edited), as: UTF8.self)
+        let original = try String(contentsOf: url, encoding: .utf8)
+        expect(saved == original.replacingOccurrences(of: "after\",", with: "after!\","))
+        // Deleted like any other chip.
+        e.select(graphAt, 1)
+        e.event { e.view.delete(nil) }
+        edited.takeContent(from: e.view)
+        expect(edited.widgets.map(\.kind) == [.sum])
+        // It can't be typed: `:unknown` is just text.
+        expect(NoteWidget.parse(":unknown") == nil)
+    }
+
     /// `swift run SticklerChecks fixtures`: writes what the Mac saves each fixture as (to
     /// `<name>.json`, or `<name>.saved.json` where there is one) and its Markdown export.
     /// Review the diff: a change to a `.json` means the Mac didn't keep something.
@@ -109,4 +138,5 @@ enum FormatConformanceTests {
 let conformanceChecks: [(String, () throws -> Void)] = [
     ("FormatConformanceTests.everyFixtureLoadsSavesAndExports", { try FormatConformanceTests.everyFixtureLoadsSavesAndExports() }),
     ("FormatConformanceTests.unknownKeysSurviveEditing", { try FormatConformanceTests.unknownKeysSurviveEditing() }),
+    ("FormatConformanceTests.unknownWidgetsAreKept", { try FormatConformanceTests.unknownWidgetsAreKept() }),
 ]
