@@ -64,10 +64,12 @@ private class CodePanel(private val color: Int, private val radius: Float, priva
         val r = RectF(left.toFloat(), top.toFloat(), right.toFloat(), bottom.toFloat())
         val first = start <= blockStart
         val last = end >= blockEnd
-        c.drawRoundRect(r, radius, radius, p)
-        // Square off the corners that join the lines above and below.
-        if (!first) c.drawRect(r.left, r.top, r.right, r.top + radius, p)
-        if (!last) c.drawRect(r.left, r.bottom - radius, r.right, r.bottom, p)
+        // One shape per line (the color is translucent, so nothing may overlap), rounded only at the block's ends.
+        val top = if (first) radius else 0f
+        val bottom = if (last) radius else 0f
+        c.drawPath(android.graphics.Path().apply {
+            addRoundRect(r, floatArrayOf(top, top, top, top, bottom, bottom, bottom, bottom), android.graphics.Path.Direction.CW)
+        }, p)
         p.color = old
     }
 }
@@ -164,12 +166,13 @@ object Styler {
                 "end" -> ends += at
             }
         }
-        renderer.numberLabels = NumberedLists.numbers(text, items, ends).mapValues { (at, n) ->
-            // Missing format: the Mac's default for the item's indentation (NumlistFormat.levelDefaults).
-            val levels = listOf("numbers", "lowerLetters", "lowerRoman")
-            val (style, punctuation) = formats[at]?.takeIf { s.getSpans(at, at + 1, ObjectSpan::class.java).any { (it.obj as? Obj.Widget)?.json?.obj("numlist")?.obj("format") != null } }
-                ?: (levels[LineParser.parse(text, at).indent % 3] to "period")
-            numberLabel(n, style, punctuation)
+        // Each item looks like the first of its succession: its own format, or the default for its indentation.
+        val levels = listOf("numbers", "lowerLetters", "lowerRoman")
+        val explicit = objects.filter { (it.obj as? Obj.Widget)?.json?.obj("numlist")?.obj("format") != null }.map { s.getSpanStart(it) }.toSet()
+        renderer.numberLabels = NumberedLists.evaluate(text, items, ends).mapValues { (_, item) ->
+            val (style, punctuation) = formats[item.head]?.takeIf { item.head in explicit }
+                ?: (levels[LineParser.parse(text, item.head).indent % 3] to "period")
+            numberLabel(item.number, style, punctuation)
         }
 
         val inCode = CodeParser.codeTest(text)

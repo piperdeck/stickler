@@ -21,7 +21,8 @@ class EditorTest {
 
     private fun editor(note: Note) = NoteEditText(context).also { Library.init(context); it.load(note) }
 
-    private fun type(e: NoteEditText, text: String) = InstrumentationRegistry.getInstrumentation().runOnMainSync {
+    /** Types `text` at the caret, a character at a time. Call on the main thread. */
+    private fun type(e: NoteEditText, text: String) {
         for (ch in text) { val at = e.selectionStart; e.text!!.replace(at, e.selectionEnd, ch.toString()) }
     }
 

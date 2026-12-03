@@ -37,7 +37,8 @@ class NoteEditText(context: Context) : EditText(context) {
     /** The highlight color the toolbar's highlighter uses. */
     var highlight = "yellow"
     var onChanged: () -> Unit = {}
-    var onSelection: () -> Unit = {}
+    /** Nullable: EditText reports selection changes from its own constructor, before this is set. */
+    var onSelection: (() -> Unit)? = null
     var onLinkTap: (String) -> Unit = {}
     var onObjectLongPress: (ObjectSpan) -> Unit = {}
     var readOnly = false
@@ -117,7 +118,7 @@ class NoteEditText(context: Context) : EditText(context) {
     override fun onSelectionChanged(selStart: Int, selEnd: Int) {
         super.onSelectionChanged(selStart, selEnd)
         if (selStart != pendingAt) pending = null
-        onSelection()
+        onSelection?.invoke()
     }
 
     // MARK: Formatting
@@ -196,7 +197,7 @@ class NoteEditText(context: Context) : EditText(context) {
                 else -> f.copy(highlight = if (f.highlight == highlight) null else highlight)
             }
             pendingAt = start
-            onSelection()
+            onSelection?.invoke()
             return
         }
         changing {

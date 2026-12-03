@@ -190,13 +190,16 @@ object Headings {
 }
 
 object NumberedLists {
-    /** Each numbered item's number, by the location of its marker. See NumberedLists.evaluate on the Mac. */
-    fun numbers(s: CharSequence, items: Map<Int, String>, ends: List<Int>): Map<Int, Int> {
+    /** A numbered item's number, and the location of the first item of its succession, whose look it shares. */
+    data class Item(val number: Int, val head: Int)
+
+    /** Each numbered item, by the location of its marker. See NumberedLists.evaluate on the Mac. */
+    fun evaluate(s: CharSequence, items: Map<Int, String>, ends: List<Int>): Map<Int, Item> {
         if (items.isEmpty()) return emptyMap()
         val endLines = ends.filter { it in 0 until s.length }.map { paragraphRange(s, it).location }.toSet()
-        val results = HashMap<Int, Int>()
-        var open = HashMap<Int, Int>()
-        var last = HashMap<Int, Int>()
+        val results = HashMap<Int, Item>()
+        var open = HashMap<Int, Item>()
+        var last = HashMap<Int, Item>()
         for (para in paragraphs(s)) {
             if (para.location in endLines) { open = HashMap(); last = HashMap(); continue }
             val prefix = LineParser.parse(s, para)
@@ -207,14 +210,16 @@ object NumberedLists {
                 continue
             }
             val previous = when (start) { "resume" -> last[indent]; "restart" -> null; else -> open[indent] }
-            val number = (previous ?: 0) + 1
-            results[prefix.markerLocation] = number
+            val item = Item((previous?.number ?: 0) + 1, previous?.head ?: prefix.markerLocation)
+            results[prefix.markerLocation] = item
             open = HashMap(open.filterKeys { it < indent })
-            open[indent] = number
-            last[indent] = number
+            open[indent] = item
+            last[indent] = item
         }
         return results
     }
+
+    fun numbers(s: CharSequence, items: Map<Int, String>, ends: List<Int>): Map<Int, Int> = evaluate(s, items, ends).mapValues { it.value.number }
 }
 
 /** The Mac's Markdown export (NoteDocument.markdown), ported. */

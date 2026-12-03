@@ -6,7 +6,7 @@ Run everything from this folder (`apps/android`).
 
 - **Build, install and relaunch:** `scripts/build.sh` (needs a connected device or a running emulator).
 - **Unit tests:** `./gradlew :app:testDebugUnitTest`. They check every note in `../../format/fixtures/notes` loads, saves back byte for byte, and exports the same Markdown as the Mac.
-- **Editor tests, on a device or emulator:** `./gradlew :app:connectedDebugAndroidTest`.
+- **Editor tests, on a device or emulator:** `./gradlew :app:connectedDebugAndroidTest`. They uninstall the app when they finish (and its notes with it), so run `scripts/build.sh` afterwards.
 
 Gradle needs a JDK from 17 to 25. `scripts/build.sh` uses Android Studio's own when `JAVA_HOME` isn't set; otherwise run `export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"` first.
 

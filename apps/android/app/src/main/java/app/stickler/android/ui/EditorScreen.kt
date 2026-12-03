@@ -83,6 +83,7 @@ import app.stickler.android.Library
 import app.stickler.android.LinkFetcher
 import app.stickler.android.Prefs
 import app.stickler.android.editor.EditorColors
+import app.stickler.android.editor.NoteContent
 import app.stickler.android.editor.NoteEditText
 import app.stickler.android.editor.ObjectSpan
 import app.stickler.android.format.Markdown
@@ -135,7 +136,10 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
     /** Takes the editor's text into the note and saves it, if anything changed. */
     fun save(change: (Note) -> Note = { it }) {
         val base = note ?: return
-        val edited = change(if (readOnly) base else editor.content(base))
+        // The keyboard re-sends text it hasn't changed, and the editor writes ranges in its own order: the
+        // note only changes when what the editor holds differs from the note as the editor would write it.
+        val fromEditor = if (readOnly) base else editor.content(base)
+        val edited = change(if (fromEditor == NoteContent.note(base, NoteContent.editable(base) { 0 })) base else fromEditor)
         if (edited == base) return
         note = edited.with("modifiedAt" to json(isoDate(Instant.now())))
         library.save(note!!)
