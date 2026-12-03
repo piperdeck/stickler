@@ -59,6 +59,7 @@ The Mac writes pretty-printed JSON with sorted keys. Android should do the same,
 | `fontSize` | number | Points. The default is 14 |
 | `frame` | `[[x, y], [width, height]]` | The Mac's window frame. **Android never changes it but always keeps it** |
 | `pinned` | bool | |
+| `starred` | bool | Written only when `true`. Only open notes are starred: archiving a note unstars it, as on the Mac |
 | `collapsedToBar` | bool | Mac only. Keep it |
 | `color` | string | `yellow coral peach mint sage fog storm dusk blossom clay chalk` |
 | `font` | string | `sans serif mono` |
@@ -100,9 +101,9 @@ Create `format/fixtures/notes/` with hand-written synthetic note files that cove
 
 ## Screens
 
-**All Notes (home).** A staggered grid of the open (not archived) notes, each a Material card in its note color showing its title and the start of its text, with its first image if it has one. Most recently modified first. Pinned notes (see "Pinned notes and bubbles") show a small pin icon. A floating action button makes a new note in the default color, which opens straight away in the editor. Long-press a card for: Pin/Unpin, Color, Archive, Delete. Swipe a card away to archive it, with an Undo snackbar. The top bar has search (as the archive's search works, including `#tag` terms), a tag filter, Archive and Settings.
+**All Notes (home).** A staggered grid of the open (not archived) notes, each a Material card in its note color showing its title and the start of its text, with its first image if it has one. Starred notes come first, then the rest; each group most recently modified first, as in the Mac's All Notes. Starred cards show a filled star, and pinned notes (see "Pinned notes and bubbles") show a small pin icon. A floating action button makes a new note in the default color, which opens straight away in the editor. Long-press a card for: Star/Unstar, Pin/Unpin, Color, Archive, Delete. Swipe a card away to archive it, with an Undo snackbar. The top bar has search (as the archive's search works, including `#tag` terms), a tag filter, Archive and Settings.
 
-**Editor.** The note fills the screen in its color, in the note's font and size. The top app bar shows ← (back, which saves), the title (tap to set a custom title), the highlighter, and ⋮ (Color, Font, Text size, Pin, Collapse all and Expand all, Export as Markdown, Share, Archive, Delete). A formatting toolbar sits above the keyboard: Bold, Italic, Highlight (long-press for its color), Code, Heading (cycles H1, H2, H3, body), Bullet, Checklist, Quote, Outdent, Indent, Link, Image, and `:` (the widget list). Notes save themselves, debounced (about 500 ms after the last change), and on leaving the screen or going to the background. There's no save button.
+**Editor.** The note fills the screen in its color, in the note's font and size. The top app bar shows ← (back, which saves), the title (tap to set a custom title), the highlighter, and ⋮ (Color, Font, Text size, Star, Pin, Collapse all and Expand all, Export as Markdown, Share, Archive, Delete). A formatting toolbar sits above the keyboard: Bold, Italic, Highlight (long-press for its color), Code, Heading (cycles H1, H2, H3, body), Bullet, Checklist, Quote, Outdent, Indent, Link, Image, and `:` (the widget list). Notes save themselves, debounced (about 500 ms after the last change), and on leaving the screen or going to the background. There's no save button.
 
 **Archive.** Closed notes, newest first, with search and the tag filter. Tap to read one, and Restore to put it back among the open notes. Delete permanently, with a confirmation, from a long-press or the reader's menu. Multi-select to export or delete several.
 
