@@ -2,20 +2,39 @@ import * as A from "@automerge/automerge"
 import { cbor, Repo, type DocumentId, type PeerId } from "@automerge/automerge-repo"
 import { WebSocketServerAdapter } from "@automerge/automerge-repo-network-websocket"
 import type { WebSocket, WebSocketServer } from "ws"
+import { randomUUID } from "node:crypto"
 import type { Device } from "./store.ts"
 
 /**
- * `/api/ws`: automerge-repo's sync protocol. The socket arrives already signed in (its device is on it);
- * each `join` binds the peer ID it names to that device, and every message after that is checked by
- * `access` (in the repo's share config) against the device's user.
+ * `/api/ws`: automerge-repo's sync protocol. The socket arrives already signed in (its device is on it).
+ *
+ * Each connection is a new peer, both ways: the repo here knows the client as `<its peer ID>~<n>`, and
+ * the client knows the server as `<server's peer ID>~<n>`, and neither side's storage ID is passed on. So
+ * both sides start every connection with a fresh sync state. automerge-repo (on both sides) keeps sync
+ * state per peer, and after a connection drops, a sync state that counts messages sent into the dead
+ * socket as delivered never sends them again: a device that reconnected then stops receiving, or sending
+ * (spikes/automerge/simulate.sh, "drop").
  */
 export type SyncSocket = WebSocket & { device?: Device }
 
 export type Permission = "none" | "read" | "write"
 
+type Connection = {
+  socket: SyncSocket
+  device: Device
+  /** The client's own peer ID. */
+  peer: string
+  /** The client, as the repo here knows it. */
+  id: string
+  /** The server, as the client knows it. */
+  alias: string
+}
+
 export class SyncAdapter extends WebSocketServerAdapter {
-  /** Each peer ID's device, bound at its `join`. */
-  readonly peers = new Map<string, Device>()
+  /** Each open connection, by the peer ID the repo knows it by. */
+  readonly connections = new Map<string, Connection>()
+  private bySocket = new WeakMap<object, Connection>()
+  private count = 0
 
   private permission: (device: Device, docId: string) => Permission
   constructor(server: WebSocketServer, permission: (device: Device, docId: string) => Permission) {
@@ -33,39 +52,48 @@ export class SyncAdapter extends WebSocketServerAdapter {
     }
     if (!device || typeof message?.senderId !== "string") return socket.close()
     if (message.type === "join") {
-      // A peer ID belongs to the device that first joined with it; nobody else can take it over.
-      const holder = this.peers.get(message.senderId)
-      if (holder && holder.id !== device.id) return socket.close(4003, "peer ID in use")
-      this.peers.set(message.senderId, device)
-      // Released when its socket closes, unless a newer socket of the same device holds it by then.
-      socket.once("close", () => {
-        const current = (this.sockets as Record<string, WebSocket>)[message.senderId]
-        if (!current || current === socket) this.peers.delete(message.senderId)
-      })
-      return super.receiveMessage(bytes, socket as any)
+      if (this.bySocket.has(socket)) return socket.close(4003, "already joined")
+      // A peer ID belongs to one device at a time; nobody else can take it over.
+      for (const c of this.connections.values()) {
+        if (c.peer === message.senderId && c.device.id !== device.id) return socket.close(4003, "peer ID in use")
+      }
+      const n = ++this.count
+      const conn: Connection = { socket, device, peer: message.senderId, id: `${message.senderId}~${n}`, alias: `${this.peerId}~${n}` }
+      this.connections.set(conn.id, conn)
+      this.bySocket.set(socket, conn)
+      socket.once("close", () => this.connections.delete(conn.id))
+      return super.receiveMessage(cbor.encode({ ...message, senderId: conn.id, peerMetadata: ephemeral(message.peerMetadata) }), socket as any)
     }
-    if (this.peers.get(message.senderId)?.id !== device.id) return socket.close(4003, "unknown peer")
+    const conn = this.bySocket.get(socket)
+    if (!conn || message.senderId !== conn.peer) return socket.close(4003, "unknown peer")
     // Presence goes over /api/live; the repo's other gossip isn't used.
     if (!["request", "sync", "doc-unavailable"].includes(message.type)) return
     if (message.type !== "doc-unavailable" && message.data && this.permission(device, message.documentId) === "read") {
       // A viewer's changes are never applied: the rest of the message (heads, needs) still syncs.
       const sync = A.decodeSyncMessage(message.data)
-      if (sync.changes.length) {
-        message.data = A.encodeSyncMessage({ ...sync, changes: [] })
-        return super.receiveMessage(cbor.encode(message), socket as any)
-      }
+      if (sync.changes.length) message.data = A.encodeSyncMessage({ ...sync, changes: [] })
     }
-    super.receiveMessage(bytes, socket as any)
+    super.receiveMessage(cbor.encode({ ...message, senderId: conn.id, targetId: this.peerId }), socket as any)
+  }
+
+  override send(message: any) {
+    const conn = this.connections.get(message.targetId)
+    if (!conn || conn.socket.readyState !== conn.socket.OPEN) return
+    const out = { ...message, senderId: conn.alias, targetId: conn.peer }
+    if (out.type === "peer") out.peerMetadata = ephemeral(out.peerMetadata)
+    conn.socket.send(cbor.encode(out))
   }
 
   /** Closes every sync socket of a device (signed out, locked or deleted). */
   disconnectDevice(deviceId: string) {
-    for (const [peer, device] of this.peers) {
-      if (device.id !== deviceId) continue
-      ;(this.sockets as Record<string, WebSocket>)[peer]?.close(4001, "signed out")
-      this.peers.delete(peer)
-    }
+    for (const c of this.connections.values()) if (c.device.id === deviceId) c.socket.close(4001, "signed out")
   }
+}
+
+/** Peer metadata without a storage ID, so neither side keeps or reloads a sync state for the other. */
+function ephemeral(metadata: any) {
+  const { storageId: _, ...rest } = metadata ?? {}
+  return { ...rest, isEphemeral: true }
 }
 
 export type SyncHooks = {
@@ -78,11 +106,13 @@ export function createRepo(wss: WebSocketServer, storage: any, hooks: SyncHooks,
   const repo = new Repo({
     network: [adapter],
     storage,
-    peerId: "stickler-server" as PeerId,
+    peerId: `stickler-server-${randomUUID()}` as PeerId,
     shareConfig: {
       announce: async () => false,
       access: async (peer, docId) => {
-        const device = adapter.peers.get(peer)
+        // shortcut: the repo remembers each connection that asked for a document for as long as it runs
+        // (CollectionSynchronizer's hasRequested); a few IDs per reconnection. A restart clears them.
+        const device = adapter.connections.get(peer)?.device
         return !!device && !!docId && hooks.permission(device, docId) !== "none"
       },
     },

@@ -25,7 +25,7 @@ export function newPersonalDocument(): Uint8Array {
 /** A plain JSON value from a document value (Automerge's strings, texts, lists and maps). */
 export function plain(v: any): Json {
   if (v === null || v === undefined) return null
-  if (v instanceof A.ImmutableString) return v.val
+  if (A.isImmutableString(v)) return v.val // not instanceof: that fails if the module is loaded twice
   if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") return v
   if (Array.isArray(v)) return v.map(plain)
   if (v instanceof Uint8Array) return null

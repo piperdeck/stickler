@@ -154,6 +154,8 @@ A WebSocket speaking `automerge-repo`'s protocol, for the shared documents and p
 - a personal document: only its own person's devices;
 - anything else: `doc-unavailable`.
 
+Each connection is a new peer, both ways: the server answers a `join` with a peer ID of its own for that connection, and neither side's storage ID is passed on. So a device starts every connection with a fresh sync state, and must not keep one from an earlier connection: one that counted changes sent into a connection that had died as delivered would never send them again.
+
 The server announces nothing: a device asks for what `GET /api/notes` lists. Ephemeral messages aren't relayed (presence is on `/api/live`). Signing a device out closes its sockets with 4001.
 
 ### `/api/live`: presence and notices
