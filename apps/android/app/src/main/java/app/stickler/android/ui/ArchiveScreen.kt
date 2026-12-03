@@ -48,6 +48,7 @@ import app.stickler.android.format.Markdown
 import app.stickler.android.format.TagParser
 import app.stickler.android.format.matches
 import app.stickler.android.format.tags
+import app.stickler.android.format.label
 import app.stickler.android.format.title
 
 /** Archived notes, newest first, and the trash. Tap to read; long-press to select several. */
@@ -76,7 +77,7 @@ fun ArchiveScreen(open: (String) -> Unit, back: () -> Unit) {
         val markdown = Markdown(settings.stampFormat)
         for (id in selected) {
             val note = all[id] ?: continue
-            val file = folder.createFile("text/markdown", note.title.ifEmpty { "Note" }.take(60).replace('/', '-') + ".md") ?: continue
+            val file = folder.createFile("text/markdown", note.label.ifEmpty { "Note" }.take(60).replace('/', '-') + ".md") ?: continue
             context.contentResolver.openOutputStream(file.uri)?.use { it.write(markdown.export(note).toByteArray()) }
         }
         selected = emptySet()

@@ -1,7 +1,10 @@
 package app.stickler.android.ui
 
 import android.content.ActivityNotFoundException
+import android.app.Activity
 import android.content.Intent
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import android.graphics.Typeface
 import android.net.Uri
 import android.util.TypedValue
@@ -19,6 +22,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -96,6 +101,7 @@ import app.stickler.android.format.isBlank
 import app.stickler.android.format.isoDate
 import app.stickler.android.format.json
 import app.stickler.android.format.str
+import app.stickler.android.format.label
 import app.stickler.android.format.title
 import app.stickler.android.format.with
 import kotlinx.coroutines.delay
@@ -122,7 +128,7 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
     var editing by remember { mutableStateOf<ObjectSpan?>(null) }
     val paper = Palette.note(current.color, dark)
     val ink = Palette.onNote(dark)
-    val markdown = Markdown(settings.stampFormat, noteTitle = { t -> library.note(t.note)?.title })
+    val markdown = Markdown(settings.stampFormat, noteTitle = { t -> library.note(t.note)?.label })
 
     val editor = remember {
         NoteEditText(context).apply {
@@ -157,7 +163,11 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
     DisposableEffect(lifecycle) {
         val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) save() }
         lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer); save() }
+        onDispose {
+            lifecycle.removeObserver(observer); save()
+            // The editor's view goes away while it has the keyboard, which would otherwise stay up over the next screen.
+            (context as? Activity)?.window?.let { WindowCompat.getInsetsController(it, it.decorView).hide(WindowInsetsCompat.Type.ime()) }
+        }
     }
     androidx.activity.compose.BackHandler { leave() }
 
@@ -166,19 +176,23 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
         // Setting a key listener resets the input type, so only ever take it away (for archived notes).
         if (readOnly && keyListener != null) keyListener = null
         autoPairs = settings.autoPairs
-        setTextColor(ink.toArgb())
-        setHintTextColor(ink.copy(alpha = 0.5f).toArgb())
-        hint = "Note"
-        typeface = when (current.font) { "serif" -> Typeface.SERIF; "mono" -> Typeface.MONOSPACE; else -> Typeface.SANS_SERIF }
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, current.fontSize.toFloat())
-        setLineSpacing(0f, 1.25f)
+        // Only set what changed: resetting the font, size or spacing lays the text out again, which ends a selection
+        // and its handles, and this runs on every selection change.
+        if (currentTextColor != ink.toArgb()) setTextColor(ink.toArgb())
+        if (currentHintTextColor != ink.copy(alpha = 0.5f).toArgb()) setHintTextColor(ink.copy(alpha = 0.5f).toArgb())
+        if (hint != "Note") hint = "Note"
+        val face = when (current.font) { "serif" -> Typeface.SERIF; "mono" -> Typeface.MONOSPACE; else -> Typeface.SANS_SERIF }
+        if (typeface != face) typeface = face
+        val size = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, current.fontSize.toFloat(), resources.displayMetrics)
+        if (textSize != size) setTextSize(TypedValue.COMPLEX_UNIT_SP, current.fontSize.toFloat())
+        if (lineSpacingMultiplier != 1.25f) setLineSpacing(0f, 1.25f)
         highlightColor = { Palette.highlight(it, dark) }
         val accent = MaterialTheme.colorScheme.primary.toArgb()
         renderer.colors = EditorColors(
             onNote = ink.toArgb(), muted = ink.copy(alpha = 0.6f).toArgb(), outline = ink.copy(alpha = 0.3f).toArgb(),
             tonal = ink.copy(alpha = 0.09f).toArgb(), accent = accent, code = ink.copy(alpha = 0.06f).toArgb(),
             disabled = ink.copy(alpha = 0.38f).toArgb(), divider = ink.copy(alpha = 0.14f).toArgb())
-        renderer.noteTitle = { library.note(it)?.title }
+        renderer.noteTitle = { library.note(it)?.label }
         onLinkTap = { url ->
             val target = NoteLinkTarget.parse(url)
             if (target != null) { save(); if (library.note(target.note) != null) open(target.note) }
@@ -209,8 +223,8 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
             colors = TopAppBarDefaults.topAppBarColors(containerColor = paper, titleContentColor = ink, navigationIconContentColor = ink, actionIconContentColor = ink),
             navigationIcon = { IconButton(::leave) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
             title = {
-                Text(current.title.ifEmpty { "New note" }, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.clickable(enabled = !readOnly) { dialog = "title" })
+                Text(current.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(enabled = !readOnly) { dialog = "title" }.wrapContentHeight(Alignment.CenterVertically))
             },
             actions = {
                 Box {
@@ -221,12 +235,13 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
                             item("Restore") { save { it.restored() }; back() }
                             item("Delete permanently") { dialog = "deleteForever" }
                         } else {
+                            item(if (current.title.isEmpty()) "Add title" else "Title") { dialog = "title" }
                             item("Color") { dialog = "color" }
                             item("Font") { dialog = "font" }
                             item("Text size") { dialog = "size" }
                             item(if (current.starred) "Unstar" else "Star") { save { it.with("starred" to json(!it.starred)) } }
                         }
-                        item("Export as Markdown") { save(); exportLauncher.launch(current.title.ifEmpty { "Note" }.take(60) + ".md") }
+                        item("Export as Markdown") { save(); exportLauncher.launch(current.label.ifEmpty { "Note" }.take(60) + ".md") }
                         item("Share") {
                             save()
                             val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, markdown.export(note!!))
@@ -250,7 +265,7 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
     }
 
     when (dialog) {
-        "title" -> TextDialog("Title", current.customTitle, "Leave empty to use the first line", { dialog = null }) { t ->
+        "title" -> TextDialog("Title", current.customTitle, "Leave empty for no title", { dialog = null }) { t ->
             save { it.with("customTitle" to json(t.trim())) }
         }
         "color" -> AlertDialog({ dialog = null }, confirmButton = { TextButton({ dialog = null }) { Text("Done") } }, title = { Text("Color") },

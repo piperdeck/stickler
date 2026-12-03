@@ -70,13 +70,14 @@ fun NoteCard(note: Note, selected: Boolean = false, onClick: () -> Unit, onLongC
         if (image != null) Thumbnail(image)
         Column(Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.Top) {
-                Text(note.title.ifEmpty { "New note" }, style = MaterialTheme.typography.titleMedium, maxLines = 3,
+                if (note.title.isNotEmpty()) Text(note.title, style = MaterialTheme.typography.titleMedium, maxLines = 3,
                     overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                else Spacer(Modifier.weight(1f))
                 if (note.starred) Icon(Icons.Filled.Star, "Starred", Modifier.size(18.dp).padding(start = 4.dp))
             }
             val preview = note.preview
             if (preview.isNotEmpty()) {
-                Spacer(Modifier.padding(top = 6.dp))
+                if (note.title.isNotEmpty()) Spacer(Modifier.padding(top = 6.dp))
                 Text(preview, style = MaterialTheme.typography.bodyMedium, maxLines = 8, overflow = TextOverflow.Ellipsis)
             }
             note.trashedAt?.let {

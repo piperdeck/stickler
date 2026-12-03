@@ -40,23 +40,21 @@ private fun isOnlyTags(line: String): Boolean {
     return rest.isBlank()
 }
 
-/** The custom title if there is one, otherwise the first line with text that isn't only tags. */
-val Note.title: String
+/** The title the user gave the note; a note has none until then. */
+val Note.title: String get() = customTitle.trim()
+
+/** What names a note where it needs some name (a note link, an exported file): its title, else its first line of text. */
+val Note.label: String
     get() {
-        customTitle.trim().takeIf { it.isNotEmpty() }?.let { return it }
+        title.takeIf { it.isNotEmpty() }?.let { return it }
         val lines = LineParser.contentLines(displayText)
         return lines.map { HeadingParser.stripped(it).trim() }.firstOrNull { it.isNotEmpty() && !isOnlyTags(it) }
             ?: lines.map { it.trim() }.firstOrNull { it.isNotEmpty() } ?: ""
     }
 
-/** The lines after the title, for a card's preview. */
+/** The note's text, for a card's preview. */
 val Note.preview: String
-    get() {
-        val lines = LineParser.contentLines(displayText).map { HeadingParser.stripped(it).trim() }.filter { it.isNotEmpty() }
-        val t = title
-        val rest = if (customTitle.isBlank()) lines.dropWhile { it != t }.drop(1).ifEmpty { lines.filter { it != t } } else lines
-        return rest.joinToString("\n")
-    }
+    get() = LineParser.contentLines(displayText).map { HeadingParser.stripped(it).trim() }.filter { it.isNotEmpty() }.joinToString("\n")
 
 /** Whether every word of `terms` is in the note; `#name` matches a tag starting with `name`. */
 fun Note.matches(terms: List<String>, markdown: Markdown = Markdown()): Boolean {
