@@ -20,6 +20,11 @@ let package = Package(
         .target(name: "SticklerKit", dependencies: ["SticklerCore", "SticklerSync"], swiftSettings: settings),
         .executableTarget(name: "Stickler", dependencies: ["SticklerKit"], swiftSettings: settings),
         // Editor and storage checks: `swift run SticklerChecks`
-        .executableTarget(name: "SticklerChecks", dependencies: ["SticklerCore", "SticklerKit", "SticklerSync"], swiftSettings: settings),
+        .executableTarget(name: "SticklerChecks", dependencies: ["SticklerCore", "SticklerKit", "SticklerSync"], exclude: ["Info.plist"],
+                          swiftSettings: settings, linkerSettings: [
+                              // automerge-repo-swift's logger force-unwraps Bundle.main.bundleIdentifier, which a bare tool lacks.
+                              .unsafeFlags(["-Xlinker", "-sectcreate", "-Xlinker", "__TEXT", "-Xlinker", "__info_plist",
+                                            "-Xlinker", "Sources/SticklerChecks/Info.plist"]),
+                          ]),
     ]
 )

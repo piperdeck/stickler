@@ -1,5 +1,6 @@
 import AppKit
 import SticklerCore
+import SticklerSync
 
 /// Owns the open note windows and moves notes between windows, All Notes, the archive and the trash.
 public final class NotesController {
@@ -25,6 +26,8 @@ public final class NotesController {
         if !store.hadUnreadableNotes {
             ImageStore.shared.removeUnused(keeping: Set(store.notes.values.flatMap(\.imageFiles)))
         }
+        // Signed in to Stickler Server: picks up the connection (and any changes made offline).
+        MainActor.assumeIsolated { SyncSession.shared.configure(store: store, imagesDirectory: ImageStore.shared.directory, delegate: self) }
         store.purgeTrash()
         // Trash is emptied of notes past their time while Stickler runs, too.
         purgeTimer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in
@@ -401,5 +404,26 @@ extension NotesController: NoteLinkProvider {
         note.anchors.sort { $0.location < $1.location }
         store.save(note)
         return anchor
+    }
+}
+
+// MARK: - Sync
+
+extension NotesController: @preconcurrency SyncEngineDelegate {
+    public func flushEdits(to id: UUID) { controllers[id]?.saveNow() }
+
+    /// A note changed on another device: its window shows the change, or opens or closes to follow it.
+    public func noteDidArrive(_ note: Note) {
+        if let controller = controllers[note.id] {
+            if note.state == .windowed {
+                controller.receive(note)
+            } else {
+                controllers[note.id] = nil
+                _ = controller.finalNote()  // cancels a pending autosave, which would write the old note back
+                controller.window?.close()
+            }
+        } else if note.state == .windowed {
+            show(note, makeKey: false)
+        }
     }
 }

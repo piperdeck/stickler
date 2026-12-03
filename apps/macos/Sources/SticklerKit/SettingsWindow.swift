@@ -16,7 +16,8 @@ final class SettingsWindowController: NSWindowController {
         for (title, symbol, view) in [("General", "gearshape", AnyView(SettingsView(settings: .shared))),
                                       ("Appearance", "paintbrush", AnyView(AppearanceSettingsView(settings: .shared))),
                                       ("Widgets", "square.grid.2x2", AnyView(WidgetSettingsView(settings: .shared))),
-                                      ("Export", "square.and.arrow.up", AnyView(ExportSettingsView(settings: .shared)))] {
+                                      ("Export", "square.and.arrow.up", AnyView(ExportSettingsView(settings: .shared))),
+                                      ("Sync", "arrow.triangle.2.circlepath", AnyView(MainActor.assumeIsolated { SyncSettingsView(session: .shared) }))] {
             let hosting = NSHostingController(rootView: view)
             // Left to size itself, the hosting view would snap the window to each tab's size.
             hosting.sizingOptions = []
@@ -63,7 +64,7 @@ final class SettingsWindowController: NSWindowController {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    /// Shows the tab with this label ("General", "Appearance", "Widgets" or "Export").
+    /// Shows the tab with this label ("General", "Appearance", "Widgets", "Export" or "Sync").
     func show(tab label: String) {
         if let index = tabs.tabViewItems.firstIndex(where: { $0.label == label }) { tabs.selectedTabViewItemIndex = index }
         show()

@@ -57,6 +57,12 @@ MainActor.assumeIsolated {
             exit(1)
         }
     }
+    if CommandLine.arguments.dropFirst().first == "server-sync" {
+        do { try ServerSyncCheck.run(Array(CommandLine.arguments.dropFirst(2))) } catch {
+            print("Server sync failed: \(error)")
+            exit(1)
+        }
+    }
     if CommandLine.arguments.dropFirst().first == "live" {
         do {
             try Snapshots.runLive(directory: CommandLine.arguments.count > 2 ? CommandLine.arguments[2] : "snapshots")

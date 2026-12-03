@@ -26,6 +26,8 @@ import SticklerCore
         let token: String
         public let upload: Int
         public let download: Int
+        /// The server account has no notes yet: nothing to ask, just upload.
+        public let serverIsEmpty: Bool
     }
 
     @Published public private(set) var account: Account?
@@ -69,7 +71,15 @@ import SticklerCore
         guard let url = ServerAPI.address(address) else {
             throw ServerAPI.Failure(status: 0, code: "bad_address", message: "That isn't an address.")
         }
+        let insecure = url.scheme?.lowercased() == "http"
+        if insecure, !ServerAPI.isPrivate(url) {
+            throw ServerAPI.Failure(status: 0, code: "https_required",
+                                    message: "Stickler only connects without encryption to a server on your own network.")
+        }
         let info = try await ServerAPI(base: url).info()
+        if insecure, !info.allowsHttp {
+            throw ServerAPI.Failure(status: 403, code: "https_required", message: "This server doesn't accept unencrypted connections.")
+        }
         return (url, info)
     }
 
@@ -90,7 +100,7 @@ import SticklerCore
         let account = Account(server: server, serverName: info.name, username: session.user.username,
                               deviceID: session.device.id, deviceName: session.device.name)
         return Pending(account: account, token: session.token, upload: local.subtracting(remote).count,
-                       download: remote.subtracting(local).count)
+                       download: remote.subtracting(local).count, serverIsEmpty: remote.isEmpty)
     }
 
     /// The person said no to the first sync: the new device token goes.
