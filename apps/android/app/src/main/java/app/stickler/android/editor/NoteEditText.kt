@@ -1,0 +1,1141 @@
+package app.stickler.android.editor
+
+import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.text.Editable
+import android.text.InputType
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.TextWatcher
+import android.view.Gravity
+import android.view.MotionEvent
+import android.widget.EditText
+import app.stickler.android.format.CodeParser
+import app.stickler.android.format.Completions
+import app.stickler.android.format.Markdown
+import app.stickler.android.format.NoteHtml
+import app.stickler.android.format.Paste
+import app.stickler.android.format.StampFormat
+import app.stickler.android.format.Styled
+import app.stickler.android.Library
+import app.stickler.android.format.Folding
+import app.stickler.android.format.Macro
+import app.stickler.android.format.Span
+import app.stickler.android.format.WidgetText
+import app.stickler.android.format.bool
+import app.stickler.android.format.obj
+import app.stickler.android.format.with
+import app.stickler.android.format.isoDate
+import kotlinx.serialization.json.JsonArray
+import java.time.Instant
+import app.stickler.android.format.HeadingParser
+import app.stickler.android.format.LineParser
+import app.stickler.android.format.Marker
+import app.stickler.android.format.Note
+import app.stickler.android.format.Obj
+import app.stickler.android.format.json
+import app.stickler.android.format.paragraphRange
+import app.stickler.android.format.paragraphs
+import app.stickler.android.format.str
+import kotlinx.serialization.json.JsonObject
+
+/**
+ * The note editor's text surface. Every object is a U+FFFC with an [ObjectSpan] holding its
+ * saved JSON; formatting is [BoldMark] and friends; everything else is drawn by the [Styler]
+ * and never saved.
+ */
+@SuppressLint("AppCompatCustomView", "ClickableViewAccessibility")
+class NoteEditText(context: Context) : EditText(context) {
+    private val density = resources.displayMetrics.density
+    val renderer = ObjectRenderer(density) { (width - totalPaddingLeft - totalPaddingRight).takeIf { it > 0 } ?: resources.displayMetrics.widthPixels }
+    var highlightColor: (String) -> Int = { 0x66FFEB3B }
+    var autoPairs = true
+    /** The highlight color the toolbar's highlighter uses. */
+    var highlight = "yellow"
+    var onChanged: () -> Unit = {}
+    /** Nullable: EditText reports selection changes from its own constructor, before this is set. */
+    var onSelection: (() -> Unit)? = null
+    var onLinkTap: (String) -> Unit = {}
+    var onObjectLongPress: (ObjectSpan) -> Unit = {}
+    /** A tap on a widget chip that has options (a sum, count, math or paste). */
+    var onWidgetTap: (ObjectSpan) -> Unit = {}
+    var onStampTap: (ObjectSpan) -> Unit = {}
+    var onTableTap: (ObjectSpan) -> Unit = {}
+    /** In a table cell: tab-separated text pasted here fills cells instead; returns whether it did. */
+    var onPasteGrid: ((String) -> Boolean)? = null
+    /** Aliases for widget names, from Settings. */
+    var aliases: Map<String, List<String>> = emptyMap()
+    /** What the widgets show and math's answers, as of the last change. */
+    val widgetResults get() = renderer.results
+    var readOnly = false
+        set(value) {
+            field = value
+            showSoftInputOnFocus = !value
+            isCursorVisible = !value
+        }
+
+    private data class Fmt(val bold: Boolean = false, val italic: Boolean = false, val strike: Boolean = false, val highlight: String? = null)
+    /** Formatting toggled on the toolbar with nothing selected, for what's typed next at `pendingAt`. */
+    private var pending: Fmt? = null
+    private var pendingAt = -1
+    private var applying = false
+    private var edit: Triple<Int, Int, Int>? = null
+    private var replaced: CharSequence = ""
+    private var replacedFormats: List<Fmt> = emptyList()
+    private var formatBefore = Fmt()
+
+    init {
+        gravity = Gravity.TOP or Gravity.START
+        background = null
+        // Room in the left margin for folding chevrons.
+        setPadding((density * 24).toInt(), paddingTop, paddingRight, paddingBottom)
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
+        setHorizontallyScrolling(false)
+        addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence, start: Int, count: Int, after: Int) {
+                if (applying) return
+                // Typing in one streak is one step to undo.
+                val now = android.os.SystemClock.uptimeMillis()
+                if (now - lastTyped > 1000 || !typingStep) remember(typing = true)
+                lastTyped = now
+                replaced = SpannableStringBuilder(s, start, start + count)
+                replacedFormats = (start until start + count).map { format(it) }
+                formatBefore = typingFormat(start)
+            }
+            override fun onTextChanged(s: CharSequence, start: Int, before: Int, count: Int) {
+                if (!applying) edit = Triple(start, before, count)
+            }
+            override fun afterTextChanged(e: Editable) {
+                if (applying) return
+                val (start, before, count) = edit ?: return
+                edit = null
+                // Typing was remembered before it changed the text.
+                changing(record = false) { typed(e, start, before, count) }
+            }
+        })
+        setOnLongClickListener { objectAt(lastTouchX, lastTouchY)?.let { onObjectLongPress(it); true } ?: false }
+    }
+
+    fun setSpellCheck(on: Boolean) {
+        inputType = if (on) inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS.inv() or InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
+        else inputType and InputType.TYPE_TEXT_FLAG_AUTO_CORRECT.inv() or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+    }
+
+    fun load(note: Note) {
+        applying = true
+        setText(NoteContent.editable(note, highlightColor), BufferType.EDITABLE)
+        applying = false
+        restyle()
+    }
+
+    fun content(base: Note): Note = NoteContent.note(base, text!!)
+
+    fun restyle() {
+        val e = text ?: return
+        applying = true
+        consolidate(e)
+        Styler.restyle(e, renderer, density)
+        applying = false
+        // Spans changed size: lay the text out again.
+        requestLayout(); invalidate()
+    }
+
+    /** Runs `change` as one edit of ours, then restyles and reports the change. */
+    private fun changing(record: Boolean = true, change: () -> Unit) {
+        if (!applying && record) remember(typing = false)
+        val was = applying
+        applying = true
+        try { change() } finally { applying = was }
+        if (!was) { dropStaleFolds(); restyle(); onChanged() }
+    }
+
+    // MARK: Undo
+
+    private class Snapshot(val text: CharSequence, val selStart: Int, val selEnd: Int)
+    private val undoStack = ArrayList<Snapshot>()
+    private val redoStack = ArrayList<Snapshot>()
+    private var lastTyped = 0L
+    private var typingStep = false
+    /** Called when what can be undone or redone changes. */
+    var onHistory: () -> Unit = {}
+    val canUndo get() = undoStack.isNotEmpty()
+    val canRedo get() = redoStack.isNotEmpty()
+
+    /** The note's text with its own spans (formatting, objects, marks), each object copied, since objects change in place. */
+    private fun snapshot(): Snapshot {
+        val e = text!!
+        val copy = SpannableStringBuilder(e.toString())
+        for (span in e.getSpans(0, e.length, Any::class.java)) {
+            val kept: Any = when (span) {
+                is ObjectSpan -> ObjectSpan(span.obj)
+                is BoldMark, is ItalicMark, is StrikeMark, is HighlightMark, is PlaceMark -> span
+                else -> continue
+            }
+            copy.setSpan(kept, e.getSpanStart(span), e.getSpanEnd(span), e.getSpanFlags(span))
+        }
+        return Snapshot(copy, selectionStart, selectionEnd)
+    }
+
+    /** Keeps the state before a change, for undo. */
+    private fun remember(typing: Boolean) {
+        if (text == null || readOnly) return
+        undoStack += snapshot()
+        if (undoStack.size > 200) undoStack.removeAt(0)
+        redoStack.clear()
+        typingStep = typing
+        if (!typing) lastTyped = 0
+        onHistory()
+    }
+
+    private fun restore(s: Snapshot) {
+        applying = true
+        setText(SpannableStringBuilder(s.text).also { c ->
+            // Each restore gets objects of its own, so later changes don't reach back into history.
+            for (o in c.getSpans(0, c.length, ObjectSpan::class.java)) {
+                val a = c.getSpanStart(o); val b = c.getSpanEnd(o); val f = c.getSpanFlags(o)
+                c.removeSpan(o); c.setSpan(ObjectSpan(o.obj), a, b, f)
+            }
+        }, BufferType.EDITABLE)
+        applying = false
+        setSelection(s.selStart.coerceIn(0, length()), s.selEnd.coerceIn(0, length()))
+        typingStep = false
+        restyle()
+        onChanged()
+        onHistory()
+    }
+
+    fun undo() { val s = undoStack.removeLastOrNull() ?: return; redoStack += snapshot(); restore(s) }
+    fun redo() { val s = redoStack.removeLastOrNull() ?: return; undoStack += snapshot(); restore(s) }
+
+    // MARK: Folding
+
+    /** A collapsed paragraph left with nothing under it isn't collapsed any more (after an edit, never just on opening). */
+    private fun dropStaleFolds() {
+        val e = text ?: return
+        val s = e.toString()
+        for (m in e.getSpans(0, e.length, PlaceMark::class.java)) if (m.key == "collapsed" && Folding.hidden(s, e.getSpanStart(m)) == null) e.removeSpan(m)
+    }
+
+    /** Collapses or expands the paragraph starting at `start`; a caret it would hide goes to the end of that paragraph. */
+    fun toggleFold(start: Int) {
+        val e = text ?: return
+        val marks = e.getSpans(start, start, PlaceMark::class.java).filter { it.key == "collapsed" && e.getSpanStart(it) == start }
+        changing {
+            if (marks.isNotEmpty()) marks.forEach(e::removeSpan)
+            else e.setSpan(PlaceMark("collapsed", JsonObject(emptyMap())), start, start, Spanned.SPAN_MARK_MARK)
+        }
+        keepCaretVisible()
+    }
+
+    /** Moves a caret inside a collapsed section to the end of the line that hides it. */
+    private fun keepCaretVisible() {
+        val e = text ?: return
+        val at = selectionStart
+        val hidden = renderer.folded.firstOrNull { at >= it.location && at < it.end } ?: return
+        setSelection(LineParser.parse(e, hidden.location - 1).contentEnd)
+    }
+
+    override fun onSelectionChanged(selStart: Int, selEnd: Int) {
+        super.onSelectionChanged(selStart, selEnd)
+        if (selStart != pendingAt) pending = null
+        // EditText reports a selection from its own constructor, before the renderer exists.
+        @Suppress("SENSELESS_COMPARISON", "UNNECESSARY_SAFE_CALL")
+        val folded = (renderer as ObjectRenderer?)?.folded ?: return
+        invalidate()
+        if (selStart == selEnd && folded.any { selStart >= it.location && selStart < it.end }) { keepCaretVisible(); return }
+        onSelection?.invoke()
+    }
+
+    // MARK: Formatting
+
+    private fun format(i: Int): Fmt {
+        val e = text ?: return Fmt()
+        fun has(kind: Class<*>) = e.getSpans(i, i + 1, kind).any { e.getSpanStart(it) <= i && e.getSpanEnd(it) > i }
+        val h = e.getSpans(i, i + 1, HighlightMark::class.java).firstOrNull { e.getSpanStart(it) <= i && e.getSpanEnd(it) > i }
+        return Fmt(has(BoldMark::class.java), has(ItalicMark::class.java), has(StrikeMark::class.java), h?.color)
+    }
+
+    /** What's typed at `at` looks like: toggled on the toolbar there, else the character before it, unless a line starts there. */
+    private fun typingFormat(at: Int): Fmt {
+        pending?.takeIf { pendingAt == at }?.let { return it }
+        val e = text ?: return Fmt()
+        if (at == 0 || e[at - 1] == '\n' || e[at - 1] == '\uFFFC') return Fmt()
+        return format(at - 1)
+    }
+
+    private fun apply(f: Fmt, start: Int, end: Int) {
+        val e = text ?: return
+        if (end <= start) return
+        val flags = Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+        if (f.bold) e.setSpan(BoldMark(), start, end, flags)
+        if (f.italic) e.setSpan(ItalicMark(), start, end, flags)
+        if (f.strike) e.setSpan(StrikeMark(), start, end, flags)
+        f.highlight?.let { e.setSpan(HighlightMark(it, highlightColor(it)), start, end, flags) }
+    }
+
+    /** One span per run of each kind of formatting, so typing doesn't pile them up. */
+    private fun consolidate(e: Editable) {
+        for (kind in listOf(BoldMark::class.java, ItalicMark::class.java, StrikeMark::class.java)) {
+            val spans = e.getSpans(0, e.length, kind)
+            if (spans.size < 2) continue
+            val on = BooleanArray(e.length)
+            for (s in spans) { for (i in e.getSpanStart(s) until e.getSpanEnd(s)) on[i] = true; e.removeSpan(s) }
+            for ((a, b) in NoteContent.runsOf(on.size) { on[it] }) e.setSpan(kind.getDeclaredConstructor().newInstance(), a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        val highlights = e.getSpans(0, e.length, HighlightMark::class.java)
+        if (highlights.size > 1) {
+            val colors = arrayOfNulls<String>(e.length)
+            for (h in highlights) { for (i in e.getSpanStart(h) until e.getSpanEnd(h)) colors[i] = h.color; e.removeSpan(h) }
+            var i = 0
+            while (i < colors.size) {
+                val c = colors[i]
+                if (c == null) { i++; continue }
+                var j = i
+                while (j < colors.size && colors[j] == c) j++
+                e.setSpan(HighlightMark(c, highlightColor(c)), i, j, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                i = j
+            }
+        }
+    }
+
+    private fun remove(kind: Class<*>, start: Int, end: Int) {
+        val e = text ?: return
+        for (s in e.getSpans(start, end, kind)) {
+            val a = e.getSpanStart(s); val b = e.getSpanEnd(s)
+            if (b <= start || a >= end) continue
+            e.removeSpan(s)
+            val make = { if (s is HighlightMark) HighlightMark(s.color, highlightColor(s.color)) else s.javaClass.getDeclaredConstructor().newInstance() }
+            if (a < start) e.setSpan(make(), a, start, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            if (b > end) e.setSpan(make(), end, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+    }
+
+    /** Bold, italic, strikethrough or a highlight: on for the selection unless it's all on already; with nothing selected, for what's typed next. */
+    fun toggle(kind: String) {
+        val e = text ?: return
+        val start = selectionStart.coerceAtLeast(0); val end = selectionEnd.coerceAtLeast(0)
+        val cls = when (kind) { "bold" -> BoldMark::class.java; "italic" -> ItalicMark::class.java; "strike" -> StrikeMark::class.java; else -> HighlightMark::class.java }
+        if (start == end) {
+            val f = typingFormat(start)
+            pending = when (kind) {
+                "bold" -> f.copy(bold = !f.bold); "italic" -> f.copy(italic = !f.italic); "strike" -> f.copy(strike = !f.strike)
+                else -> f.copy(highlight = if (f.highlight == highlight) null else highlight)
+            }
+            pendingAt = start
+            onSelection?.invoke()
+            return
+        }
+        changing {
+            val match: (Any) -> Boolean = { kind != "highlight" || (it as HighlightMark).color == highlight }
+            val on = NoteContent.covered(e, start, end, cls, match)
+            remove(cls, start, end)
+            if (!on) when (kind) {
+                "bold" -> apply(Fmt(bold = true), start, end)
+                "italic" -> apply(Fmt(italic = true), start, end)
+                "strike" -> apply(Fmt(strike = true), start, end)
+                else -> apply(Fmt(highlight = highlight), start, end)
+            }
+        }
+    }
+
+    /** Whether the toolbar should show `kind` as on, at the caret or across the selection. */
+    fun isOn(kind: String): Boolean {
+        val e = text ?: return false
+        val start = selectionStart.coerceAtLeast(0); val end = selectionEnd.coerceAtLeast(0)
+        if (start == end) {
+            val f = typingFormat(start)
+            return when (kind) { "bold" -> f.bold; "italic" -> f.italic; "strike" -> f.strike; else -> f.highlight != null }
+        }
+        val cls = when (kind) { "bold" -> BoldMark::class.java; "italic" -> ItalicMark::class.java; "strike" -> StrikeMark::class.java; else -> HighlightMark::class.java }
+        return NoteContent.covered(e, start, end, cls)
+    }
+
+    // MARK: Typing
+
+    private val pairs = mapOf('(' to ')', '[' to ']', '{' to '}', '"' to '"', '\'' to '\'', '`' to '`', '“' to '”', '‘' to '’')
+
+    private class AutoCloser
+
+    private fun typed(e: Editable, start: Int, before: Int, count: Int) {
+        val inserted = e.subSequence(start, start + count).toString()
+        // Formatting: text the keyboard only re-sent keeps its own; new text takes what's typed there.
+        val kept = replaced.toString().commonPrefixWith(inserted).length
+        for (i in 0 until kept) apply(replacedFormats[i], start + i, start + i + 1)
+        // A line break takes no formatting: a new line starts without it.
+        if (inserted != "\n") apply(formatBefore, start + kept, start + count)
+        if (count != 1) return
+        val ch = inserted[0]
+        val p = LineParser.parse(e, paragraphRange(e, start))
+        val inCode = CodeParser.codeTest(e)(p.start)
+        if (before == 0 && ch != '\n') {
+            // Typing right after a widget starts a new line first; typing right before one pushes it down a line.
+            if (start > 0 && isLineBlock(start - 1) && (start + 1 == e.length || e[start + 1] == '\n')) {
+                e.insert(start, "\n"); return
+            }
+            if (isLineBlock(start + 1) && (start == 0 || e[start - 1] == '\n')) {
+                e.insert(start + 1, "\n"); setSelection(start + 1); return
+            }
+        }
+        // A space right after a widget's whole name (`:sum `) makes the widget.
+        if (ch == ' ' && before == 0) {
+            val typedText = e.toString().removeRange(start, start + 1)
+            val c = Completions.macros(typedText, start, aliases)
+            val macro = c?.let { Completions.macroNamed(it.query, aliases) }
+            if (c != null && macro != null && macro in c.matches) {
+                e.delete(start, start + 1)
+                insertMacro(macro, c.range)
+                return
+            }
+        }
+        when {
+            // Typing an opener with something selected wraps it.
+            before > 0 && ch in pairs && !inCode -> {
+                val inner = SpannableStringBuilder(replaced)
+                e.replace(start, start + 1, SpannableStringBuilder().append(ch).append(inner).append(pairs.getValue(ch)))
+                setSelection(start + 1, start + 1 + inner.length)
+            }
+            before > 0 -> {}
+            ch == '\n' -> newLine(e, start)
+            inCode -> {}
+            // Stepping over a closer that was put there automatically.
+            start + 1 < e.length && e[start + 1] == ch && e.getSpans(start + 1, start + 2, AutoCloser::class.java).isNotEmpty() -> {
+                e.getSpans(start + 1, start + 2, AutoCloser::class.java).forEach(e::removeSpan)
+                e.delete(start + 1, start + 2)
+            }
+            ch == ' ' && p.marker == null && start == p.markerLocation + 1 && e[p.markerLocation] in "*-" ->
+                e.replace(p.markerLocation, start + 1, Marker.BULLET.text)
+            ch == '[' && p.marker == null && start == p.markerLocation + 1 && e[p.markerLocation] == '-' ->
+                e.replace(p.markerLocation, start + 1, Marker.UNCHECKED.text)
+            ch == '[' && p.marker == Marker.BULLET && start == p.contentStart ->
+                e.replace(p.markerLocation, start + 1, Marker.UNCHECKED.text)
+            autoPairs && ch in pairs && (start + 1 >= e.length || e[start + 1].isWhitespace() || e[start + 1] in ")]}") &&
+                (ch !in "\"'`‘“" || start == 0 || !e[start - 1].isLetterOrDigit()) -> {
+                e.insert(start + 1, pairs.getValue(ch).toString())
+                e.setSpan(AutoCloser(), start + 1, start + 2, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                setSelection(start + 1)
+            }
+        }
+    }
+
+    /** Return: continues a list or quote, ends one on an empty item, and finishes a code fence or a `---` rule. */
+    private fun newLine(e: Editable, at: Int) {
+        val p = LineParser.parse(e, paragraphRange(e, at))
+        val tabs = "\t".repeat(p.indent)
+        val fences = paragraphs(e).filter { it.location < at && CodeParser.isFence(e, LineParser.parse(e, it)) }
+        val opening = CodeParser.isFence(e, p) && fences.size % 2 == 1 && paragraphs(e).none { it.location > at && CodeParser.isFence(e, LineParser.parse(e, it)) }
+        val inCode = CodeParser.codeTest(e)(p.start)
+        when {
+            opening -> { e.insert(at + 1, "$tabs\n$tabs```"); setSelection(at + 1 + tabs.length) }
+            inCode -> { e.insert(at + 1, tabs); setSelection(at + 1 + tabs.length) }
+            p.marker == null && e.substring(p.contentStart, p.contentEnd) == "---" -> {
+                e.replace(p.contentStart, p.contentEnd, "\uFFFC")
+                val widget = ObjectSpan(Obj.Widget(JsonObject(mapOf("kind" to json("hr"), "direction" to json("down")))))
+                e.setSpan(widget, p.contentStart, p.contentStart + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            p.marker != null && p.isContentEmpty -> {
+                // Return on an empty item ends the list: the marker and the new line go.
+                e.delete(at, at + 1)
+                e.delete(p.markerLocation, p.markerLocation + p.marker.length)
+            }
+            p.marker != null -> {
+                val marker = if (p.marker == Marker.CHECKED) Marker.UNCHECKED else p.marker
+                e.insert(at + 1, tabs + marker.text)
+                if (marker == Marker.NUMBERED) {
+                    val loc = at + 1 + tabs.length
+                    val previous = e.getSpans(p.markerLocation, p.markerLocation + 1, ObjectSpan::class.java).firstOrNull()?.obj?.json
+                    val options = previous?.get("numlist")?.let { it as? JsonObject }?.let { JsonObject(it - "start" + ("start" to json("auto"))) }
+                    val widget = JsonObject(mapOf("kind" to json("numlist"), "direction" to json("down")) + (options?.let { mapOf("numlist" to it) } ?: emptyMap()))
+                    e.setSpan(ObjectSpan(Obj.Widget(widget)), loc, loc + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+                setSelection(at + 1 + tabs.length + marker.length)
+            }
+            p.indent > 0 -> { e.insert(at + 1, tabs); setSelection(at + 1 + tabs.length) }
+        }
+    }
+
+    // MARK: Widgets
+
+    /** Whether the character at `i` is a widget or a table, which keep to lines of their own. */
+    private fun isLineBlock(i: Int): Boolean {
+        val e = text ?: return false
+        if (i < 0 || i >= e.length || e[i] != '\uFFFC') return false
+        val o = e.getSpans(i, i + 1, ObjectSpan::class.java).firstOrNull()?.obj ?: return false
+        return o is Obj.Table || (o is Obj.Widget && o.json.str("kind") != "numlist")
+    }
+
+    /** Replaces `range` (what was typed) with what the macro makes: a widget on its own line, a numbered item, a table or a date stamp. */
+    fun insertMacro(macro: Macro, range: Span) = changing {
+        val e = text!!
+        when {
+            macro.isStamp -> {
+                e.replace(range.location, range.end, "\uFFFC")
+                e.setSpan(ObjectSpan(Obj.Stamp(JsonObject(mapOf("kind" to json(macro.name), "date" to json(isoDate(Instant.now())))))),
+                    range.location, range.location + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                if (range.location + 1 >= e.length || e[range.location + 1] != ' ') e.insert(range.location + 1, " ")
+                setSelection(range.location + 2)
+            }
+            macro.name == "numlist" -> {
+                val p = LineParser.parse(e, paragraphRange(e, range.location))
+                e.replace(p.contentStart, range.end, Marker.NUMBERED.text)
+                val widget = JsonObject(mapOf("kind" to json("numlist"), "direction" to json("down")))
+                e.setSpan(ObjectSpan(Obj.Widget(widget)), p.contentStart, p.contentStart + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                setSelection(p.contentStart + Marker.NUMBERED.length)
+            }
+            else -> {
+                val obj: Obj = if (macro.name == "table") Obj.Table(JsonObject(mapOf("cells" to JsonArray(listOf(JsonArray(listOf(json(""))))))))
+                    else Obj.Widget(JsonObject(mapOf("kind" to json(macro.name), "direction" to json(WidgetText.defaultDirection(macro.name)))))
+                e.replace(range.location, range.end, "\uFFFC")
+                // Formatting typed on the line doesn't go with the widget.
+                for (kind in listOf(BoldMark::class.java, ItalicMark::class.java, StrikeMark::class.java, HighlightMark::class.java)) remove(kind, range.location, range.location + 1)
+                e.setSpan(ObjectSpan(obj), range.location, range.location + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                val end = range.location + 1
+                // The caret goes on an empty line below it: the next one, if that's empty already.
+                val reuse = end < e.length && e[end] == '\n' && (end + 1 == e.length || e[end + 1] == '\n')
+                if (if (obj is Obj.Table) end >= e.length || e[end] != '\n' else !reuse) e.insert(end, "\n")
+                setSelection((range.location + 2).coerceAtMost(e.length))
+                if (macro.name == "paste") post { onPasteWidgetAdded() }
+            }
+        }
+    }
+
+    // MARK: Paste widgets
+
+    /** Called the first time a `:paste` is added from here, to explain what Android allows. */
+    var onPasteWidgetAdded: () -> Unit = {}
+    /** When the newest clip this note has seen was made, so only newer copies are written. */
+    private var lastClip = -1L
+
+    /** Notes the clip on the clipboard now as seen: what was copied before the note opened isn't written. */
+    fun markClipboardSeen() {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        lastClip = runCatching { cm.primaryClipDescription?.timestamp }.getOrNull() ?: 0L
+    }
+
+    /**
+     * Writes what's been copied since the last look into every `:paste` in the note, as the Mac's checkClipboard
+     * does: each inserts a line or overwrites the next one, and moves on past it. One undoable step.
+     */
+    fun checkClipboard() {
+        if (readOnly) return
+        val e = text ?: return
+        val pasteWidgets = e.getSpans(0, e.length, ObjectSpan::class.java).filter { (it.obj as? Obj.Widget)?.json?.str("kind") == "paste" }
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val description = runCatching { cm.primaryClipDescription }.getOrNull() ?: return
+        if (description.timestamp <= lastClip) return
+        lastClip = description.timestamp
+        if (pasteWidgets.isEmpty()) return
+        val clip = cm.primaryClip ?: return
+        val raw = Paste.sanitize((0 until clip.itemCount).joinToString("\n") { clip.getItemAt(it).coerceToText(context).toString() }).trim('\n')
+        if (raw.isBlank()) return
+        changing {
+            for (widget in pasteWidgets) {
+                val entry = Styled(raw)
+                val links = Paste.makeChips(entry)
+                Paste.makeTables(entry)
+                pasteEntry(entry, widget)
+                for (span in e.getSpans(0, e.length, ObjectSpan::class.java)) if (links.any { it === span.obj }) post { onPasteURL(span) }
+            }
+        }
+    }
+
+    private fun isEndLine(e: CharSequence, para: Span): Boolean {
+        val p = LineParser.parse(e, para)
+        if (p.contentEnd - p.contentStart != 1) return false
+        return (objectAt(p.contentStart) as? Obj.Widget)?.json?.str("kind") == "end"
+    }
+
+    private fun objectAt(i: Int): Obj? = text?.getSpans(i, i + 1, ObjectSpan::class.java)?.firstOrNull { text!!.getSpanStart(it) == i }?.obj
+
+    private fun isBlockLine(e: CharSequence, para: Span): Boolean {
+        val p = LineParser.parse(e, para)
+        return p.contentEnd - p.contentStart == 1 && (isLineBlock(p.contentStart) || objectAt(p.contentStart) is Obj.Image)
+    }
+
+    /** Where a `:paste` writes next: null to insert a line, the line to overwrite (and block lines skipped on the way), or "end" at an `:end`. */
+    private sealed class Target { object Insert : Target(); object AtEnd : Target(); class Overwrite(val line: Span, val skipping: Span?) : Target() }
+
+    private fun pasteTarget(e: CharSequence, location: Int, widget: JsonObject): Target {
+        if (widget.obj("paste")?.bool("overwrite") != true) return Target.Insert
+        val down = widget.str("direction") !in listOf("up", "left")
+        var para = paragraphRange(e, location)
+        var skipped: Span? = null
+        while (true) {
+            if (down) { if (para.end >= e.length) return Target.Insert; para = paragraphRange(e, para.end) }
+            else { if (para.location == 0) return Target.Insert; para = paragraphRange(e, para.location - 1) }
+            if (isEndLine(e, para)) return Target.AtEnd
+            if (isBlockLine(e, para)) { skipped = skipped?.let { Span(minOf(it.location, para.location), maxOf(it.end, para.end) - minOf(it.location, para.location)) } ?: para; continue }
+            return Target.Overwrite(para, skipped)
+        }
+    }
+
+    private fun switchToInsert(span: ObjectSpan) {
+        val json = span.obj.json
+        span.obj = Obj.Widget(json.with("paste" to JsonObject((json.obj("paste") ?: JsonObject(emptyMap())) + ("overwrite" to json(false)) - "backAndForth" - "crossed")))
+    }
+
+    /** Writes `entry` where the `:paste` on `span` points, carrying the widget along. */
+    private fun pasteEntry(entry: Styled, span: ObjectSpan) {
+        val e = text!!
+        val location = e.getSpanStart(span)
+        if (location < 0) return
+        if (pasteTarget(e, location, span.obj.json) == Target.AtEnd) switchToInsert(span)
+        val own = LineParser.parse(e, paragraphRange(e, location))
+        val down = span.obj.json.str("direction") !in listOf("up", "left")
+        fun body(p: Span): CharSequence = e.subSequence(p.location, if (p.end > p.location && e[p.end - 1] == '\n') p.end - 1 else p.end)
+        when (val target = pasteTarget(e, location, span.obj.json)) {
+            Target.AtEnd -> return
+            Target.Insert -> {
+                // The new line keeps the widget's indentation.
+                Paste.normalizeLists(entry, Paste.FirstLine.CONVERT)
+                val line = SpannableStringBuilder("\t".repeat(own.indent)).append(NoteContent.spannable(entry, highlightColor))
+                if (down) e.insert(own.start, line.append("\n")) else e.insert(own.contentEnd, SpannableStringBuilder("\n").append(line))
+            }
+            is Target.Overwrite -> {
+                val p = LineParser.parse(e, target.line)
+                val written = SpannableStringBuilder(body(target.line))
+                val hasBlocks = entry.objects().any { (_, o) -> o is Obj.Image || o is Obj.Table }
+                if (hasBlocks) { written.clear(); written.append(NoteContent.spannable(entry, highlightColor)) }
+                else {
+                    // The line keeps its indentation, list marker and heading marks.
+                    Paste.normalizeLists(entry, if (p.marker == null) Paste.FirstLine.CONVERT else Paste.FirstLine.STRIP)
+                    val keep = (HeadingParser.marksRange(e, p)?.end ?: p.contentStart) - p.start
+                    written.replace(keep, written.length, NoteContent.spannable(entry, highlightColor))
+                }
+                val ownLine = e.subSequence(own.start, own.contentEnd)
+                val between = target.skipping?.let { listOf(body(it)) }.orEmpty()
+                val (range, lines) = if (down) Span(own.start, target.line.end - own.start) to (between + listOf(written, ownLine))
+                    else Span(target.line.location, own.paragraphRange.end - target.line.location) to (listOf(ownLine, written) + between)
+                val replacement = SpannableStringBuilder()
+                lines.forEachIndexed { i, l -> if (i > 0) replacement.append("\n"); replacement.append(l) }
+                if (range.end > 0 && e[range.end - 1] == '\n') replacement.append("\n")
+                e.replace(range.location, range.end, replacement)
+                // Moved along with the write: up against an `:end` now, it inserts from here on.
+                val moved = e.getSpans(0, e.length, ObjectSpan::class.java).firstOrNull { it.obj.json === span.obj.json || it === span }
+                if (moved != null && pasteTarget(e, e.getSpanStart(moved), moved.obj.json) == Target.AtEnd) switchToInsert(moved)
+            }
+        }
+    }
+
+    /** Replaces a range with text and selects what's given: a math operation, or a variable's whole name. */
+    fun applyEdit(edit: Completions.Edit) = changing {
+        val e = text!!
+        e.replace(edit.range.location, edit.range.end, edit.text)
+        setSelection(edit.selection.location, edit.selection.end)
+    }
+
+    // MARK: Lines
+
+    /** The paragraphs the selection touches. */
+    private fun selectedParagraphs(): List<Int> {
+        val e = text ?: return emptyList()
+        val start = selectionStart.coerceAtLeast(0); val end = selectionEnd.coerceAtLeast(start)
+        val last = if (end > start) end - 1 else end
+        return paragraphs(e).map { it.location }.filter { it in paragraphRange(e, start).location..paragraphRange(e, last).location }
+            .ifEmpty { listOf(paragraphRange(e, start).location) }
+    }
+
+    /** Edits each selected paragraph, last first so locations hold, keeping the selection on the same text. */
+    private fun eachParagraph(starts: List<Int> = selectedParagraphs(), change: (Editable, Int) -> Unit) = changing {
+        val e = text!!
+        for (start in starts.sortedDescending()) change(e, start)
+    }
+
+    /** Sets `marker` on each selected line, or takes it off when they all have it. */
+    fun toggleMarker(marker: Marker) {
+        val e = text ?: return
+        val all = selectedParagraphs().all { LineParser.parse(e, paragraphRange(e, it)).marker.let { m -> m == marker || (marker.isCheckbox && m?.isCheckbox == true) } }
+        eachParagraph { ed, start ->
+            val p = LineParser.parse(ed, paragraphRange(ed, start))
+            p.markerRange?.let { ed.delete(it.location, it.end) }
+            if (!all) {
+                HeadingParser.marksRange(ed, LineParser.parse(ed, paragraphRange(ed, start)))?.let { ed.delete(it.location, it.end) }
+                ed.insert(p.markerLocation, marker.text)
+            }
+        }
+    }
+
+    /** Body → H1 → H2 → H3 → body, on each selected line. */
+    fun cycleHeading() {
+        eachParagraph { e, start ->
+            val p = LineParser.parse(e, paragraphRange(e, start))
+            p.markerRange?.let { e.delete(it.location, it.end) }
+            val q = LineParser.parse(e, paragraphRange(e, start))
+            val level = HeadingParser.level(e, q)
+            HeadingParser.marksRange(e, q)?.let { e.delete(it.location, it.end) }
+            if (level < HeadingParser.MAX_LEVEL) e.insert(q.contentStart, "#".repeat(level + 1) + " ")
+        }
+    }
+
+    /** Indents (or outdents) the selected lines and the lines nested under them. */
+    fun indent(by: Int) {
+        val e = text ?: return
+        val starts = selectedParagraphs().toMutableList()
+        val all = paragraphs(e).map { it.location }
+        val lastIndent = LineParser.parse(e, paragraphRange(e, starts.last())).indent
+        for (next in all.filter { it > starts.last() }) {
+            if (LineParser.parse(e, paragraphRange(e, next)).indent > lastIndent) starts += next else break
+        }
+        eachParagraph(starts) { ed, start ->
+            val indent = LineParser.parse(ed, paragraphRange(ed, start)).indent
+            if (by > 0 && indent < LineParser.MAX_INDENT) ed.insert(start, "\t")
+            if (by < 0 && indent > 0) ed.delete(start, start + 1)
+        }
+    }
+
+    /** Sets each selected line to heading `level` (1…3), or body text with 0. */
+    fun setHeading(level: Int) = eachParagraph { e, start ->
+        val p = LineParser.parse(e, paragraphRange(e, start))
+        p.markerRange?.let { e.delete(it.location, it.end) }
+        val q = LineParser.parse(e, paragraphRange(e, start))
+        HeadingParser.marksRange(e, q)?.let { e.delete(it.location, it.end) }
+        if (level > 0) e.insert(q.contentStart, "#".repeat(level) + " ")
+    }
+
+    /** Takes bold, italic, strikethrough and highlighting off the selection. */
+    fun clearFormatting() {
+        val start = selectionStart; val end = selectionEnd
+        if (start >= end) { pending = Fmt(); pendingAt = start; return }
+        changing { for (kind in listOf(BoldMark::class.java, ItalicMark::class.java, StrikeMark::class.java, HighlightMark::class.java)) remove(kind, start, end) }
+    }
+
+    /** Where the lines nested deeper than the paragraph starting at `start` end. */
+    private fun childrenEnd(e: CharSequence, block: Span): Int {
+        val base = LineParser.parse(e, paragraphRange(e, block.location)).indent
+        var end = block.end
+        while (end < e.length) {
+            val next = paragraphRange(e, end)
+            if (next.length <= 0 || LineParser.parse(e, next).indent <= base) break
+            end = next.end
+        }
+        return end
+    }
+
+    /**
+     * Swaps the selected lines, with the lines nested under them (and any they hide), with the line above or
+     * below, hopping over a sibling's nested lines as a whole, as the Mac's moveLines does.
+     */
+    fun moveLines(up: Boolean) {
+        val e = text ?: return
+        val starts = selectedParagraphs()
+        var block = Span(starts.first(), paragraphRange(e, starts.last()).end - starts.first())
+        renderer.folded.firstOrNull { it.location == block.end }?.let { block = Span(block.location, it.end - block.location) }
+        block = Span(block.location, maxOf(block.end, childrenEnd(e, block)) - block.location)
+        val level = LineParser.parse(e, paragraphRange(e, block.location)).indent
+        var neighbor: Span
+        if (up) {
+            if (block.location == 0) return
+            neighbor = paragraphRange(e, block.location - 1)
+            var start = neighbor.location
+            while (start > 0 && LineParser.parse(e, paragraphRange(e, start)).indent > level) start = paragraphRange(e, start - 1).location
+            if (start < neighbor.location) neighbor = Span(start, block.location - start)
+        } else {
+            if (block.end >= e.length) return
+            neighbor = paragraphRange(e, block.end)
+            if (LineParser.parse(e, neighbor).indent == level) neighbor = Span(neighbor.location, childrenEnd(e, neighbor) - neighbor.location)
+        }
+        val (first, second) = if (up) neighbor to block else block to neighbor
+        val selStart = selectionStart; val selEnd = selectionEnd
+        changing {
+            val upper = SpannableStringBuilder(e.subSequence(first.location, first.end))
+            val lower = SpannableStringBuilder(e.subSequence(second.location, second.end))
+            // The lower one may lack a newline (at the end of the note); after the swap it goes between them.
+            if (!lower.endsWith("\n")) { lower.append("\n"); upper.delete(upper.length - 1, upper.length) }
+            e.replace(first.location, second.end, SpannableStringBuilder(lower).append(upper))
+            val moved = if (up) first.location else first.location + lower.length
+            val delta = moved - block.location
+            setSelection((selStart + delta).coerceIn(0, e.length), (selEnd + delta).coerceIn(0, e.length))
+        }
+    }
+
+    /** Backticks around the selection, a fenced block around several lines, or a pair to type into. */
+    fun toggleCode() = changing {
+        val e = text!!
+        val start = selectionStart; val end = selectionEnd
+        when {
+            start == end -> { e.insert(start, "``"); setSelection(start + 1) }
+            e.substring(start, end).contains('\n') -> {
+                val a = paragraphRange(e, start).location
+                val b = LineParser.parse(e, paragraphRange(e, end - 1)).contentEnd
+                e.insert(b, "\n```"); e.insert(a, "```\n")
+            }
+            else -> { e.insert(end, "`"); e.insert(start, "`"); setSelection(start + 1, end + 1) }
+        }
+    }
+
+    // MARK: Objects
+
+    /** Puts an object at the caret, in place of the selection. Images and other blocks go on a line of their own. */
+    fun insertObject(obj: Obj): ObjectSpan = ObjectSpan(obj).also { span ->
+        changing {
+            val e = text!!
+            var at = selectionStart.coerceAtLeast(0)
+            e.delete(at, selectionEnd.coerceAtLeast(at))
+            val block = obj is Obj.Image || obj is Obj.Table
+            if (block && at > 0 && e[at - 1] != '\n') { e.insert(at, "\n"); at++ }
+            e.insert(at, "\uFFFC")
+            e.setSpan(span, at, at + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            if (block && (at + 1 >= e.length || e[at + 1] != '\n')) e.insert(at + 1, "\n")
+            setSelection((if (block) at + 2 else at + 1).coerceAtMost(e.length))
+        }
+    }
+
+    /** Puts the caret at the end of the note, on a line of its own. */
+    fun moveToEnd() {
+        val e = text ?: return
+        if (e.isNotEmpty() && e[e.length - 1] != '\n') changing { e.append("\n") }
+        setSelection(e.length)
+    }
+
+    /** Adds text at the end of the note, on new lines, as one change. */
+    fun appendText(t: String) {
+        moveToEnd()
+        changing { val e = text!!; e.append(t.replace("\r\n", "\n").replace("\uFFFC", "")); setSelection(e.length) }
+    }
+
+    /** Changes an object's saved data (a link's title once it's fetched, say). */
+    fun update(span: ObjectSpan, json: JsonObject) {
+        val e = text ?: return
+        val at = e.getSpanStart(span)
+        if (at < 0) return
+        span.obj = when (span.obj) {
+            is Obj.Link -> Obj.Link(json); is Obj.Image -> Obj.Image(json); is Obj.Widget -> Obj.Widget(json)
+            is Obj.Table -> Obj.Table(json); is Obj.Stamp -> Obj.Stamp(json); is Obj.Check -> Obj.Check(json)
+        }
+        changing { e.removeSpan(span); e.setSpan(span, at, at + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
+    }
+
+    fun remove(span: ObjectSpan) {
+        val e = text ?: return
+        val at = e.getSpanStart(span)
+        if (at >= 0) changing { e.delete(at, at + 1) }
+    }
+
+    // MARK: Hardware keyboard
+
+    /** Ctrl shortcuts, as the Mac's ⌘ ones. */
+    var onLinkShortcut: () -> Unit = {}
+
+    override fun onKeyShortcut(keyCode: Int, event: android.view.KeyEvent): Boolean {
+        if (readOnly) return super.onKeyShortcut(keyCode, event)
+        val shift = event.isShiftPressed
+        val alt = event.isAltPressed
+        when {
+            keyCode == android.view.KeyEvent.KEYCODE_Z -> if (shift) redo() else undo()
+            keyCode == android.view.KeyEvent.KEYCODE_Y && !shift -> redo()
+            keyCode == android.view.KeyEvent.KEYCODE_B && !shift -> toggle("bold")
+            keyCode == android.view.KeyEvent.KEYCODE_I && !shift -> toggle("italic")
+            keyCode == android.view.KeyEvent.KEYCODE_X && shift -> toggle("strike")
+            keyCode == android.view.KeyEvent.KEYCODE_H && shift -> toggle("highlight")
+            keyCode == android.view.KeyEvent.KEYCODE_C && alt -> toggleCode()
+            keyCode == android.view.KeyEvent.KEYCODE_BACKSLASH -> clearFormatting()
+            keyCode == android.view.KeyEvent.KEYCODE_K -> onLinkShortcut()
+            alt && keyCode in listOf(android.view.KeyEvent.KEYCODE_0, android.view.KeyEvent.KEYCODE_1, android.view.KeyEvent.KEYCODE_2, android.view.KeyEvent.KEYCODE_3) ->
+                setHeading(keyCode - android.view.KeyEvent.KEYCODE_0)
+            shift && keyCode == android.view.KeyEvent.KEYCODE_7 -> toggleMarker(Marker.BULLET)
+            shift && keyCode == android.view.KeyEvent.KEYCODE_L -> toggleMarker(Marker.UNCHECKED)
+            keyCode == android.view.KeyEvent.KEYCODE_APOSTROPHE -> toggleMarker(Marker.QUOTE)
+            keyCode == android.view.KeyEvent.KEYCODE_RIGHT_BRACKET -> indent(1)
+            keyCode == android.view.KeyEvent.KEYCODE_LEFT_BRACKET -> indent(-1)
+            else -> return super.onKeyShortcut(keyCode, event)
+        }
+        return true
+    }
+
+    override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent): Boolean {
+        if (!readOnly && !event.isCtrlPressed) {
+            when {
+                keyCode == android.view.KeyEvent.KEYCODE_TAB && !event.isAltPressed -> { indent(if (event.isShiftPressed) -1 else 1); return true }
+                event.isAltPressed && keyCode == android.view.KeyEvent.KEYCODE_DPAD_UP -> { moveLines(up = true); return true }
+                event.isAltPressed && keyCode == android.view.KeyEvent.KEYCODE_DPAD_DOWN -> { moveLines(up = false); return true }
+            }
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    // MARK: Paste
+
+    /** How stamps are written in copied text. */
+    var stampFormat = StampFormat.ISO
+
+    override fun onTextContextMenuItem(id: Int): Boolean {
+        if (id == android.R.id.undo) { undo(); return true }
+        if (id == android.R.id.redo) { redo(); return true }
+        if (id == android.R.id.copy || id == android.R.id.cut) {
+            val start = selectionStart; val end = selectionEnd
+            if (start < 0 || end <= start) return super.onTextContextMenuItem(id)
+            copy(start, end)
+            if (id == android.R.id.cut && !readOnly) changing { text!!.delete(start, end) }
+            return true
+        }
+        if (id != android.R.id.paste && id != android.R.id.pasteAsPlainText) return super.onTextContextMenuItem(id)
+        if (readOnly) return true
+        val clip = (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip ?: return true
+        paste(clip, plain = id == android.R.id.pasteAsPlainText)
+        return true
+    }
+
+    /**
+     * Puts the selection on the clipboard: Markdown for other apps' plain text, HTML for their rich text, and the
+     * note fragment itself (in the clip's extras) so a paste into Stickler gets everything back.
+     */
+    private fun copy(start: Int, end: Int) {
+        val e = text ?: return
+        // From the start of a heading's text, its hidden marks come too, so it's still a heading when pasted.
+        val p = LineParser.parse(e, paragraphRange(e, start))
+        val from = HeadingParser.marksRange(e, p)?.takeIf { start == it.end && end >= p.contentEnd }?.location ?: start
+        val fragment = NoteContent.note(Note.new(), e.subSequence(from, end) as Spanned)
+        var markdown = Markdown(stampFormat).export(fragment)
+        if (markdown.endsWith("\n") && !e.substring(from, end).endsWith("\n")) markdown = markdown.dropLast(1)
+        val clip = ClipData.newHtmlText("Note", markdown, NoteHtml.of(fragment, Markdown(stampFormat)))
+        clip.description.extras = android.os.PersistableBundle().apply { putString(FRAGMENT, fragment.encode()) }
+        (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(clip)
+    }
+
+    private fun paste(clip: ClipData, plain: Boolean) {
+        val e = text!!
+        val start = selectionStart.coerceAtLeast(0); val end = selectionEnd.coerceAtLeast(start)
+        val p = LineParser.parse(e, paragraphRange(e, start))
+        val inCode = CodeParser.codeTest(e)(p.start) || CodeParser.inlineSpans(e, p.contentRange).any { start > it.location && start < it.end }
+        // Copied from Stickler: everything as it was.
+        val fragment = if (plain) null else clip.description.extras?.getString(FRAGMENT)?.let(Note::load)
+        val incoming: SpannableStringBuilder
+        val links = ArrayList<Obj.Link>()
+        if (fragment != null) {
+            incoming = NoteContent.editable(fragment, highlightColor)
+            incoming.getSpans(0, incoming.length, PlaceMark::class.java).forEach(incoming::removeSpan)
+        } else {
+            // Images: each on a line of its own.
+            val images = (0 until clip.itemCount).mapNotNull { i -> clip.getItemAt(i).uri?.takeIf { context.contentResolver.getType(it)?.startsWith("image/") == true } }
+            if (images.isNotEmpty()) {
+                for (uri in images) Library.shared.addImage(context, uri)?.let { insertObject(Obj.Image(JsonObject(mapOf("file" to json(it), "alignment" to json("left"))))) }
+                return
+            }
+            val pastedText = (0 until clip.itemCount).joinToString("\n") { clip.getItemAt(it).coerceToText(context).toString() }
+            if ('\t' in pastedText && onPasteGrid?.invoke(Paste.sanitize(pastedText)) == true) return
+            val html = if (plain) null else (0 until clip.itemCount).firstNotNullOfOrNull { clip.getItemAt(it).htmlText }
+            val styled = if (html != null) fromHtml(html) else Styled(Paste.sanitize((0 until clip.itemCount).joinToString("\n") { clip.getItemAt(it).coerceToText(context).toString() }))
+            // Plain text takes on what's being typed, as typing would.
+            if (html == null) typingFormat(start).let { f -> styled.update(Span(0, styled.length)) { a -> a.copy(bold = f.bold, italic = f.italic, strike = f.strike, highlight = if (inCode) null else f.highlight) } }
+            val mode = when (start) {
+                p.start -> Paste.FirstLine.CONVERT
+                p.contentStart -> if (p.marker == null) Paste.FirstLine.CONVERT else Paste.FirstLine.STRIP
+                else -> Paste.FirstLine.KEEP
+            }
+            links += Paste.convert(styled, mode, inCode, stampFormat) { a -> aliases.entries.firstOrNull { a in it.value }?.key }
+            incoming = NoteContent.spannable(styled, highlightColor)
+        }
+        changing {
+            e.replace(start, end, incoming)
+            setSelection((start + incoming.length).coerceAtMost(e.length))
+        }
+        // Pasted addresses get their pages' titles and icons.
+        for (span in e.getSpans(start, start + incoming.length, ObjectSpan::class.java)) if (links.any { it === span.obj }) onPasteURL(span)
+    }
+
+    /** Rich text from another app: its characters, with bold, italic and strikethrough. */
+    private fun fromHtml(html: String): Styled {
+        val spanned = android.text.Html.fromHtml(html, android.text.Html.FROM_HTML_MODE_COMPACT)
+        val raw = spanned.toString()
+        val s = Styled(raw)
+        for (span in spanned.getSpans(0, spanned.length, Any::class.java)) {
+            val a = spanned.getSpanStart(span); val b = spanned.getSpanEnd(span)
+            when {
+                span is android.text.style.StyleSpan && span.style and android.graphics.Typeface.BOLD != 0 -> s.update(Span(a, b - a)) { it.copy(bold = true) }
+                span is android.text.style.StyleSpan && span.style and android.graphics.Typeface.ITALIC != 0 -> s.update(Span(a, b - a)) { it.copy(italic = true) }
+                span is android.text.style.StrikethroughSpan -> s.update(Span(a, b - a)) { it.copy(strike = true) }
+            }
+        }
+        // Line breaks made plain (keeping each character's formatting), and trailing blank lines from paragraphs dropped.
+        for (i in s.length - 1 downTo 0) if (s.chars[i] in "\r\u2028\u2029\uFFFC\u0000") s.replace(i, 1, if (s.chars[i] == '\uFFFC' || s.chars[i] == '\u0000') "" else "\n", s.attrs[i])
+        while (s.length > 0 && s.chars[s.length - 1] == '\n') s.replace(s.length - 1, 1, "")
+        return s
+    }
+
+    /** Set by the editor screen to fetch a pasted link's title and icon. */
+    var onPasteURL: (ObjectSpan) -> Unit = {}
+
+    // MARK: Taps
+
+    private var lastTouchX = 0f
+    private var lastTouchY = 0f
+    private var downAt = 0L
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        lastTouchX = event.x; lastTouchY = event.y
+        if (resize(event)) return true
+        if (event.action == MotionEvent.ACTION_DOWN) downAt = event.eventTime
+        // A tap on a chevron is the margin's alone: the text doesn't see it, so nothing gets selected.
+        if (foldAt(event.x, event.y) != null) {
+            if (event.action == MotionEvent.ACTION_UP && event.eventTime - downAt < 400) foldAt(event.x, event.y)?.let(::toggleFold)
+            return true
+        }
+        if (event.action == MotionEvent.ACTION_UP && event.eventTime - downAt < 400) {
+            if (toggleCheckbox(event.x, event.y)) return true
+            val span = objectAt(event.x, event.y)
+            val obj = span?.obj
+            if (obj is Obj.Link) { obj.json.str("url")?.let(onLinkTap); return true }
+            if (obj is Obj.Stamp && !readOnly) { onStampTap(span); return true }
+            if (obj is Obj.Table && !readOnly) { onTableTap(span); return true }
+            if (obj is Obj.Widget && !readOnly && obj.json.str("kind") in listOf("sum", "count", "math", "paste")) { onWidgetTap(span); return true }
+        }
+        return super.onTouchEvent(event)
+    }
+
+    private fun offsetAt(x: Float, y: Float): Int = getOffsetForPosition(x, y)
+
+    /** Material's expand_more (open) or chevron_right (collapsed), in the left margin beside each paragraph with lines under it. */
+    override fun onDraw(canvas: android.graphics.Canvas) {
+        super.onDraw(canvas)
+        val l = layout ?: return
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = renderer.colors.muted; style = android.graphics.Paint.Style.STROKE; strokeWidth = density * 2
+            strokeCap = android.graphics.Paint.Cap.ROUND; strokeJoin = android.graphics.Paint.Join.ROUND
+        }
+        val d = density * 3.5f
+        val cx = totalPaddingLeft - density * 12
+        for (start in renderer.foldable) {
+            if (renderer.folded.any { start >= it.location && start < it.end }) continue
+            val line = l.getLineForOffset(start)
+            val cy = totalPaddingTop + l.getLineBaseline(line) - textSize * 0.35f
+            val path = android.graphics.Path()
+            if (start in renderer.collapsed) { path.moveTo(cx - d / 2, cy - d); path.lineTo(cx + d / 2, cy); path.lineTo(cx - d / 2, cy + d) }
+            else { path.moveTo(cx - d, cy - d / 2); path.lineTo(cx, cy + d / 2); path.lineTo(cx + d, cy - d / 2) }
+            canvas.drawPath(path, paint)
+        }
+        // The resize handle of an image beside the caret.
+        resizing?.let { (span, r) ->
+            val w = resizeWidth ?: return@let
+            val left = when (span.obj.json.str("alignment")) { "center" -> r.centerX() - w / 2; "right" -> r.right - w; else -> r.left }
+            val outline = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = renderer.colors.accent; style = android.graphics.Paint.Style.STROKE; strokeWidth = density * 2 }
+            canvas.drawRect(left, r.top, left + w, r.top + r.height() * w / r.width(), outline)
+        }
+        // The handle can sit in the system's back-gesture zone at the screen's edge: dragging it mustn't go Back.
+        val near = imageNearCaret()
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            val g = (density * 32).toInt()
+            systemGestureExclusionRects = near?.let { (span, r) -> handlePoint(span, r).let { h ->
+                listOf(android.graphics.Rect(h.x.toInt() - g, h.y.toInt() - scrollY - g, h.x.toInt() + g, h.y.toInt() - scrollY + g)) } } ?: emptyList()
+        }
+        near?.let { (span, r) ->
+            val h = handlePoint(span, r)
+            val fill = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = renderer.colors.accent }
+            canvas.drawCircle(h.x, h.y, density * 7, fill)
+            fill.color = 0xFFFFFFFF.toInt()
+            canvas.drawCircle(h.x, h.y, density * 3, fill)
+        }
+    }
+
+    // MARK: Resizing images
+
+    /** An image beside the caret, with where it's drawn on screen (view coordinates, less scrolling). */
+    private fun imageNearCaret(): Pair<ObjectSpan, android.graphics.RectF>? {
+        val e = text ?: return null
+        val l = layout ?: return null
+        if (readOnly || selectionStart != selectionEnd) return null
+        for (i in listOf(selectionStart, selectionStart - 1)) {
+            if (i < 0 || i >= e.length || e[i] != '\uFFFC') continue
+            val span = e.getSpans(i, i + 1, ObjectSpan::class.java).firstOrNull()?.takeIf { it.obj is Obj.Image } ?: continue
+            val r = renderer.imageRect(span.obj.json, renderer.blockWidth())
+            val line = l.getLineForOffset(i)
+            r.offset(totalPaddingLeft + l.getPrimaryHorizontal(i), (totalPaddingTop + l.getLineBaseline(line)).toFloat() - r.height())
+            return span to r
+        }
+        return null
+    }
+
+    /** Where an image's resize handle is: its bottom corner, the left one for an image aligned right. */
+    private fun handlePoint(span: ObjectSpan, r: android.graphics.RectF) =
+        android.graphics.PointF(if (span.obj.json.str("alignment") == "right") r.left else r.right, r.bottom)
+
+    private var resizing: Pair<ObjectSpan, android.graphics.RectF>? = null
+    /** The width an image being resized would have, drawn as an outline until the drag ends. */
+    private var resizeWidth: Float? = null
+
+    /** Dragging an image's handle sets its width, in points (1 pt = 1 dp), or the note's full width. */
+    private fun resize(event: MotionEvent): Boolean {
+        when (event.action) {
+            MotionEvent.ACTION_DOWN -> {
+                val (span, r) = imageNearCaret() ?: return false
+                val h = handlePoint(span, r)
+                if (kotlin.math.hypot(event.x - h.x, event.y + scrollY - h.y) > density * 28) return false
+                resizing = span to r
+                parent?.requestDisallowInterceptTouchEvent(true)
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val (span, r) = resizing ?: return false
+                val x = event.x
+                val width = when (span.obj.json.str("alignment")) { "center" -> 2 * (x - r.centerX()); "right" -> r.right - x; else -> x - r.left }
+                resizeWidth = width.coerceIn(density * 48, renderer.blockWidth().toFloat())
+                invalidate()
+                return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                val (span, _) = resizing ?: return false
+                resizing = null
+                val w = resizeWidth
+                resizeWidth = null
+                // Only a finished drag changes the image: laying the note out again mid-drag would end the touch.
+                if (event.action == MotionEvent.ACTION_UP && w != null) {
+                    val full = renderer.blockWidth().toFloat()
+                    update(span, if (w >= full - density) span.obj.json.with("maxWidth" to null) else span.obj.json.with("maxWidth" to json((w / density).toInt().toDouble())))
+                }
+                invalidate()
+                return true
+            }
+        }
+        return resizing != null
+    }
+
+    /** The paragraph whose chevron is under a point in the left margin, if it can be collapsed. */
+    private fun foldAt(x: Float, y: Float): Int? {
+        if (x > totalPaddingLeft + density * 8) return null
+        val e = text ?: return null
+        val l = layout ?: return null
+        val line = l.getLineForVertical((y - totalPaddingTop + scrollY).toInt())
+        val start = paragraphRange(e, l.getLineStart(line)).location
+        return start.takeIf { it in renderer.foldable && l.getLineForOffset(it) == line }
+    }
+
+    /** A tap on a checklist box (anywhere in its 48dp target) checks or unchecks it. */
+    private fun toggleCheckbox(x: Float, y: Float): Boolean {
+        val e = text ?: return false
+        val l = layout ?: return false
+        val line = l.getLineForVertical((y - totalPaddingTop + scrollY).toInt())
+        val p = LineParser.parse(e, paragraphRange(e, l.getLineStart(line)))
+        if (p.marker?.isCheckbox != true || l.getLineForOffset(p.markerLocation) != line) return false
+        val left = l.getPrimaryHorizontal(p.markerLocation) + totalPaddingLeft
+        if (x < left - density * 9 || x > left + density * 39) return false
+        changing { e.replace(p.markerLocation + 1, p.markerLocation + 2, if (p.marker == Marker.CHECKED) " " else "x") }
+        cancelLongPress()
+        return true
+    }
+
+    /** The object drawn under a point, if any. */
+    private fun objectAt(x: Float, y: Float): ObjectSpan? {
+        val e = text ?: return null
+        val l = layout ?: return null
+        val off = offsetAt(x, y)
+        for (i in listOf(off, off - 1)) {
+            if (i < 0 || i >= e.length || e[i] != '\uFFFC') continue
+            val span = e.getSpans(i, i + 1, ObjectSpan::class.java).firstOrNull() ?: continue
+            val line = l.getLineForOffset(i)
+            val left = l.getPrimaryHorizontal(i) + totalPaddingLeft
+            val right = left + span.getSize(paint, e, i, i + 1, null)
+            val top = l.getLineTop(line) + totalPaddingTop - scrollY
+            val bottom = l.getLineBottom(line) + totalPaddingTop - scrollY
+            if (x in left..right && y in top.toFloat()..bottom.toFloat()) return span
+        }
+        return null
+    }
+
+    companion object {
+        /** The key of a copied note fragment in a clip's extras. */
+        const val FRAGMENT = "app.stickler.fragment"
+
+        /** The address if `text` is nothing but one web address. */
+        fun webURL(text: String): String? = text.trim().takeIf { Regex("""(?i)https?://\S+""").matches(it) }
+    }
+}

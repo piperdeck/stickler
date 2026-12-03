@@ -7,7 +7,7 @@ This repository holds every Stickler app, and the note format they share.
 | App | Folder | State |
 | --- | --- | --- |
 | macOS | [apps/macos](apps/macos) | In use. [README](apps/macos/README.md) · [Changelog](apps/macos/CHANGELOG.md) |
-| Android | `apps/android` | Planned: [spec](specs/Stickler%20for%20Android.md) |
+| Android | [apps/android](apps/android) | Being built: [spec](specs/Stickler%20for%20Android.md) · [README](apps/android/README.md) |
 | iOS, Windows, Linux | | Later |
 
 - [format/](format) describes the note file format every app reads and writes ([NoteFormat.md](format/NoteFormat.md)), with fixtures each app is tested against.

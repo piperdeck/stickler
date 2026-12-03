@@ -1,0 +1,499 @@
+package app.stickler.android.ui
+
+import android.content.ActivityNotFoundException
+import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.os.Build
+import android.widget.Toast
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.automirrored.filled.ArrowRight
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FlexibleBottomAppBar
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ModalBottomSheet
+import androidx.core.content.FileProvider
+import java.io.File
+import android.content.Intent
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import android.graphics.Typeface
+import android.net.Uri
+import android.util.TypedValue
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Redo
+import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.automirrored.filled.FormatIndentDecrease
+import androidx.compose.material.icons.automirrored.filled.FormatIndentIncrease
+import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
+import androidx.compose.material.icons.filled.BorderColor
+import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.FormatBold
+import androidx.compose.material.icons.filled.FormatItalic
+import androidx.compose.material.icons.filled.FormatQuote
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Title
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconToggleButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import app.stickler.android.AppSettings
+import app.stickler.android.Library
+import app.stickler.android.LinkFetcher
+import app.stickler.android.Prefs
+import app.stickler.android.editor.EditorColors
+import app.stickler.android.editor.NoteContent
+import app.stickler.android.editor.NoteEditText
+import app.stickler.android.editor.ObjectSpan
+import app.stickler.android.format.Macro
+import app.stickler.android.format.Markdown
+import app.stickler.android.format.Marker
+import app.stickler.android.format.Note
+import app.stickler.android.format.NoteLinkTarget
+import app.stickler.android.format.Obj
+import app.stickler.android.format.TagParser
+import app.stickler.android.format.isBlank
+import app.stickler.android.format.isoDate
+import app.stickler.android.format.json
+import app.stickler.android.format.str
+import app.stickler.android.format.label
+import app.stickler.android.format.title
+import app.stickler.android.format.with
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
+import java.time.Instant
+
+/** A note, full screen in its color. Archived and trashed notes open read-only, with Restore. */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@Composable
+fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
+    val library = Library.shared
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val dark = isSystemInDarkTheme()
+    val settings by Prefs.settings(context).collectAsState(AppSettings())
+    var note by remember { mutableStateOf(library.note(id)) }
+    val current = note ?: run { LaunchedEffect(Unit) { back() }; return }
+    val readOnly = !current.isActive
+    var changes by remember { mutableIntStateOf(0) }
+    var selection by remember { mutableIntStateOf(0) }
+    var history by remember { mutableIntStateOf(0) }
+    var menu by remember { mutableStateOf(false) }
+    var dialog by remember { mutableStateOf<String?>(null) }
+    var editing by remember { mutableStateOf<ObjectSpan?>(null) }
+    var widgetOptions by remember { mutableStateOf<ObjectSpan?>(null) }
+    var stampSheet by remember { mutableStateOf<ObjectSpan?>(null) }
+    var imageSheet by remember { mutableStateOf<ObjectSpan?>(null) }
+    var tableEditing by remember { mutableStateOf<ObjectSpan?>(null) }
+    val paper = Palette.note(current.color, dark)
+    val ink = Palette.onNote(dark)
+    val markdown = Markdown(settings.stampFormat, noteTitle = { t -> library.note(t.note)?.label })
+
+    val editor = remember {
+        NoteEditText(context).apply {
+            highlightColor = { Palette.highlight(it, dark) }
+            load(current)
+            onChanged = { changes++ }
+            onSelection = { selection++ }
+            onHistory = { history++ }
+            markClipboardSeen()
+        }
+    }
+
+    /** Takes the editor's text into the note and saves it, if anything changed. */
+    fun save(change: (Note) -> Note = { it }) {
+        val base = note ?: return
+        // The keyboard re-sends text it hasn't changed, and the editor writes ranges in its own order: the
+        // note only changes when what the editor holds differs from the note as the editor would write it.
+        val fromEditor = if (readOnly) base else editor.content(base)
+        val edited = change(if (fromEditor == NoteContent.note(base, NoteContent.editable(base) { 0 })) base else fromEditor)
+        if (edited == base) return
+        note = edited.with("modifiedAt" to json(isoDate(Instant.now())))
+        library.save(note!!)
+    }
+
+    fun leave() {
+        save()
+        // A new note left empty goes away again.
+        note?.let { if (it.isBlank && it.customTitle.isBlank() && it.createdAt == it.modifiedAt) library.delete(it.id) }
+        back()
+    }
+
+    LaunchedEffect(changes) { if (changes > 0) { delay(500); save() } }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        // `:paste` widgets write what was copied elsewhere when the note comes back, and copies made while it's open.
+        val clipboard = context.getSystemService(ClipboardManager::class.java)
+        val clipListener = ClipboardManager.OnPrimaryClipChangedListener { editor.checkClipboard() }
+        clipboard.addPrimaryClipChangedListener(clipListener)
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) save()
+            if (event == Lifecycle.Event.ON_RESUME) editor.checkClipboard()
+        }
+        lifecycle.addObserver(observer)
+        onDispose {
+            lifecycle.removeObserver(observer); clipboard.removePrimaryClipChangedListener(clipListener); save()
+            // The editor's view goes away while it has the keyboard, which would otherwise stay up over the next screen.
+            (context as? Activity)?.window?.let { WindowCompat.getInsetsController(it, it.decorView).hide(WindowInsetsCompat.Type.ime()) }
+        }
+    }
+    androidx.activity.compose.BackHandler { leave() }
+
+    editor.apply {
+        this.readOnly = readOnly
+        // Setting a key listener resets the input type, so only ever take it away (for archived notes).
+        if (readOnly && keyListener != null) keyListener = null
+        autoPairs = settings.autoPairs
+        // Only set what changed: resetting the font, size or spacing lays the text out again, which ends a selection
+        // and its handles, and this runs on every selection change.
+        if (currentTextColor != ink.toArgb()) setTextColor(ink.toArgb())
+        if (currentHintTextColor != ink.copy(alpha = 0.5f).toArgb()) setHintTextColor(ink.copy(alpha = 0.5f).toArgb())
+        if (hint != "Note") hint = "Note"
+        val face = when (current.font) { "serif" -> Typeface.SERIF; "mono" -> Typeface.MONOSPACE; else -> Typeface.SANS_SERIF }
+        if (typeface != face) typeface = face
+        val size = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, current.fontSize.toFloat(), resources.displayMetrics)
+        if (textSize != size) setTextSize(TypedValue.COMPLEX_UNIT_SP, current.fontSize.toFloat())
+        // Extra room between lines as a fixed amount: a multiplier would also stretch an image's line by a quarter of its height.
+        val spacing = size * 0.3f
+        if (lineSpacingExtra != spacing || lineSpacingMultiplier != 1f) setLineSpacing(spacing, 1f)
+        highlightColor = { Palette.highlight(it, dark) }
+        val accent = MaterialTheme.colorScheme.primary.toArgb()
+        renderer.colors = EditorColors(
+            onNote = ink.toArgb(), muted = ink.copy(alpha = 0.6f).toArgb(), outline = ink.copy(alpha = 0.3f).toArgb(),
+            tonal = ink.copy(alpha = 0.09f).toArgb(), accent = accent, code = ink.copy(alpha = 0.06f).toArgb(),
+            disabled = ink.copy(alpha = 0.38f).toArgb(), divider = ink.copy(alpha = 0.14f).toArgb())
+        renderer.noteTitle = { library.note(it)?.label }
+        onLinkTap = { url ->
+            val target = NoteLinkTarget.parse(url)
+            if (target != null) { save(); if (library.note(target.note) != null) open(target.note) }
+            else try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: ActivityNotFoundException) {}
+        }
+        onObjectLongPress = { if (!readOnly) { if (it.obj is Obj.Widget && it.obj.json.str("kind") in listOf("sum", "count", "math", "paste")) widgetOptions = it
+            else if (it.obj is Obj.Stamp) stampSheet = it else if (it.obj is Obj.Image) imageSheet = it
+            else if (it.obj is Obj.Table) tableEditing = it else editing = it } }
+        onWidgetTap = { widgetOptions = it }
+        onStampTap = { stampSheet = it }
+        onTableTap = { tableEditing = it }
+        onLinkShortcut = { dialog = "link" }
+        onPasteWidgetAdded = {
+            val prefs = context.getSharedPreferences("once", Context.MODE_PRIVATE)
+            if (!prefs.getBoolean("pasteExplained", false)) { prefs.edit().putBoolean("pasteExplained", true).apply(); dialog = "pasteExplained" }
+        }
+        stampFormat = settings.stampFormat
+        aliases = Macro.aliases(settings.widgetAliases)
+        onPasteURL = { span -> fetch(editor, span, scope) }
+    }
+    // What was shared to Stickler for this note goes in at its end, as an edit that can be undone.
+    val incoming by library.incoming.collectAsState()
+    LaunchedEffect(incoming) {
+        val shared = incoming?.takeIf { it.note == id && !readOnly } ?: return@LaunchedEffect
+        library.incoming.value = null
+        shared.text?.takeIf { it.isNotBlank() }?.let { text ->
+            val url = NoteEditText.webURL(text)
+            editor.moveToEnd()
+            if (url != null) fetch(editor, editor.insertObject(Obj.Link(JsonObject(mapOf("url" to json(url), "title" to json(""))))), scope)
+            else editor.appendText(text)
+        }
+        for (file in shared.images) { editor.moveToEnd(); editor.insertObject(Obj.Image(JsonObject(mapOf("file" to json(file), "alignment" to json("left"))))) }
+    }
+    LaunchedEffect(settings.spellCheck) { editor.setSpellCheck(settings.spellCheck) }
+
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        uri ?: return@rememberLauncherForActivityResult
+        val file = library.addImage(context, uri) ?: return@rememberLauncherForActivityResult
+        editor.insertObject(Obj.Image(JsonObject(mapOf("file" to json(file), "alignment" to json("left")))))
+    }
+
+    Column(Modifier.fillMaxSize().background(paper).imePadding()) {
+        TopAppBar(
+            colors = TopAppBarDefaults.topAppBarColors(containerColor = paper, titleContentColor = ink, navigationIconContentColor = ink, actionIconContentColor = ink),
+            navigationIcon = { IconButton(::leave) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+            title = {
+                Text(current.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(enabled = !readOnly) { dialog = "title" }.wrapContentHeight(Alignment.CenterVertically))
+            },
+            actions = {
+                if (!readOnly) {
+                    IconButton(editor::undo, enabled = history >= 0 && editor.canUndo) { Icon(Icons.AutoMirrored.Filled.Undo, "Undo") }
+                    IconButton(editor::redo, enabled = history >= 0 && editor.canRedo) { Icon(Icons.AutoMirrored.Filled.Redo, "Redo") }
+                }
+                Box {
+                    IconButton({ menu = true }) { Icon(Icons.Filled.MoreVert, "More") }
+                    DropdownMenu(menu, { menu = false }) {
+                        @Composable fun item(label: String, enabled: Boolean = true, trailing: (@Composable () -> Unit)? = null, action: () -> Unit) =
+                            DropdownMenuItem(text = { Text(label) }, onClick = { menu = false; action() }, enabled = enabled, trailingIcon = trailing)
+                        @Composable fun label(text: String) = Text(text, style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 4.dp))
+                        if (readOnly) {
+                            item("Restore") { save { it.restored() }; back() }
+                            item("Delete permanently") { dialog = "deleteForever" }
+                            HorizontalDivider()
+                            item("Export…") { save(); dialog = "export" }
+                        } else {
+                            item("Set title") { dialog = "title" }
+                            item(if (current.starred) "Unstar" else "Star") { save { it.with("starred" to json(!it.starred)) } }
+                            HorizontalDivider()
+                            label("Font")
+                            for ((key, name) in listOf("sans" to "Sans serif", "serif" to "Serif", "mono" to "Mono")) {
+                                DropdownMenuItem(text = { Text(name) }, onClick = { save { it.with("font" to json(key)) } },
+                                    trailingIcon = if (current.font == key) { { Icon(Icons.Filled.Check, "Current") } } else null)
+                            }
+                            item("Text size…") { dialog = "size" }
+                            HorizontalDivider()
+                            label("Color")
+                            Box(Modifier.padding(horizontal = 8.dp).widthIn(max = 264.dp)) { ColorPicker(current.color) { c -> save { it.with("color" to json(c)) } } }
+                            HorizontalDivider(Modifier.padding(top = 8.dp))
+                            item("Copy link to this note") {
+                                val clipboard = context.getSystemService(ClipboardManager::class.java)
+                                clipboard.setPrimaryClip(ClipData.newPlainText("Note link", "stickler://note/${current.id}"))
+                                // Android 13 and later confirm a copy themselves.
+                                if (Build.VERSION.SDK_INT < 33) Toast.makeText(context, "Link copied", Toast.LENGTH_SHORT).show()
+                            }
+                            item("Export…") { save(); dialog = "export" }
+                            // shortcut: Smart checklists aren't built on Android yet; the item is a placeholder until they are.
+                            item("Smart checklists", enabled = false, trailing = { Icon(Icons.AutoMirrored.Filled.ArrowRight, null) }) {}
+                            HorizontalDivider()
+                            item("Archive") { save { it.archived() }; back() }
+                            item("Move to trash") { save { it.trashed() }; back() }
+                        }
+                    }
+                }
+            },
+        )
+        AndroidView({ editor }, Modifier.weight(1f).fillMaxWidth().padding(end = 16.dp))
+        if (!readOnly) {
+            Suggestions(editor, selection) { TagSuggestions(editor, selection) }
+            Toolbar(editor, selection, linkDialog = { dialog = "link" }, image = {
+                imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            })
+        } else Box(Modifier.navigationBarsPadding())
+    }
+
+    when (dialog) {
+        "title" -> TextDialog("Title", current.customTitle, "Leave empty for no title", { dialog = null }) { t ->
+            save { it.with("customTitle" to json(t.trim())) }
+        }
+        "export" -> ModalBottomSheet({ dialog = null }) {
+            Text("Export as", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 24.dp, bottom = 8.dp))
+            for ((name, ext) in listOf("Markdown" to "md", "Plain text" to "txt")) {
+                ListItem(headlineContent = { Text(name) }, supportingContent = { Text(".$ext") },
+                    modifier = Modifier.clickable { dialog = null; share(context, note!!, markdown, ext) })
+            }
+            Box(Modifier.padding(bottom = 24.dp))
+        }
+        "size" -> AlertDialog({ dialog = null }, confirmButton = { TextButton({ dialog = null }) { Text("Done") } }, title = { Text("Text size") }, text = {
+            Column {
+                Text("${current.fontSize.toInt()} pt")
+                Slider(current.fontSize.toFloat(), { v -> save { it.with("fontSize" to json(v.toInt().toDouble())) } }, valueRange = 10f..36f)
+            }
+        })
+        "link" -> LinkDialog(null, { dialog = null }) { url, title ->
+            val span = editor.insertObject(Obj.Link(JsonObject(mapOf("url" to json(url), "title" to json(title)))))
+            if (title.isBlank()) fetch(editor, span, scope)
+        }
+        "pasteExplained" -> AlertDialog({ dialog = null }, title = { Text("Paste widget") },
+            text = { Text("Android only lets Stickler read the clipboard while this note is open. Copy something in another app, come back to this note, and it's written here.") },
+            confirmButton = { TextButton({ dialog = null }) { Text("OK") } })
+        "deleteForever" -> AlertDialog({ dialog = null }, title = { Text("Delete this note permanently?") }, text = { Text("This can't be undone.") },
+            confirmButton = { TextButton({ dialog = null; library.delete(current.id); back() }) { Text("Delete") } },
+            dismissButton = { TextButton({ dialog = null }) { Text("Cancel") } })
+    }
+    tableEditing?.let { span -> TableEditor((span.obj as Obj.Table).json, settings) { edited -> if (edited != span.obj.json) editor.update(span, edited); tableEditing = null } }
+    imageSheet?.let { ImageSheet(editor, it) { imageSheet = null } }
+    stampSheet?.let { StampSheet(editor, it, settings.stampFormat) { stampSheet = null } }
+    widgetOptions?.let { WidgetOptionsSheet(editor, it) { widgetOptions = null } }
+    editing?.let { span ->
+        val obj = span.obj
+        if (obj is Obj.Link) LinkDialog(obj.json, { editing = null }, remove = { editor.remove(span) }) { url, title ->
+            editor.update(span, obj.json.with("url" to json(url), "title" to json(title)))
+        } else AlertDialog({ editing = null }, title = { Text(objectName(obj)) },
+            text = { Text("Editing this comes in a later version of Stickler for Android.") },
+            confirmButton = { TextButton({ editing = null }) { Text("Done") } },
+            dismissButton = { TextButton({ editor.remove(span); editing = null }) { Text("Remove") } })
+    }
+}
+
+private fun objectName(o: Obj) = when (o) {
+    is Obj.Image -> "Image"; is Obj.Table -> "Table"; is Obj.Stamp -> "Date stamp"; is Obj.Widget -> "Widget"; is Obj.Check -> "Checklist"; is Obj.Link -> "Link"
+}
+
+/**
+ * Writes the note in the chosen format and hands it to Android's share sheet. Plain text is the same Markdown in a
+ * `.txt` file, as the Mac exports it.
+ */
+private fun share(context: Context, note: Note, markdown: Markdown, ext: String) {
+    val dir = File(context.cacheDir, "exports").apply { deleteRecursively(); mkdirs() }
+    val file = File(dir, note.label.ifEmpty { "Note" }.take(60).replace(Regex("[/\\\\:]"), "-") + ".$ext")
+    file.writeText(markdown.export(note))
+    val uri = FileProvider.getUriForFile(context, context.packageName + ".files", file)
+    val send = Intent(Intent.ACTION_SEND).setType(if (ext == "md") "text/markdown" else "text/plain")
+        .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    context.startActivity(Intent.createChooser(send, null))
+}
+
+/** Fetches a link's title and icon, and puts them in its chip. */
+private fun fetch(editor: NoteEditText, span: ObjectSpan, scope: kotlinx.coroutines.CoroutineScope) {
+    val url = span.obj.json.str("url") ?: return
+    scope.launch {
+        val page = LinkFetcher.fetch(url)
+        val json = span.obj.json
+        if (page.title == null && page.icon == null) return@launch
+        editor.update(span, json.with(
+            "title" to (if ((json.str("title") ?: "").isBlank() && page.title != null) json(page.title) else json["title"]),
+            "icon" to (page.icon?.let { json(it) } ?: json["icon"])))
+    }
+}
+
+/** The formatting toolbar, docked above the keyboard. */
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun Toolbar(editor: NoteEditText, selection: Int, linkDialog: () -> Unit, image: () -> Unit) {
+    // Compose only recomposes for parameters that are read: `selection` counts changes to the editor's selection.
+    if (selection < 0) return
+    var colors by remember { mutableStateOf(false) }
+    val dark = isSystemInDarkTheme()
+    FlexibleBottomAppBar(horizontalArrangement = Arrangement.Start, contentPadding = PaddingValues(horizontal = 4.dp)) {
+        Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+            IconButton({ editor.indent(1) }) { Icon(Icons.AutoMirrored.Filled.FormatIndentIncrease, "Indent") }
+            IconButton({ editor.indent(-1) }) { Icon(Icons.AutoMirrored.Filled.FormatIndentDecrease, "Outdent") }
+            IconToggleButton(editor.isOn("bold"), { editor.toggle("bold") }) { Icon(Icons.Filled.FormatBold, "Bold") }
+            IconToggleButton(editor.isOn("italic"), { editor.toggle("italic") }) { Icon(Icons.Filled.FormatItalic, "Italic") }
+            Box {
+                Box(Modifier.size(48.dp).clip(CircleShape).combinedClickable(onClick = { editor.toggle("highlight") }, onLongClick = { colors = true },
+                    onClickLabel = "Highlight", onLongClickLabel = "Highlight color"), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.BorderColor, "Highlight (long-press for its color)", tint = Color(Palette.highlight(editor.highlight, dark)).copy(alpha = 1f))
+                }
+                DropdownMenu(colors, { colors = false }) {
+                    for (c in Note.HIGHLIGHT_COLORS) DropdownMenuItem(
+                        text = { Text(c.replaceFirstChar(Char::uppercase)) },
+                        leadingIcon = { Box(Modifier.size(20.dp).clip(CircleShape).background(Color(Palette.highlight(c, dark)))) },
+                        onClick = { editor.highlight = c; colors = false; editor.toggle("highlight") })
+                }
+            }
+            IconButton(editor::toggleCode) { Icon(Icons.Filled.Code, "Code") }
+            IconButton(editor::cycleHeading) { Icon(Icons.Filled.Title, "Heading") }
+            IconButton({ editor.toggleMarker(Marker.BULLET) }) { Icon(Icons.AutoMirrored.Filled.FormatListBulleted, "Bulleted list") }
+            IconButton({ editor.toggleMarker(Marker.UNCHECKED) }) { Icon(Icons.Filled.Checklist, "Checklist") }
+            IconButton({ editor.toggleMarker(Marker.QUOTE) }) { Icon(Icons.Filled.FormatQuote, "Quote") }
+            IconButton(linkDialog) { Icon(Icons.Filled.Link, "Link") }
+            IconButton(image) { Icon(Icons.Outlined.Image, "Image") }
+        }
+    }
+}
+
+/** The tags used in any note, offered while a `#tag` is typed. */
+@Composable
+private fun TagSuggestions(editor: NoteEditText, selection: Int) {
+    if (selection < 0) return
+    val text = editor.text ?: return
+    val caret = editor.selectionStart
+    if (caret < 1 || caret != editor.selectionEnd) return
+    var start = caret
+    while (start > 0 && TagParser.isNameCharacter(text[start - 1])) start--
+    if (start < 1 || text[start - 1] != '#') return
+    val hash = start - 1
+    if (!(hash == 0 || text[hash - 1].isWhitespace() || text[hash - 1] in "([{\"'“‘«#")) return
+    val typed = text.substring(start, caret)
+    val tags = Library.shared.tagCounts().map { it.first }.filter { TagParser.key(it).startsWith(TagParser.key(typed)) && it != typed }.take(12)
+    if (tags.isEmpty()) return
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp)) {
+        for (tag in tags) AssistChip(onClick = {
+            text.replace(start, caret, "$tag ")
+            editor.setSelection((start + tag.length + 1).coerceAtMost(text.length))
+        }, label = { Text("#$tag") }, modifier = Modifier.padding(end = 8.dp))
+    }
+}
+
+@Composable
+private fun TextDialog(title: String, initial: String, hint: String, dismiss: () -> Unit, done: (String) -> Unit) {
+    var value by remember { mutableStateOf(initial) }
+    AlertDialog(dismiss, title = { Text(title) }, text = { OutlinedTextField(value, { value = it }, placeholder = { Text(hint) }, singleLine = true) },
+        confirmButton = { TextButton({ done(value); dismiss() }) { Text("Save") } }, dismissButton = { TextButton(dismiss) { Text("Cancel") } })
+}
+
+/** Adds a link, or edits one: its address and title. */
+@Composable
+private fun LinkDialog(link: JsonObject?, dismiss: () -> Unit, remove: (() -> Unit)? = null, done: (String, String) -> Unit) {
+    var url by remember { mutableStateOf(link?.str("url") ?: "") }
+    var title by remember { mutableStateOf(link?.str("title") ?: "") }
+    AlertDialog(dismiss, title = { Text(if (link == null) "Add link" else "Edit link") }, text = {
+        Column {
+            OutlinedTextField(url, { url = it }, label = { Text("Address") }, singleLine = true)
+            OutlinedTextField(title, { title = it }, label = { Text("Title") }, placeholder = { Text("From the page") }, singleLine = true,
+                modifier = Modifier.padding(top = 8.dp))
+        }
+    }, confirmButton = {
+        TextButton({ if (url.isNotBlank()) done(if (url.contains("://")) url.trim() else "https://" + url.trim(), title); dismiss() }) { Text("Save") }
+    }, dismissButton = {
+        Row {
+            if (remove != null) TextButton({ remove(); dismiss() }) { Text("Remove") }
+            TextButton(dismiss) { Text("Cancel") }
+        }
+    })
+}
