@@ -49,6 +49,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Redo
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.automirrored.filled.FormatIndentDecrease
 import androidx.compose.material.icons.automirrored.filled.FormatIndentIncrease
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
@@ -141,6 +143,7 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
     val readOnly = !current.isActive
     var changes by remember { mutableIntStateOf(0) }
     var selection by remember { mutableIntStateOf(0) }
+    var history by remember { mutableIntStateOf(0) }
     var menu by remember { mutableStateOf(false) }
     var dialog by remember { mutableStateOf<String?>(null) }
     var editing by remember { mutableStateOf<ObjectSpan?>(null) }
@@ -156,6 +159,7 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
             load(current)
             onChanged = { changes++ }
             onSelection = { selection++ }
+            onHistory = { history++ }
         }
     }
 
@@ -246,6 +250,10 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(enabled = !readOnly) { dialog = "title" }.wrapContentHeight(Alignment.CenterVertically))
             },
             actions = {
+                if (!readOnly) {
+                    IconButton(editor::undo, enabled = history >= 0 && editor.canUndo) { Icon(Icons.AutoMirrored.Filled.Undo, "Undo") }
+                    IconButton(editor::redo, enabled = history >= 0 && editor.canRedo) { Icon(Icons.AutoMirrored.Filled.Redo, "Redo") }
+                }
                 Box {
                     IconButton({ menu = true }) { Icon(Icons.Filled.MoreVert, "More") }
                     DropdownMenu(menu, { menu = false }) {

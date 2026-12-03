@@ -83,6 +83,10 @@ class NoteEditText(context: Context) : EditText(context) {
         addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence, start: Int, count: Int, after: Int) {
                 if (applying) return
+                // Typing in one streak is one step to undo.
+                val now = android.os.SystemClock.uptimeMillis()
+                if (now - lastTyped > 1000 || !typingStep) remember(typing = true)
+                lastTyped = now
                 replaced = SpannableStringBuilder(s, start, start + count)
                 replacedFormats = (start until start + count).map { format(it) }
                 formatBefore = typingFormat(start)
@@ -94,7 +98,8 @@ class NoteEditText(context: Context) : EditText(context) {
                 if (applying) return
                 val (start, before, count) = edit ?: return
                 edit = null
-                changing { typed(e, start, before, count) }
+                // Typing was remembered before it changed the text.
+                changing(record = false) { typed(e, start, before, count) }
             }
         })
         setOnLongClickListener { objectAt(lastTouchX, lastTouchY)?.let { onObjectLongPress(it); true } ?: false }
@@ -125,12 +130,71 @@ class NoteEditText(context: Context) : EditText(context) {
     }
 
     /** Runs `change` as one edit of ours, then restyles and reports the change. */
-    private fun changing(change: () -> Unit) {
+    private fun changing(record: Boolean = true, change: () -> Unit) {
+        if (!applying && record) remember(typing = false)
         val was = applying
         applying = true
         try { change() } finally { applying = was }
         if (!was) { dropStaleFolds(); restyle(); onChanged() }
     }
+
+    // MARK: Undo
+
+    private class Snapshot(val text: CharSequence, val selStart: Int, val selEnd: Int)
+    private val undoStack = ArrayList<Snapshot>()
+    private val redoStack = ArrayList<Snapshot>()
+    private var lastTyped = 0L
+    private var typingStep = false
+    /** Called when what can be undone or redone changes. */
+    var onHistory: () -> Unit = {}
+    val canUndo get() = undoStack.isNotEmpty()
+    val canRedo get() = redoStack.isNotEmpty()
+
+    /** The note's text with its own spans (formatting, objects, marks), each object copied, since objects change in place. */
+    private fun snapshot(): Snapshot {
+        val e = text!!
+        val copy = SpannableStringBuilder(e.toString())
+        for (span in e.getSpans(0, e.length, Any::class.java)) {
+            val kept: Any = when (span) {
+                is ObjectSpan -> ObjectSpan(span.obj)
+                is BoldMark, is ItalicMark, is StrikeMark, is HighlightMark, is PlaceMark -> span
+                else -> continue
+            }
+            copy.setSpan(kept, e.getSpanStart(span), e.getSpanEnd(span), e.getSpanFlags(span))
+        }
+        return Snapshot(copy, selectionStart, selectionEnd)
+    }
+
+    /** Keeps the state before a change, for undo. */
+    private fun remember(typing: Boolean) {
+        if (text == null || readOnly) return
+        undoStack += snapshot()
+        if (undoStack.size > 200) undoStack.removeAt(0)
+        redoStack.clear()
+        typingStep = typing
+        if (!typing) lastTyped = 0
+        onHistory()
+    }
+
+    private fun restore(s: Snapshot) {
+        applying = true
+        setText(SpannableStringBuilder(s.text).also { c ->
+            // Each restore gets objects of its own, so later changes don't reach back into history.
+            for (o in c.getSpans(0, c.length, ObjectSpan::class.java)) {
+                val a = c.getSpanStart(o); val b = c.getSpanEnd(o); val f = c.getSpanFlags(o)
+                c.removeSpan(o); c.setSpan(ObjectSpan(o.obj), a, b, f)
+            }
+        }, BufferType.EDITABLE)
+        applying = false
+        setSelection(s.selStart.coerceIn(0, length()), s.selEnd.coerceIn(0, length()))
+        typingStep = false
+        restyle()
+        onChanged()
+        onHistory()
+    }
+
+    fun undo() { val s = undoStack.removeLastOrNull() ?: return; redoStack += snapshot(); restore(s) }
+    fun redo() { val s = redoStack.removeLastOrNull() ?: return; undoStack += snapshot(); restore(s) }
 
     // MARK: Folding
 
@@ -540,6 +604,8 @@ class NoteEditText(context: Context) : EditText(context) {
     // MARK: Paste
 
     override fun onTextContextMenuItem(id: Int): Boolean {
+        if (id == android.R.id.undo) { undo(); return true }
+        if (id == android.R.id.redo) { redo(); return true }
         if (id != android.R.id.paste && id != android.R.id.pasteAsPlainText) return super.onTextContextMenuItem(id)
         val clip = (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip ?: return true
         val pasted = (0 until clip.itemCount).joinToString("\n") { clip.getItemAt(it).coerceToText(context).toString() }
