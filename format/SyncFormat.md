@@ -1,6 +1,6 @@
 # Stickler sync format
 
-**Mapping version 1.** How a note ([NoteFormat.md](NoteFormat.md)) is kept in Automerge documents for Stickler Server (`specs/Stickler Server.md`, "How notes merge"). The macOS app's `apps/macos/Sources/SticklerSync/NoteSync.swift` is the reference implementation, Android's is `apps/android/app/src/main/java/app/stickler/android/sync/NoteSync.kt`, and the fixtures in [`fixtures/sync/`](fixtures/sync) are the tests. When this document and the fixtures disagree, the fixtures win.
+**Mapping version 1.** How a note ([NoteFormat.md](NoteFormat.md)) is kept in Automerge documents for Stickler Server (`specs/Stickler Server.md`, "How notes merge"). The server reads notes back with this mapping too (for the admin panel and export) but never writes them. The macOS app's `apps/macos/Sources/SticklerSync/NoteSync.swift` is the reference implementation, Android's is `apps/android/app/src/main/java/app/stickler/android/sync/NoteSync.kt`, and the fixtures in [`fixtures/sync/`](fixtures/sync) are the tests. When this document and the fixtures disagree, the fixtures win.
 
 The server protocol will be written down here too (step 3 of "Building it").
 
@@ -9,7 +9,7 @@ The server protocol will be written down here too (step 3 of "Building it").
 A note is kept in two kinds of document:
 
 - **The shared document**, one per note, whose ID is the note's UUID. Everyone the note is shared with syncs it.
-- **A personal document** for each person and note, which only that person's devices sync. It holds the keys that are each person's own.
+- **A personal document** for each person and note, which only that person's devices sync. It holds the keys that are each person's own. The server makes it (with its empty `props` and `collapsed`, so no two devices ever make them at once) when the note is created or shared with that person, chooses its ID, and lists it with the note.
 
 Keys that are **each device's own** (`frame`, `pinned`, `collapsedToBar`) are in neither. A device keeps them in its own copy of the note, and a note that arrives on a device for the first time has the defaults.
 
@@ -79,7 +79,7 @@ Each fold is the bytes of an Automerge **cursor** into the shared document's `te
 
 **Trash:** when the owner trashes a note, `trashedAt` goes in the shared `props`, so it's trashed for everyone, and restoring it removes it. When anyone else trashes it, it goes in their personal `props`. Read back, the shared `trashedAt` wins.
 
-A person with no personal document yet (a note just shared with them) reads the note with no personal keys, so it has the format's defaults until their device writes theirs.
+A personal document that's still empty (a note just shared with them) reads with no personal keys, so the note has the format's defaults until their device writes theirs.
 
 ## Saving
 
@@ -99,7 +99,7 @@ Reading the documents back gives a note in the format's canonical form, which is
 
 [`fixtures/sync/`](fixtures/sync) holds:
 
-- `<name>.<app>.shared.automerge` and `<name>.<app>.personal.automerge`: each app's documents (`mac`, `android`) for each note in [`fixtures/notes/`](fixtures/notes). Every app reads **every app's** back as that note, byte for byte (the device's own keys taken from the note file), so a document one app writes in a way another misreads fails a check.
+- `<name>.<app>.shared.automerge` and `<name>.<app>.personal.automerge`: each app's documents (`mac`, `android`) for each note in [`fixtures/notes/`](fixtures/notes). Every app, and the server, reads **every app's** back as that note, byte for byte (the device's own keys taken from the note file), so a document one app writes in a way another misreads fails a check.
 - `merges/<scenario>/`: `base.json`, and `a.json` and `b.json` made from it on two devices at once. Every app writes `base` into new documents, saves them, applies `a` and `b` to two forks of them, merges, and reads the result back as `merged.json`, byte for byte, with the device's own keys taken from `base`. Two sides never change the same key, since which side Automerge picks then depends on the documents' random actor IDs, except `modifiedAt`, whose rule decides (`modified-at`).
 
 Every app also checks that each note fixture goes into new documents and reads back as itself, byte for byte, both in memory and after saving and loading the documents, as one change each, and that applying it again changes nothing.

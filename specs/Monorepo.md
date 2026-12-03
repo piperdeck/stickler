@@ -71,7 +71,7 @@ Every app has a conformance test that loads every fixture, checks that saving an
 
 Changing the format means changing `NoteFormat.md` and the fixtures **in the same commit** as the code, and the same rule applies to the sync format and the server protocol.
 
-The server doesn't read notes (it relays Automerge changes), so it doesn't run the note fixtures. It does run the protocol's scenarios in `format/fixtures/sync/`.
+The server relays Automerge changes and never writes notes, but it reads them back for the admin panel and for export, so it runs the read half of the sync fixtures: every app's documents in `format/fixtures/sync/` read back as their notes in `format/fixtures/notes/`. It also runs the protocol's scenarios there.
 
 ## 4. Versions, branches and changelogs per app
 
