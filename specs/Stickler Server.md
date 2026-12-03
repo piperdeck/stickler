@@ -255,7 +255,7 @@ Every request but `/api/info`, sign-in and accepting an invite carries the devic
 
 # Building it
 
-1. **Spike Automerge first** (see "Automerge support"): a note round-trips through both bindings byte for byte, with UTF-16 offsets on both sides, and a document saved by one loads in the other. It also tries `automerge-repo-swift` and Java's `org.automerge.repo` (new in 0.0.9) against an `automerge-repo` server. If the documents don't round-trip, stop and report back. If only a repo library isn't ready, that app falls back as "The API" describes.
+1. **Spike Automerge first** (see "Automerge support"): a note round-trips through both bindings byte for byte, with UTF-16 offsets on both sides, and a document saved by one loads in the other. It also tries `automerge-repo-swift` and Java's `org.automerge.repo` (new in 0.0.9) against an `automerge-repo` server. If the documents don't round-trip, stop and report back. If only a repo library isn't ready, that app falls back as "The API" describes. **Done** (2026-12-03, `spikes/automerge/`): they round-trip, both ways and through a server, apart from range order. Its README lists what step 2 needs to decide.
 2. The note ↔ document mapping, `format/SyncFormat.md` and its fixtures, implemented on the Mac.
 3. The server: accounts, devices, the API, the WebSocket, storage, the admin panel, Docker image.
 4. Mac sync: connecting, uploading and downloading, live changes, the indicator, settings, sharing, presence.
@@ -276,9 +276,9 @@ Not now, but don't make any of these harder:
 
 # Automerge support
 
-Checked on 2026-12-03 against the bindings' source.
+Checked on 2026-12-03 against the bindings' source, then tried in `spikes/automerge/` (its README has the details).
 
-| Needed | `automerge-swift` 0.6.1 (Oct 2026, core 0.12) | `automerge-java` 0.0.9 (Apr 2026, core 0.8), for Android |
+| Needed | `automerge-swift` 0.7.2 (Dec 2025; core 0.12 only on its main) | `automerge-java` 0.0.9 (Apr 2026, core 0.8), for Android |
 | --- | --- | --- |
 | Text with marks (bold, italic, a highlight color as the mark's value) | `mark(obj:start:end:expand:name:value:)`, `marks(obj:)` | `mark(…, markName, value, ExpandMark)`, `unmark`, `marks(obj)` |
 | Stable positions for objects | `cursor(obj:position:)`, `position(obj:cursor:)` | `makeCursor`, `lookupCursorIndex` |
@@ -292,6 +292,11 @@ So everything the design needs is there, with these catches:
 - **`automerge-java` is pre-1.0 and lags the core** (0.8 against Swift's 0.12). The spike checks that documents pass between them both ways. If it ever falls too far behind, building its JNI library ourselves against a newer core, with the `utf16-indexing` feature on, would fix both catches.
 - **An object's cursor survives its U+FFFC being deleted** (it moves to a neighbour). So when rendering a document into a note, an object whose cursor doesn't land on a U+FFFC is dropped, as the format already says.
 - **Mark expansion** (whether typing at the edge of a bold run is bold) is chosen per mark. Use what the Mac does today, in both apps.
+- **Offsets are in code points on the Mac too, in practice.** `Document(bytes)` takes no encoding, and `automerge-repo-swift` makes and loads documents with the default, so UTF-16 only holds for a document the Mac makes itself. Both apps convert offsets in one place.
+- **Swift can't rebuild a saved cursor:** `Cursor` has no public initializer (0.7.2 or main). Either get `init(bytes:)` added upstream, or anchor each object with a one-character mark on its U+FFFC (value: the object's ID), which both bindings do today.
+- **Marks don't keep range order** (or separate touching runs), so a note's ranges come back sorted and joined. The mapping should make that the canonical form.
+- **Presence:** `org.automerge.repo` 0.0.9 has no public API for ephemeral messages, and in the spike no ephemeral message left `automerge-repo-swift` either. Plan on presence as our own messages over the same WebSocket.
+- **A save goes up as one change.** Changes made one at a time in a repo's document each sync separately, and a burst of them left the stock server's copy stuck loading until it timed out and crashed. Our server must survive that.
 - Both also have an `automerge-repo` layer (`automerge-repo-swift`, and `org.automerge.repo` with `automerge-websocket` in Java 0.0.9), wire-compatible with the JavaScript `automerge-repo` sync server, which the server is built on (Q28).
 
 # Questions and suggestions

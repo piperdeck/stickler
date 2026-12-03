@@ -1,0 +1,132 @@
+import Automerge
+import AutomergeRepo
+import Foundation
+
+// swift run spike roundtrip <fixtures> <out>   every fixture → document → saved bytes → loaded → note, compared
+// swift run spike load <fixtures> <out>        the JVM's saved documents, loaded and compared
+// swift run spike merge <out>                  a concurrent edit here merged with the JVM's edit of the same note
+// swift run spike repo-put <ws> <fixture>      a note into a new document on an automerge-repo server; prints its URL
+// swift run spike repo-get <ws> <url> <expect> finds that document and checks its text contains <expect>
+
+var failures = 0
+func check(_ ok: Bool, _ what: String) {
+    print(ok ? "  ok    \(what)" : "  FAIL  \(what)")
+    if !ok { failures += 1 }
+}
+
+func fixtures(_ dir: String) throws -> [URL] {
+    try FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: dir), includingPropertiesForKeys: nil)
+        .filter { $0.pathExtension == "json" }.sorted { $0.path < $1.path }
+}
+
+func name(_ url: URL) -> String { url.deletingPathExtension().lastPathComponent }
+
+func compare(_ note: [String: Any], _ fixture: URL, _ label: String) throws {
+    let original = try Data(contentsOf: fixture)
+    let expected = try writeNote(canonical(parseNote(original)))
+    let got = try writeNote(note)
+    check(got == expected, "\(label): same bytes as the fixture with ranges sorted")
+    if got != expected {
+        try got.write(to: URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("\(name(fixture)).got.json"))
+    }
+    if got != original { print("        (differs from the fixture file itself)") }
+}
+
+let args = CommandLine.arguments
+switch args.count > 1 ? args[1] : "" {
+case "roundtrip":
+    let out = URL(fileURLWithPath: args[3])
+    try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+    for fixture in try fixtures(args[2]) {
+        let data = try Data(contentsOf: fixture)
+        print(name(fixture))
+        // Not a check: JSONSerialization isn't the Mac's writer (it spells 0.1 as 0.10000000000000001), and
+        // legacy.json is in an old form on purpose. The comparisons below use the same writer on both sides.
+        if try writeNote(parseNote(data)) != data { print("        (JSONSerialization doesn't rewrite this fixture byte for byte)") }
+        let doc = Document(textEncoding: .utf16)
+        try fill(doc, from: parseNote(data))
+        try compare(render(doc), fixture, "in memory (UTF-16 document)")
+        let saved = doc.save()
+        try saved.write(to: out.appendingPathComponent("\(name(fixture)).swift.automerge"))
+        let loaded = try Document(saved)
+        print("        loaded document's text encoding: \(loaded.textEncoding)")
+        try compare(render(loaded), fixture, "saved and loaded")
+    }
+
+case "load":
+    let out = URL(fileURLWithPath: args[3])
+    for fixture in try fixtures(args[2]) {
+        let file = out.appendingPathComponent("\(name(fixture)).jvm.automerge")
+        print(name(fixture))
+        try compare(render(Document(Data(contentsOf: file))), fixture, "made by the JVM, loaded here")
+    }
+
+case "merge":
+    // The JVM loaded objects.swift.automerge and inserted "🎉 " at the start (objects.jvm-edit.automerge).
+    // Here: from the same base, delete the first link's U+FFFC and bold "Links", then merge the two.
+    let out = URL(fileURLWithPath: args[2])
+    let base = try Document(Data(contentsOf: out.appendingPathComponent("objects.swift.automerge")))
+    let theirs = try Document(Data(contentsOf: out.appendingPathComponent("objects.jvm-edit.automerge")))
+    guard case let .Object(textId, _)? = try base.get(obj: .ROOT, key: "text") else { fatalError() }
+    let text = try base.text(obj: textId)
+    let off = Offsets(text: text, encoding: base.textEncoding)
+    let firstLink = off.toDoc(23)  // "See ￼ for details": the first link chip, per objects.json
+    check(Array(text.utf16)[23] == 0xFFFC, "the first link sits on a U+FFFC at 23")
+    try base.spliceText(obj: textId, start: UInt64(firstLink), delete: 1)
+    try base.mark(obj: textId, start: UInt64(off.toDoc(2)), end: UInt64(off.toDoc(7)), expand: .after, name: "bold", value: .Boolean(true))
+    try base.merge(other: theirs)
+    let note = try render(base)
+    let merged = note["text"] as! String
+    check(merged.hasPrefix("🎉 # Links"), "the JVM's insertion is there")
+    let u = Array(merged.utf16)
+    let links = note["links"] as? [[String: Any]] ?? []
+    print("        links now at \(links.map { $0["location"]! }), bold \(note["bold"]!)")
+    // The deleted chip's cursor moves to a neighbour, so the mapping must drop objects not on a U+FFFC.
+    let onChip = links.filter { u[$0["location"] as! Int] == 0xFFFC }
+    check(onChip.count == 1, "one link still on a U+FFFC (the other's character was deleted)")
+    check((note["bold"] as! [[Any]]).first.map { ($0[0] as! Int) == 5 && ($0[1] as! Int) == 5 } ?? false,
+          "bold \"Links\" moved by the 3 UTF-16 units the JVM inserted")
+    var everyObject = true
+    for key in locatedKeys where key != "links" && key != "collapsed" && key != "anchors" {
+        for o in note[key] as? [[String: Any]] ?? [] where u[o["location"] as! Int] != 0xFFFC { everyObject = false }
+    }
+    check(everyObject, "every other object still lands on its U+FFFC")
+
+case "repo-put":
+    let repo = Repo(sharePolicy: SharePolicy.agreeable)
+    let ws = WebSocketProvider(.init(reconnectOnError: false))
+    await repo.addNetworkAdapter(adapter: ws)
+    try await ws.connect(to: URL(string: args[2])!)
+    // Filled first and imported whole, as a save would be: filling a repo's document in place sends one
+    // sync message per change (137 for objects.json), and the server's copy then never left "loading".
+    let doc = Document(textEncoding: .utf16)
+    try fill(doc, from: parseNote(Data(contentsOf: URL(fileURLWithPath: args[3]))))
+    let handle = try await repo.import(handle: DocHandle(id: DocumentId(), doc: doc))
+    print("repo document's text encoding: \(handle.doc.textEncoding)")
+    try await Task.sleep(for: .seconds(3))
+    print("automerge:\(handle.id)")
+    // Presence would ride on this; whether anyone can receive it is the question.
+    if ProcessInfo.processInfo.environment["TRACE"] != nil { await repo.setLogLevel(.network, to: .tracing) }
+    await repo.send(count: 1, sessionId: "spike", documentId: handle.id, data: Data("cursor 5".utf8))
+    try await Task.sleep(for: .seconds(1))
+    await ws.disconnect()
+
+case "repo-get":
+    let repo = Repo(sharePolicy: SharePolicy.agreeable)
+    let ws = WebSocketProvider(.init(reconnectOnError: false))
+    await repo.addNetworkAdapter(adapter: ws)
+    try await ws.connect(to: URL(string: args[2])!)
+    let id = DocumentId(String(args[3].dropFirst("automerge:".count)))!
+    let handle = try await repo.find(id: id)
+    try await Task.sleep(for: .seconds(2))
+    let text = try render(handle.doc)["text"] as! String
+    check(text.contains(args[4]), "the document from the server holds \"\(args[4])\"")
+    await ws.disconnect()
+
+default:
+    print("usage: spike roundtrip|load|merge|repo-put|repo-get …")
+    exit(2)
+}
+
+print(failures == 0 ? "all passed" : "\(failures) failed")
+exit(failures == 0 ? 0 : 1)
