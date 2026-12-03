@@ -551,6 +551,71 @@ class NoteEditText(context: Context) : EditText(context) {
         }
     }
 
+    /** Sets each selected line to heading `level` (1…3), or body text with 0. */
+    fun setHeading(level: Int) = eachParagraph { e, start ->
+        val p = LineParser.parse(e, paragraphRange(e, start))
+        p.markerRange?.let { e.delete(it.location, it.end) }
+        val q = LineParser.parse(e, paragraphRange(e, start))
+        HeadingParser.marksRange(e, q)?.let { e.delete(it.location, it.end) }
+        if (level > 0) e.insert(q.contentStart, "#".repeat(level) + " ")
+    }
+
+    /** Takes bold, italic, strikethrough and highlighting off the selection. */
+    fun clearFormatting() {
+        val start = selectionStart; val end = selectionEnd
+        if (start >= end) { pending = Fmt(); pendingAt = start; return }
+        changing { for (kind in listOf(BoldMark::class.java, ItalicMark::class.java, StrikeMark::class.java, HighlightMark::class.java)) remove(kind, start, end) }
+    }
+
+    /** Where the lines nested deeper than the paragraph starting at `start` end. */
+    private fun childrenEnd(e: CharSequence, block: Span): Int {
+        val base = LineParser.parse(e, paragraphRange(e, block.location)).indent
+        var end = block.end
+        while (end < e.length) {
+            val next = paragraphRange(e, end)
+            if (next.length <= 0 || LineParser.parse(e, next).indent <= base) break
+            end = next.end
+        }
+        return end
+    }
+
+    /**
+     * Swaps the selected lines, with the lines nested under them (and any they hide), with the line above or
+     * below, hopping over a sibling's nested lines as a whole, as the Mac's moveLines does.
+     */
+    fun moveLines(up: Boolean) {
+        val e = text ?: return
+        val starts = selectedParagraphs()
+        var block = Span(starts.first(), paragraphRange(e, starts.last()).end - starts.first())
+        renderer.folded.firstOrNull { it.location == block.end }?.let { block = Span(block.location, it.end - block.location) }
+        block = Span(block.location, maxOf(block.end, childrenEnd(e, block)) - block.location)
+        val level = LineParser.parse(e, paragraphRange(e, block.location)).indent
+        var neighbor: Span
+        if (up) {
+            if (block.location == 0) return
+            neighbor = paragraphRange(e, block.location - 1)
+            var start = neighbor.location
+            while (start > 0 && LineParser.parse(e, paragraphRange(e, start)).indent > level) start = paragraphRange(e, start - 1).location
+            if (start < neighbor.location) neighbor = Span(start, block.location - start)
+        } else {
+            if (block.end >= e.length) return
+            neighbor = paragraphRange(e, block.end)
+            if (LineParser.parse(e, neighbor).indent == level) neighbor = Span(neighbor.location, childrenEnd(e, neighbor) - neighbor.location)
+        }
+        val (first, second) = if (up) neighbor to block else block to neighbor
+        val selStart = selectionStart; val selEnd = selectionEnd
+        changing {
+            val upper = SpannableStringBuilder(e.subSequence(first.location, first.end))
+            val lower = SpannableStringBuilder(e.subSequence(second.location, second.end))
+            // The lower one may lack a newline (at the end of the note); after the swap it goes between them.
+            if (!lower.endsWith("\n")) { lower.append("\n"); upper.delete(upper.length - 1, upper.length) }
+            e.replace(first.location, second.end, SpannableStringBuilder(lower).append(upper))
+            val moved = if (up) first.location else first.location + lower.length
+            val delta = moved - block.location
+            setSelection((selStart + delta).coerceIn(0, e.length), (selEnd + delta).coerceIn(0, e.length))
+        }
+    }
+
     /** Backticks around the selection, a fenced block around several lines, or a pair to type into. */
     fun toggleCode() = changing {
         val e = text!!
@@ -599,6 +664,48 @@ class NoteEditText(context: Context) : EditText(context) {
         val e = text ?: return
         val at = e.getSpanStart(span)
         if (at >= 0) changing { e.delete(at, at + 1) }
+    }
+
+    // MARK: Hardware keyboard
+
+    /** Ctrl shortcuts, as the Mac's ⌘ ones. */
+    var onLinkShortcut: () -> Unit = {}
+
+    override fun onKeyShortcut(keyCode: Int, event: android.view.KeyEvent): Boolean {
+        if (readOnly) return super.onKeyShortcut(keyCode, event)
+        val shift = event.isShiftPressed
+        val alt = event.isAltPressed
+        when {
+            keyCode == android.view.KeyEvent.KEYCODE_Z -> if (shift) redo() else undo()
+            keyCode == android.view.KeyEvent.KEYCODE_Y && !shift -> redo()
+            keyCode == android.view.KeyEvent.KEYCODE_B && !shift -> toggle("bold")
+            keyCode == android.view.KeyEvent.KEYCODE_I && !shift -> toggle("italic")
+            keyCode == android.view.KeyEvent.KEYCODE_X && shift -> toggle("strike")
+            keyCode == android.view.KeyEvent.KEYCODE_H && shift -> toggle("highlight")
+            keyCode == android.view.KeyEvent.KEYCODE_C && alt -> toggleCode()
+            keyCode == android.view.KeyEvent.KEYCODE_BACKSLASH -> clearFormatting()
+            keyCode == android.view.KeyEvent.KEYCODE_K -> onLinkShortcut()
+            alt && keyCode in listOf(android.view.KeyEvent.KEYCODE_0, android.view.KeyEvent.KEYCODE_1, android.view.KeyEvent.KEYCODE_2, android.view.KeyEvent.KEYCODE_3) ->
+                setHeading(keyCode - android.view.KeyEvent.KEYCODE_0)
+            shift && keyCode == android.view.KeyEvent.KEYCODE_7 -> toggleMarker(Marker.BULLET)
+            shift && keyCode == android.view.KeyEvent.KEYCODE_L -> toggleMarker(Marker.UNCHECKED)
+            keyCode == android.view.KeyEvent.KEYCODE_APOSTROPHE -> toggleMarker(Marker.QUOTE)
+            keyCode == android.view.KeyEvent.KEYCODE_RIGHT_BRACKET -> indent(1)
+            keyCode == android.view.KeyEvent.KEYCODE_LEFT_BRACKET -> indent(-1)
+            else -> return super.onKeyShortcut(keyCode, event)
+        }
+        return true
+    }
+
+    override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent): Boolean {
+        if (!readOnly && !event.isCtrlPressed) {
+            when {
+                keyCode == android.view.KeyEvent.KEYCODE_TAB && !event.isAltPressed -> { indent(if (event.isShiftPressed) -1 else 1); return true }
+                event.isAltPressed && keyCode == android.view.KeyEvent.KEYCODE_DPAD_UP -> { moveLines(up = true); return true }
+                event.isAltPressed && keyCode == android.view.KeyEvent.KEYCODE_DPAD_DOWN -> { moveLines(up = false); return true }
+            }
+        }
+        return super.onKeyDown(keyCode, event)
     }
 
     // MARK: Paste
