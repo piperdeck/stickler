@@ -238,7 +238,8 @@ A small HTTP API for everything but note editing, and one WebSocket per device f
 - `GET /api/notes`: every note the account can see, with its role (owner, editor, viewer).
 - `PUT /api/images/<name>` and `GET /api/images/<name>`. The server checks that an uploaded image's hash matches its name.
 - `GET/PUT/DELETE /api/notes/<id>/shares`, `GET /api/users?query=`, `GET/PATCH /api/me` (profile, quota and usage), `GET/PATCH/DELETE /api/devices`, `GET/PUT /api/settings`, `POST /api/password`.
-- `GET /api/ws`: the WebSocket. It carries Automerge sync messages for each note and for the personal documents, presence (cursors, selections, who's in a note, on which device), and notices (a note shared with you, removed, trashed; this account locked).
+- `GET /api/ws`: the WebSocket. It speaks `automerge-repo`'s protocol, so the apps use `automerge-repo-swift` and `org.automerge.repo` for connecting, catching up and queueing changes offline. It carries Automerge sync messages for each note and for the personal documents, and, as `automerge-repo` ephemeral messages, presence (cursors, selections, who's in a note, on which device) and notices (a note shared with you, removed, trashed; this account locked). The device token is checked when the socket opens, and the share policy checks every document a device asks for or sends against its permission.
+- If the spike finds a repo library not ready, that app speaks the plain Automerge sync protocol over the same WebSocket with our own messages instead, and the server stays the same.
 
 Every request but `/api/info`, sign-in and accepting an invite carries the device token. The **protocol version** is separate from the app and server versions. A server keeps speaking older protocol versions for at least a year. A device that's drifted too far gets a clear message ("The server needs updating" or "Update Stickler to keep syncing") and keeps saving locally.
 
@@ -250,11 +251,11 @@ Every request but `/api/info`, sign-in and accepting an invite carries the devic
 
 # Where it lives
 
-`apps/server/`, with its own `CLAUDE.md` (how to build, test and run the container locally) and its own tests. The clients' sync code lives in each app. The protocol and the note ↔ document mapping are in `format/`, with fixtures every app and the server test against. Update the Monorepo spec, which says the monorepo doesn't gain a backend.
+`apps/server/`, written in **TypeScript** (Node) on `automerge-repo`, Automerge's reference sync server, with sign-in, device tokens, the per-note permission check (its share policy), personal documents, images and the admin panel added around it. It has its own `CLAUDE.md` (how to build, test and run the container locally) and its own tests. The clients' sync code lives in each app. The protocol and the note ↔ document mapping are in `format/`, with fixtures every app and the server test against. Update the Monorepo spec, which says the monorepo doesn't gain a backend.
 
 # Building it
 
-1. **Spike Automerge first** (see "Automerge support"): a note round-trips through both bindings byte for byte, with UTF-16 offsets on both sides, and a document saved by one loads in the other. If it doesn't, stop and report back.
+1. **Spike Automerge first** (see "Automerge support"): a note round-trips through both bindings byte for byte, with UTF-16 offsets on both sides, and a document saved by one loads in the other. It also tries `automerge-repo-swift` and Java's `org.automerge.repo` (new in 0.0.9) against an `automerge-repo` server. If the documents don't round-trip, stop and report back. If only a repo library isn't ready, that app falls back as "The API" describes.
 2. The note ↔ document mapping, `format/SyncFormat.md` and its fixtures, implemented on the Mac.
 3. The server: accounts, devices, the API, the WebSocket, storage, the admin panel, Docker image.
 4. Mac sync: connecting, uploading and downloading, live changes, the indicator, settings, sharing, presence.
@@ -291,11 +292,8 @@ So everything the design needs is there, with these catches:
 - **`automerge-java` is pre-1.0 and lags the core** (0.8 against Swift's 0.12). The spike checks that documents pass between them both ways. If it ever falls too far behind, building its JNI library ourselves against a newer core, with the `utf16-indexing` feature on, would fix both catches.
 - **An object's cursor survives its U+FFFC being deleted** (it moves to a neighbour). So when rendering a document into a note, an object whose cursor doesn't land on a U+FFFC is dropped, as the format already says.
 - **Mark expansion** (whether typing at the edge of a bold run is bold) is chosen per mark. Use what the Mac does today, in both apps.
-- Both also have an `automerge-repo` layer (`automerge-repo-swift`, and `org.automerge.repo` with `automerge-websocket` in Java 0.0.9), wire-compatible with the JavaScript `automerge-repo` sync server. See Q28.
+- Both also have an `automerge-repo` layer (`automerge-repo-swift`, and `org.automerge.repo` with `automerge-websocket` in Java 0.0.9), wire-compatible with the JavaScript `automerge-repo` sync server, which the server is built on (Q28).
 
 # Questions and suggestions
 
-Q1 to Q27 are answered, and the spec above follows the answers. The question has a suggestion in *italics*.
-
-**Q28. Should the server speak `automerge-repo`'s protocol, and be written in TypeScript?** `automerge-repo` is Automerge's reference sync server (Node). The Swift and Java repo libraries speak its WebSocket protocol, including ephemeral messages, which can carry cursors and presence. Using it means the apps get connection handling, catching up and offline queues from those libraries instead of writing them.
-*Suggestion: yes. Write the server in TypeScript on `automerge-repo`, adding sign-in, device tokens, the per-note permission check (its share policy), personal documents, images and the admin panel around it. The cost: the apps depend on the youngest parts of each binding (Java's repo layer is new in 0.0.9), so the spike in "Building it" tries them too. If they aren't ready, the apps speak the plain sync protocol over our own WebSocket messages, as "The API" describes, and the server stays the same.*
+Q1 to Q28 are answered, and the spec above follows the answers.
