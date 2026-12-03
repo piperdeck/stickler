@@ -34,8 +34,15 @@ All checks pass on 2026-12-03.
 7. **Versions.** `automerge-swift`'s newest release is 0.7.2 (Dec 2025). Its core update to 0.12 is only on main.
 8. `automerge-repo-swift` force-unwraps `Bundle.main.bundleIdentifier` in its logger, so a bare command-line tool needs an embedded Info.plist (see `Package.swift`). The Mac app is unaffected.
 
+## Live editing through Stickler Server
+
+`./live-edit.sh` (2026-12-03, after step 3) runs the server's container with two accounts. Piper owns a note on the Swift client and shares it with Alex, who edits on the JVM client. Then both type into the same spot at once, one character per change (`repo-type`), for about two overlapping seconds. Swift's text, Java's and the server's own copy (from `stickler-server export`) come out identical, each person's typing is in one piece, emoji included, and the rest of the note is untouched. It found two things the apps need:
+
+1. **`reconnectOnError: false` drops the connection after one message** in `automerge-repo-swift` 0.3.2: its receive loop is `repeat … while reconnectOnError`, so it reads one message and ends, and everything sent afterwards fails with "Attempt to send a message without a connection". Uploading and reading in one go (`repo-put`, `repo-get`) never noticed. Use `WebSocketProvider(.default)`. It also has `connect(to: URLRequest)`, so the Mac can send its token as a header.
+2. **A caret has to stay on the character before it**, the one just typed. Kept as a cursor on the character after it (`repo-type`'s first version), two people typing at the same spot interleave letter by letter: each new letter goes in before that character, so after the other person's latest one. They still converge, but into nonsense. With each caret on the character before it, each person's run stays whole.
+
 ## Not checked
 
 - `automerge-java` on an Android device. The JVM run uses the same Java API with the macOS native library.
-- Sync through the server with Java as the first writer, and live editing (several edits in flight at once).
+- Sync through the server with Java as the first writer.
 - Version History reads (`fork(heads)` / `forkAt`).

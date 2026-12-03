@@ -110,7 +110,46 @@ fun main(args: Array<String>) {
             }
             repo.close()
         }
-        else -> { println("usage: roundtrip|load|edit|repo-get …"); exitProcess(2) }
+        "repo-type" -> {
+            // repo-type <ws> <url> <label> <out>: as Swift's: types at the end of the first line, one
+            // character per change, while another client does the same, then writes the text it ends with.
+            val repo = Repo.load()
+            repo.dial(WebSocketDialer(URI(args[1])))
+            val handle = repo.find(AutomergeUrl.parse(args[2])).get().orElseThrow()
+            Thread.sleep(1000)
+            // The caret is kept on the character before it (the one just typed), as an editor should keep
+            // it: a caret tied to the character after it would interleave two people typing at the same spot.
+            val (textId, first) = handle.withDocument { doc ->
+                val id = (doc.get(ObjectId.ROOT, "text").get() as AmValue.Text).id
+                val text = doc.text(id).get()
+                // Both clients start after the same character, the "s" ending the fixture's first line ("# Links and things").
+                id to doc.makeCursor(id, text.codePointCount(0, text.indexOf("things") + 6).toLong() - 1)
+            }.get()
+            var before = first
+            val typed = " [${args[3]}:Java types here ☕ 🎉 one character at a time]"
+            val started = System.currentTimeMillis() / 1000.0
+            typed.codePoints().forEach { cp ->
+                before = handle.withDocument { doc ->
+                    val at = doc.lookupCursorIndex(textId, before) + 1
+                    doc.change { it.spliceText(textId, at, 0, String(Character.toChars(cp))) }
+                    doc.makeCursor(textId, at)
+                }.get()
+                Thread.sleep(40)
+            }
+            println("typed from %.2f to %.2f".format(started, System.currentTimeMillis() / 1000.0))
+            var heads = ""
+            while (true) {
+                Thread.sleep(3000)
+                val now = handle.withDocument { d -> d.heads.joinToString { it.toString() } }.get()
+                if (now == heads) break
+                heads = now
+            }
+            val text = handle.withDocument { it.text(textId).get() }.get()
+            File(args[4]).writeText(text)
+            check(typed in text, "what was typed here is in one piece")
+            repo.close()
+        }
+        else -> { println("usage: roundtrip|load|edit|repo-get|repo-type …"); exitProcess(2) }
     }
     println(if (failures == 0) "all passed" else "$failures failed")
     exitProcess(if (failures == 0) 0 else 1)
