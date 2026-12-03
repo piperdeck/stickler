@@ -117,7 +117,13 @@ public enum NoteSync {
             let folds = try self.folds(personal, shared: shared, textId: textId, text: text)
             if !folds.isEmpty { json["collapsed"] = .array(folds.map { .int($0) }) }
         }
-        for (k, v) in try shared.mapEntries(obj: root(shared, "props", .Map)) { json[k] = try reader.value(v) }
+        let props = try root(shared, "props", .Map)
+        for (k, v) in try shared.mapEntries(obj: props) { json[k] = try reader.value(v) }
+        // Two devices that saved at once both set modifiedAt: the later time wins, whichever value Automerge picked.
+        let times = try shared.getAll(obj: props, key: "modifiedAt").compactMap { v -> String? in
+            if case let .Scalar(.String(t)) = v { t } else { nil }
+        }
+        if let latest = times.max() { json["modifiedAt"] = .string(latest) }
         if let device {
             for (k, v) in try self.json(device) where deviceKeys.contains(k) { json[k] = v }
         }

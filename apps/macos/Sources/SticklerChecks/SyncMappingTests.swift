@@ -47,16 +47,21 @@ enum SyncMappingTests {
         }
     }
 
+    /// The apps that commit documents to `format/fixtures/sync/`: each reads every app's.
+    static let apps = ["mac", "android"]
+
     static func committedDocumentsReadAsTheirNotes() throws {
         for url in FormatConformanceTests.fixtures {
-            let shared = directory.appendingPathComponent("\(name(url)).shared.automerge")
-            let personal = directory.appendingPathComponent("\(name(url)).personal.automerge")
-            guard let s = try? Document(Data(contentsOf: shared)), let p = try? Document(Data(contentsOf: personal)) else {
-                failures.append("\(currentCheck) — no documents for \(url.lastPathComponent) (`swift run SticklerChecks sync-fixtures`)")
-                continue
-            }
-            if try bytes(NoteSync.note(shared: s, personal: p, device: load(url))) != expected(url) {
-                failures.append("\(currentCheck) — \(shared.lastPathComponent) doesn't read as \(url.lastPathComponent)")
+            for app in apps {
+                let shared = directory.appendingPathComponent("\(name(url)).\(app).shared.automerge")
+                let personal = directory.appendingPathComponent("\(name(url)).\(app).personal.automerge")
+                guard let s = try? Document(Data(contentsOf: shared)), let p = try? Document(Data(contentsOf: personal)) else {
+                    failures.append("\(currentCheck) — no \(app) documents for \(url.lastPathComponent)")
+                    continue
+                }
+                if try bytes(NoteSync.note(shared: s, personal: p, device: load(url))) != expected(url) {
+                    failures.append("\(currentCheck) — \(shared.lastPathComponent) doesn't read as \(url.lastPathComponent)")
+                }
             }
         }
     }
@@ -78,7 +83,7 @@ enum SyncMappingTests {
     }
 
     static func mergesMergeAsRecorded() throws {
-        expect(merges.count >= 3)
+        expect(merges.count >= 4)
         for dir in merges where try bytes(merged(dir)) != Data(contentsOf: dir.appendingPathComponent("merged.json")) {
             failures.append("\(currentCheck) — \(dir.lastPathComponent) doesn't merge as merged.json")
         }
@@ -145,8 +150,8 @@ enum SyncMappingTests {
     static func regenerate() throws {
         for url in FormatConformanceTests.fixtures {
             let (shared, personal) = try documents(load(url))
-            try shared.save().write(to: directory.appendingPathComponent("\(name(url)).shared.automerge"))
-            try personal.save().write(to: directory.appendingPathComponent("\(name(url)).personal.automerge"))
+            try shared.save().write(to: directory.appendingPathComponent("\(name(url)).mac.shared.automerge"))
+            try personal.save().write(to: directory.appendingPathComponent("\(name(url)).mac.personal.automerge"))
             print("▸ \(name(url))")
         }
         for dir in merges {
