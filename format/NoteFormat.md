@@ -97,7 +97,7 @@ Links, images, widgets, tables and stamps, and smart checklists' Done headers an
 
 ## Text
 
-`text` is plain text, with paragraphs separated by `\n`. Each paragraph can start with:
+`text` is plain text, with paragraphs separated by `\n`. A U+2028 (⇧⏎) breaks a line within its paragraph, which stays one item, heading or quote. Each paragraph can start with:
 
 1. Any number of tabs: the indent level.
 2. Then, optionally, one marker: `• ` (bullet), `[ ] ` (unchecked), `[x] ` or `[X] ` (checked), `> ` (quote) or U+FFFC U+2002 (a numbered item, whose `numlist` widget is the U+FFFC).

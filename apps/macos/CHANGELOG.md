@@ -14,6 +14,25 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 - Typing in a long note no longer lags, and the lag no longer grows the further down the note you type. Each keystroke used to make the whole note be laid out again.
 - Typing stays quick in long notes with widgets, collapsed sections and Done sections: typing in a line's text no longer works out the whole note's structure again, sums' highlights and math answers no longer change the text's layout on every keystroke, and moving the caret no longer lays out the note to find every collapsed line's ellipsis.
 
+### Tweaks
+
+- Return at the end of a line with lines nested under it starts a new line at their level (with their marker), not the line's own.
+- Tab no longer pushes nested lines that are already indented more than one level past their parent any further in.
+- Pasted lines go in at the level of the line they're pasted on, keeping how much deeper each was than the others.
+- Plain lines nested under a list item, checklist item, numbered item or quote are indented from the item's text rather than its marker, and so are their thread lines.
+- Settings ▸ Sync grows to fit as its fields appear, and says what sync is for and that notes aren't encrypted on the server.
+- A note's sync indicator shows only in the note in front, as a faint icon for the connection (Syncing, Connected, Disconnected or Paused) while nobody else is in the note. The pointer turns into a hand over it.
+- The title bar's text style button names the line's style (also while the bar is hidden), and offers Body, H1–H3, Bullet, Numbered List, Checklist, Code Block and Quote. The font button names the note's font. Long names are shortened on the buttons (Numlist, Code, Sans, Mono).
+- A code block is a text style, not code formatting: in one, Code isn't on, and Bold, Italic, Strikethrough, Highlight and Code are all unavailable, in the title bar, the menus and by shortcut. Take a block away with the text style picker.
+- Return on an empty quote line under text keeps the quote going, with a blank line in it; Return on a second empty quote line ends the quote, turning both lines back into body text (a nested quote steps out a level).
+
+### Features
+
+- Settings ▸ Indenting: Tab can type a tab character instead, with ⌥⌘→ and ⌥⌘← to indent and outdent.
+- Clicking a note's sync icon pauses syncing that note on this Mac, until it's clicked again: edits stay here, others' don't arrive, and resuming merges both.
+- ⇧⏎ breaks a line without starting a new paragraph, so the text stays in the same bullet, checklist item or heading.
+- Edit ▸ Plain Copy (⇧⌘C) copies the selection as plain text, and Edit ▸ Plain Paste (⇧⌘V) pastes the clipboard's plain text exactly as it is.
+
 ## 0.5 - 2026-12-03
 
 ### Bugs

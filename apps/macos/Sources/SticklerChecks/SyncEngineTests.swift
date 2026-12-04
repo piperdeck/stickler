@@ -273,6 +273,39 @@ enum SyncEngineTests {
         expect(other.store.note(n.id)?.text == "draft, finished offline")
     }
 
+    /// A paused note's edits stay here and others' don't arrive; resuming merges both ways, also after a relaunch.
+    static func pausingANote() throws {
+        for relaunch in [false, true] {
+            let server = FakeServer()
+            let mac = SyncTestDevice(server.device("piper")), other = SyncTestDevice(server.device("piper"))
+            let n = note("one\ntwo")
+            mac.store.save(n)
+            try mac.catchUp()
+            settle(server)
+            try other.catchUp()
+            settle(server)
+            mac.engine.pause(n.id)
+            mac.edit(n.id) { $0.text = "one 1\ntwo" }
+            other.edit(n.id) { $0.text = "one\ntwo 2" }
+            settle(server)
+            expect(mac.store.note(n.id)?.text == "one 1\ntwo")
+            expect(other.store.note(n.id)?.text == "one\ntwo 2")
+            if relaunch {
+                mac.link.links.removeAll()
+                mac.store.load()
+                mac.launch()
+                try mac.catchUp()
+                settle(server)
+                expect(mac.engine.pausedNotes == [n.id])
+                expect(mac.store.note(n.id)?.text == "one 1\ntwo")
+            }
+            try wait { await mac.engine.resume(n.id) }
+            settle(server)
+            expect(mac.store.note(n.id)?.text == "one 1\ntwo 2")
+            expect(other.store.note(n.id)?.text == "one 1\ntwo 2")
+        }
+    }
+
     /// Lost messages end the connection; the next one starts a fresh sync and nothing is lost.
     static func droppedMessagesStillConverge() throws {
         let server = FakeServer()
@@ -369,6 +402,7 @@ let syncEngineChecks: [(String, () throws -> Void)] = [
     ("SyncEngineTests.uploadsAndDownloads", { try SyncEngineTests.uploadsAndDownloads() }),
     ("SyncEngineTests.concurrentEditsMerge", { try SyncEngineTests.concurrentEditsMerge() }),
     ("SyncEngineTests.offlineChangesSurviveARelaunch", { try SyncEngineTests.offlineChangesSurviveARelaunch() }),
+    ("SyncEngineTests.pausingANote", { try SyncEngineTests.pausingANote() }),
     ("SyncEngineTests.droppedMessagesStillConverge", { try SyncEngineTests.droppedMessagesStillConverge() }),
     ("SyncEngineTests.deletingANote", { try SyncEngineTests.deletingANote() }),
     ("SyncEngineTests.viewersDontWrite", { try SyncEngineTests.viewersDontWrite() }),

@@ -40,7 +40,7 @@ While connected, Settings ▸ Sync shows:
 - the server's name and address,
 - **your profile**: display name, photo and color, each changeable here. The photo and color are what other people see on your cursor and in a note's sync indicator. With no photo, your initials on your color are used.
 - **this device's name**, editable. It's what you see on your other devices' cursors and on `:paste` widgets, and what the admin sees in the device list. It defaults to the system's device name.
-- the notice "Notes on this server can be read by whoever runs it." (see "Keeping notes safe"),
+- the notice "Stickler does not have at-rest encryption. All notes can be read by the server admin. Do not use Stickler to store sensitive information." (see "Keeping notes safe"),
 - the connection state: **Connected**, **Connecting…**, **Offline · changes saved here**, or an error (signed out, account locked, server too old or too new, storage full),
 - "Last synced: 2 minutes ago", and the last error when there is one,
 - **storage used**, when the account has a quota: a progress bar with "1.2 GB of 5 GB",
@@ -58,14 +58,10 @@ There's no sync interval setting: the device keeps a live connection to the serv
 
 ## The sync indicator in a note
 
-At the bottom right of every note (replacing the indicator in Sync Q1 to Q3), a small indicator shows:
+At the bottom right of the note in front (only that one), a small indicator shows:
 
-- **Online**: a green dot. When anyone else is in the note, their badges (photo, or initials on their color) sit next to it, one per person, plus one per other device of yours with its device name.
-- **Offline**: "Last online 5 min ago".
-- **Paused**: "Sync paused".
-- the error states from Sync Q2, where they apply.
-
-Clicking it (tapping on Android) opens a small popover (a bottom sheet on Android) listing who's in the note and on which device, and a **Pause Syncing for This Note** button, which turns into **Resume Syncing**.
+- **Alone in the note**: a faint grey icon, fully opaque under the pointer, whose tooltip says what it means: two arrows in a circle, "Syncing"; a cloud with a checkmark, "Connected"; a cloud with an X, "Disconnected"; a cloud with a pause mark, "Syncing paused for this note". Clicking it pauses syncing the note, or resumes it.
+- **With others in the note**: a green dot, and the badges of whoever else is in it (photo, or initials on their color), one per person, plus one per other device of yours with its device name. Clicking it lists who's in the note and on which device, with a **Pause Syncing for This Note** button.
 
 While a note is paused, its changes stay on the device and changes from others don't arrive. Others just see you leave the note, nothing more. Anyone can pause a note, editor or viewer, on any device, and it pauses for that device only. Resuming merges both ways, as after being offline. A paused note stays paused across relaunches until resumed.
 
@@ -249,7 +245,7 @@ Every request but `/api/info`, sign-in and accepting an invite carries the devic
 
 ## Keeping notes safe
 
-- Notes on the server are **not end-to-end encrypted**. The server is self-hosted, so whoever runs it is trusted, and connections are encrypted (see "Encrypted and unencrypted connections"). Settings ▸ Sync says so plainly: "Notes on this server can be read by whoever runs it." For encryption at rest, use the host's disk encryption.
+- Notes on the server are **not end-to-end encrypted**. The server is self-hosted, so whoever runs it is trusted, and connections are encrypted (see "Encrypted and unencrypted connections"). Settings ▸ Sync says so plainly: "Stickler does not have at-rest encryption. All notes can be read by the server admin. Do not use Stickler to store sensitive information." For encryption at rest, use the host's disk encryption.
 - The server keeps every note's full history (Automerge keeps it anyway). A note's ⋯ menu has **Version History…** (Sync Q30), listing versions by time and person, with **Restore**, which is itself a new change, so restoring can be undone.
 - **Backups:** back up the `/data` volume. The container also has `stickler-server backup <file>`, which writes a consistent snapshot while the server runs, and `stickler-server export <user> <folder>`, which writes a user's notes as ordinary note files and images, readable by any Stickler without the server.
 

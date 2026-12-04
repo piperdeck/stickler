@@ -326,7 +326,10 @@ extension NoteTextView {
         case #selector(insertNewline(_:)), #selector(insertParagraphSeparator(_:)):
             insertNewlineAtCursors(continuingLists: true)
             return true
-        case #selector(insertLineBreak(_:)), #selector(insertNewlineIgnoringFieldEditor(_:)):
+        case #selector(insertLineBreak(_:)):
+            insertAtCursors(CellText.softBreak)
+            return true
+        case #selector(insertNewlineIgnoringFieldEditor(_:)):
             insertNewlineAtCursors(continuingLists: false)
             return true
         case #selector(insertTab(_:)), #selector(insertTabIgnoringFieldEditor(_:)):

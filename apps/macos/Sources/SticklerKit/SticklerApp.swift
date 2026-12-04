@@ -91,6 +91,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 enum MainMenu {
+    /// The tag of the hidden ⌥⌘→ / ⌥⌘← Indent and Outdent items.
+    static let arrowIndentTag = 7301
     static func build() -> NSMenu {
         let main = NSMenu()
         for menu in [appMenu(), fileMenu(), editMenu(), formatMenu(), noteMenu(), windowMenu()] {
@@ -148,7 +150,9 @@ enum MainMenu {
         menu.addItem(.separator())
         menu.addItem(item("Cut", #selector(NSText.cut(_:)), "x"))
         menu.addItem(item("Copy", #selector(NSText.copy(_:)), "c"))
+        menu.addItem(item("Plain Copy", #selector(NoteTextView.plainCopy(_:)), "c", [.command, .shift]))
         menu.addItem(item("Paste", #selector(NSText.paste(_:)), "v"))
+        menu.addItem(item("Plain Paste", #selector(NoteTextView.pasteAsIs(_:)), "v", [.command, .shift]))
         menu.addItem(item("Paste and Match Style", #selector(NSTextView.pasteAsPlainText(_:)), "v", [.command, .option, .shift]))
         menu.addItem(item("Delete", #selector(NSText.delete(_:))))
         menu.addItem(item("Select All", #selector(NSText.selectAll(_:)), "a"))
@@ -200,6 +204,15 @@ enum MainMenu {
         menu.addItem(.separator())
         menu.addItem(item("Indent", #selector(NoteTextView.indentLines(_:)), "]"))
         menu.addItem(item("Outdent", #selector(NoteTextView.outdentLines(_:)), "["))
+        // ⌥⌘→ and ⌥⌘← indent when Tab is set to type a tab (NoteTextView only enables them then).
+        for (key, action) in [(NSRightArrowFunctionKey, #selector(NoteTextView.indentLines(_:))),
+                              (NSLeftArrowFunctionKey, #selector(NoteTextView.outdentLines(_:)))] {
+            let arrow = item(key == NSRightArrowFunctionKey ? "Indent" : "Outdent", action,
+                             String(UnicodeScalar(key)!), [.command, .option], tag: Self.arrowIndentTag)
+            arrow.isHidden = true
+            arrow.allowsKeyEquivalentWhenHidden = true
+            menu.addItem(arrow)
+        }
         menu.addItem(item("Move Line Up", #selector(NoteTextView.moveLinesUp(_:)),
                           String(UnicodeScalar(NSUpArrowFunctionKey)!), [.option]))
         menu.addItem(item("Move Line Down", #selector(NoteTextView.moveLinesDown(_:)),

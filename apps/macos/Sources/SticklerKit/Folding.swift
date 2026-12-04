@@ -502,7 +502,8 @@ extension NoteTextView {
         if depth > 0, let container = textContainer {
             // On a line with thread lines, the chevron sits on its own thread, the tip of the
             // downward one on the line.
-            x = NoteLayoutManager.threadLineCenter(level: depth, lineStart: line.minX, container: container, style: style) - size / 2
+            let shift = lm.indentShift(ofParagraphAt: para.location).threadOffset(level: depth)
+            x = NoteLayoutManager.threadLineCenter(level: depth, shift: shift, lineStart: line.minX, container: container, style: style) - size / 2
         }
         return NSRect(x: x, y: (centerY - size / 2).rounded(), width: size, height: size)
             .offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)

@@ -84,6 +84,15 @@ public enum NoteFont: String, Codable, CaseIterable {
         case .mono: return "Monospaced"
         }
     }
+
+    /// What the title bar's font button says.
+    public var shortName: String {
+        switch self {
+        case .sans: return "Sans"
+        case .serif: return "Serif"
+        case .mono: return "Mono"
+        }
+    }
 }
 
 /// One sticky note. The text is the single source of truth for structure:

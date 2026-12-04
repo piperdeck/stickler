@@ -131,12 +131,16 @@ struct CodeFormattingTests {
         expect(e.caret == 4)
     }
 
-    func codeInFencedBlockRemovesFences() {
+    /// A code block is a text style, not code formatting: Code isn't on in one, and does nothing there.
+    func codeIsOffAndDisabledInAFencedBlock() {
         let e = Editor()
         e.load("before\n```\nlet x\n```")
         e.select(13)
+        expect(!e.view.isSelectionCode && !e.view.canStyleSelection)
+        let item = NSMenuItem(title: "Code", action: #selector(NoteTextView.toggleCode(_:)), keyEquivalent: "")
+        expect(!e.view.validateMenuItem(item))
         e.event { e.view.toggleCode(nil) }
-        expect(e.text == "before\nlet x")
+        expect(e.text == "before\n```\nlet x\n```")
     }
 
     func typingInCodeIsNeverBold() {
@@ -738,7 +742,7 @@ let featureChecks: [(String, () throws -> Void)] = [
     ("CodeFormattingTests.codeToggleUnwraps", { CodeFormattingTests().codeToggleUnwraps() }),
     ("CodeFormattingTests.codeAbsorbsOverlappingSpans", { CodeFormattingTests().codeAbsorbsOverlappingSpans() }),
     ("CodeFormattingTests.codeWithCaretInsertsPair", { CodeFormattingTests().codeWithCaretInsertsPair() }),
-    ("CodeFormattingTests.codeInFencedBlockRemovesFences", { CodeFormattingTests().codeInFencedBlockRemovesFences() }),
+    ("CodeFormattingTests.codeIsOffAndDisabledInAFencedBlock", { CodeFormattingTests().codeIsOffAndDisabledInAFencedBlock() }),
     ("CodeFormattingTests.typingInCodeIsNeverBold", { CodeFormattingTests().typingInCodeIsNeverBold() }),
     ("HeadingTests.headingLevelsApplyAndToggle", { HeadingTests().headingLevelsApplyAndToggle() }),
     ("HeadingTests.headingReplacesListMarker", { HeadingTests().headingReplacesListMarker() }),

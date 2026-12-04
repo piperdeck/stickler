@@ -18,7 +18,10 @@ final class SettingsWindowController: NSWindowController {
                                       ("Widgets", "square.grid.2x2", AnyView(WidgetSettingsView(settings: .shared))),
                                       ("Export", "square.and.arrow.up", AnyView(ExportSettingsView(settings: .shared))),
                                       ("Sync", "arrow.triangle.2.circlepath", AnyView(MainActor.assumeIsolated { SyncSettingsView(session: .shared) }))] {
-            let hosting = NSHostingController(rootView: view)
+            let hosting = NSHostingController<AnyView>(rootView: AnyView(EmptyView()))
+            hosting.rootView = AnyView(view.environment(\.settingsPaneResized) { [weak tabs, weak hosting] height in
+                if let tabs, let hosting { tabs.contentHeightChanged(height, in: hosting) }
+            })
             // Left to size itself, the hosting view would snap the window to each tab's size.
             hosting.sizingOptions = []
             hosting.title = title
@@ -108,6 +111,9 @@ struct SettingsView: View {
                     Text("Checking an item checks everything under it, and moves it all to a Done section at the end of its checklist.")
                 }
                 Toggle("Show line numbers in code blocks", isOn: $settings.codeLineNumbers)
+                Picker("Indenting", selection: $settings.tabKey) {
+                    ForEach(Settings.TabKey.allCases, id: \.self) { Text($0.displayName).tag($0) }
+                }
             }
         }
     }
@@ -412,12 +418,35 @@ final class SettingsTabViewController: NSTabViewController {
         window.contentMaxSize = size
     }
 
+    /// Each tab's form height as last laid out, which knows its state (a fresh measurement doesn't).
+    private static var laidOutHeights: [ObjectIdentifier: CGFloat] = [:]
+
+    /// A tab's form changed height: the window fits it again, as tall as the screen allows.
+    func contentHeightChanged(_ height: CGFloat, in controller: NSViewController) {
+        let previous = Self.laidOutHeights.updateValue(height, forKey: ObjectIdentifier(controller))
+        guard previous.map({ abs($0 - height) > 0.5 }) ?? true, !isEasing,
+              tabViewItems[selectedTabViewItemIndex].viewController === controller,
+              let window = controller.view.window, window.isVisible, !window.inLiveResize else { return }
+        window.contentMaxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
+        let target = Self.frame(fitting: controller, in: window)
+        if target != window.frame {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = Self.resizeDuration
+                window.animator().setFrame(target, display: true)
+            }
+            chosenHeight = max(chosenHeight ?? 0, target.height)
+        }
+        Self.limitResizing(of: window, to: controller)
+    }
+
     /// The size a tab's form wants to be.
     static func contentSize(of controller: NSViewController) -> NSSize {
         if let hosting = controller as? NSHostingController<AnyView> {
             // Measured without its scroll view, which would take whatever height it's offered.
             let measuring = NSHostingController(rootView: hosting.rootView.environment(\.settingsPaneMeasuring, true))
-            return measuring.sizeThatFits(in: NSSize(width: 10_000, height: 10_000))
+            var size = measuring.sizeThatFits(in: NSSize(width: 10_000, height: 10_000))
+            if let height = laidOutHeights[ObjectIdentifier(controller)] { size.height = height }
+            return size
         }
         controller.view.layoutSubtreeIfNeeded()
         return controller.view.fittingSize
@@ -481,13 +510,17 @@ struct ExportSettingsView: View {
 struct SettingsPane<Content: View>: View {
     @ViewBuilder var content: Content
     @Environment(\.settingsPaneMeasuring) private var measuring
+    @Environment(\.settingsPaneResized) private var resized
 
     var body: some View {
         if measuring {
             form
         } else {
-            ScrollView(.vertical) { form }
-                .scrollBounceBehavior(.basedOnSize)
+            ScrollView(.vertical) {
+                // A tab whose form grows or shrinks as it's used (Sync, as you sign in) refits the window.
+                form.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { resized($0) }
+            }
+            .scrollBounceBehavior(.basedOnSize)
         }
     }
 
@@ -504,10 +537,20 @@ private struct SettingsPaneMeasuringKey: EnvironmentKey {
     static let defaultValue = false
 }
 
+private struct SettingsPaneResizedKey: EnvironmentKey {
+    static let defaultValue: (CGFloat) -> Void = { _ in }
+}
+
 extension EnvironmentValues {
     /// Set while the window measures a tab, so its pane is measured at its form's full height.
     var settingsPaneMeasuring: Bool {
         get { self[SettingsPaneMeasuringKey.self] }
         set { self[SettingsPaneMeasuringKey.self] = newValue }
+    }
+
+    /// Told the height of a pane's form as it's laid out.
+    var settingsPaneResized: (CGFloat) -> Void {
+        get { self[SettingsPaneResizedKey.self] }
+        set { self[SettingsPaneResizedKey.self] = newValue }
     }
 }

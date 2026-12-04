@@ -571,7 +571,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     static func withoutDerivedKeys(_ attrs: [NSAttributedString.Key: Any]) -> [NSAttributedString.Key: Any] {
         var attrs = attrs
         for key in [NSAttributedString.Key.stMarker, .stCodeBlock, .stInlineCode, .stAutoCloser, .attachment,
-                    .stNumberHighlight, .stMathAnswer, .stMathAnswerRoom, .stEllipsisRoom, .stMathTerm, .stCollapsed, .stFolded, .stHeadingMarks, .kern, .stChecklistID, .stSelectionMark] { attrs[key] = nil }
+                    .stNumberHighlight, .stMathAnswer, .stMathAnswerRoom, .stEllipsisRoom, .stMathTerm, .stCollapsed, .stFolded, .stHeadingMarks, .kern, .stChecklistID, .stSelectionMark, .stIndentShift] { attrs[key] = nil }
         return attrs
     }
 
@@ -1094,8 +1094,34 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             ownedStorage.removeAttribute(.stHighlight, range: inserted)
             return
         }
+        // Return at the end of a line with lines nested under it starts the first of them, at
+        // their indentation and with their marker.
+        if sel.length == 0, sel.location == prefix.contentEnd, !prefix.isContentEmpty, !isInCodeBlock(prefix),
+           NSMaxRange(prefix.paragraphRange) < ns.length {
+            let child = LineParser.parse(ns, paragraphContaining: NSMaxRange(prefix.paragraphRange))
+            if child.indent > prefix.indent {
+                var line = "\n" + String(repeating: "\t", count: child.indent)
+                if let marker = child.marker { line += (marker == .checked ? Marker.unchecked : marker).text }
+                return super.insertText(line, replacementRange: sel)
+            }
+        }
         guard prefix.length > 0, sel.location >= prefix.contentStart else { return super.insertNewline(sender) }
 
+        if sel.length == 0 && prefix.isContentEmpty && prefix.marker == .quote {
+            // An empty quote line under text carries the quote on (a blank line in it); a second one ends it,
+            // both lines going back to body text (or, nested, out a level).
+            let above = prefix.start > 0 ? linePrefix(containing: prefix.start - 1) : nil
+            if let above, !above.isContentEmpty {
+                return super.insertText("\n" + String(repeating: "\t", count: prefix.indent) + Marker.quote.text, replacementRange: sel)
+            }
+            var lines = [prefix]
+            if let above, above.marker == .quote, above.indent == prefix.indent { lines.insert(above, at: 0) }
+            let edits = lines.compactMap { line in
+                line.indent > 0 ? indentEdit(line, by: -1) : line.markerRange.map { ($0, "") }
+            }
+            applyEdits(edits)
+            return
+        }
         if sel.length == 0 && prefix.isContentEmpty {
             // Return on an empty item ends the list: outdent first, then drop the marker.
             if prefix.indent > 0, let edit = indentEdit(prefix, by: -1) {
@@ -1116,12 +1142,14 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     public override func insertTab(_ sender: Any?) {
         guard !hasMarkedText() else { return super.insertTab(sender) }
         if moveToMathTerm(forward: true) { return }
+        if Settings.shared.tabKey == .typesTab { return insertText("\t", replacementRange: rangeForUserTextChange) }
         shiftIndent(by: 1)
     }
 
     public override func insertBacktab(_ sender: Any?) {
         guard !hasMarkedText() else { return super.insertBacktab(sender) }
         if moveToMathTerm(forward: false) { return }
+        if Settings.shared.tabKey == .typesTab { return }
         shiftIndent(by: -1)
     }
 
@@ -1137,7 +1165,19 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         if childrenEnd > NSMaxRange(selected) {
             starts += LineParser.paragraphStarts(ns, covering: NSRange(location: NSMaxRange(selected), length: childrenEnd - NSMaxRange(selected)))
         }
-        let lines = starts.map { LineParser.parse(ns, paragraphContaining: $0) }
+        var lines = starts.map { LineParser.parse(ns, paragraphContaining: $0) }
+        if delta > 0 {
+            // A nested line goes in with its parent only if it's exactly one level under it:
+            // one indented further than that stays put (and so do the lines under it).
+            let selectedCount = LineParser.paragraphStarts(ns, covering: selected).count
+            var parents: [(indent: Int, moves: Bool)] = []
+            lines = lines.enumerated().filter { i, line in
+                while let last = parents.last, last.indent >= line.indent { parents.removeLast() }
+                let moves = i < selectedCount || (parents.last.map { $0.moves && line.indent == $0.indent + 1 } ?? false)
+                parents.append((line.indent, moves))
+                return moves
+            }.map(\.element)
+        }
         // Indenting a line as far as it goes would flatten what's nested under it, so nothing moves.
         if delta > 0, lines.contains(where: { $0.indent >= LineParser.maxIndent }) { NSSound.beep(); return }
         var edits: [(NSRange, String)] = []
@@ -1523,6 +1563,12 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         // ⌥⌘⌫ deletes the lines with the caret, and everything nested under them.
         if event.keyCode == 51, event.modifierFlags.intersection(.deviceIndependentFlagsMask) == [.command, .option], isEditable {
             deleteLinesWithChildren(nil)
+            return
+        }
+        // ⇧⏎ is Return to AppKit; here it breaks the line within its paragraph (U+2028), as in a table's cell.
+        if event.keyCode == 36 || event.keyCode == 76, event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .shift,
+           !hasMarkedText(), isEditable {
+            doCommand(by: #selector(insertLineBreak(_:)))
             return
         }
         super.keyDown(with: event)
@@ -2130,28 +2176,24 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         }
     }
 
-    /// Whether the selection is code: inside one inline span or one fenced block.
+    /// Whether the selection is inline code, inside one span. A code block is a text style, not code formatting.
     var isSelectionCode: Bool {
         if let table = editingTable { return table.isSelectionCode }
         let sel = selectedRange()
-        guard let code = codeContaining(sel.location) ?? codeContaining(sel.location + 1) else { return false }
+        guard !isInCodeBlock(LineParser.parse(ns, paragraphContaining: sel.location)),
+              let code = codeContaining(sel.location) ?? codeContaining(sel.location + 1) else { return false }
         return sel.location >= code.location && NSMaxRange(sel) <= NSMaxRange(code)
     }
 
     /// Turns the selection into inline code, or back into text. Bold, italic and strikethrough are removed
-    /// from text that becomes code. A selection across lines becomes a fenced block, and
-    /// inside a fenced block this removes the fences.
+    /// from text that becomes code. A selection across lines becomes a fenced block. In a code block there's
+    /// no formatting: the text style picker takes the block away.
     @objc public func toggleCode(_ sender: Any?) {
         if isEditable, let table = editingTable { return table.toggleCode() }
         if isEditable, hasExtraCursors { return toggleCodeAtCursors() }
-        guard isEditable, selectedRanges.count == 1 else { NSSound.beep(); return }
+        guard isEditable, selectedRanges.count == 1, canStyleSelection else { NSSound.beep(); return }
         let sel = selectedRange()
         let prefix = LineParser.parse(ns, paragraphContaining: sel.location)
-
-        if isInCodeBlock(prefix), let block = CodeParser.fencedBlocks(ns).first(where: { NSLocationInRange(prefix.start, $0) }) {
-            removeFences(of: block)
-            return
-        }
         let spans = CodeParser.inlineSpans(ns, in: prefix.contentRange)
         if let span = spans.first(where: { sel.location >= $0.location && NSMaxRange(sel) <= NSMaxRange($0)
                                            && (sel.length > 0 || (sel.location > $0.location && sel.location < NSMaxRange($0))) }) {
@@ -2229,6 +2271,71 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     var currentHeadingLevel: Int {
         let prefix = LineParser.parse(ns, paragraphContaining: selectedRange().location)
         return isInCodeBlock(prefix) ? 0 : HeadingParser.level(ns, prefix)
+    }
+
+    /// What the title bar's text style picker offers, and shows for the caret's line.
+    enum TextStyle: String, CaseIterable {
+        case body = "Body", h1 = "H1", h2 = "H2", h3 = "H3", bullet = "Bullet", numlist = "Numbered List",
+             checklist = "Checklist", codeBlock = "Code Block", quote = "Quote"
+
+        /// What the title bar's button says while it's the line's style; the menu has the long names.
+        var shortName: String {
+            switch self {
+            case .numlist: "Numlist"
+            case .codeBlock: "Code"
+            default: rawValue
+            }
+        }
+    }
+
+    /// The text style of the caret's line (or the selection's first line).
+    var currentTextStyle: TextStyle {
+        let prefix = linePrefix(containing: selectedRange().location)
+        if isInCodeBlock(prefix) { return .codeBlock }
+        switch prefix.marker {
+        case .bullet: return .bullet
+        case .numbered: return .numlist
+        case .unchecked, .checked: return .checklist
+        case .quote: return .quote
+        case nil: return [.body, .h1, .h2, .h3][min(HeadingParser.level(ns, prefix), 3)]
+        }
+    }
+
+    /// Gives the selected lines `style`, by way of body text, so a heading doesn't become a bullet starting "# ".
+    func applyTextStyle(_ style: TextStyle) {
+        let current = currentTextStyle
+        guard isEditable, editingTable == nil, style != current else { return }
+        undoManager?.beginUndoGrouping()
+        defer { undoManager?.endUndoGrouping() }
+        if current == .codeBlock { toggleCodeBlock(nil) } else if current != .body, style != .h1, style != .h2, style != .h3 {
+            applyHeading(level: 0)
+        }
+        switch style {
+        case .body: break
+        case .h1: applyHeading(level: 1)
+        case .h2: applyHeading(level: 2)
+        case .h3: applyHeading(level: 3)
+        case .bullet: toggleList(.bullet)
+        case .numlist: toggleList(.numbered)
+        case .checklist: toggleList(.unchecked)
+        case .quote: toggleList(.quote)
+        case .codeBlock: toggleCodeBlock(nil)
+        }
+    }
+
+    /// Puts the selected lines in a fenced code block, or takes the fences off the block the caret is in.
+    @objc public func toggleCodeBlock(_ sender: Any?) {
+        guard isEditable, editingTable == nil, selectedRanges.count == 1 else { NSSound.beep(); return }
+        let sel = selectedRange()
+        let prefix = LineParser.parse(ns, paragraphContaining: sel.location)
+        if isInCodeBlock(prefix), let block = CodeParser.fencedBlocks(ns).first(where: { NSLocationInRange(prefix.start, $0) }) {
+            return removeFences(of: block)
+        }
+        let start = prefix.start
+        let last = LineParser.parse(ns, paragraphContaining: max(start, NSMaxRange(sel) - (sel.length > 0 ? 1 : 0)))
+        let end = max(last.contentEnd, start)
+        applyEdits([(NSRange(location: start, length: 0), "```\n"), (NSRange(location: end, length: 0), "\n```")],
+                   selection: NSRange(location: start + 4, length: end - start), actionName: "Code Block")
     }
 
     /// Menu and toolbar action: the sender's tag is the level, 0 for body text.
@@ -2422,7 +2529,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             return isEditable && canStyleSelection
         case #selector(toggleCode(_:)):
             (item as? NSMenuItem)?.state = isSelectionCode ? .on : .off
-            return isEditable
+            return isEditable && canStyleSelection
         case #selector(setHeading(_:)):
             if let menuItem = item as? NSMenuItem { menuItem.state = currentHeadingLevel == menuItem.tag ? .on : .off }
             return isEditable
@@ -2438,6 +2545,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             (item as? NSMenuItem)?.state = isEditable && !selectedPrefixes.isEmpty
                 && selectedPrefixes.allSatisfy { $0.isQuote && !isInCodeBlock($0) } ? .on : .off
             return isEditable
+        case #selector(indentLines(_:)), #selector(outdentLines(_:)) where (item as? NSMenuItem)?.tag == MainMenu.arrowIndentTag:
+            return isEditable && Settings.shared.tabKey == .typesTab
         case #selector(toggleBulletList(_:)), #selector(toggleChecklist(_:)), #selector(toggleNumberedList(_:)),
              #selector(indentLines(_:)), #selector(outdentLines(_:)),
              #selector(moveLinesUp(_:)), #selector(moveLinesDown(_:)):
@@ -2728,6 +2837,30 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         if !pasteImages(from: Self.imagePasteboard) { super.paste(sender) }
     }
 
+    /// Plain Copy, ⇧⌘C: the selection as plain text, without Markdown or rich text: tags, chips, widgets
+    /// and stamps spelled out, and line breaks within a line as new lines.
+    @objc public func plainCopy(_ sender: Any?) { plainCopy(to: .general) }
+
+    func plainCopy(to pboard: NSPasteboard) {
+        let selection = selectedFragment
+        guard selection.length > 0 else { return NSSound.beep() }
+        let text = NoteDocument.flatteningChips(NoteDocument.forOtherApps(NoteDocument.expandingTags(selection))).string
+        pboard.clearContents()
+        pboard.setString(text.replacingOccurrences(of: "\u{2028}", with: "\n"), forType: .string)
+    }
+
+    /// Plain Paste, ⇧⌘V: the clipboard's plain text, exactly as it is: no bold or highlighting from it or from
+    /// the caret, and no chips, stamps, widgets or tables made from it. (Tags are part of a note's text.)
+    @objc public func pasteAsIs(_ sender: Any?) { pasteAsIs(from: .general) }
+
+    func pasteAsIs(from pboard: NSPasteboard) {
+        guard isEditable, let string = pboard.string(forType: .string) else { return }
+        let incoming = NoteDocument.sanitized(NSAttributedString(string: string))
+        if hasExtraCursors { return insertAtCursors(incoming.string) }
+        if !isSelectionInCode { NoteDocument.makeTags(in: incoming) }
+        insertPasted(incoming)
+    }
+
     /// Image types come last, so text is preferred when both are there. (They're readable so
     /// images can be dropped in.)
     public override var readablePasteboardTypes: [NSPasteboard.PasteboardType] {
@@ -2781,6 +2914,10 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
            range.location == NSMaxRange(marks) {
             range.location = prefix.start
         }
+        // So do whole lines pasted after a line's tabs, which stay with that line.
+        if range.length == 0, incoming.string.hasSuffix("\n"), prefix.marker == nil, range.location == prefix.contentStart {
+            range.location = prefix.start
+        }
         let mode: NoteDocument.FirstLineMode
         if range.location == prefix.start {
             mode = .convert
@@ -2790,12 +2927,30 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             mode = .keep
         }
         NoteDocument.normalizeLists(incoming, firstLine: mode)
+        Self.reindent(incoming, base: prefix.indent, firstLineAtStart: range.location == prefix.start)
         HeadingLinks.removeDuplicateAnchors(in: incoming, existing: ownedStorage)
         guard shouldChangeText(in: range, replacementString: incoming.string) else { return }
         ownedStorage.replaceCharacters(in: range, with: incoming)
         didChangeText()
         setSelectedRange(NSRange(location: range.location + incoming.length, length: 0))
         scrollRangeToVisible(selectedRange())
+    }
+
+    /// Makes pasted lines' indentation relative to the line they're pasted on: the least
+    /// indented of them goes at its level, the others as much deeper as they were. The first
+    /// line keeps the indentation already there, unless it's pasted at the very start of the line.
+    static func reindent(_ text: NSMutableAttributedString, base: Int, firstLineAtStart: Bool) {
+        let ns = text.string as NSString
+        guard ns.rangeOfCharacter(from: .newlines).location != NSNotFound else { return }
+        let lines = ns.paragraphs(in: NSRange(location: 0, length: ns.length)).map { LineParser.parse(ns, paragraphRange: $0) }
+        guard let least = lines.filter({ !$0.isContentEmpty || $0.indent > 0 }).map(\.indent).min() else { return }
+        for (i, line) in lines.enumerated().reversed() where !(line.isContentEmpty && line.indent == 0) {
+            let indent = i == 0 && !firstLineAtStart ? 0 : base + line.indent - least
+            guard indent != line.indent else { continue }
+            let attrs = line.contentEnd > line.start ? text.attributes(at: line.start, effectiveRange: nil) : [:]
+            text.replaceCharacters(in: NSRange(location: line.start, length: line.indent),
+                                   with: NSAttributedString(string: String(repeating: "\t", count: indent), attributes: attrs))
+        }
     }
 
     // MARK: Context menu

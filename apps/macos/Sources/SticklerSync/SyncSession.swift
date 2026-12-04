@@ -42,6 +42,8 @@ import SticklerCore
     @Published public private(set) var profile: ServerAPI.Profile?
     /// The account as `GET /api/me` last said: the profile, quota and storage used.
     @Published public private(set) var me: ServerAPI.Me?
+    /// Notes paused on this Mac (spec, "The sync indicator in a note").
+    @Published public private(set) var pausedNotes: Set<UUID> = []
     /// Profile photos fetched so far, by their path.
     @Published public private(set) var photos: [String: Data] = [:]
     private var fetchingPhotos: Set<String> = []
@@ -156,6 +158,7 @@ import SticklerCore
         engine.delegate = delegate
         engine.start()
         notes = engine.entries
+        pausedNotes = engine.pausedNotes
         self.transport = transport
         self.engine = engine
         status = .connecting
@@ -189,7 +192,7 @@ import SticklerCore
             myDevice = (message["device"] as? [String: Any])?["id"] as? String
             return
         case "presence":
-            guard let note = (message["note"] as? String).flatMap(UUID.init(uuidString:)), here[note] != nil,
+            guard let note = (message["note"] as? String).flatMap(UUID.init(uuidString:)), here[note] != nil, !pausedNotes.contains(note),
                   let user: ServerAPI.Profile = Self.decode(message["user"]),
                   let device = message["device"] as? [String: Any], let id = device["id"] as? String else { return }
             let ranges = (message["ranges"] as? [[Int]] ?? []).compactMap { $0.count == 2 ? NSRange(location: $0[0], length: $0[1]) : nil }
@@ -286,9 +289,27 @@ import SticklerCore
         if engine?.role(of: note) != nil { live?.send(["type": "leave", "note": note.uuidString]) }
     }
 
+    /// Pauses or resumes syncing `note` on this Mac. While paused, others just see this device leave it.
+    public func setPaused(_ paused: Bool, note: UUID) {
+        guard let engine, paused != pausedNotes.contains(note) else { return }
+        if paused {
+            engine.pause(note)
+            pausedNotes.insert(note)
+            peers[note] = nil
+            if engine.role(of: note) != nil { live?.send(["type": "leave", "note": note.uuidString]) }
+        } else {
+            pausedNotes.remove(note)
+            Task {
+                await engine.resume(note)
+                notes = engine.entries
+                if let ranges = here[note] { sendPresence(note, ranges) }
+            }
+        }
+    }
+
     private func sendPresence(_ note: UUID, _ ranges: [NSRange]) {
-        // A note the server doesn't have yet has nobody else in it.
-        guard engine?.role(of: note) != nil else { return }
+        // A note the server doesn't have yet has nobody else in it; a paused one is left.
+        guard engine?.role(of: note) != nil, !pausedNotes.contains(note) else { return }
         live?.send(["type": "presence", "note": note.uuidString, "ranges": ranges.prefix(100).map { [$0.location, $0.length] }])
     }
 
@@ -366,6 +387,7 @@ import SticklerCore
         transport = nil
         token = nil
         notes = [:]
+        pausedNotes = []
         me = nil
         profile = nil
         self.account = nil

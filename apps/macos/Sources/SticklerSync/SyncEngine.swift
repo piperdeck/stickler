@@ -67,10 +67,24 @@ extension SyncEngineDelegate {
         var pendingDeletes: Set<UUID> = []
         /// Images the server has.
         var uploaded: Set<String> = []
+        /// Notes whose syncing is paused on this device (spec, "The sync indicator in a note").
+        var paused: Set<UUID> = []
+
+        init() {}
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            entries = try c.decode([UUID: ServerAPI.NoteEntry].self, forKey: .entries)
+            pendingDeletes = try c.decode(Set<UUID>.self, forKey: .pendingDeletes)
+            uploaded = try c.decode(Set<String>.self, forKey: .uploaded)
+            paused = try c.decodeIfPresent(Set<UUID>.self, forKey: .paused) ?? []
+        }
     }
 
     private(set) var state = State()
     private var docs: [UUID: (shared: Document, personal: Document)] = [:]
+    /// A paused note's documents the transport holds, while `docs` has forks of them that edits go into.
+    private var pausedFrom: [UUID: (shared: Document, personal: Document)] = [:]
     /// Each note's documents' heads when the engine last wrote or read them, to tell others' changes from its own.
     private var seen: [UUID: [Set<ChangeHash>]] = [:]
     private var watchers: [UUID: AnyCancellable] = [:]
@@ -133,6 +147,42 @@ extension SyncEngineDelegate {
     /// Every note the server has listed for this account, as it last listed it.
     public var entries: [UUID: ServerAPI.NoteEntry] { state.entries }
 
+    // MARK: Pausing
+
+    public var pausedNotes: Set<UUID> { state.paused }
+
+    /// Stops the note's changes going up or coming down on this device: its edits go into forks of its
+    /// documents, which the transport doesn't hold. It stays paused across launches.
+    public func pause(_ id: UUID) {
+        guard state.paused.insert(id).inserted else { return }
+        if let pair = docs[id] {
+            pausedFrom[id] = pair
+            docs[id] = (pair.shared.fork(), pair.personal.fork())
+        }
+        saveState()
+    }
+
+    /// Merges both ways, as after being offline: the edits made while paused go up, others' come down.
+    public func resume(_ id: UUID) async {
+        guard state.paused.remove(id) != nil else { return }
+        saveState()
+        if let forks = docs[id], let live = pausedFrom.removeValue(forKey: id) {
+            do {
+                try live.shared.merge(other: forks.shared)
+                try live.personal.merge(other: forks.personal)
+            } catch { NSLog("Stickler: couldn't merge note \(id)'s paused edits: \(error)") }
+            // `seen` stays at the forks' heads, so what others changed while paused is rendered.
+            docs[id] = live
+            persist(id)
+        } else if connected, state.entries[id] != nil, docs[id] != nil {
+            // Paused since before this launch: the transport never had it.
+            try? await attach(id)
+        } else if connected, state.entries[id] == nil {
+            try? await upload(id)
+        }
+        render(id)
+    }
+
     // MARK: Catching up
 
     /// What connecting would do: notes to upload, and notes to download.
@@ -167,6 +217,7 @@ extension SyncEngineDelegate {
         }
         for (id, entry) in remote {
             state.entries[id] = entry
+            if state.paused.contains(id), docs[id] != nil { continue }
             if docs[id] == nil {
                 let shared = try await fetch(entry.document)
                 let personal = try await fetch(entry.personalDocument)
@@ -182,7 +233,7 @@ extension SyncEngineDelegate {
                 render(id)
             }
         }
-        for id in store.notes.keys where remote[id] == nil { try await upload(id) }
+        for id in store.notes.keys where remote[id] == nil && !state.paused.contains(id) { try await upload(id) }
         saveState()
         await syncImages()
     }
@@ -237,6 +288,7 @@ extension SyncEngineDelegate {
 
     private func drop(_ id: UUID) {
         docs[id] = nil
+        pausedFrom[id] = nil
         seen[id] = nil
         watchers[id] = nil
         try? FileManager.default.removeItem(at: url(id, personal: false))
@@ -262,7 +314,7 @@ extension SyncEngineDelegate {
         if docs[id] != nil {
             writeIntoDocs(id)
             if connected { Task { await syncImages() } }
-        } else if connected, state.entries[id] == nil {
+        } else if connected, state.entries[id] == nil, !state.paused.contains(id) {
             Task { try? await upload(id) }
         }
     }
@@ -307,7 +359,7 @@ extension SyncEngineDelegate {
 
     /// Reads the note back from its documents into the store, if someone else changed them.
     func render(_ id: UUID) {
-        guard let pair = docs[id] else { return }
+        guard !state.paused.contains(id), let pair = docs[id] else { return }
         guard seen[id] != [pair.shared.heads(), pair.personal.heads()] else { return }
         // The window's waiting edits go in first, so they merge rather than being overwritten.
         delegate?.flushEdits(to: id)
