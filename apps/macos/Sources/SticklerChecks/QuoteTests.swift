@@ -24,8 +24,11 @@ struct QuoteTests {
         let e = Editor()
         e.type("> one\ntwo\n")
         expect(e.text == "> one\n> two\n> ")
+        // One empty line under text stays in the quote; a second ends it, both lines becoming body text.
         e.returnKey()
-        expect(e.text == "> one\n> two\n")
+        expect(e.text == "> one\n> two\n> \n> ")
+        e.returnKey()
+        expect(e.text == "> one\n> two\n\n")
         // A nested quote steps out one level at a time.
         let f = Editor()
         f.type("> outer\n")
@@ -33,9 +36,11 @@ struct QuoteTests {
         f.type("inner\n")
         expect(f.text == "> outer\n\t> inner\n\t> ")
         f.returnKey()
-        expect(f.text == "> outer\n\t> inner\n> ")
+        expect(f.text == "> outer\n\t> inner\n\t> \n\t> ")
         f.returnKey()
-        expect(f.text == "> outer\n\t> inner\n")
+        expect(f.text == "> outer\n\t> inner\n> \n> ")
+        f.returnKey()
+        expect(f.text == "> outer\n\t> inner\n\n")
     }
 
     func backspaceAtTheStartRemovesTheMark() {

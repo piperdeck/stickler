@@ -1107,6 +1107,21 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         }
         guard prefix.length > 0, sel.location >= prefix.contentStart else { return super.insertNewline(sender) }
 
+        if sel.length == 0 && prefix.isContentEmpty && prefix.marker == .quote {
+            // An empty quote line under text carries the quote on (a blank line in it); a second one ends it,
+            // both lines going back to body text (or, nested, out a level).
+            let above = prefix.start > 0 ? linePrefix(containing: prefix.start - 1) : nil
+            if let above, !above.isContentEmpty {
+                return super.insertText("\n" + String(repeating: "\t", count: prefix.indent) + Marker.quote.text, replacementRange: sel)
+            }
+            var lines = [prefix]
+            if let above, above.marker == .quote, above.indent == prefix.indent { lines.insert(above, at: 0) }
+            let edits = lines.compactMap { line in
+                line.indent > 0 ? indentEdit(line, by: -1) : line.markerRange.map { ($0, "") }
+            }
+            applyEdits(edits)
+            return
+        }
         if sel.length == 0 && prefix.isContentEmpty {
             // Return on an empty item ends the list: outdent first, then drop the marker.
             if prefix.indent > 0, let edit = indentEdit(prefix, by: -1) {

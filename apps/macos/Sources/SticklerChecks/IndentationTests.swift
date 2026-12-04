@@ -77,6 +77,31 @@ struct IndentationTests {
         expect(pb.data(forType: .rtf) == nil && pb.data(forType: NoteDocument.noteFragmentType) == nil)
     }
 
+    /// ⏎ on an empty list item outdents it or ends the list; after a heading it starts body text; in a quote
+    /// an empty line under text carries the quote on, and a second empty one ends it.
+    func returnOnEmptyLines() {
+        for (text, caret, after) in [("• a\n• ", 6, "• a\n"), ("• a\n\t• ", 7, "• a\n• "), ("[ ] a\n[ ] ", 10, "[ ] a\n"),
+                                     ("# Title", 7, "# Title\n"), ("> a", 3, "> a\n> "), ("> a\n> ", 6, "> a\n> \n> "),
+                                     ("> a\n> \n> ", 9, "> a\n\n"), ("> ", 2, "")] {
+            let e = Editor()
+            e.load(text)
+            e.select(caret)
+            e.returnKey()
+            expect(e.text == after)
+        }
+        let h = Editor()
+        h.load("# Title")
+        h.select(7)
+        h.returnKey()
+        h.type("x")
+        expect(h.view.currentTextStyle == .body)
+        let n = Editor()
+        n.type("1. a\n")
+        n.returnKey()
+        expect(n.view.plainText == "\u{FFFC}\u{2002}a\n" || n.view.plainText.hasSuffix("a\n"))
+        expect(n.view.currentTextStyle == .body)
+    }
+
     func returnAboveNestedLinesStartsOneOfThem() {
         let e = Editor()
         e.load("• A\n\t[x] a1\nB")
@@ -201,6 +226,7 @@ let indentationChecks: [(String, () throws -> Void)] = [
     ("IndentationTests.textStylePicker", { IndentationTests().textStylePicker() }),
     ("IndentationTests.pasteAsIs", { IndentationTests().pasteAsIs() }),
     ("IndentationTests.plainCopy", { IndentationTests().plainCopy() }),
+    ("IndentationTests.returnOnEmptyLines", { IndentationTests().returnOnEmptyLines() }),
     ("IndentationTests.returnAboveNestedLinesStartsOneOfThem", { IndentationTests().returnAboveNestedLinesStartsOneOfThem() }),
     ("IndentationTests.tabLeavesOverIndentedLinesWhereTheyAre", { IndentationTests().tabLeavesOverIndentedLinesWhereTheyAre() }),
     ("IndentationTests.pastedLinesGoAtTheLevelOfTheLine", { IndentationTests().pastedLinesGoAtTheLevelOfTheLine() }),
