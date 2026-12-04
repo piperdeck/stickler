@@ -13,6 +13,21 @@ struct IndentationTests {
         return layout.lineFragmentRect(forGlyphAt: g, effectiveRange: nil).minX + layout.location(forGlyphAt: g).x
     }
 
+    /// ⇧⏎ breaks the line within its paragraph: the same bullet, checklist item, heading.
+    func shiftReturnBreaksWithinTheParagraph() {
+        let e = Editor()
+        e.load("• A\nB")
+        e.select(3)
+        e.press(#selector(NSResponder.insertLineBreak(_:)))
+        e.type("more")
+        expect(e.text == "• A\u{2028}more\nB")
+        expect(e.view.plainText == "• A\u{2028}more\nB")
+        // Saved and loaded again, it's still one item.
+        let f = Editor()
+        f.load(e.view.plainText)
+        expect(f.text == e.text)
+    }
+
     func returnAboveNestedLinesStartsOneOfThem() {
         let e = Editor()
         e.load("• A\n\t[x] a1\nB")
@@ -133,6 +148,7 @@ struct IndentationTests {
 
 @MainActor
 let indentationChecks: [(String, () throws -> Void)] = [
+    ("IndentationTests.shiftReturnBreaksWithinTheParagraph", { IndentationTests().shiftReturnBreaksWithinTheParagraph() }),
     ("IndentationTests.returnAboveNestedLinesStartsOneOfThem", { IndentationTests().returnAboveNestedLinesStartsOneOfThem() }),
     ("IndentationTests.tabLeavesOverIndentedLinesWhereTheyAre", { IndentationTests().tabLeavesOverIndentedLinesWhereTheyAre() }),
     ("IndentationTests.pastedLinesGoAtTheLevelOfTheLine", { IndentationTests().pastedLinesGoAtTheLevelOfTheLine() }),

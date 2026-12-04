@@ -1550,6 +1550,12 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             deleteLinesWithChildren(nil)
             return
         }
+        // ⇧⏎ is Return to AppKit; here it breaks the line within its paragraph (U+2028), as in a table's cell.
+        if event.keyCode == 36 || event.keyCode == 76, event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .shift,
+           !hasMarkedText(), isEditable {
+            doCommand(by: #selector(insertLineBreak(_:)))
+            return
+        }
         super.keyDown(with: event)
     }
 
