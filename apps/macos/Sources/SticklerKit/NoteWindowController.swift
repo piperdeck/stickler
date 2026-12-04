@@ -681,6 +681,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
             if !firstTime { textView.style = NoteStyle(fontSize: textView.style.fontSize, family: textView.style.family) }
         }
         textView.autoPairsEnabled = settings.autoPairs
+        textView.stickyHeadingsEnabled = settings.stickyHeadings
         textView.autoPairOpeners = settings.autoPairOpeners
         textView.smartChecklistsEnabled = note.smartChecklists ?? settings.smartChecklists
         // Numbered lists left as they come take their look from Settings.

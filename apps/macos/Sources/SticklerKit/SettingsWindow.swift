@@ -111,6 +111,10 @@ struct SettingsView: View {
                     Text("Checking an item checks everything under it, and moves it all to a Done section at the end of its checklist.")
                 }
                 Toggle("Show line numbers in code blocks", isOn: $settings.codeLineNumbers)
+                Toggle(isOn: $settings.stickyHeadings) {
+                    Text("Sticky headings")
+                    Text("As you scroll, the headings you’re reading under stay at the top of the note.")
+                }
                 Picker("Indenting", selection: $settings.tabKey) {
                     ForEach(Settings.TabKey.allCases, id: \.self) { Text($0.displayName).tag($0) }
                 }
