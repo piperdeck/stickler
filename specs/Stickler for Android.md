@@ -232,7 +232,7 @@ adb shell am start -n app.stickler.android/.MainActivity      # relaunch
 
 # Versions
 
-Every Stickler app shares one version line. A version that ships on several platforms has the same number on each: Android 0.5.0 and macOS 0.5.0 are the same release. The only exception is a bug fix that applies to one platform only, which bumps the third digit on that platform alone: macOS can be on 0.5.1 while Android stays on 0.5.0. Android's first version is whichever shared version is next when it first ships, not 0.1. Version branches are `android/v0.5`, `android/v0.5.1` and so on, the third digit left off when it is 0, as on the Mac (see the Monorepo spec's "Versions"), `versionName` comes from the newest one HEAD contains, and Android keeps its own `CHANGELOG.md`.
+Every Stickler app, Stickler Server included, shares one version line. A version that ships on several platforms has the same number on each: Android 0.5.0 and macOS 0.5.0 are the same release. The only exception is a bug fix that applies to one platform only, which bumps the third digit on that platform alone: macOS can be on 0.5.1 while Android stays on 0.5.0. Android's first version is whichever shared version is next when it first ships, not 0.1. Version branches are `android/v0.5`, `android/v0.5.1` and so on, the third digit left off when it is 0, as on the Mac (see the Monorepo spec's "Versions"), `versionName` comes from the newest one HEAD contains, and Android keeps its own `CHANGELOG.md`.
 
 # Answered questions
 

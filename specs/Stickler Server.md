@@ -193,7 +193,7 @@ docker run -d --name stickler-server \
 - It listens on one port, for its API, its WebSocket and the admin panel. HTTPS comes from a reverse proxy in front of it (Caddy, Traefik, nginx), and the README shows a Caddy example. It trusts `X-Forwarded-Proto` only from the proxies listed in `STICKLER_TRUSTED_PROXIES`.
 - Settings are environment variables: `STICKLER_SERVER_NAME`, `STICKLER_PUBLIC_URL`, `STICKLER_TRUSTED_PROXIES`, `STICKLER_ALLOW_HTTP` (default `false`), `STICKLER_MAX_IMAGE_MB` (default 25), `STICKLER_USER_QUOTA_GB` (default none; the admin can set one per user), `STICKLER_ADVERTISE` (default `true`: Bonjour, which needs host networking).
 - A `docker-compose.yml` example in the README, with the reverse proxy.
-- Images for `linux/amd64` and `linux/arm64` (a Raspberry Pi or a NAS), tagged with the full version, the major version and `latest`.
+- Images for `linux/amd64` and `linux/arm64` (a Raspberry Pi or a NAS), tagged with the full version (`0.5.1`), the release it belongs to (`0.5`) and `latest`. The server's version is on the apps' version line (the Monorepo spec's "Versions"), so Stickler 0.5 and Stickler Server 0.5 are the same release.
 - **Updating** is pulling a new image and restarting. The database is migrated automatically on start, after a backup copy of it is made in `/data/backups/`.
 - **Size:** built for a family or a small team: up to about 50 accounts and 10,000 notes each, on a Raspberry Pi 4. A note's document is in memory only while a device has it open or is syncing it.
 
@@ -245,7 +245,7 @@ A small HTTP API for everything but note editing, and one WebSocket per device f
 - `GET /api/live`: a second WebSocket, ours, for **presence** (cursors, selections, who's in a note, on which device) and **notices** (a note shared with you, removed, trashed; this account locked), as small JSON messages. Not `automerge-repo` ephemeral messages: `org.automerge.repo` has no API for them, and the repo libraries own `/api/ws` and drop message types they don't know. The device token is checked when it opens, and presence for a note goes only to devices that can see it. Presence positions are UTF-16 offsets into the note's text, as the format counts them, so a cursor that's a few keystrokes stale lands close enough until the next update.
 - A document a device starts sending and never finishes (a dropped connection, a burst of changes) is given up on after a timeout and asked for again later. It never stalls other documents or stops the server. (The stock `automerge-repo` server crashes on that timeout: see "Automerge support".)
 
-Every request but `/api/info`, sign-in and accepting an invite carries the device token. The **protocol version** is separate from the app and server versions. A server keeps speaking older protocol versions for at least a year. A device that's drifted too far gets a clear message ("The server needs updating" or "Update Stickler to keep syncing") and keeps saving locally.
+Every request but `/api/info`, sign-in and accepting an invite carries the device token. The **protocol version** is separate from the app and server versions, which share one line so that their numbers show how close they are; the protocol version is what decides whether they can sync. A server keeps speaking older protocol versions for at least a year. A device that's drifted too far gets a clear message ("The server needs updating" or "Update Stickler to keep syncing") and keeps saving locally.
 
 ## Keeping notes safe
 

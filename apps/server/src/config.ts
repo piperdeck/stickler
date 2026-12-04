@@ -15,7 +15,8 @@ export type Config = {
   advertise: boolean
 }
 
-export const VERSION: string = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version
+/** package.json's version, shown as the apps show theirs: 0.5.0 as 0.5 (the Monorepo spec's "Versions"). */
+export const VERSION: string = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version.replace(/\.0$/, "")
 /** The protocol versions this server speaks, oldest first (format/SyncFormat.md, "Protocol"). */
 export const PROTOCOLS = [1]
 

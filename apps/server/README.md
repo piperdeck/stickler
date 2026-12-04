@@ -12,7 +12,7 @@ docker run -d --name stickler-server \
   -v stickler-data:/data \
   -e STICKLER_SERVER_NAME="Deck family notes" \
   -e STICKLER_PUBLIC_URL="https://notes.example.com" \
-  ghcr.io/<owner>/stickler-server:1
+  ghcr.io/<owner>/stickler-server:0.5
 ```
 
 Everything the server keeps is in the `/data` volume: an SQLite database (accounts, devices, sharing, settings and the notes themselves) and an `images/` folder.
@@ -26,7 +26,7 @@ Stickler only talks to the server over HTTPS, which comes from a reverse proxy i
 ```yaml
 services:
   stickler:
-    image: ghcr.io/<owner>/stickler-server:1
+    image: ghcr.io/<owner>/stickler-server:0.5
     restart: unless-stopped
     volumes:
       - stickler-data:/data

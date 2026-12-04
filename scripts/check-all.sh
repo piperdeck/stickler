@@ -28,6 +28,10 @@ else
     echo "▸ Skipping the server tests: Node 24.7 or later isn't installed"
 fi
 
+if command -v node >/dev/null; then
+    run "Every platform on the same version" scripts/check-versions.sh
+fi
+
 if command -v npx >/dev/null; then
     run "Note fixtures against the schema" npx --yes ajv-cli@5.0.0 validate --spec=draft2020 \
         -s format/schema/note.schema.json -d 'format/fixtures/notes/*.json'
