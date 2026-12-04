@@ -7,6 +7,7 @@ All Notes is Stickler's home: every note in one place, to find, open and sort ou
 - **Which notes:** Active Notes, Archive or Trash, one at a time (see [note-states](note-states.md)). Exactly one is chosen.
 - **Two layouts:** a list (each note's title, if it has one, with its tags beside it, then as much of its text as fits, and small thumbnails of its images) and a grid (the top of each note as it looks, with its title and date). Heading marks aren't shown in either.
 - **Order:** by when notes were last changed, when they were made, or by their [date stamps](date-stamps.md) (notes without one last). **Starred notes always come first.**
+- **A note's title** in All Notes is the title set by hand; without one, a heading on its first line (skipping a line of nothing but tags); otherwise the note shows no title, and its entry starts with its text.
 - Active notes that are open show that they are. Trashed notes show how long they have left. Notes shared with you say who shared them ([sharing](sharing.md)).
 
 ## Tags
@@ -35,4 +36,4 @@ Beside the notes, a list of the tags used by the notes being shown, with how man
 - Before 2026-11-28 — An Archive window listed archived notes, with search, a tag menu and export.
 - 2026-11-28 — All Notes replaced the archive: Active Notes, Archive and Trash; list and grid; sorting with starred notes first; the tag sidebar with sorting, renaming, deleting and colors; date stamp filters; Add Tag; dragging to the sidebar. See [old/all-notes-window.md](../old/all-notes-window.md).
 - 2026-12-03 — Notes shared with you say who shared them.
-- 2026-12-04 — Spec written, from the Mac app, in the specs reorganisation.
+- 2026-12-04 — Spec written, from the Mac app, in the specs reorganisation. Confirmed by Piper: a note without a title of its own shows its first-line heading as its title, or no title.

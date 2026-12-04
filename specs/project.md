@@ -33,7 +33,7 @@ The feature files, grouped:
 - **Notes and where they live:** [notes](features/notes.md), [note-states](features/note-states.md), [all-notes](features/all-notes.md), [pinning](features/pinning.md), [collapsed-notes](features/collapsed-notes.md), [settings](features/settings.md)
 - **Text:** [editing](features/editing.md), [formatting](features/formatting.md), [highlights](features/highlights.md), [headings](features/headings.md), [lists](features/lists.md), [checklists](features/checklists.md), [smart-checklists](features/smart-checklists.md), [numbered-lists](features/numbered-lists.md), [quotes](features/quotes.md), [code](features/code.md), [indentation](features/indentation.md), [folding](features/folding.md), [auto-pairing](features/auto-pairing.md), [multi-cursor](features/multi-cursor.md), [copy-and-paste](features/copy-and-paste.md)
 - **Objects in the text:** [tags](features/tags.md), [links](features/links.md), [heading-links](features/heading-links.md), [images](features/images.md), [image-cropping](features/image-cropping.md), [date-stamps](features/date-stamps.md), [tables](features/tables.md), [table-cells](features/table-cells.md)
-- **Widgets:** [widgets](features/widgets.md), [sum](features/sum.md), [count](features/count.md), [math](features/math.md), [paste-widget](features/paste-widget.md), [table-of-contents](features/table-of-contents.md)
+- **Widgets:** [widgets](features/widgets.md), [sum](features/sum.md), [count](features/count.md), [math](features/math.md), [paste-widget](features/paste-widget.md), [table-of-contents](features/table-of-contents.md), [graph](features/graph.md) (planned)
 - **Out of a note:** [export](features/export.md)
 - **Together:** [sync](features/sync.md), [sharing](features/sharing.md), [live-editing](features/live-editing.md)
 
@@ -75,6 +75,10 @@ These are also in the root `CLAUDE.md`, which every session reads.
   - Commit regularly on it.
 - **Update the specs when a branch is merged.** When a branch is merged into `main`, update the specs for everything future sessions need to know: the feature spec when what a feature does changed, the app spec when how an app does it changed, and a changes-list entry in each file touched. Anything longer than a couple of sentences goes in a writeup in `long/`, linked from the entry.
 - **Ask which platforms.** When asked to change how a feature behaves, ask, where it isn't clear, whether the change is for every platform (the feature spec changes) or for one (only that app's spec changes).
+- **Work in Piper's checkout** (`~/Documents/stickler`), on a new branch. Use a separate worktree only when Piper asks for one (a sibling folder, `~/Documents/stickler-<name>`): then don't install from it, since Piper judges other branches with the installed app; build and run checks only, do the merge there too, and remove the worktree afterwards.
+- **Commit messages are plain**: no 🛎️ or 💬 (retired 2026-12-03; older commits still have them). Never reword commits that have been pushed.
+- **Push only when asked.** The GitHub remote is named `GitHub`, not `origin`. Beta testers only get what's on GitHub's `main`.
+- **Say what's ready.** At the end of a session, tell Piper what's ready to review, what wasn't checked, and any choices made without asking. Record those choices in the app spec (or the initiative), so they can be confirmed later.
 - **"From now on" means here too.** When Piper says something like "from now on, we do things this way", record it in this file's working rules (as well as in Claude's memory, and in `CLAUDE.md` where it's a rule for every session).
 
 ## The repository
@@ -121,10 +125,11 @@ Each app is written in its platform's own language. The apps share the format, t
 
 ## Merging
 
-Merge with `git merge --no-ff`, message "Merge <branch>: <one-line summary>", after adding the change to the changelog of each app it touched (and `format/CHANGELOG.md` if the format changed). Then update the specs, as above. Before finishing work that changed an app, build and install it, as its `CLAUDE.md` or README says.
+Merge only when Piper asks. Always `git merge --no-ff` (even when asked to fast-forward, check first: Piper once had one undone), message "Merge <branch>: <one-line summary>", after adding the change to the changelog of each app it touched (and `format/CHANGELOG.md` if the format changed). Then update the specs, as above. Before finishing work that changed an app, build and install it, as its `CLAUDE.md` or README says.
 
 ## Changes
 
 - 2026-12-02 — The repository became a monorepo, with the Mac app in `apps/macos`, `format/`, and one version line for every platform. See [old/monorepo.md](old/monorepo.md).
 - 2026-12-04 — The specs library: `specs/` reorganised into features, apps, initiatives, long and old, with the specs as the source of truth instead of the Mac app, and branches named `<platform>/<feature>/<kind>`. See [long/2026-12-04-specs-reorg.md](long/2026-12-04-specs-reorg.md).
+- 2026-12-04 — Working rules moved here from Claude's memory: worktrees, commit messages, pushing, merging only when asked, and saying what's ready.
 - 2026-12-04 — Linux added as a future platform ([apps/linux.md](apps/linux.md)).

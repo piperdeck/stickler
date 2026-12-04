@@ -57,13 +57,13 @@ Code in `apps/android/`. Build steps and folders in `apps/android/README.md`; us
 
 ### All Notes ([features/all-notes.md](../features/all-notes.md))
 
-**Design.** `HomeScreen`: a staggered grid of Material cards in their colors (title, start of text, first image), starred first under headings when there are any, each group newest first. FAB for a new note. Long-press selects for Star, Color, Archive, Delete; swipe to archive with an Undo snackbar. Search (with `#tag` terms; covers archived notes too) and a tag filter in a drawer. No list layout, sorting choices, date filter, tag sorting, renaming or colors yet.
+**Design.** `HomeScreen`: a staggered grid of Material cards in their colors (title, start of text, first image), starred first under headings when there are any, each group newest first. FAB for a new note. Long-press selects for Star, Color, Archive, Delete; swipe to archive with an Undo snackbar. Search (with `#tag` terms; covers archived notes too) and a tag filter in a drawer. No list layout, sorting choices, date filter, tag sorting, renaming or colors yet. *Gap: a card shows only a title set by hand, not a first-line heading as the title.*
 
 **Implementation.** `HomeScreen`, `ArchiveScreen`, `NoteDisplay`.
 
 ### Pinning ([features/pinning.md](../features/pinning.md))
 
-**Not built.** Design: pinning gives the note its own bubble and its own window (a separate task in Recents); pins are kept in DataStore, never in the file. Bubbles need a conversation-style notification: a long-lived dynamic shortcut per pinned note, a quiet "Pinned notes" channel allowing bubbles, `BubbleMetadata` opening a note activity with `allowEmbedded`, `resizeableActivity` and `documentLaunchMode="always"`, the notification suppressed. Re-post bubbles at app start and boot; update the shortcut's label as the title changes. Without bubbles (below Android 11, or turned off) the note still opens in its own window. Dismissing a pinned note's bubble unpins it (unconfirmed choice). Ask for notification permission on first pin.
+**Not built.** Design: pinning gives the note its own bubble and its own window (a separate task in Recents); pins are kept in DataStore, never in the file. Bubbles need a conversation-style notification: a long-lived dynamic shortcut per pinned note, a quiet "Pinned notes" channel allowing bubbles, `BubbleMetadata` opening a note activity with `allowEmbedded`, `resizeableActivity` and `documentLaunchMode="always"`, the notification suppressed. Re-post bubbles at app start and boot; update the shortcut's label as the title changes. Without bubbles (below Android 11, or turned off) the note still opens in its own window. Dismissing a pinned note's bubble unpins it. Ask for notification permission on first pin.
 
 ### Collapsed notes ([features/collapsed-notes.md](../features/collapsed-notes.md))
 

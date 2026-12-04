@@ -24,6 +24,7 @@
 - The image card preview ignores the crop.
 - `:paste` in table cells isn't built.
 - Saving images needs Android 10 or later.
+- All Notes cards don't use a first-line heading as the title when there's no title set by hand.
 - Tables are kept raw, without the format's normalising.
 - Instrumented tests: run them without uninstalling (see [apps/android.md](../apps/android.md), "Building and testing").
 
@@ -31,12 +32,12 @@
 
 Each one's section in [apps/android.md](../apps/android.md) says what's missing: pinning (bubbles), smart checklists, several cursors, numbered list options, syntax coloring and line numbers, tag colors, links to headings, the ⋯ stop on folded lines, Collapse/Expand all, Plain Copy and Paste, the text style picker, line breaks (⇧⏎), the Tab setting, All Notes' list layout, sorting, date filter and tag management, animated images, PDF and HTML export, palette harmonization with dynamic color.
 
-## Choices made without asking (to confirm)
+## Decisions
 
-Delete on a card moves it to the trash; a new note left blank is deleted on leaving; Return on an empty item removes the marker but keeps the tabs; dismissing a pinned note's bubble unpins it.
+Confirmed by Piper (2026-12-04): Delete on a card moves it to the trash; a new note left blank is deleted on leaving; dismissing a pinned note's bubble unpins it. Return on an empty item removes the marker but keeps the tabs.
 
 ## Changes
 
 - 2026-12-02 — Spec written and answered: Material-native look, per-platform pins, shared stars, one version line.
 - 2026-12-03 — Phases 1 and 2 done and merged (654e33a). Sync mapping done (`NoteSync.kt`).
-- 2026-12-04 — Initiative written in the specs reorganisation.
+- 2026-12-04 — Initiative written in the specs reorganisation. Piper confirmed the choices made without asking, and the All Notes title rule (a gap on Android).
