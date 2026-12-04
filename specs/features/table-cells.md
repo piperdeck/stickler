@@ -1,0 +1,39 @@
+# Table cells
+
+What a [table](tables.md)'s cell can hold: text with formatting, link chips, an image, date stamps, and a `:paste` widget.
+
+## Text
+
+- A cell can hold several lines: a line break (Shift-Return) breaks the line.
+- **Formatting:** bold, italic, strikethrough, highlights and inline code, as in the note's text ([formatting](formatting.md), [highlights](highlights.md), [code](code.md)): on the selected text, or what's typed next, each its own undo step. With several cells, rows or columns selected, formatting applies to all their text, and Code makes each cell's whole text code. Clear Formatting works the same way. The caret shows what's coming, as in the note.
+- Copying keeps formatting: into another cell, a table, a note, or another app (as rich text, or Markdown with `**`, `*`, `==`). Formatted text from a note keeps its formatting in a cell.
+
+## Link chips
+
+As in the note's text ([links](links.md)): pasting an address or `[title](url)`, or the Insert Link command. Clicking a chip opens it; clicking beside it edits the cell's text. Copied out of a cell, a chip is `[title](address)`, or its address alone.
+
+## Images
+
+- A cell can hold an image instead of text: paste one into it (several go down the column, one to a cell, adding rows). Typing in the cell replaces the image; deleting takes it out.
+- An image fills its cell edge to edge, and has no size of its own: a column with an image is as wide as its maximum, which is what makes the image bigger or smaller. The row is as tall as the image needs, up to the row's maximum.
+- Cropping, background, copying, saving, deleting and removing the crop work as in the note ([image-cropping](image-cropping.md)). An image copied from a note keeps its crop and background.
+- Several image cells copy (or drag out) like several images: other apps get each image; a note gets them a line each; another table gets them back as cells, in the same places.
+- [Exported](export.md) or copied as text, an image's cell is empty.
+
+## Date stamps
+
+`:now` and `:today` work in a cell as in the note ([date-stamps](date-stamps.md)). Stamp text pasted into a cell becomes a stamp.
+
+## `:paste`
+
+A `:paste` typed in an otherwise empty cell collects copies into cells: see [paste-widget](paste-widget.md). It's the only widget a cell can hold.
+
+## Data
+
+The table's `formatting`, `images`, `links`, `stamps` and `widgets`, each object with its cell's `row` and `column`. See `format/NoteFormat.md`, "Table".
+
+## Changes
+
+- 2026-11-28 — Formatting, images and link chips in cells; GIFs play in cells.
+- 2026-12-03 — Date stamps and `:paste` in cells.
+- 2026-12-04 — Spec written, from the Mac app, in the specs reorganisation.
