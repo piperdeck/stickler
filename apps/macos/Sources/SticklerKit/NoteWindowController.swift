@@ -387,6 +387,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         guard font != textView.style.family else { return }
         textView.style = NoteStyle(fontSize: textView.style.fontSize, family: font)
         note.font = font
+        chrome.bar.refreshFormatting()
         scheduleSave()
     }
 
@@ -814,17 +815,20 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
 
     func textStyleMenu() -> NSMenu {
         let menu = NSMenu(title: "Text Style")
-        for (title, level) in MainMenu.headingLevels {
-            let item = NSMenuItem(title: title, action: #selector(NoteTextView.setHeading(_:)), keyEquivalent: "")
-            item.tag = level
-            item.target = textView
+        let current = textView.currentTextStyle
+        for style in NoteTextView.TextStyle.allCases {
+            let item = NSMenuItem(title: style.rawValue, action: #selector(chooseTextStyle(_:)), keyEquivalent: "")
+            item.representedObject = style.rawValue
+            item.state = style == current ? .on : .off
+            item.target = self
             menu.addItem(item)
         }
-        menu.addItem(.separator())
-        let quote = NSMenuItem(title: "Quote", action: #selector(NoteTextView.toggleQuote(_:)), keyEquivalent: "")
-        quote.target = textView
-        menu.addItem(quote)
         return menu
+    }
+
+    @objc func chooseTextStyle(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let style = NoteTextView.TextStyle(rawValue: raw) else { return }
+        textView.applyTextStyle(style)
     }
 
     func fontMenu() -> NSMenu {
@@ -1495,6 +1499,7 @@ final class NoteTitleBar: NSView {
             let button = BarButton(symbol: item.symbol, label: item.title)
             button.target = self
             button.action = #selector(itemClicked(_:))
+            if item == .textStyle || item == .font { button.setText(item.title) }
             buttons[item] = button
             addSubview(button)
         }
@@ -1547,12 +1552,21 @@ final class NoteTitleBar: NSView {
         moreButton.frame = pinButton.frame.offsetBy(dx: -step, dy: 0)
         collapseButton.frame = NSRect(x: Self.collapseButtonX, y: y, width: size.width, height: size.height)
         let dragStart = collapseButton.frame.maxX + Self.spacing
-        let room = moreButton.frame.minX - Self.spacing - 4 - dragStart - Self.minimumDragWidth
-        // The archive button goes after the color button, and before the rest (it's in the ⋯ menu too).
-        let slots = max(0, Int(floor(room / step)))
-        archiveButton.isHidden = slots < 2
-        let count = max(0, min(Item.allCases.count, slots - (archiveButton.isHidden ? 0 : 1)))
-        let shown = Set(Item.priority.prefix(count))
+        var room = moreButton.frame.minX - Self.spacing - 4 - dragStart - Self.minimumDragWidth
+        // By priority while they fit; the archive button goes after the color button, and before the rest
+        // (it's in the ⋯ menu too).
+        var shown: Set<Item> = []
+        archiveButton.isHidden = true
+        for item in Item.priority {
+            let width = buttons[item]!.preferredWidth + Self.spacing
+            guard width <= room else { break }
+            shown.insert(item)
+            room -= width
+            if item == .color, step <= room {
+                archiveButton.isHidden = false
+                room -= step
+            }
+        }
         hiddenItems = Item.visualOrder.filter { !shown.contains($0) }
         archiveButton.frame = moreButton.frame.offsetBy(dx: -step, dy: 0)
         var x = (archiveButton.isHidden ? moreButton.frame.minX : archiveButton.frame.minX) - Self.spacing - 4
@@ -1560,8 +1574,8 @@ final class NoteTitleBar: NSView {
             let button = buttons[item]!
             button.isHidden = !shown.contains(item)
             guard shown.contains(item) else { continue }
-            x -= size.width
-            button.frame = NSRect(x: x, y: y, width: size.width, height: size.height)
+            x -= button.preferredWidth
+            button.frame = NSRect(x: x, y: y, width: button.preferredWidth, height: size.height)
             x -= Self.spacing
         }
         let lastFixed = archiveButton.isHidden ? moreButton : archiveButton
@@ -1598,7 +1612,11 @@ final class NoteTitleBar: NSView {
         // The highlighter, while on, sits on the color it's highlighting in.
         button(.highlight).activeFill = textView.activeHighlightColor?.fill
         button(.code).isActive = textView.isSelectionCode
-        button(.textStyle).isActive = textView.currentHeadingLevel > 0
+        // The pickers show what's chosen; the text style's is on unless it's body text, the font's never is.
+        let style = textView.currentTextStyle
+        button(.textStyle).isActive = style != .body
+        button(.textStyle).setText(style.rawValue)
+        button(.font).setText(textView.style.family.displayName)
         button(.bold).isEnabled = textView.canStyleSelection
         button(.italic).isEnabled = textView.canStyleSelection
         button(.strikethrough).isEnabled = textView.canStyleSelection
@@ -1737,6 +1755,21 @@ final class BarButton: NSButton {
     override func rightMouseDown(with event: NSEvent) {
         guard let onRightClick, isEnabled else { return super.rightMouseDown(with: event) }
         onRightClick()
+    }
+
+    /// Shows `text` instead of the symbol (the text style and font pickers), widening to fit it.
+    /// The symbol stays as the button's image, for its badge while the bar is hidden.
+    func setText(_ text: String) {
+        guard text != title else { return }
+        title = text
+        font = .systemFont(ofSize: 11, weight: .medium)
+        imagePosition = .noImage
+        superview?.needsLayout = true
+    }
+
+    var preferredWidth: CGFloat {
+        guard imagePosition == .noImage, let font else { return NoteTitleBar.buttonSize.width }
+        return ceil((title as NSString).size(withAttributes: [.font: font]).width) + 12
     }
 
     func setSymbol(_ symbol: String) {

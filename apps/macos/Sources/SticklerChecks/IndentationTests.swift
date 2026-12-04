@@ -28,6 +28,28 @@ struct IndentationTests {
         expect(f.text == e.text)
     }
 
+    /// The title bar's text style picker: it shows the caret line's style, and goes from one to another by way of body text.
+    func textStylePicker() {
+        let e = Editor()
+        e.load("# Title\nplain")
+        e.select(2)
+        expect(e.view.currentTextStyle == .h1)
+        e.event { e.view.applyTextStyle(.bullet) }
+        expect(e.text == "• Title\nplain")
+        expect(e.view.currentTextStyle == .bullet)
+        e.event { e.view.applyTextStyle(.h2) }
+        expect(e.text == "## Title\nplain")
+        e.event { e.view.applyTextStyle(.body) }
+        expect(e.text == "Title\nplain")
+        e.select(0, 11)
+        e.event { e.view.applyTextStyle(.codeBlock) }
+        expect(e.text == "```\nTitle\nplain\n```")
+        e.select(5)
+        expect(e.view.currentTextStyle == .codeBlock)
+        e.event { e.view.applyTextStyle(.checklist) }
+        expect(e.text.hasPrefix("[ ] Title\nplain"))
+    }
+
     func returnAboveNestedLinesStartsOneOfThem() {
         let e = Editor()
         e.load("• A\n\t[x] a1\nB")
@@ -149,6 +171,7 @@ struct IndentationTests {
 @MainActor
 let indentationChecks: [(String, () throws -> Void)] = [
     ("IndentationTests.shiftReturnBreaksWithinTheParagraph", { IndentationTests().shiftReturnBreaksWithinTheParagraph() }),
+    ("IndentationTests.textStylePicker", { IndentationTests().textStylePicker() }),
     ("IndentationTests.returnAboveNestedLinesStartsOneOfThem", { IndentationTests().returnAboveNestedLinesStartsOneOfThem() }),
     ("IndentationTests.tabLeavesOverIndentedLinesWhereTheyAre", { IndentationTests().tabLeavesOverIndentedLinesWhereTheyAre() }),
     ("IndentationTests.pastedLinesGoAtTheLevelOfTheLine", { IndentationTests().pastedLinesGoAtTheLevelOfTheLine() }),

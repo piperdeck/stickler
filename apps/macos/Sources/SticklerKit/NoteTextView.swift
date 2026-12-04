@@ -2262,6 +2262,62 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         return isInCodeBlock(prefix) ? 0 : HeadingParser.level(ns, prefix)
     }
 
+    /// What the title bar's text style picker offers, and shows for the caret's line.
+    enum TextStyle: String, CaseIterable {
+        case body = "Body", h1 = "H1", h2 = "H2", h3 = "H3", bullet = "Bullet", numlist = "Numlist",
+             checklist = "Checklist", codeBlock = "Code Block", quote = "Quote"
+    }
+
+    /// The text style of the caret's line (or the selection's first line).
+    var currentTextStyle: TextStyle {
+        let prefix = linePrefix(containing: selectedRange().location)
+        if isInCodeBlock(prefix) { return .codeBlock }
+        switch prefix.marker {
+        case .bullet: return .bullet
+        case .numbered: return .numlist
+        case .unchecked, .checked: return .checklist
+        case .quote: return .quote
+        case nil: return [.body, .h1, .h2, .h3][min(HeadingParser.level(ns, prefix), 3)]
+        }
+    }
+
+    /// Gives the selected lines `style`, by way of body text, so a heading doesn't become a bullet starting "# ".
+    func applyTextStyle(_ style: TextStyle) {
+        let current = currentTextStyle
+        guard isEditable, editingTable == nil, style != current else { return }
+        undoManager?.beginUndoGrouping()
+        defer { undoManager?.endUndoGrouping() }
+        if current == .codeBlock { toggleCodeBlock(nil) } else if current != .body, style != .h1, style != .h2, style != .h3 {
+            applyHeading(level: 0)
+        }
+        switch style {
+        case .body: break
+        case .h1: applyHeading(level: 1)
+        case .h2: applyHeading(level: 2)
+        case .h3: applyHeading(level: 3)
+        case .bullet: toggleList(.bullet)
+        case .numlist: toggleList(.numbered)
+        case .checklist: toggleList(.unchecked)
+        case .quote: toggleList(.quote)
+        case .codeBlock: toggleCodeBlock(nil)
+        }
+    }
+
+    /// Puts the selected lines in a fenced code block, or takes the fences off the block the caret is in.
+    @objc public func toggleCodeBlock(_ sender: Any?) {
+        guard isEditable, editingTable == nil, selectedRanges.count == 1 else { NSSound.beep(); return }
+        let sel = selectedRange()
+        let prefix = LineParser.parse(ns, paragraphContaining: sel.location)
+        if isInCodeBlock(prefix), let block = CodeParser.fencedBlocks(ns).first(where: { NSLocationInRange(prefix.start, $0) }) {
+            return removeFences(of: block)
+        }
+        let start = prefix.start
+        let last = LineParser.parse(ns, paragraphContaining: max(start, NSMaxRange(sel) - (sel.length > 0 ? 1 : 0)))
+        let end = max(last.contentEnd, start)
+        applyEdits([(NSRange(location: start, length: 0), "```\n"), (NSRange(location: end, length: 0), "\n```")],
+                   selection: NSRange(location: start + 4, length: end - start), actionName: "Code Block")
+    }
+
     /// Menu and toolbar action: the sender's tag is the level, 0 for body text.
     @objc public func setHeading(_ sender: Any?) {
         let level = (sender as? NSMenuItem)?.tag ?? (sender as? NSControl)?.tag ?? 0
