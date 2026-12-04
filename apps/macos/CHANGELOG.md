@@ -23,6 +23,7 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 - Settings ▸ Sync grows to fit as its fields appear, and says what sync is for and that notes aren't encrypted on the server.
 - A note's sync indicator shows only in the note in front, as a faint icon for the connection (Syncing, Connected, Disconnected or Paused) while nobody else is in the note. The pointer turns into a hand over it.
 - The title bar's text style button names the line's style (also while the bar is hidden), and offers Body, H1–H3, Bullet, Numbered List, Checklist, Code Block and Quote. The font button names the note's font. Long names are shortened on the buttons (Numlist, Code, Sans, Mono).
+- A code block is a text style, not code formatting: in one, Code isn't on, and Bold, Italic, Strikethrough, Highlight and Code are all unavailable, in the title bar, the menus and by shortcut. Take a block away with the text style picker.
 
 ### Features
 

@@ -1623,6 +1623,7 @@ final class NoteTitleBar: NSView {
         button(.italic).isEnabled = textView.canStyleSelection
         button(.strikethrough).isEnabled = textView.canStyleSelection
         button(.highlight).isEnabled = textView.canStyleSelection
+        button(.code).isEnabled = textView.canStyleSelection
         (superview as? NoteChromeView)?.refreshBadges()
     }
 

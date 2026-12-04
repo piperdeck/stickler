@@ -2161,28 +2161,24 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         }
     }
 
-    /// Whether the selection is code: inside one inline span or one fenced block.
+    /// Whether the selection is inline code, inside one span. A code block is a text style, not code formatting.
     var isSelectionCode: Bool {
         if let table = editingTable { return table.isSelectionCode }
         let sel = selectedRange()
-        guard let code = codeContaining(sel.location) ?? codeContaining(sel.location + 1) else { return false }
+        guard !isInCodeBlock(LineParser.parse(ns, paragraphContaining: sel.location)),
+              let code = codeContaining(sel.location) ?? codeContaining(sel.location + 1) else { return false }
         return sel.location >= code.location && NSMaxRange(sel) <= NSMaxRange(code)
     }
 
     /// Turns the selection into inline code, or back into text. Bold, italic and strikethrough are removed
-    /// from text that becomes code. A selection across lines becomes a fenced block, and
-    /// inside a fenced block this removes the fences.
+    /// from text that becomes code. A selection across lines becomes a fenced block. In a code block there's
+    /// no formatting: the text style picker takes the block away.
     @objc public func toggleCode(_ sender: Any?) {
         if isEditable, let table = editingTable { return table.toggleCode() }
         if isEditable, hasExtraCursors { return toggleCodeAtCursors() }
-        guard isEditable, selectedRanges.count == 1 else { NSSound.beep(); return }
+        guard isEditable, selectedRanges.count == 1, canStyleSelection else { NSSound.beep(); return }
         let sel = selectedRange()
         let prefix = LineParser.parse(ns, paragraphContaining: sel.location)
-
-        if isInCodeBlock(prefix), let block = CodeParser.fencedBlocks(ns).first(where: { NSLocationInRange(prefix.start, $0) }) {
-            removeFences(of: block)
-            return
-        }
         let spans = CodeParser.inlineSpans(ns, in: prefix.contentRange)
         if let span = spans.first(where: { sel.location >= $0.location && NSMaxRange(sel) <= NSMaxRange($0)
                                            && (sel.length > 0 || (sel.location > $0.location && sel.location < NSMaxRange($0))) }) {
@@ -2518,7 +2514,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             return isEditable && canStyleSelection
         case #selector(toggleCode(_:)):
             (item as? NSMenuItem)?.state = isSelectionCode ? .on : .off
-            return isEditable
+            return isEditable && canStyleSelection
         case #selector(setHeading(_:)):
             if let menuItem = item as? NSMenuItem { menuItem.state = currentHeadingLevel == menuItem.tag ? .on : .off }
             return isEditable
