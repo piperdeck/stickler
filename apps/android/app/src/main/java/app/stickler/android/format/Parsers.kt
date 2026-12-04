@@ -140,9 +140,9 @@ object CodeParser {
 }
 
 object HeadingParser {
-    const val MAX_LEVEL = 3
+    const val MAX_LEVEL = 6
 
-    /** The heading level (1…3) of a paragraph, or 0. List items are never headings. */
+    /** The heading level (1…6) of a paragraph, or 0. List items are never headings. */
     fun level(s: CharSequence, prefix: LinePrefix): Int =
         if (prefix.marker != null) 0 else level(s, prefix.contentStart, prefix.contentEnd)
 

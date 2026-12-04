@@ -30,7 +30,7 @@ Code in `apps/android/`. Build steps and folders in `apps/android/README.md`; us
 ## Look
 
 - **Colors:** the stored names map to an Android palette of its own (`Palette.kt`): Material tonal note backgrounds with light and dark values, not the Mac's RGB. Highlights stay recognisably yellow, green, blue, pink and purple. *Not done: harmonizing with dynamic color.*
-- **Type:** the system sans, serif and monospace faces; the note's `fontSize` is the body size in sp (1 pt = 1 sp; sizes in points are dp at 1 pt = 1 dp). Headings use Material type roles (Headline Small, Title Large, Title Medium).
+- **Type:** the system sans, serif and monospace faces; the note's `fontSize` is the body size in sp (1 pt = 1 sp; sizes in points are dp at 1 pt = 1 dp). Headings H1–H3 use Material type roles (Headline Small, Title Large, Title Medium); H4–H6 are bold at 1×, 0.9× and 0.85× the body size.
 - **Spacing:** 16 dp side margins, Material line heights.
 - Material checkboxes (48 dp targets), quote bars in the note's accent, code on a rounded `surfaceContainer` panel, chips as Material 3 chips with Material Symbols, tables as Material data tables (hairlines, tonal frozen header), `expand_more`/`chevron_right` fold icons, bottom sheets for long-press menus, edge-to-edge with predictive back.
 
@@ -93,7 +93,7 @@ Doesn't apply: notes aren't windows. `collapsedToBar` and `frame` are kept untou
 
 ### Headings ([features/headings.md](../features/headings.md))
 
-**Design.** Toolbar Heading cycles H1, H2, H3, body.
+**Design.** Toolbar Heading cycles H1 to H6, then body (`HeadingParser.MAX_LEVEL`).
 
 ### Lists ([features/lists.md](../features/lists.md))
 
@@ -232,3 +232,4 @@ A home screen widget (Glance) showing one chosen note, read-only, tapping to ope
 - 2026-12-02 — Android spec written ([old/android-app.md](../old/android-app.md)): Material-native look, pins as bubbles and per platform, stars synced.
 - 2026-12-03 — 0.5: phases 1 and 2 (the grid, editor, archive, full editing). The sync mapping (`NoteSync.kt`), checked against the Mac's documents and on a device.
 - 2026-12-04 — This spec written in the specs reorganisation, from the old spec and the code.
+- 2026-12-04 — Headings H4–H6, on `cross-platform/headings/changes`. Heading now cycles through six levels; if that proves too many taps, keeping the cycle to H1–H3 was the alternative.

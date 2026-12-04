@@ -4,6 +4,9 @@ Stickler for Android shares its version line with the other Stickler apps (see "
 
 ## Unreleased
 
+### Features
+- Headings go down to H6: type `#### ` to `###### `, or keep tapping Heading, which now cycles H1 to H6 and back to body.
+
 ## 0.5 - 2026-12-03
 
 ### Features

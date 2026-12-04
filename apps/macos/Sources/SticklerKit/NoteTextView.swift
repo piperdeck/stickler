@@ -2275,7 +2275,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
     /// What the title bar's text style picker offers, and shows for the caret's line.
     enum TextStyle: String, CaseIterable {
-        case body = "Body", h1 = "H1", h2 = "H2", h3 = "H3", bullet = "Bullet", numlist = "Numbered List",
+        case body = "Body", h1 = "H1", h2 = "H2", h3 = "H3", h4 = "H4", h5 = "H5", h6 = "H6", bullet = "Bullet", numlist = "Numbered List",
              checklist = "Checklist", codeBlock = "Code Block", quote = "Quote"
 
         /// What the title bar's button says while it's the line's style; the menu has the long names.
@@ -2286,6 +2286,9 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             default: rawValue
             }
         }
+
+        /// The heading level this style sets, or nil for anything but a heading.
+        var headingLevel: Int? { rawValue.first == "H" ? Int(rawValue.dropFirst()) : nil }
     }
 
     /// The text style of the caret's line (or the selection's first line).
@@ -2297,7 +2300,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         case .numbered: return .numlist
         case .unchecked, .checked: return .checklist
         case .quote: return .quote
-        case nil: return [.body, .h1, .h2, .h3][min(HeadingParser.level(ns, prefix), 3)]
+        case nil: return [.body, .h1, .h2, .h3, .h4, .h5, .h6][HeadingParser.level(ns, prefix)]
         }
     }
 
@@ -2307,14 +2310,12 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         guard isEditable, editingTable == nil, style != current else { return }
         undoManager?.beginUndoGrouping()
         defer { undoManager?.endUndoGrouping() }
-        if current == .codeBlock { toggleCodeBlock(nil) } else if current != .body, style != .h1, style != .h2, style != .h3 {
+        if current == .codeBlock { toggleCodeBlock(nil) } else if current != .body, style.headingLevel == nil {
             applyHeading(level: 0)
         }
         switch style {
         case .body: break
-        case .h1: applyHeading(level: 1)
-        case .h2: applyHeading(level: 2)
-        case .h3: applyHeading(level: 3)
+        case .h1, .h2, .h3, .h4, .h5, .h6: applyHeading(level: style.headingLevel!)
         case .bullet: toggleList(.bullet)
         case .numlist: toggleList(.numbered)
         case .checklist: toggleList(.unchecked)

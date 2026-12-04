@@ -294,6 +294,9 @@ struct AppTests {
         expect(press(18, [.maskCommand, .maskAlternate]) == "heading1")      // ⌥⌘1
         expect(press(19, [.maskCommand, .maskAlternate]) == "heading2")      // ⌥⌘2
         expect(press(20, [.maskCommand, .maskAlternate]) == "heading3")      // ⌥⌘3
+        expect(press(21, [.maskCommand, .maskAlternate]) == "heading4")      // ⌥⌘4
+        expect(press(23, [.maskCommand, .maskAlternate]) == "heading5")      // ⌥⌘5
+        expect(press(22, [.maskCommand, .maskAlternate]) == "heading6")      // ⌥⌘6
         expect(press(29, [.maskCommand, .maskAlternate]) == "heading0")      // ⌥⌘0
         expect(press(35, [.maskCommand, .maskAlternate]) == "pin")           // ⌥⌘P
         expect(press(17, [.maskCommand, .maskAlternate]) == "title")         // ⌥⌘T

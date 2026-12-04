@@ -22,7 +22,7 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 - Plain lines nested under a list item, checklist item, numbered item or quote are indented from the item's text rather than its marker, and so are their thread lines.
 - Settings ▸ Sync grows to fit as its fields appear, and says what sync is for and that notes aren't encrypted on the server.
 - A note's sync indicator shows only in the note in front, as a faint icon for the connection (Syncing, Connected, Disconnected or Paused) while nobody else is in the note. The pointer turns into a hand over it.
-- The title bar's text style button names the line's style (also while the bar is hidden), and offers Body, H1–H3, Bullet, Numbered List, Checklist, Code Block and Quote. The font button names the note's font. Long names are shortened on the buttons (Numlist, Code, Sans, Mono).
+- The title bar's text style button names the line's style (also while the bar is hidden), and offers Body, H1–H6, Bullet, Numbered List, Checklist, Code Block and Quote. The font button names the note's font. Long names are shortened on the buttons (Numlist, Code, Sans, Mono).
 - A code block is a text style, not code formatting: in one, Code isn't on, and Bold, Italic, Strikethrough, Highlight and Code are all unavailable, in the title bar, the menus and by shortcut. Take a block away with the text style picker.
 - Return on an empty quote line under text keeps the quote going, with a blank line in it; Return on a second empty quote line ends the quote, turning both lines back into body text (a nested quote steps out a level).
 
@@ -32,6 +32,7 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 - Clicking a note's sync icon pauses syncing that note on this Mac, until it's clicked again: edits stay here, others' don't arrive, and resuming merges both.
 - ⇧⏎ breaks a line without starting a new paragraph, so the text stays in the same bullet, checklist item or heading.
 - Edit ▸ Plain Copy (⇧⌘C) copies the selection as plain text, and Edit ▸ Plain Paste (⇧⌘V) pastes the clipboard's plain text exactly as it is.
+- Headings go down to H6: type `#### ` to `###### `, or use Format ▸ H4–H6 (⌥⌘4 to ⌥⌘6) or the text style button. They export to HTML and PDF as `<h4>`–`<h6>`.
 
 ## 0.5 - 2026-12-03
 

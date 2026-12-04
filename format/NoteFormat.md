@@ -101,7 +101,7 @@ Links, images, widgets, tables and stamps, and smart checklists' Done headers an
 
 1. Any number of tabs: the indent level.
 2. Then, optionally, one marker: `• ` (bullet), `[ ] ` (unchecked), `[x] ` or `[X] ` (checked), `> ` (quote) or U+FFFC U+2002 (a numbered item, whose `numlist` widget is the U+FFFC).
-3. A paragraph without a marker whose text then starts with `# `, `## ` or `### ` is a heading of level 1–3. List items are never headings.
+3. A paragraph without a marker whose text then starts with one to six `#`s and a space (`# ` to `###### `) is a heading of level 1–6. List items are never headings.
 
 Also:
 

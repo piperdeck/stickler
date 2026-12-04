@@ -7,3 +7,5 @@ One entry per `formatVersion` of the note format ([NoteFormat.md](NoteFormat.md)
 The note format as the macOS app wrote it at 0.4 and after, written down: note files, text structure, links, images, widgets, numbered lists, tables, date stamps, anchors and smart checklists. Old keys still read: `floating` (now `pinned`), the `wc` widget kind (now `count`) and a count's `characters` flag (now `mode`).
 
 Schema fix, 2026-12-03: a widget of a kind the schema doesn't know is checked only for `location` and `kind`, since apps keep everything else in it as it is. Its `direction` and options were being checked as if it were a known kind, so `unknown-widget.json` failed.
+
+Six heading levels, 2026-12-04: `#### ` to `###### ` now make headings of levels 4–6 (before, only 1–3). No version change: the marks are plain text, so an older app keeps them and shows the line as text.

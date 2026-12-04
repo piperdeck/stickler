@@ -69,12 +69,12 @@ public enum CodeParser {
     }
 }
 
-/// Markdown-style headings: a line whose text starts with "# ", "## " or "### ". Like code,
+/// Markdown-style headings: a line whose text starts with "# " to "###### ". Like code,
 /// the marks stay in the text (shown dimmed) and only change how the line is displayed.
 public enum HeadingParser {
-    public static let maxLevel = 3
+    public static let maxLevel = 6
 
-    /// The heading level (1…3) of a paragraph, or 0. List items are never headings.
+    /// The heading level (1…6) of a paragraph, or 0. List items are never headings.
     public static func level(_ s: NSString, _ prefix: LinePrefix) -> Int {
         guard prefix.marker == nil else { return 0 }
         return level(s, at: prefix.contentStart, end: prefix.contentEnd)

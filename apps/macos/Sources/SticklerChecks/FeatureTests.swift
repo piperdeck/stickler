@@ -211,6 +211,13 @@ struct HeadingTests {
         e.type("### ")
         expect(e.text == "### Title")
         expect(e.caret == 4)
+        // Six levels; a seventh "#" is just text.
+        let six = Editor()
+        six.type("###### Six")
+        expect(six.view.currentHeadingLevel == 6 && six.view.currentTextStyle == .h6)
+        let seven = Editor()
+        seven.type("####### Seven")
+        expect(seven.view.currentHeadingLevel == 0 && seven.text == "####### Seven")
     }
 
     func caretStaysOutOfHeadingMarks() {
