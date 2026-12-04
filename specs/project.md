@@ -39,7 +39,7 @@ The feature files, grouped:
 
 ### `apps/`
 
-One file per app: [macos](apps/macos.md), [android](apps/android.md), [ios](apps/ios.md), [windows](apps/windows.md), [web](apps/web.md) and [server](apps/server.md). Each client app spec has two parts:
+One file per app: [macos](apps/macos.md), [android](apps/android.md), [ios](apps/ios.md), [windows](apps/windows.md), [linux](apps/linux.md), [web](apps/web.md) and [server](apps/server.md). Each client app spec has two parts:
 
 1. **How the app is built**, first: its technology, folders and main types, how it stores notes, how to build, install and test it, its versions, and anything else that's about the app as a whole. Structured however suits the app.
 2. **Features**: a section for every file in `features/`, in the same order as the list above, saying how this app *designs* the feature (its look, shortcuts, menus, gestures, and anything it does differently) and how it *implements* it (the files and types, and the decisions a future session needs to know). A feature the app doesn't have yet says so, and lists what's missing.
@@ -68,7 +68,7 @@ These are also in the root `CLAUDE.md`, which every session reads.
 
 - **Read only the relevant specs.** Before working on something, read this file, then the feature specs and app specs for what you're working on, and nothing else in `specs/`.
 - **One branch per session**, off `main`, named `<platform>/<feature>/<kind>`:
-  - `<platform>` is the app (`macos`, `android`, `ios`, `windows`, `web`), `server`, or `cross-platform` for work on every platform at once.
+  - `<platform>` is the app (`macos`, `android`, `ios`, `windows`, `linux`, `web`), `server`, or `cross-platform` for work on every platform at once.
   - `<feature>` is the feature you're working on, in kebab-case (its file name in `features/` where there is one), or `various` for several.
   - `<kind>` is what sort of work it is: `changes`, `tweaks`, `bugs`, `improvements`, and so on.
   - If the name is taken, add a number: `macos/text-folding/improvements-2`.
@@ -93,6 +93,7 @@ apps/
   macos/              the Mac app (Swift, AppKit)
   android/            the Android app (Kotlin, Compose, a custom EditText)
   server/             Stickler Server (TypeScript on Node, in Docker)
+  ios/, windows/, linux/, web/   later
 spikes/automerge/     the Automerge spike and the multi-client sync simulation
 scripts/
   check-all.sh        every app's tests and the format checks
@@ -126,3 +127,4 @@ Merge with `git merge --no-ff`, message "Merge <branch>: <one-line summary>", af
 
 - 2026-12-02 — The repository became a monorepo, with the Mac app in `apps/macos`, `format/`, and one version line for every platform. See [old/monorepo.md](old/monorepo.md).
 - 2026-12-04 — The specs library: `specs/` reorganised into features, apps, initiatives, long and old, with the specs as the source of truth instead of the Mac app, and branches named `<platform>/<feature>/<kind>`. See [long/2026-12-04-specs-reorg.md](long/2026-12-04-specs-reorg.md).
+- 2026-12-04 — Linux added as a future platform ([apps/linux.md](apps/linux.md)).

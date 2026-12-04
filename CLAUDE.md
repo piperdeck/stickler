@@ -12,7 +12,7 @@
 
 - Each session's changes go on a branch off `main`, with regular commits.
 - The branch is named `<platform>/<feature>/<kind>`:
-  - `<platform>` is the Stickler platform you're working on (`macos`, `android`, `ios`, `windows`, `web`), `server` for the server, or `cross-platform` when implementing something on every platform.
+  - `<platform>` is the Stickler platform you're working on (`macos`, `android`, `ios`, `windows`, `linux`, `web`), `server` for the server, or `cross-platform` when implementing something on every platform.
   - `<feature>` is the feature you're working on (its file name in `specs/features/` where there is one), or `various` for several.
   - `<kind>` is `changes`, `tweaks`, `bugs`, `improvements`, etc., depending on the type of work.
   - If the name is taken, append a number: `macos/text-folding/improvements-2`.
