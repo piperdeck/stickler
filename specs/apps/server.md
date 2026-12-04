@@ -1,0 +1,85 @@
+# Stickler Server
+
+A self-hosted server that syncs Stickler between devices, lets people with accounts on it share notes, and lets several of them edit a note at once. It runs as one Docker container.
+
+Unlike the client app specs, this one doesn't go feature by feature: the server stores and relays notes and never edits them, so most features don't touch it. It covers what the server is designed to do, and how. The features that depend on it are [sync](../features/sync.md), [sharing](../features/sharing.md) and [live editing](../features/live-editing.md). The protocol devices speak is in `format/SyncFormat.md` ("Protocol"), and the synced settings in `format/Settings.md`.
+
+Code in `apps/server/`. Running it, for people: `apps/server/README.md`. For sessions: `apps/server/CLAUDE.md`.
+
+## What it does
+
+- Keeps the source-of-truth copy of every note, as Automerge documents, with their full history.
+- Accounts, devices and sign-in; invite codes; an admin panel.
+- Syncs each note's documents with every device allowed to see them, live, over a WebSocket, and catches devices up when they connect.
+- Sharing: who can see and edit which note, and making and removing each person's personal documents.
+- Presence (cursors, who's in a note) and notices (shared, removed, trashed, locked, settings changed) on a second WebSocket.
+- Images, content-addressed, with per-user quotas.
+- Backup and export.
+
+It **reads notes, but never writes them**: it checks only who may send and receive changes. It reads a note back from its documents only to show its title in the admin panel and for export, with a TypeScript copy of the documents → note half of the mapping that keeps unknown keys, so a new note format version needs no server update (a new mapping version does). The only documents it writes are the empty personal documents it makes.
+
+## Running it
+
+- One container, one volume: everything is in `/data`, an SQLite database (accounts, devices, shares, settings, note documents) and `images/`.
+- One port (8080) for the API, both WebSockets and the admin panel. HTTPS comes from a reverse proxy (the README shows Caddy). `X-Forwarded-Proto` and `-For` are trusted only from `STICKLER_TRUSTED_PROXIES`.
+- Settings are environment variables: `STICKLER_SERVER_NAME`, `STICKLER_PUBLIC_URL`, `STICKLER_TRUSTED_PROXIES`, `STICKLER_ALLOW_HTTP` (default `false`; without it, requests that didn't arrive over HTTPS are refused), `STICKLER_MAX_IMAGE_MB` (25), `STICKLER_USER_QUOTA_GB` (none), `STICKLER_ADVERTISE` (`true`: Bonjour `_stickler._tcp`, which needs host networking), `PORT`.
+- Images for `linux/amd64` and `linux/arm64`, tagged with the full version, the release and `latest`.
+- Updating is pulling a new image and restarting; the database is migrated on start, after a copy goes to `/data/backups/`.
+- Size: a family or small team, about 50 accounts and 10,000 notes each, on a Raspberry Pi 4. A document is in memory only while a device has it open or is syncing it.
+
+## Accounts and devices
+
+- On first start with an empty `/data`, the server prints a one-time setup link; it makes the first account, an admin.
+- An account has a username (unique, case-insensitive, letters, digits, `.`, `_`, `-`), display name, photo, color and password (10 characters or more, Argon2id). Display names, photos and colors are visible to everyone on the server.
+- People join with an **invite code** (one use, 7 days) or are **made by the admin** with a temporary password, changed at first sign-in (until then only a few calls work).
+- Sign-in is rate-limited: 5 failures per username and 30 per address in 15 minutes.
+- Signing in gives a **device token**. A device can be signed out from another of the user's devices or by the admin.
+
+## The admin panel
+
+At `/admin`, for admins, signed in with their Stickler username and password: plain HTML forms with a session and CSRF tokens.
+
+- **Users:** display name, storage and quota (settable), last seen, status; their devices (with app and protocol versions, warnings for devices too old, Sign Out); **Lock** (until unlocked or a date: devices signed out, notes kept and still usable by others); **Delete** (typing the username to confirm); **Reset password**; **Make admin / Remove admin** (always at least one).
+- **Orphaned notes** (left by deleted users with nobody to pass them to): title, old owner, size; **Assign to…** or **Delete**.
+- **Invites**, **Create user**, and **Server** (version, protocol versions, storage, the backup and export commands).
+
+## When a user is deleted
+
+Each shared note they own passes to the person it was shared with first (skipping deleted ones); unshared notes become orphaned. They're removed from notes shared with them; devices signed out; account, profile and settings deleted. Their images stay while a note uses them, and count against that note's new owner.
+
+## The API
+
+HTTP for everything but note editing; the full protocol is in `format/SyncFormat.md`.
+
+- `GET /api/info` (no sign-in): name, version, protocol versions, whether plain HTTP is accepted.
+- `POST /api/sessions` (sign in), `POST /api/invites/<code>/accept`.
+- `GET /api/notes`: every note the account can see, with its role and the ID of the account's personal document for it. `POST /api/notes` registers a note before its first upload (the device becomes owner; the server makes its personal document). `DELETE /api/notes/<id>`: from the owner, deletes it for everyone; from anyone else, leaves it. Deleting a note that's gone succeeds, so queued calls can be retried.
+- `PUT`/`GET /api/images/<name>` (the hash must match the name; any image a note you can see uses is downloadable).
+- `GET/PUT/DELETE /api/notes/<id>/shares`, `GET /api/users?query=`, `GET/PATCH /api/me`, `GET/PATCH/DELETE /api/devices`, `GET/PUT /api/settings` (PUT merges keys; `null` removes one), `POST /api/password`.
+- **`GET /api/ws`**: `automerge-repo`'s protocol, for the shared and personal documents. The token is checked when it opens (as a header, or `?token=` for clients that can't set headers), and the share policy checks every document asked for or sent: a note's shared document for everyone it's shared with (read-only for viewers), a personal document only for its person.
+- **`GET /api/live`**: our own WebSocket for presence and notices, as small JSON messages. Presence for a note goes only to devices that can see it; positions are UTF-16 offsets.
+- The **protocol version** decides whether a device and server can sync; a server keeps speaking older ones for at least a year.
+
+## Keeping notes safe
+
+- Not end-to-end encrypted; whoever runs the server can read notes, and devices say so. Connections are encrypted by the proxy; encryption at rest is the host's disk encryption.
+- Full history is kept (Automerge keeps it anyway), and every change says who made it, ready for Version History.
+- `stickler-server backup <file>` writes a consistent snapshot while running; `stickler-server export <user> <folder>` writes a person's notes as ordinary note files.
+
+## Implementation
+
+- **Node 24 and TypeScript**, run straight from `src/` with Node's type stripping: no build step, so no syntax Node can't strip (no parameter properties, enums or namespaces); `npm run typecheck` catches it. `node:sqlite`, Argon2id from `node:crypto`, `automerge-repo` 2.5.6.
+- `src/main.ts` (the server and the `backup`/`export` commands), `server.ts` (the whole server: database, repo, live socket, API and admin), `http.ts` (a tiny router), `api.ts`, `admin.ts`, `auth.ts` (Argon2id, tokens), `config.ts` (environment), `db.ts` (schema and migrations, with a backup first), `store.ts` (queries), `storage.ts` (`SqliteStorage`, `automerge-repo`'s storage in a `chunks` table), `sync.ts` (the `/api/ws` adapter and share policy), `live.ts` (`/api/live`), `mapping.ts` (documents → note, and empty personal documents), `appleJson.ts` (Apple's JSON layout).
+- `automerge-repo` emits no `document` event, so the server notices changes through its storage's saves (`SqliteStorage.onSave`), which is also how it notices an owner trashing a note and sends the notice.
+- **Each connection is a new peer both ways**, with no storage ID passed on: both repo libraries count changes sent into a dead connection as delivered, so a reconnection must start a fresh sync. A document a device starts sending and never finishes is given up on after a timeout and asked for again; it never stalls other documents or crashes the server (the stock server crashes there).
+- Images no note uses are kept, and still count against their uploader.
+- **Tests:** `npm test` runs the mapping against every app's documents in `format/fixtures/sync/`, and scripted clients against real servers on temporary data folders (`test/helpers.ts`). `spikes/automerge/simulate.sh` runs the container with up to five Swift and JVM clients editing one note through typing, formatting, offline spells, dropped connections, a restart and slow links, and checks every copy; run it after changing `sync.ts`.
+
+## Later
+
+A web app served by the server (keep the API free of native-client assumptions); passkeys; sharing by tag; mentions; a hosted version (keep storage behind interfaces, SQLite → Postgres and the images folder → object storage, and a note's live editing in one process at a time).
+
+## Changes
+
+- 2026-12-03 — The first Stickler Server (0.5): accounts, invites, devices, `/api/ws` and `/api/live`, sharing, quotas, the admin panel, backup and export, Docker images for amd64 and arm64. Fixed stale per-peer sync state after a dropped connection by making each connection a new peer. Designed in [old/stickler-server.md](../old/stickler-server.md).
+- 2026-12-04 — This spec written in the specs reorganisation.
