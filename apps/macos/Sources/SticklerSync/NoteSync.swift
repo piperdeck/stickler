@@ -42,6 +42,12 @@ public enum NoteSync {
         return doc
     }
 
+    /// Whether a personal document has anything in it yet: one the server just made is empty.
+    public static func hasPersonalValues(_ personal: Document) -> Bool {
+        guard let props = try? root(personal, "props", .Map) else { return false }
+        return ((try? personal.length(obj: props)) ?? 0) > 0
+    }
+
     static func root(_ doc: Document, _ key: String, _ type: ObjType) throws -> ObjId {
         guard case let .Object(id, t)? = try doc.get(obj: .ROOT, key: key), t == type else { throw Failure.notANoteDocument(key) }
         return id

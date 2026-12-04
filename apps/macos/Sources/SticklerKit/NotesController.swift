@@ -10,6 +10,7 @@ public final class NotesController {
     private var allNotesController: AllNotesWindowController?
     private var purgeTimer: Timer?
     private var peersWatch: AnyCancellable?
+    private var notesWatch: AnyCancellable?
 
     public init(store: NoteStore) {
         self.store = store
@@ -33,6 +34,9 @@ public final class NotesController {
             SyncSession.shared.configure(store: store, imagesDirectory: ImageStore.shared.directory, delegate: self)
             peersWatch = SyncSession.shared.$peers.receive(on: DispatchQueue.main).sink { [weak self] peers in
                 for (id, controller) in self?.controllers ?? [:] { controller.showPeers(peers[id] ?? []) }
+            }
+            notesWatch = SyncSession.shared.$notes.receive(on: DispatchQueue.main).sink { [weak self] notes in
+                for (id, controller) in self?.controllers ?? [:] { controller.isReadOnly = notes[id]?.role == "viewer" }
             }
         }
         store.purgeTrash()
@@ -92,6 +96,7 @@ public final class NotesController {
         controllers[note.id] = controller
         controller.installSyncIndicator()
         controller.reportPresence()
+        controller.isReadOnly = MainActor.assumeIsolated { SyncSession.shared.notes[note.id]?.role == "viewer" }
         if makeKey {
             controller.window?.makeKeyAndOrderFront(nil)
         } else {
@@ -434,5 +439,12 @@ extension NotesController: @preconcurrency SyncEngineDelegate {
         } else if note.state == .windowed {
             show(note, makeKey: false)
         }
+    }
+
+    public func sharedNoteArrives(_ note: Note) -> Note {
+        var note = note.moved(to: .active)
+        note.color = Settings.shared.defaultColor
+        note.fontSize = Settings.shared.defaultFontSize
+        return note
     }
 }

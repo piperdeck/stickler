@@ -242,6 +242,12 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         showPeers(peers)
     }
 
+    /// Share…: who the note is shared with, through Stickler Server.
+    @objc func shareNote(_ sender: Any?) {
+        let id = note.id, title = currentNote().title
+        MainActor.assumeIsolated { SharePanel.show(note: id, title: title) }
+    }
+
     /// ⌘S: there's nothing to do but say so (and write any pending edits straight away).
     @objc public func saveNote(_ sender: Any?) {
         saveNow()
@@ -740,7 +746,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
     private var titleBeforeEditing = ""
 
     func beginEditingTitle() {
-        guard let window, !chrome.titleField.isEditing else { return }
+        guard let window, !chrome.titleField.isEditing, !isReadOnly else { return }
         titleBeforeEditing = note.customTitle
         chrome.titleField.isEditing = true
         chrome.updateTitleStrip(hasTitle: true)
@@ -854,6 +860,11 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
             let entry = NSMenuItem(title: name, action: action, keyEquivalent: "")
             entry.target = self
             menu.addItem(entry)
+        }
+        if MainActor.assumeIsolated({ SyncSession.shared.account != nil }) {
+            let share = NSMenuItem(title: "Share…", action: #selector(shareNote(_:)), keyEquivalent: "")
+            share.target = self
+            menu.addItem(share)
         }
         menu.addItem(submenuItem(smartChecklistsMenu()))
         menu.addItem(.separator())

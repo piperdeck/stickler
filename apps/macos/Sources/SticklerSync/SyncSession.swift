@@ -34,6 +34,8 @@ import SticklerCore
     @Published public private(set) var status: Status = .offline
     @Published public private(set) var lastSynced: Date?
     @Published public private(set) var lastError: String?
+    /// The notes on the server, with this person's role in each and its owner, as of the last catch-up.
+    @Published public private(set) var notes: [UUID: ServerAPI.NoteEntry] = [:]
     /// Who else is in each note, from `/api/live`.
     @Published public private(set) var peers: [UUID: [Peer]] = [:]
     /// This person's profile, as the server last said it.
@@ -153,6 +155,7 @@ import SticklerCore
                                 directory: SyncEngine.directory(besideNotesIn: store.directory), imagesDirectory: imagesDirectory)
         engine.delegate = delegate
         engine.start()
+        notes = engine.entries
         self.transport = transport
         self.engine = engine
         status = .connecting
@@ -227,6 +230,7 @@ import SticklerCore
             defer { catchingUp = false }
             do {
                 try await engine.catchUp()
+                notes = engine.entries
                 status = .connected
                 lastSynced = Date()
                 lastError = nil
@@ -361,6 +365,7 @@ import SticklerCore
         engine = nil
         transport = nil
         token = nil
+        notes = [:]
         me = nil
         profile = nil
         self.account = nil

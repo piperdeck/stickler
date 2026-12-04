@@ -1,5 +1,6 @@
 import AppKit
 import SticklerCore
+import SticklerSync
 
 /// The parts of All Notes: active notes (with a window or without), the archive, and the trash.
 enum AllNotesSection: Int, CaseIterable {
@@ -999,6 +1000,11 @@ final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSTo
     }
 
     /// ⌘E: one note to a file, several into a folder, named by their titles.
+    @objc func shareNote(_ sender: Any?) {
+        guard let note = targetNotes.first else { return NSSound.beep() }
+        MainActor.assumeIsolated { SharePanel.show(note: note.id, title: note.title) }
+    }
+
     @objc func exportNote(_ sender: Any?) {
         let targets = targetNotes
         guard !targets.isEmpty else { return NSSound.beep() }
@@ -1056,6 +1062,7 @@ final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSTo
             menu.addItem(.separator())
             addTagAndColor()
             menu.addItem(.separator())
+            if !plural, MainActor.assumeIsolated({ SyncSession.shared.account != nil }) { add("Share…", #selector(shareNote(_:))) }
             add("Export…", #selector(exportNote(_:)), "e")
             menu.addItem(.separator())
             add("Archive", #selector(archiveNote(_:)), "a", [.command, .control])
@@ -1782,6 +1789,10 @@ final class NoteListItem: NSCollectionViewItem {
     static func caption(for note: Note, section: AllNotesSection) -> String {
         switch section {
         case .active:
+            // A note someone else shared with this person says whose it is.
+            if let entry = MainActor.assumeIsolated({ SyncSession.shared.notes[note.id] }), entry.role != "owner", let owner = entry.owner {
+                return "Shared by \(owner.displayName) · " + shortDate(note.modifiedAt)
+            }
             return shortDate(note.modifiedAt)
         case .archive:
             return "Archived " + shortDate(note.archivedAt ?? note.modifiedAt)

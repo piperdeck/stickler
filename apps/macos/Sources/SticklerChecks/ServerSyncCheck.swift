@@ -56,8 +56,8 @@ enum ServerSyncCheck {
     }
 
     static func run(_ args: [String]) throws {
-        guard args.count == 3, let base = ServerAPI.address(args[0]) else {
-            print("usage: SticklerChecks server-sync <address> <username> <password>")
+        guard args.count == 3 || args.count == 5, let base = ServerAPI.address(args[0]) else {
+            print("usage: SticklerChecks server-sync <address> <username> <password> [<other username> <password>]")
             exit(2)
         }
         var a: Mac!, b: Mac!
@@ -104,6 +104,32 @@ enum ServerSyncCheck {
         step("leaving says so", until(5) { a.heard.contains { $0["type"] as? String == "left" && $0["device"] as? String == b.session.device.id } })
         a.live?.close()
         b.live?.close()
+
+        // Sharing, with a second account when one's given.
+        if args.count == 5 {
+            var c: Mac!
+            try wait { c = try await signIn(base, args[3], args[4], "Checks C") }
+            _ = try awaitResult { try await a.api.share(note.id, with: args[3], role: "viewer") }
+            try wait { try await c.engine.catchUp() }
+            step("a note shared to view arrives without a window", until(10) { c.store.note(note.id)?.text == a.store.note(note.id)?.text }
+                 && c.store.note(note.id)?.state == .active && c.engine.role(of: note.id) == "viewer")
+            var theirs = c.store.note(note.id)!
+            theirs.text += " viewer was here"
+            theirs.modifiedAt = Date()
+            c.store.save(theirs)
+            step("a viewer's edit doesn't go up", !until(2) { a.store.note(note.id)?.text.contains("viewer was here") == true })
+            let shares = try awaitResult { try await a.api.share(note.id, with: args[3], role: "editor") }
+            step("the owner lists them", shares.map(\.role) == ["owner", "editor"])
+            try wait { try await c.engine.catchUp() }
+            theirs = c.store.note(note.id)!
+            theirs.text = "C edits. " + (a.store.note(note.id)?.text ?? "")
+            theirs.modifiedAt = Date()
+            c.store.save(theirs)
+            step("an editor's edit arrives on the owner's Mac", until(10) { a.store.note(note.id)?.text.hasPrefix("C edits. ") == true })
+            try wait { try await a.api.unshare(note.id, from: args[3]) }
+            try wait { try await c.engine.catchUp() }
+            step("taking them off removes it from their Mac", c.store.note(note.id) == nil)
+        }
 
         // As in the app: to the Trash first (everyone's, since A owns it), then out of it.
         note = a.store.note(note.id)!

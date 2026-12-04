@@ -32,6 +32,14 @@ public protocol DocumentTransport: AnyObject, Sendable {
     func flushEdits(to id: UUID)
     /// The note changed on another device (or person's): show it.
     func noteDidArrive(_ note: Note)
+    /// A note someone shared with this person, arriving for the first time with no personal values yet:
+    /// gives it this person's own, as for a new note (spec, "What's shared and what's yours").
+    func sharedNoteArrives(_ note: Note) -> Note
+}
+
+extension SyncEngineDelegate {
+    /// Without a window (`closed`), as "Receiving a shared note" says.
+    public func sharedNoteArrives(_ note: Note) -> Note { note.moved(to: .active) }
 }
 
 /// Keeps the notes in a `NoteStore` in sync with Stickler Server (spec, "When changes go up and come down").
@@ -122,6 +130,8 @@ public protocol DocumentTransport: AnyObject, Sendable {
 
     /// The note's role for this person, once the server has it: `owner`, `editor` or `viewer`.
     public func role(of id: UUID) -> String? { state.entries[id]?.role }
+    /// Every note the server has listed for this account, as it last listed it.
+    public var entries: [UUID: ServerAPI.NoteEntry] { state.entries }
 
     // MARK: Catching up
 
@@ -302,8 +312,13 @@ public protocol DocumentTransport: AnyObject, Sendable {
         // The window's waiting edits go in first, so they merge rather than being overwritten.
         delegate?.flushEdits(to: id)
         guard let pair = docs[id] else { return }
-        let note: Note
-        do { note = try NoteSync.note(shared: pair.shared, personal: pair.personal, device: store.note(id)) } catch {
+        var note: Note
+        do {
+            note = try NoteSync.note(shared: pair.shared, personal: pair.personal, device: store.note(id))
+            if store.note(id) == nil, role(of: id) != "owner", !NoteSync.hasPersonalValues(pair.personal) {
+                note = delegate?.sharedNoteArrives(note) ?? note.moved(to: .active)
+            }
+        } catch {
             NSLog("Stickler: couldn't read note \(id) from its documents: \(error)")
             return
         }
