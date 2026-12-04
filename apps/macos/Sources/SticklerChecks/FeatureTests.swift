@@ -465,6 +465,18 @@ struct NoteChromeTests {
         expect(scroll.frame.height == fullHeight)
     }
 
+    /// The live title is read from the top of the note, going further down past lines of tags.
+    func liveTitleLooksPastTagsAtTheTop() {
+        defer { app.cleanUp() }
+        let notes = app.makeNotes()
+        notes.store.load()
+        let tags = String(repeating: "#todo #later\n", count: 300)
+        let controller = NoteWindowController(note: Note(text: tags + "## Real title\nbody"), store: notes.store)
+        expect(controller.liveTitle == "Real title")
+        let onlyTags = NoteWindowController(note: Note(text: tags), store: notes.store)
+        expect(onlyTags.liveTitle == Note(text: tags).title)
+    }
+
     func openingByIDRestoresArchivedNote() {
         defer { app.cleanUp() }
         let notes = app.makeNotes()
@@ -746,6 +758,7 @@ let featureChecks: [(String, () throws -> Void)] = [
     ("NoteChromeTests.commandWClosesWithBarHidden", { NoteChromeTests().commandWClosesWithBarHidden() }),
     ("NoteChromeTests.pinningFloatsAndLeavesABadge", { NoteChromeTests().pinningFloatsAndLeavesABadge() }),
     ("NoteChromeTests.colorFontAndTitlePersist", { NoteChromeTests().colorFontAndTitlePersist() }),
+    ("NoteChromeTests.liveTitleLooksPastTagsAtTheTop", { NoteChromeTests().liveTitleLooksPastTagsAtTheTop() }),
     ("NoteChromeTests.openingByIDRestoresArchivedNote", { NoteChromeTests().openingByIDRestoresArchivedNote() }),
     ("NoteChromeTests.titledNoteHotZoneCoversTitle", { NoteChromeTests().titledNoteHotZoneCoversTitle() }),
     ("SettingsTests.newNotesUseDefaults", { SettingsTests().newNotesUseDefaults() }),

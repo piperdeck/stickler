@@ -126,14 +126,14 @@ extension NoteTextView {
         let all = NSRange(location: 0, length: ownedStorage.length)
         isRestyling = true
         ownedStorage.beginEditing()
-        ownedStorage.removeAttribute(.stNumberHighlight, range: all)
-        ownedStorage.removeAttribute(.stMathAnswer, range: all)
-        ownedStorage.enumerateAttribute(.stMathAnswerRoom, in: all, options: []) { value, range, _ in
-            guard value != nil else { return }
-            ownedStorage.removeAttribute(.kern, range: range)
-            ownedStorage.removeAttribute(.stMathAnswerRoom, range: range)
+        // Only where they're set: removing one across the whole note relays it all out, on every keystroke.
+        for key in [NSAttributedString.Key.stNumberHighlight, .stMathAnswer, .stMathAnswerRoom, .stMathTerm] {
+            ownedStorage.enumerateAttribute(key, in: all, options: []) { value, range, _ in
+                guard value != nil else { return }
+                ownedStorage.removeAttribute(key, range: range)
+                if key == .stMathAnswerRoom { ownedStorage.removeAttribute(.kern, range: range) }
+            }
         }
-        ownedStorage.removeAttribute(.stMathTerm, range: all)
         for term in results.terms where NSMaxRange(term.range) <= ownedStorage.length {
             ownedStorage.addAttribute(.stMathTerm, value: term.isPlaceholder, range: term.range)
         }
@@ -149,9 +149,11 @@ extension NoteTextView {
         ownedStorage.endEditing()
         isRestyling = false
         hasWidgetDecorations = !found.isEmpty
+        let unchanged = widgetResults == results
         widgetResults = results
         noteLayoutManager.answerSums = results.answerSums
         // The hovered sum may have moved.
+        let oldHover = noteLayoutManager.hoveredSum
         noteLayoutManager.hoveredSum = hoveredSum.flatMap { sum in found.first { $0.1.block === sum }?.0 }
         updateSystemMathCompletion()
         updateClipboardWatch()
@@ -160,7 +162,8 @@ extension NoteTextView {
         for location in changed {
             noteLayoutManager.invalidateLayout(forCharacterRange: NSRange(location: location, length: 1), actualCharacterRange: nil)
         }
-        needsDisplay = true
+        // Redrawing the whole view lays out what's visible again, so only when something widgets show changed.
+        if !changed.isEmpty || !unchanged || oldHover != noteLayoutManager.hoveredSum { needsDisplay = true }
     }
 
     /// Where the room for `answer` goes (the line's last character that isn't a space, its

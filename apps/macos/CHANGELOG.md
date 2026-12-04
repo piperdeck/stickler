@@ -9,6 +9,10 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 
 ## Unreleased
 
+### Bugs
+
+- Typing in a long note no longer lags, and the lag no longer grows the further down the note you type. Each keystroke used to make the whole note be laid out again.
+
 ## 0.5 - 2026-12-03
 
 ### Bugs

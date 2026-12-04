@@ -373,6 +373,9 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         if let changed = NoteStyler.codeBlockChanges(ownedStorage, blocks: blocks) {
             range = NSUnionRange(range, changed)
         }
+        // Laying out the edit before restyling it lets TextKit keep its layout of the rest of the
+        // note; restyled first, every line after it was laid out again on each keystroke.
+        layoutManager?.ensureLayout(forCharacterRange: range)
         isRestyling = true
         ownedStorage.beginEditing()
         NoteStyler.restyle(ownedStorage, range: range, style: style, blocks: blocks)
