@@ -12,6 +12,7 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 ### Bugs
 
 - Typing in a long note no longer lags, and the lag no longer grows the further down the note you type. Each keystroke used to make the whole note be laid out again.
+- Typing stays quick in long notes with widgets, collapsed sections and Done sections: typing in a line's text no longer works out the whole note's structure again, sums' highlights and math answers no longer change the text's layout on every keystroke, and moving the caret no longer lays out the note to find every collapsed line's ellipsis.
 
 ## 0.5 - 2026-12-03
 

@@ -85,9 +85,14 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         // Draw everything except marker glyphs. Skipping them (rather than relying on a clear
         // text color) keeps selection and find highlighting from revealing "[ ]" or "•".
         var cursor = glyphsToShow.location
+        var skipped: [NSRange] = []
         storage.enumerateAttributes(in: charRange, options: []) { attrs, range, _ in
-            // An empty math slot is drawn as a box of its own.
-            guard attrs[.stMarker] != nil || attrs[.stFolded] != nil || attrs[.stMathTerm] as? Bool == true else { return }
+            if attrs[.stMarker] != nil || attrs[.stFolded] != nil { skipped.append(range) }
+        }
+        // An empty math slot is drawn as a box of its own.
+        skipped += Self.overlapping(mathTerms, charRange, \.range).filter(\.isPlaceholder)
+            .map { NSIntersectionRange($0.range, charRange) }.filter { $0.length > 0 }
+        for range in skipped.sorted(by: { $0.location < $1.location }) {
             let glyphs = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
             if glyphs.location > cursor {
                 super.drawGlyphs(forGlyphRange: NSRange(location: cursor, length: glyphs.location - cursor), at: origin)
@@ -419,6 +424,30 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         }
     }
 
+    // MARK: What widgets show
+    // Kept here, from the widget engine's results, rather than as attributes of the text:
+    // changing an attribute makes TextKit lay the text out again, and these change with every
+    // edit. Each is in order, and refreshed (by `NoteTextView.refreshWidgets`) after every edit.
+
+    /// The numbers sums see, with the sums that see each.
+    var numberHighlights: [WidgetEngine.Highlight] = []
+    /// The numbers math lines work with, and the empty slots waiting for one.
+    var mathTerms: [WidgetEngine.Term] = []
+    /// Each math answer's text, by the location of the character it's drawn after.
+    var mathAnswers: [Int: String] = [:]
+
+    /// Those of `items` (in order, not overlapping) that overlap `range`, found by binary search.
+    static func overlapping<T>(_ items: [T], _ range: NSRange, _ itemRange: (T) -> NSRange) -> ArraySlice<T> {
+        var low = 0, high = items.count
+        while low < high {
+            let mid = (low + high) / 2
+            if NSMaxRange(itemRange(items[mid])) <= range.location { low = mid + 1 } else { high = mid }
+        }
+        var end = low
+        while end < items.count, itemRange(items[end]).location < NSMaxRange(range) { end += 1 }
+        return items[low..<end]
+    }
+
     /// Where the sum under the pointer is, whose numbers are highlighted.
     var hoveredSum: Int?
     /// The sums that add up each math answer, by the answer's location.
@@ -427,8 +456,9 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
     /// The numbers the sum under the pointer adds up: a rounded patch in the accent color.
     private func drawNumberHighlights(in charRange: NSRange, container: NSTextContainer, at origin: NSPoint) {
         guard let storage = textStorage, let hoveredSum else { return }
-        storage.enumerateAttribute(.stNumberHighlight, in: charRange, options: []) { value, range, _ in
-            guard let sums = value as? [Int], sums.contains(hoveredSum), !isFolded(range.location) else { return }
+        for highlight in Self.overlapping(numberHighlights, charRange, \.range) {
+            let range = highlight.range
+            guard highlight.sums.contains(hoveredSum), NSMaxRange(range) <= storage.length, !isFolded(range.location) else { continue }
             let glyphs = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
             enumerateEnclosingRects(forGlyphRange: glyphs, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
                                     in: container) { rect, _ in
@@ -448,8 +478,9 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
     /// waiting for a number is a tinted box in its place.
     private func drawMathTerms(in charRange: NSRange, container: NSTextContainer, at origin: NSPoint) {
         guard let storage = textStorage else { return }
-        storage.enumerateAttribute(.stMathTerm, in: charRange, options: []) { value, range, _ in
-            guard let isSlot = value as? Bool, !isFolded(range.location) else { return }
+        for term in Self.overlapping(mathTerms, charRange, \.range) {
+            let range = term.range, isSlot = term.isPlaceholder
+            guard NSMaxRange(range) <= storage.length, !isFolded(range.location) else { continue }
             let glyphs = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
             enumerateEnclosingRects(forGlyphRange: glyphs, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
                                     in: container) { rect, _ in
@@ -482,7 +513,7 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
     /// How the answer drawn after the character at `location` is laid out, in container coordinates.
     func mathAnswerLayout(at location: Int) -> (rect: NSRect, text: String, attributes: [NSAttributedString.Key: Any])? {
         guard let storage = textStorage, location < storage.length, let container = textContainers.first,
-              let answer = storage.attribute(.stMathAnswer, at: location, effectiveRange: nil) as? String else { return nil }
+              let answer = mathAnswers[location] else { return nil }
         let font = storage.attribute(.font, at: location, effectiveRange: nil) as? NSFont ?? style.regular
         let attrs = Self.answerAttributes(font: font)
         let size = (answer as NSString).size(withAttributes: attrs)
@@ -526,16 +557,15 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
     /// Answers to math lines, drawn just after the line's last character. A selected answer
     /// sits on the selection color.
     private func drawMathAnswers(in charRange: NSRange, at origin: NSPoint) {
-        guard let storage = textStorage else { return }
-        storage.enumerateAttribute(.stMathAnswer, in: charRange, options: []) { value, range, _ in
-            guard value != nil, !isFolded(range.location), let layout = mathAnswerLayout(at: range.location) else { return }
+        for location in mathAnswers.keys.sorted() where NSLocationInRange(location, charRange) {
+            guard !isFolded(location), let layout = mathAnswerLayout(at: location) else { continue }
             let rect = layout.rect.offsetBy(dx: origin.x, dy: origin.y)
-            if range.location == selectedAnswer {
+            if location == selectedAnswer {
                 let view = firstTextView
                 let focused = view?.window?.isKeyWindow == true && view?.window?.firstResponder === view
                 (focused ? NSColor.selectedTextBackgroundColor : NSColor.unemphasizedSelectedTextBackgroundColor).setFill()
                 NSBezierPath(roundedRect: rect.insetBy(dx: -3, dy: -1), xRadius: 4, yRadius: 4).fill()
-            } else if let hoveredSum, answerSums[range.location]?.contains(hoveredSum) == true {
+            } else if let hoveredSum, answerSums[location]?.contains(hoveredSum) == true {
                 // An answer the sum under the pointer adds up, in place of the numbers in its line.
                 WidgetColors.sumHighlight.setFill()
                 NSBezierPath(roundedRect: rect.insetBy(dx: -2, dy: -1), xRadius: 3.5, yRadius: 3.5).fill()

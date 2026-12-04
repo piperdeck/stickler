@@ -35,15 +35,15 @@ struct MathHelperTests {
         // (`x2` is a name of its own.)
         expect(termTexts(e) == ["hourly rate", "20", "x", "3", "x", "x", "1", "Hourly Rate", "x"])
         let x = (e.text as NSString).range(of: "x + 1").location
-        expect(e.attribute(.stMathTerm, at: x) as? Bool == false)
+        expect(e.mathTerm(at: x) as? Bool == false)
     }
 
     func termsAreMarkedForDrawing() {
         let e = Editor()
         e.loadWithWidgets(":math\n12 + 3 =\n")
         let twelve = (e.text as NSString).range(of: "12").location
-        expect(e.attribute(.stMathTerm, at: twelve) as? Bool == false)
-        expect(e.attribute(.stMathTerm, at: twelve + 2) == nil)
+        expect(e.mathTerm(at: twelve) as? Bool == false)
+        expect(e.mathTerm(at: twelve + 2) == nil)
         expect(termTexts(e) == ["12", "3"])
     }
 
@@ -86,7 +86,7 @@ struct MathHelperTests {
         expect(e.view.selectedRange() == NSRange(location: start + 4, length: 1))
         e.type("4")
         expect(e.text.hasSuffix("\n3 + 4 ="))
-        expect(e.attribute(.stMathAnswer, at: (e.text as NSString).length - 1) as? String == "7")
+        expect(e.mathAnswer(at: (e.text as NSString).length - 1) as? String == "7")
         // With no slots left, Tab goes round the numbers.
         e.tab()
         expect(e.view.selectedRange() == NSRange(location: start, length: 1))
@@ -108,14 +108,14 @@ struct MathHelperTests {
         expect(e.text.hasSuffix("\n12 + □ ="))
         e.select((e.text as NSString).range(of: "□").location, 1)
         e.type("5")
-        expect(e.attribute(.stMathAnswer, at: (e.text as NSString).length - 1) as? String == "17")
+        expect(e.mathAnswer(at: (e.text as NSString).length - 1) as? String == "17")
 
         let f = Editor()
         f.loadWithWidgets(":math\n")
         f.type("5 @fact")
         f.returnKey()
         expect(f.text.hasSuffix("\n5! ="))
-        expect(f.attribute(.stMathAnswer, at: (f.text as NSString).length - 1) as? String == "120")
+        expect(f.mathAnswer(at: (f.text as NSString).length - 1) as? String == "120")
 
         // A function after a number multiplies it; nothing is added after an existing `=`.
         let g = Editor()
@@ -151,7 +151,7 @@ struct MathHelperTests {
         expect(e.view.operationCompletion?.selectedOperation.name == "Square root")
         e.returnKey()
         expect(e.text.hasSuffix("\nsqrt(9) ="))
-        expect(e.attribute(.stMathAnswer, at: (e.text as NSString).length - 1) as? String == "3")
+        expect(e.mathAnswer(at: (e.text as NSString).length - 1) as? String == "3")
 
         // Not outside a math area.
         let f = Editor()

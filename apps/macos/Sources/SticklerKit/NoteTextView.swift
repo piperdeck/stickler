@@ -343,19 +343,40 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     /// inside the edit itself would widen the edited range, and NSTextView would then move
     /// the caret to the end of the paragraph.
     private var pendingRestyle: NSRange?
+    /// The edit `shouldChangeText` let through, while it may be a text edit (see `NoteTextView+TextEdits`).
+    var proposedTextEdit: ProposedTextEdit?
+    /// While the edits waiting to be restyled are one text edit: where, and its line's shape before it.
+    private var pendingTextEdit: PendingTextEdit?
+    /// Whether the edit last restyled was a text edit, which can't leave checklists out of order.
+    private(set) var lastEditWasText = false
+    /// The Done sections, until an edit that can change them (see `doneSections`).
+    var doneSectionsCache: [SmartChecklists.DoneSection]?
 
     public func textStorage(_ textStorage: NSTextStorage, didProcessEditing editedMask: NSTextStorageEditActions,
                             range editedRange: NSRange, changeInLength delta: Int) {
         if editedMask.contains(.editedCharacters) { textDidChangeUnderCursors(editedRange: editedRange, delta: delta) }
-        guard !isRestyling else { return }
+        guard !isRestyling else {
+            // Restyling changes how text looks, not what's in a Done section; text it changes may.
+            if editedMask.contains(.editedCharacters) { doneSectionsCache = nil }
+            return
+        }
         if !isApplyingChange {
             if undoReach >= NSMaxRange(editedRange) - delta { undoReach += delta }
             undoReach = max(undoReach, NSMaxRange(editedRange))
         }
+        let textEdit = editedMask.contains(.editedCharacters) ? confirmTextEdit(editedRange: editedRange, delta: delta) : nil
+        // A text edit only moves what's after it; anything else may change Done sections.
+        if textEdit != nil, pendingRestyle == nil {
+            shiftForTextEdit(at: editedRange.location, by: delta)
+        } else {
+            doneSectionsCache = nil
+        }
         if let pending = pendingRestyle {
+            pendingTextEdit = nil
             pendingRestyle = delta == 0 ? NSUnionRange(pending, editedRange)
                                         : NSRange(location: 0, length: textStorage.length)
         } else {
+            pendingTextEdit = textEdit
             pendingRestyle = editedRange
             // Safety net for edits that don't end in didChangeText().
             DispatchQueue.main.async { [weak self] in self?.flushRestyle() }
@@ -363,23 +384,37 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     }
 
     func flushRestyle() {
+        guard pendingRestyle != nil else { return }
+        signpost("After an edit") { flushPendingRestyle() }
+    }
+
+    private func flushPendingRestyle() {
         guard let pending = pendingRestyle else { return }
         pendingRestyle = nil
+        // A text edit restyles its own line, and leaves what follows from the start of each line
+        // (code blocks, folds, numbering, Done sections) alone.
+        let textEdit = settledTextEdit(pendingTextEdit)
+        pendingTextEdit = nil
+        if textEdit == nil { doneSectionsCache = nil }
+        lastEditWasText = textEdit != nil
         let start = min(pending.location, ownedStorage.length)
         // One extra character so a paragraph split off by a new newline is restyled too.
-        var range = NSRange(location: start, length: min(pending.length + 1, ownedStorage.length - start))
-        // Adding or removing a ``` line changes how every line after it is shown.
-        let blocks = CodeParser.fencedBlocks(ns)
-        if let changed = NoteStyler.codeBlockChanges(ownedStorage, blocks: blocks) {
+        var range = textEdit ?? NSRange(location: start, length: min(pending.length + 1, ownedStorage.length - start))
+        // Adding or removing a ``` line changes how every line after it is shown. (A text edit's
+        // line is in no code block.)
+        let blocks = textEdit != nil ? [] : CodeParser.fencedBlocks(ns)
+        if textEdit == nil, let changed = NoteStyler.codeBlockChanges(ownedStorage, blocks: blocks) {
             range = NSUnionRange(range, changed)
         }
         // Laying out the edit before restyling it lets TextKit keep its layout of the rest of the
         // note; restyled first, every line after it was laid out again on each keystroke.
         layoutManager?.ensureLayout(forCharacterRange: range)
         isRestyling = true
-        ownedStorage.beginEditing()
-        NoteStyler.restyle(ownedStorage, range: range, style: style, blocks: blocks)
-        ownedStorage.endEditing()
+        signpost(textEdit != nil ? "Restyle (text edit)" : "Restyle") {
+            ownedStorage.beginEditing()
+            NoteStyler.restyle(ownedStorage, range: range, style: style, blocks: blocks)
+            ownedStorage.endEditing()
+        }
         isRestyling = false
         // Whether a paragraph has thread lines depends on the one before it, and its lines join
         // the next one's, so the paragraphs either side are redrawn too.
@@ -395,9 +430,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             }
         }
         layoutManager?.invalidateDisplay(forCharacterRange: redraw)
-        // What's collapsible, and what collapsing hides, depends on the lines around the edit.
         hoveredFold = nil
-        refreshFolds()
         if !pendingFoldReveal {
             pendingFoldReveal = true
             // The selection may not have settled yet (it's set after the edit), so this
@@ -408,16 +441,29 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
                 self.revealFoldsAroundSelection()
             }
         }
+        if let paragraph = textEdit {
+            // Its text may be a heading's, or hold an anchor.
+            if lineShape(ofParagraphAt: paragraph.location).headingMarks != nil || self.paragraph(paragraph, has: .stAnchor) {
+                signpost("Anchors") { refreshAnchors() }
+            }
+            signpost("Widgets") { refreshWidgets() }
+            if hasTables { signpost("Tables") { positionTables() } }
+            // An item's copies show its text.
+            if self.paragraph(paragraph, has: .stChecklistID) { signpost("Checklist display") { refreshChecklistDisplay() } }
+            return
+        }
+        // What's collapsible, and what collapsing hides, depends on the lines around the edit.
+        signpost("Folds") { refreshFolds() }
         // An item's number depends on the lines above it.
-        refreshNumlists()
-        // What widgets show depends on text anywhere in the note.
-        refreshWidgets()
-        // Tables move with the text around them.
-        positionTables()
+        signpost("Numbered lists") { refreshNumlists() }
         // Anchors stay one to a paragraph, and chips showing a heading's text follow it.
-        refreshAnchors()
+        signpost("Anchors") { refreshAnchors() }
+        // What widgets show depends on text anywhere in the note (tables of contents, on the headings).
+        signpost("Widgets") { refreshWidgets() }
+        // Tables move with the text around them.
+        signpost("Tables") { positionTables() }
         // Copies in Done sections show their items as they are now.
-        refreshChecklistDisplay()
+        signpost("Checklist display") { refreshChecklistDisplay() }
     }
 
     // MARK: Scrolling past the end
@@ -479,7 +525,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         }
         super.didChangeText()
         isFollowingEdit = false
-        scheduleChecklistTidy()
+        if !lastEditWasText { scheduleChecklistTidy() }
         updateWidgetCompletion()
         updateImageAnimation()
     }
@@ -1021,7 +1067,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             return
         }
         if sel.length == 0, sel.location == prefix.contentEnd, smartChecklistsEnabled,
-           let section = SmartChecklists.doneSections(in: ownedStorage).first(where: { $0.header == prefix.start }) {
+           let section = doneSections.first(where: { $0.header == prefix.start }) {
             // Return at the end of a Done header (collapsed or not) starts a line below the
             // whole section, since nothing can be typed in among its items.
             let end = NSMaxRange(section.range)
@@ -1339,6 +1385,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             // A selection reaching into a heading's hidden marks takes them all.
             adjusted = [NSValue(range: NSRange(location: marks.location, length: NSMaxRange(r) - marks.location))]
         }
+        // Which ellipses the selection takes in (only a selection, never a caret, takes one in).
+        let ellipsesBefore = selectedEllipses
         if !isSelectingAnswer { selectedAnswer = nil }
         // A moved caret is drawn afresh where it lands.
         caretOverlay.caret = nil
@@ -1350,9 +1398,11 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         if !stillSelecting { updateWidgetCompletion(typing: false) }
         updateSystemMathCompletion()
         refreshTableSelection()
-        // An ellipsis shows whether it's selected.
-        if !foldedRanges.isEmpty {
-            for section in ellipsisSections {
+        // An ellipsis shows whether it's selected: those that changed are redrawn. (Finding where
+        // an ellipsis is lays the note out up to it, so not every one, on every caret move.)
+        let ellipsesAfter = selectedEllipses
+        if ellipsesAfter != ellipsesBefore {
+            for section in ellipsisSections where ellipsesBefore.contains(section.paragraph.location) != ellipsesAfter.contains(section.paragraph.location) {
                 if let rect = ellipsisRect(forParagraph: section.paragraph) { setNeedsDisplay(rect.insetBy(dx: -3, dy: -3)) }
             }
         }

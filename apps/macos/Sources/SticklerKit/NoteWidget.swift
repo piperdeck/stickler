@@ -116,6 +116,7 @@ final class WidgetAttachment: NSTextAttachment, BlockAttachment {
 /// plain one with room above and below.
 final class WidgetCell: NSTextAttachmentCell {
     let block: WidgetBlock
+    private var tocSizeCache: (key: TOCSizeKey, size: NSSize)?
 
     init(block: WidgetBlock) {
         self.block = block
@@ -364,8 +365,22 @@ final class WidgetCell: NSTextAttachmentCell {
         CGFloat(entry.level - tocBaseLevel) * Self.tocIndent(for: font)
     }
 
-    /// The whole chip's size, fitting its longest row.
+    /// The whole chip's size, fitting its longest row. Kept while the font and the headings' text
+    /// and levels stay the same: layout asks for it often, and measuring every row is slow.
     func tocSize(_ font: NSFont) -> NSSize {
+        let key = TOCSizeKey(font: font, rows: block.toc.map { "\($0.level) \($0.text)" })
+        if let cached = tocSizeCache, cached.key == key { return cached.size }
+        let size = measureTOC(font)
+        tocSizeCache = (key, size)
+        return size
+    }
+
+    private struct TOCSizeKey: Equatable {
+        var font: NSFont
+        var rows: [String]
+    }
+
+    private func measureTOC(_ font: NSFont) -> NSSize {
         let m = Self.metrics(for: font)
         let rows = max(1, block.toc.count)
         let widest = block.toc.isEmpty ? ceil(tocPlaceholder(font).size().width)

@@ -66,6 +66,15 @@ final class Editor: NSObject, NSTextViewDelegate {
     func attribute(_ key: NSAttributedString.Key, at index: Int) -> Any? {
         view.textStorage!.attribute(key, at: index, effectiveRange: nil)
     }
+
+    // What widgets show, kept by the layout manager beside the text (as `Any?`, like `attribute`).
+    func numberHighlight(at index: Int) -> Any? {
+        view.noteLayoutManager.numberHighlights.first { NSLocationInRange(index, $0.range) }?.sums
+    }
+    func mathTerm(at index: Int) -> Any? {
+        view.noteLayoutManager.mathTerms.first { NSLocationInRange(index, $0.range) }?.isPlaceholder
+    }
+    func mathAnswer(at index: Int) -> Any? { view.noteLayoutManager.mathAnswers[index] }
 }
 
 @MainActor

@@ -8,6 +8,9 @@ final class LinkChip: NSObject {
     var url: String
     var title: String
     var icon: NSImage?
+    /// The icon as it's saved, kept while the icon stays the same: encoding it is slow, and the
+    /// note is saved (and its title worked out) often.
+    private var savedIcon: (image: NSImage, data: Data?)?
     /// Keys of the saved object this version doesn't know, saved back with it.
     var extras = UnknownKeys()
 
@@ -23,9 +26,17 @@ final class LinkChip: NSObject {
     }
 
     func noteLink(at location: Int) -> NoteLink {
-        var link = NoteLink(location: location, url: url, title: title, icon: icon.flatMap(LinkChip.pngData))
+        var link = NoteLink(location: location, url: url, title: title, icon: iconData)
         link.extras = extras
         return link
+    }
+
+    private var iconData: Data? {
+        guard let icon else { return nil }
+        if let saved = savedIcon, saved.image === icon { return saved.data }
+        let data = LinkChip.pngData(icon)
+        savedIcon = (icon, data)
+        return data
     }
 
     var displayTitle: String { Self.displayTitle(title: title, url: url) }

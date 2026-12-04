@@ -107,47 +107,57 @@ extension NoteTextView {
                 changed.append(location)
             }
         }
-        // Tables of contents list the headings, and know which one they're under.
+        // Tables of contents list the headings, and know which one they're under. Only a change
+        // to the headings' text or levels changes a table's size; the rest just redraws it.
+        var redrawn: [Int] = []
         let tocs = found.filter { $0.1.block.kind == .toc }
         if !tocs.isEmpty {
-            let entries = HeadingLinks.headings(in: ownedStorage).map {
+            let entries = headings.map {
                 WidgetBlock.TOCEntry(level: $0.level, text: $0.text, location: $0.location)
             }
             for (location, attachment) in tocs {
                 let block = attachment.block
                 let current = entries.lastIndex { $0.location < location }
                 guard block.toc != entries || block.tocCurrent != current else { continue }
+                let resized = block.toc.count != entries.count
+                    || zip(block.toc, entries).contains { $0.level != $1.level || $0.text != $1.text }
                 block.toc = entries
                 block.tocCurrent = current
-                changed.append(location)
+                if resized { changed.append(location) } else { redrawn.append(location) }
             }
         }
 
-        let all = NSRange(location: 0, length: ownedStorage.length)
-        isRestyling = true
-        ownedStorage.beginEditing()
-        // Only where they're set: removing one across the whole note relays it all out, on every keystroke.
-        for key in [NSAttributedString.Key.stNumberHighlight, .stMathAnswer, .stMathAnswerRoom, .stMathTerm] {
-            ownedStorage.enumerateAttribute(key, in: all, options: []) { value, range, _ in
-                guard value != nil else { return }
-                ownedStorage.removeAttribute(key, range: range)
-                if key == .stMathAnswerRoom { ownedStorage.removeAttribute(.kern, range: range) }
+        // Highlights, answers and terms are kept by the layout manager, beside the text: as
+        // attributes, rewriting them after every edit made TextKit lay the text out again. The
+        // room kept for an answer changes layout (it's kerning), so it is an attribute, changed
+        // only where it changes.
+        let length = ownedStorage.length
+        var wantedRooms: [Int: CGFloat] = [:]
+        for answer in results.answers where answer.location >= 0 && answer.location < length {
+            if let (location, room) = answerRoom(for: answer) { wantedRooms[location] = room }
+        }
+        var currentRooms: [Int: CGFloat] = [:]
+        ownedStorage.enumerateAttribute(.stMathAnswerRoom, in: NSRange(location: 0, length: length), options: []) { value, range, _ in
+            guard let room = value as? CGFloat else { return }
+            for location in range.location..<NSMaxRange(range) { currentRooms[location] = room }
+        }
+        if wantedRooms != currentRooms {
+            isRestyling = true
+            for (location, _) in currentRooms where wantedRooms[location] == nil {
+                ownedStorage.removeAttribute(.kern, range: NSRange(location: location, length: 1))
+                ownedStorage.removeAttribute(.stMathAnswerRoom, range: NSRange(location: location, length: 1))
             }
-        }
-        for term in results.terms where NSMaxRange(term.range) <= ownedStorage.length {
-            ownedStorage.addAttribute(.stMathTerm, value: term.isPlaceholder, range: term.range)
-        }
-        for highlight in results.highlights {
-            ownedStorage.addAttribute(.stNumberHighlight, value: highlight.sums, range: highlight.range)
-        }
-        for answer in results.answers where answer.location >= 0 && answer.location < ownedStorage.length {
-            ownedStorage.addAttribute(.stMathAnswer, value: answer.text, range: NSRange(location: answer.location, length: 1))
-            if let (location, room) = answerRoom(for: answer) {
+            for (location, room) in wantedRooms where currentRooms[location] != room {
                 ownedStorage.addAttributes([.kern: room, .stMathAnswerRoom: room], range: NSRange(location: location, length: 1))
             }
+            isRestyling = false
         }
-        ownedStorage.endEditing()
-        isRestyling = false
+        noteLayoutManager.numberHighlights = results.highlights.filter { NSMaxRange($0.range) <= length }
+            .sorted { $0.range.location < $1.range.location }
+        noteLayoutManager.mathTerms = results.terms.filter { NSMaxRange($0.range) <= length }
+            .sorted { $0.range.location < $1.range.location }
+        noteLayoutManager.mathAnswers = Dictionary(results.answers.filter { $0.location >= 0 && $0.location < length }
+            .map { ($0.location, $0.text) }, uniquingKeysWith: { a, _ in a })
         hasWidgetDecorations = !found.isEmpty
         let unchanged = widgetResults == results
         widgetResults = results
@@ -161,6 +171,9 @@ extension NoteTextView {
         // A chip whose value changed may have changed width.
         for location in changed {
             noteLayoutManager.invalidateLayout(forCharacterRange: NSRange(location: location, length: 1), actualCharacterRange: nil)
+        }
+        for location in redrawn {
+            noteLayoutManager.invalidateDisplay(forCharacterRange: NSRange(location: location, length: 1))
         }
         // Redrawing the whole view lays out what's visible again, so only when something widgets show changed.
         if !changed.isEmpty || !unchanged || oldHover != noteLayoutManager.hoveredSum { needsDisplay = true }
@@ -749,21 +762,15 @@ extension NoteTextView {
 
     /// The answer under `point` (view coordinates): the location of the character it's drawn after.
     func mathAnswer(at point: NSPoint) -> Int? {
-        var found: Int?
-        ownedStorage.enumerateAttribute(.stMathAnswer, in: NSRange(location: 0, length: ownedStorage.length),
-                                        options: []) { value, range, stop in
-            guard value != nil, let rect = answerRect(at: range.location), rect.insetBy(dx: -2, dy: -1).contains(point) else { return }
-            found = range.location
-            stop.pointee = true
+        noteLayoutManager.mathAnswers.keys.sorted().first { location in
+            answerRect(at: location).map { $0.insetBy(dx: -2, dy: -1).contains(point) } ?? false
         }
-        return found
     }
 
     /// Selects the answer drawn after `location`, as one piece. The caret waits at the end of
     /// its line, hidden, so typing carries on there.
     func selectAnswer(at location: Int) {
-        guard location < ownedStorage.length, ownedStorage.attribute(.stMathAnswer, at: location, effectiveRange: nil) != nil
-        else { return }
+        guard noteLayoutManager.mathAnswers[location] != nil else { return }
         window?.makeFirstResponder(self)
         isSelectingAnswer = true
         setSelectedRange(NSRange(location: location + 1, length: 0))
@@ -773,8 +780,7 @@ extension NoteTextView {
 
     /// The selected answer's text, as shown.
     var selectedAnswerText: String? {
-        guard let location = selectedAnswer, location < ownedStorage.length else { return nil }
-        return ownedStorage.attribute(.stMathAnswer, at: location, effectiveRange: nil) as? String
+        selectedAnswer.flatMap { noteLayoutManager.mathAnswers[$0] }
     }
 }
 

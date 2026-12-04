@@ -191,9 +191,12 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
     }
 
     private func updateTitle() {
-        let title = liveTitle
-        window?.title = title.isEmpty ? "New Note" : String(title.prefix(80))
-        chrome.stripLabel.stringValue = window?.title ?? ""
+        let live = signpost("Title") { liveTitle }
+        let title = live.isEmpty ? "New Note" : String(live.prefix(80))
+        // Set only when it changes: setting it, even to the same, costs every keystroke.
+        guard window?.title != title || chrome.stripLabel.stringValue != title else { return }
+        window?.title = title
+        chrome.stripLabel.stringValue = title
     }
 
     // MARK: Saving
@@ -217,8 +220,10 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
     @objc public func saveNow() {
         NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(saveNow), object: nil)
         guard isDirty else { return }
-        syncNote()
-        if store.save(note) { isDirty = false }
+        signpost("Save") {
+            syncNote()
+            if store.save(note) { isDirty = false }
+        }
     }
 
     /// The note changed on another device (or someone else's): shows it as it now is, with the change put
