@@ -78,7 +78,10 @@ struct NoteSyncIndicator: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .onHover { hovering = $0 }
+                .onHover { inside in
+                    hovering = inside
+                    if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+                }
                 .help(tooltip(paused: paused))
                 .accessibilityLabel(tooltip(paused: paused))
             } else {

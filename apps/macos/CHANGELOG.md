@@ -21,15 +21,15 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 - Pasted lines go in at the level of the line they're pasted on, keeping how much deeper each was than the others.
 - Plain lines nested under a list item, checklist item, numbered item or quote are indented from the item's text rather than its marker, and so are their thread lines.
 - Settings ▸ Sync grows to fit as its fields appear, and says what sync is for and that notes aren't encrypted on the server.
-- A note's sync indicator shows only in the note in front, as a faint icon for the connection (Syncing, Connected, Disconnected or Paused) while nobody else is in the note.
-- The title bar's text style button names the line's style, and offers Body, H1–H3, Bullet, Numlist, Checklist, Code Block and Quote. The font button names the note's font.
+- A note's sync indicator shows only in the note in front, as a faint icon for the connection (Syncing, Connected, Disconnected or Paused) while nobody else is in the note. The pointer turns into a hand over it.
+- The title bar's text style button names the line's style (also while the bar is hidden), and offers Body, H1–H3, Bullet, Numbered List, Checklist, Code Block and Quote. The font button names the note's font. Long names are shortened on the buttons (Numlist, Code, Sans, Mono).
 
 ### Features
 
 - Settings ▸ Indenting: Tab can type a tab character instead, with ⌥⌘→ and ⌥⌘← to indent and outdent.
 - Clicking a note's sync icon pauses syncing that note on this Mac, until it's clicked again: edits stay here, others' don't arrive, and resuming merges both.
 - ⇧⏎ breaks a line without starting a new paragraph, so the text stays in the same bullet, checklist item or heading.
-- Edit ▸ Paste As-Is (⇧⌘V) pastes the clipboard's plain text exactly as it is.
+- Edit ▸ Plain Copy (⇧⌘C) copies the selection as plain text, and Edit ▸ Plain Paste (⇧⌘V) pastes the clipboard's plain text exactly as it is.
 
 ## 0.5 - 2026-12-03
 

@@ -2264,8 +2264,17 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
     /// What the title bar's text style picker offers, and shows for the caret's line.
     enum TextStyle: String, CaseIterable {
-        case body = "Body", h1 = "H1", h2 = "H2", h3 = "H3", bullet = "Bullet", numlist = "Numlist",
+        case body = "Body", h1 = "H1", h2 = "H2", h3 = "H3", bullet = "Bullet", numlist = "Numbered List",
              checklist = "Checklist", codeBlock = "Code Block", quote = "Quote"
+
+        /// What the title bar's button says while it's the line's style; the menu has the long names.
+        var shortName: String {
+            switch self {
+            case .numlist: "Numlist"
+            case .codeBlock: "Code"
+            default: rawValue
+            }
+        }
     }
 
     /// The text style of the caret's line (or the selection's first line).
@@ -2817,7 +2826,19 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         if !pasteImages(from: Self.imagePasteboard) { super.paste(sender) }
     }
 
-    /// Paste As-Is, ⇧⌘V: the clipboard's plain text, exactly as it is: no bold or highlighting from it or from
+    /// Plain Copy, ⇧⌘C: the selection as plain text, without Markdown or rich text: tags, chips, widgets
+    /// and stamps spelled out, and line breaks within a line as new lines.
+    @objc public func plainCopy(_ sender: Any?) { plainCopy(to: .general) }
+
+    func plainCopy(to pboard: NSPasteboard) {
+        let selection = selectedFragment
+        guard selection.length > 0 else { return NSSound.beep() }
+        let text = NoteDocument.flatteningChips(NoteDocument.forOtherApps(NoteDocument.expandingTags(selection))).string
+        pboard.clearContents()
+        pboard.setString(text.replacingOccurrences(of: "\u{2028}", with: "\n"), forType: .string)
+    }
+
+    /// Plain Paste, ⇧⌘V: the clipboard's plain text, exactly as it is: no bold or highlighting from it or from
     /// the caret, and no chips, stamps, widgets or tables made from it. (Tags are part of a note's text.)
     @objc public func pasteAsIs(_ sender: Any?) { pasteAsIs(from: .general) }
 

@@ -1203,6 +1203,8 @@ final class NoteChromeView: NSView {
             if show {
                 // The button's own symbol, as the button draws it (a filled pin, a right chevron).
                 if badge.image !== button.image { badge.image = button.image }
+                // The pickers' badges are their text.
+                badge.text = button.imagePosition == .noImage ? button.title : nil
                 badge.fill = button.isActive ? button.activeFill : nil
                 placeBadge(badge, for: button)
             }
@@ -1446,7 +1448,8 @@ final class NoteTitleBar: NSView {
             }
         }
 
-        var symbol: String {
+        /// The text style and font pickers have none: they show what's chosen, as text.
+        var symbol: String? {
             switch self {
             case .undo: return "arrow.uturn.backward"
             case .bold: return "bold"
@@ -1454,8 +1457,7 @@ final class NoteTitleBar: NSView {
             case .strikethrough: return "strikethrough"
             case .code: return "chevron.left.forwardslash.chevron.right"
             case .highlight: return "highlighter"
-            case .textStyle: return "textformat.size"
-            case .font: return "textformat"
+            case .textStyle, .font: return nil
             case .color: return "circle"
             }
         }
@@ -1496,7 +1498,7 @@ final class NoteTitleBar: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         for item in Item.allCases {
-            let button = BarButton(symbol: item.symbol, label: item.title)
+            let button = BarButton(symbol: item.symbol ?? "", label: item.title)
             button.target = self
             button.action = #selector(itemClicked(_:))
             if item == .textStyle || item == .font { button.setText(item.title) }
@@ -1615,8 +1617,8 @@ final class NoteTitleBar: NSView {
         // The pickers show what's chosen; the text style's is on unless it's body text, the font's never is.
         let style = textView.currentTextStyle
         button(.textStyle).isActive = style != .body
-        button(.textStyle).setText(style.rawValue)
-        button(.font).setText(textView.style.family.displayName)
+        button(.textStyle).setText(style.shortName)
+        button(.font).setText(textView.style.family.shortName)
         button(.bold).isEnabled = textView.canStyleSelection
         button(.italic).isEnabled = textView.canStyleSelection
         button(.strikethrough).isEnabled = textView.canStyleSelection
@@ -1679,6 +1681,7 @@ final class NoteTitleBar: NSView {
 /// hidden. On a color (the highlighter's), the image is drawn stronger, to stand out from it.
 final class BadgeView: NSView {
     var image: NSImage? { didSet { needsDisplay = true } }
+    var text: String? { didSet { if text != oldValue { needsDisplay = true } } }
     var fill: NSColor? { didSet { if fill != oldValue { needsDisplay = true } } }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -1688,12 +1691,18 @@ final class BadgeView: NSView {
             fill.setFill()
             NSBezierPath(roundedRect: bounds, xRadius: 5, yRadius: 5).fill()
         }
+        let tint = fill == nil ? NSColor.secondaryLabelColor.withAlphaComponent(NoteChromeView.badgeAlpha)
+            : NSColor.labelColor.withAlphaComponent(0.85)
+        if let text {
+            let label = NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: 11, weight: .medium),
+                                                                      .foregroundColor: tint])
+            let size = label.size()
+            return label.draw(at: NSPoint(x: (bounds.midX - size.width / 2).rounded(), y: (bounds.midY - size.height / 2).rounded()))
+        }
         guard let image else { return }
         let size = image.size
         let rect = NSRect(x: (bounds.midX - size.width / 2).rounded(), y: (bounds.midY - size.height / 2).rounded(),
                           width: size.width, height: size.height)
-        let tint = fill == nil ? NSColor.secondaryLabelColor.withAlphaComponent(NoteChromeView.badgeAlpha)
-            : NSColor.labelColor.withAlphaComponent(0.85)
         let tinted = NSImage(size: size, flipped: false) { r in
             image.draw(in: r)
             tint.set()
@@ -1758,10 +1767,10 @@ final class BarButton: NSButton {
     }
 
     /// Shows `text` instead of the symbol (the text style and font pickers), widening to fit it.
-    /// The symbol stays as the button's image, for its badge while the bar is hidden.
     func setText(_ text: String) {
         guard text != title else { return }
         title = text
+        image = nil
         font = .systemFont(ofSize: 11, weight: .medium)
         imagePosition = .noImage
         superview?.needsLayout = true

@@ -2269,8 +2269,18 @@ final class TableCellEditor: NSTextView {
 
     override func pasteAsRichText(_ sender: Any?) { paste(sender) }
 
-    /// Paste As-Is: a cell's paste is plain already.
+    /// Plain Paste: a cell's paste is plain already.
     @objc func pasteAsIs(_ sender: Any?) { pasteAsPlainText(sender) }
+
+    /// Plain Copy: the cell's selected text, with line breaks as new lines and no objects.
+    @objc func plainCopy(_ sender: Any?) {
+        let text = (string as NSString).substring(with: selectedRange())
+        guard !text.isEmpty else { return NSSound.beep() }
+        NSPasteboard.general.clearContents()
+        // shortcut: drops a cell's chips and stamps rather than spelling them out; upgrade if that's missed.
+        NSPasteboard.general.setString(text.replacingOccurrences(of: "\u{2028}", with: "\n")
+            .replacingOccurrences(of: "\u{FFFC}", with: ""), forType: .string)
+    }
 
     // In a cell with an image, which has no text to select, the image is what's copied and deleted.
 

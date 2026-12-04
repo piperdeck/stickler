@@ -64,6 +64,19 @@ struct IndentationTests {
         expect(e.view.boldSpans.isEmpty && e.view.highlightSpans.isEmpty && e.view.links.isEmpty)
     }
 
+    /// ⇧⌘C copies plain text: no Markdown marks for bold or highlights, tags as their text.
+    func plainCopy() {
+        let pb = NSPasteboard(name: NSPasteboard.Name("stickler-test-\(UUID().uuidString)"))
+        let e = Editor()
+        e.load("• one\ntwo")
+        e.select(2, 3)
+        e.press(#selector(NoteTextView.toggleBold(_:)))
+        e.select(0, (e.text as NSString).length)
+        e.view.plainCopy(to: pb)
+        expect(pb.string(forType: .string) == "• one\ntwo")
+        expect(pb.data(forType: .rtf) == nil && pb.data(forType: NoteDocument.noteFragmentType) == nil)
+    }
+
     func returnAboveNestedLinesStartsOneOfThem() {
         let e = Editor()
         e.load("• A\n\t[x] a1\nB")
@@ -187,6 +200,7 @@ let indentationChecks: [(String, () throws -> Void)] = [
     ("IndentationTests.shiftReturnBreaksWithinTheParagraph", { IndentationTests().shiftReturnBreaksWithinTheParagraph() }),
     ("IndentationTests.textStylePicker", { IndentationTests().textStylePicker() }),
     ("IndentationTests.pasteAsIs", { IndentationTests().pasteAsIs() }),
+    ("IndentationTests.plainCopy", { IndentationTests().plainCopy() }),
     ("IndentationTests.returnAboveNestedLinesStartsOneOfThem", { IndentationTests().returnAboveNestedLinesStartsOneOfThem() }),
     ("IndentationTests.tabLeavesOverIndentedLinesWhereTheyAre", { IndentationTests().tabLeavesOverIndentedLinesWhereTheyAre() }),
     ("IndentationTests.pastedLinesGoAtTheLevelOfTheLine", { IndentationTests().pastedLinesGoAtTheLevelOfTheLine() }),
