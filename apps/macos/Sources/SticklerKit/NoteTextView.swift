@@ -2817,6 +2817,18 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         if !pasteImages(from: Self.imagePasteboard) { super.paste(sender) }
     }
 
+    /// Paste As-Is, ⇧⌘V: the clipboard's plain text, exactly as it is: no bold or highlighting from it or from
+    /// the caret, and no chips, stamps, widgets or tables made from it. (Tags are part of a note's text.)
+    @objc public func pasteAsIs(_ sender: Any?) { pasteAsIs(from: .general) }
+
+    func pasteAsIs(from pboard: NSPasteboard) {
+        guard isEditable, let string = pboard.string(forType: .string) else { return }
+        let incoming = NoteDocument.sanitized(NSAttributedString(string: string))
+        if hasExtraCursors { return insertAtCursors(incoming.string) }
+        if !isSelectionInCode { NoteDocument.makeTags(in: incoming) }
+        insertPasted(incoming)
+    }
+
     /// Image types come last, so text is preferred when both are there. (They're readable so
     /// images can be dropped in.)
     public override var readablePasteboardTypes: [NSPasteboard.PasteboardType] {

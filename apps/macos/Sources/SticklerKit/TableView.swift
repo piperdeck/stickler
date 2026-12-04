@@ -2269,6 +2269,9 @@ final class TableCellEditor: NSTextView {
 
     override func pasteAsRichText(_ sender: Any?) { paste(sender) }
 
+    /// Paste As-Is: a cell's paste is plain already.
+    @objc func pasteAsIs(_ sender: Any?) { pasteAsPlainText(sender) }
+
     // In a cell with an image, which has no text to select, the image is what's copied and deleted.
 
     override func copy(_ sender: Any?) {

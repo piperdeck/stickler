@@ -50,6 +50,20 @@ struct IndentationTests {
         expect(e.text.hasPrefix("[ ] Title\nplain"))
     }
 
+    /// ⇧⌘V pastes the clipboard's text as it is: no formatting from the caret, no chips or stamps made.
+    func pasteAsIs() {
+        let pb = NSPasteboard(name: NSPasteboard.Name("stickler-test-\(UUID().uuidString)"))
+        pb.clearContents()
+        pb.setString("see https://example.com ==now== #tag", forType: .string)
+        let e = Editor()
+        e.load("x")
+        e.select(1)
+        e.press(#selector(NoteTextView.toggleBold(_:)))
+        e.event { e.view.pasteAsIs(from: pb) }
+        expect(e.view.plainText == "xsee https://example.com ==now== #tag")
+        expect(e.view.boldSpans.isEmpty && e.view.highlightSpans.isEmpty && e.view.links.isEmpty)
+    }
+
     func returnAboveNestedLinesStartsOneOfThem() {
         let e = Editor()
         e.load("• A\n\t[x] a1\nB")
@@ -172,6 +186,7 @@ struct IndentationTests {
 let indentationChecks: [(String, () throws -> Void)] = [
     ("IndentationTests.shiftReturnBreaksWithinTheParagraph", { IndentationTests().shiftReturnBreaksWithinTheParagraph() }),
     ("IndentationTests.textStylePicker", { IndentationTests().textStylePicker() }),
+    ("IndentationTests.pasteAsIs", { IndentationTests().pasteAsIs() }),
     ("IndentationTests.returnAboveNestedLinesStartsOneOfThem", { IndentationTests().returnAboveNestedLinesStartsOneOfThem() }),
     ("IndentationTests.tabLeavesOverIndentedLinesWhereTheyAre", { IndentationTests().tabLeavesOverIndentedLinesWhereTheyAre() }),
     ("IndentationTests.pastedLinesGoAtTheLevelOfTheLine", { IndentationTests().pastedLinesGoAtTheLevelOfTheLine() }),
