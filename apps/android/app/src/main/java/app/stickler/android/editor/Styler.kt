@@ -234,9 +234,10 @@ object Styler {
             HeadingParser.marksRange(text, p)?.let { marks ->
                 val level = HeadingParser.level(text, p)
                 add(Hidden(), marks.location, marks.end)
-                // Material's Headline Small, Title Large and Title Medium, scaled from the body size.
-                add(HeadingSize(when (level) { 1 -> 1.5f; 2 -> 1.375f; else -> 1.125f }), marks.end, p.contentEnd)
-                if (level == 3) add(HeadingWeight(), marks.end, p.contentEnd)
+                // Material's Headline Small, Title Large and Title Medium, scaled from the body size; then bold
+                // at the body size and below, like the Mac's.
+                add(HeadingSize(when (level) { 1 -> 1.5f; 2 -> 1.375f; 3 -> 1.125f; 4 -> 1f; 5 -> 0.9f; else -> 0.85f }), marks.end, p.contentEnd)
+                if (level >= 3) add(HeadingWeight(), marks.end, p.contentEnd)
             }
             val code = CodeParser.inlineSpans(text, p.contentRange)
             for (c in code) add(InlineCode(colors.code, density * 4), c.location, c.end)

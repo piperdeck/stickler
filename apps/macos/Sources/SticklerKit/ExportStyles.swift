@@ -153,12 +153,12 @@ enum ExportStyles {
       & [data-indent] { margin-left: calc(var(--indent, 0) * var(--indent-step)); }
       & .indented { margin-left: var(--indent-step); }
 
-      & h1, & h2, & h3, & .note-title, & .done-header { break-after: avoid; break-inside: avoid; }
+      & h1, & h2, & h3, & h4, & h5, & h6, & .note-title, & .done-header { break-after: avoid; break-inside: avoid; }
 
       /* WebKit doesn't always keep a heading with what follows it, so each heading takes room
          for a few lines after it that it gives back straight away: one that would sit at the
          foot of a page goes over to the next with them. --keep-with-next sets how much. */
-      & h1, & h2, & h3, & .done-header {
+      & h1, & h2, & h3, & h4, & h5, & h6, & .done-header {
         &::after {
           content: "";
           display: block;
@@ -304,7 +304,7 @@ enum ExportStyles {
      *     data-color: yellow, coral, peach, mint, sage, fog, storm, dusk, blossom, clay or chalk
      *     data-font: sans, serif or mono
      *   <header class="note-title">           a title set by hand, if the note has one
-     *   <h1 id="…">, <h2>, <h3>               # headings (the id is the heading's link name)
+     *   <h1 id="…">, <h2> … <h6>             # headings (the id is the heading's link name)
      *   <p>                                   a line of text
      *   <div class="indented">                lines indented under a line or a heading
      *   <ul class="list">                     a list of bullets and checklist items, which may be mixed
@@ -418,7 +418,7 @@ enum ExportStyles {
 
       /* ------------------------------------------------ Headings */
 
-      & h1, & h2, & h3 {
+      & h1, & h2, & h3, & h4, & h5, & h6 {
         line-height: 1.2;
         font-weight: 700;
         hyphens: manual;
@@ -439,6 +439,14 @@ enum ExportStyles {
         font-size: 1.08em;
         margin: 1.3em 0 0.35em;
       }
+
+      & h4, & h5, & h6 {
+        margin: 1.2em 0 0.3em;
+      }
+
+      & h4 { font-size: 1em; }
+      & h5 { font-size: 0.9em; }
+      & h6 { font-size: 0.85em; }
 
       /* No space above the first thing on the page. */
       & > :first-child { margin-top: 0; }

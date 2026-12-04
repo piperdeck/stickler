@@ -230,7 +230,7 @@ enum MainMenu {
     }
 
     /// Heading levels as shown in menus, with 0 for body text.
-    static let headingLevels: [(String, Int)] = [("H1", 1), ("H2", 2), ("H3", 3), ("Body", 0)]
+    static let headingLevels: [(String, Int)] = [("H1", 1), ("H2", 2), ("H3", 3), ("H4", 4), ("H5", 5), ("H6", 6), ("Body", 0)]
 
     /// Bold, italic, strikethrough, code and highlight, with their shortcuts. Shared by the Format menu and
     /// the right-click menu's Format submenu, so the two always match.
@@ -249,7 +249,7 @@ enum MainMenu {
         item("Clear Formatting", #selector(NoteTextView.clearFormatting(_:)), "\\")
     }
 
-    /// H1, H2, H3 and Body, with ⌥⌘1, ⌥⌘2, ⌥⌘3 and ⌥⌘0.
+    /// H1 to H6 and Body, with ⌥⌘1 to ⌥⌘6 and ⌥⌘0.
     static func textStyleItems() -> [NSMenuItem] {
         headingLevels.map { title, level in
             item(title, #selector(NoteTextView.setHeading(_:)), "\(level)", [.command, .option], tag: level)

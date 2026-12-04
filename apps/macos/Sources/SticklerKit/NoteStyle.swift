@@ -285,7 +285,7 @@ public final class NoteStyle {
     var listItemSpacing: CGFloat { (paragraphSpacing / 3).rounded() }
     /// Extra space above a heading, on top of the previous paragraph's: most for a title, least for a subheading.
     func headingSpacing(level: Int) -> CGFloat {
-        let scale: [Int: CGFloat] = [1: 1.0, 2: 0.7, 3: 0.4]
+        let scale: [Int: CGFloat] = [1: 1.0, 2: 0.7, 3: 0.4, 4: 0.3, 5: 0.2, 6: 0.2]
         return (fontSize * (scale[level] ?? 0)).rounded()
     }
     /// Height of one line of regular text, before line spacing.
@@ -347,7 +347,7 @@ public final class NoteStyle {
     }
 
     /// Size multiplier for each heading level.
-    static let headingScale: [Int: CGFloat] = [1: 1.5, 2: 1.25, 3: 1.1]
+    static let headingScale: [Int: CGFloat] = [1: 1.5, 2: 1.25, 3: 1.1, 4: 1.0, 5: 0.9, 6: 0.85]
 
     /// Headings are always bold, in the note's family, larger than its text.
     func headingFont(level: Int, italic isItalic: Bool) -> NSFont {

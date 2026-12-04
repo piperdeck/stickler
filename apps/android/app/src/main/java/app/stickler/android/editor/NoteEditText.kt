@@ -656,7 +656,7 @@ class NoteEditText(context: Context) : EditText(context) {
         }
     }
 
-    /** Body → H1 → H2 → H3 → body, on each selected line. */
+    /** Body → H1 → … → H6 → body, on each selected line. */
     fun cycleHeading() {
         eachParagraph { e, start ->
             val p = LineParser.parse(e, paragraphRange(e, start))

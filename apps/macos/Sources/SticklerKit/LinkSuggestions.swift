@@ -6,7 +6,7 @@ struct LinkSuggestion {
     var note: String
     /// Nil for the whole note.
     var heading: String?
-    /// The heading's level, 1…3; 0 for a note.
+    /// The heading's level, 1…6; 0 for a note.
     var level: Int = 0
     var isArchived = false
     /// The note the link is in.
