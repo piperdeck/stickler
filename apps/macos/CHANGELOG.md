@@ -14,6 +14,17 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 - Typing in a long note no longer lags, and the lag no longer grows the further down the note you type. Each keystroke used to make the whole note be laid out again.
 - Typing stays quick in long notes with widgets, collapsed sections and Done sections: typing in a line's text no longer works out the whole note's structure again, sums' highlights and math answers no longer change the text's layout on every keystroke, and moving the caret no longer lays out the note to find every collapsed line's ellipsis.
 
+### Tweaks
+
+- Return at the end of a line with lines nested under it starts a new line at their level (with their marker), not the line's own.
+- Tab no longer pushes nested lines that are already indented more than one level past their parent any further in.
+- Pasted lines go in at the level of the line they're pasted on, keeping how much deeper each was than the others.
+- Plain lines nested under a list item, checklist item, numbered item or quote are indented from the item's text rather than its marker, and so are their thread lines.
+
+### Features
+
+- Settings ▸ Indenting: Tab can type a tab character instead, with ⌥⌘→ and ⌥⌘← to indent and outdent.
+
 ## 0.5 - 2026-12-03
 
 ### Bugs

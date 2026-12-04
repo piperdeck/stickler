@@ -323,6 +323,12 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         return text.isEmpty ? 0 : prefix.indent
     }
 
+    /// The paragraph at `location`'s `IndentShift`.
+    func indentShift(ofParagraphAt location: Int) -> IndentShift {
+        guard let storage = textStorage, location < storage.length else { return IndentShift() }
+        return NoteStyler.storedShift(storage, at: location)
+    }
+
     /// Faint vertical lines to the left of indented plain paragraphs, one per level, joined
     /// up between consecutive paragraphs, like the threads of a forum's comments.
     private func drawThreadLines(in charRange: NSRange, container: NSTextContainer, at origin: NSPoint) {
@@ -367,8 +373,10 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
                     clip.addClip()
                 }
             }
+            let shift = indentShift(ofParagraphAt: paragraph.location)
             for level in 1...depth {
-                let x = Self.threadLineCenter(level: level, lineStart: first.minX, container: container, style: self.style)
+                let x = Self.threadLineCenter(level: level, shift: shift.threadOffset(level: level), lineStart: first.minX,
+                                              container: container, style: self.style)
                 let bottom = level <= nextDepth ? last.maxY : textBottom
                 NSRect(x: x - width / 2, y: first.minY, width: width, height: bottom - first.minY)
                     .offsetBy(dx: origin.x, dy: origin.y).fill()
@@ -380,15 +388,15 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
     static let threadLineWidth: CGFloat = 1.5
 
     /// The middle of the thread line at indent `level`, from the left of the line fragment,
-    /// with the line's edges on whole points.
-    static func threadLineCenter(level: Int, lineStart: CGFloat, container: NSTextContainer, style: NoteStyle) -> CGFloat {
-        let x = lineStart + container.lineFragmentPadding + (CGFloat(level) - 0.5) * style.indentWidth
+    /// `shift` levels further right, with the line's edges on whole points.
+    static func threadLineCenter(level: Int, shift: Int, lineStart: CGFloat, container: NSTextContainer, style: NoteStyle) -> CGFloat {
+        let x = lineStart + container.lineFragmentPadding + (CGFloat(level + shift) - 0.5) * style.indentWidth
         return (x - threadLineWidth / 2).rounded() + threadLineWidth / 2
     }
 
-    /// Where a quote bar at indent `level` sits, from the left of the line fragment.
-    func quoteBarX(level: Int, container: NSTextContainer) -> CGFloat {
-        container.lineFragmentPadding + CGFloat(level) * style.indentWidth + (style.checkboxDiameter * 0.3).rounded()
+    /// Where a quote bar at indent `level` sits, `shift` levels further right, from the left of the line fragment.
+    func quoteBarX(level: Int, shift: Int, container: NSTextContainer) -> CGFloat {
+        container.lineFragmentPadding + CGFloat(level + shift) * style.indentWidth + (style.checkboxDiameter * 0.3).rounded()
     }
 
     var quoteBarWidth: CGFloat { max(2, (style.fontSize * 0.2).rounded()) }
@@ -414,9 +422,10 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
                 // The bottom of the last line's text, where the quote ends.
                 let textBottom = last.minY + location(forGlyphAt: NSMaxRange(glyphs) - 1).y - style.regular.descender
                 let nextIndent = i + 1 < shown.count ? shown[i + 1].indent : -1
+                let shift = indentShift(ofParagraphAt: line.start)
                 for level in run.base...max(run.base, line.indent) {
                     let bottom = level <= nextIndent ? last.maxY : textBottom
-                    let x = first.minX + quoteBarX(level: level, container: container)
+                    let x = first.minX + quoteBarX(level: level, shift: shift.quoteOffset(level: level), container: container)
                     NSRect(x: x, y: first.minY, width: width, height: bottom - first.minY)
                         .offsetBy(dx: origin.x, dy: origin.y).fill()
                 }

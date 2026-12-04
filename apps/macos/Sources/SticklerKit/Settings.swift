@@ -49,6 +49,7 @@ public final class Settings: ObservableObject {
         static let numlistLevels = "numlistLevels"
         static let pdfStylesheetPath = "pdfStylesheetPath"
         static let theme = "theme"
+        static let tabKey = "tabKey"
     }
 
     private func changed() {
@@ -256,6 +257,26 @@ public final class Settings: ObservableObject {
     /// The characters that open a pair that closes itself: none while `autoPairs` is off.
     public var autoPairOpeners: Set<unichar> {
         autoPairs ? Set(AutoPair.allCases.filter(autoPairs).map(\.opener)) : []
+    }
+
+    /// What Tab does in a note.
+    public enum TabKey: String, CaseIterable {
+        /// ⇥ and ⇧⇥ indent and outdent the lines.
+        case indents
+        /// ⇥ types a tab character; ⌥⌘→ and ⌥⌘← indent and outdent.
+        case typesTab
+
+        public var displayName: String {
+            switch self {
+            case .indents: return "⇥ / ⇧⇥ indent and outdent"
+            case .typesTab: return "⇥ types a tab, ⌥⌘→ / ⌥⌘← indent and outdent"
+            }
+        }
+    }
+
+    public var tabKey: TabKey {
+        get { string(Key.tabKey).flatMap(TabKey.init(rawValue:)) ?? .indents }
+        set { set(newValue.rawValue, Key.tabKey) }
     }
 
     /// Code blocks show their line numbers.

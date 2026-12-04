@@ -571,7 +571,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     static func withoutDerivedKeys(_ attrs: [NSAttributedString.Key: Any]) -> [NSAttributedString.Key: Any] {
         var attrs = attrs
         for key in [NSAttributedString.Key.stMarker, .stCodeBlock, .stInlineCode, .stAutoCloser, .attachment,
-                    .stNumberHighlight, .stMathAnswer, .stMathAnswerRoom, .stEllipsisRoom, .stMathTerm, .stCollapsed, .stFolded, .stHeadingMarks, .kern, .stChecklistID, .stSelectionMark] { attrs[key] = nil }
+                    .stNumberHighlight, .stMathAnswer, .stMathAnswerRoom, .stEllipsisRoom, .stMathTerm, .stCollapsed, .stFolded, .stHeadingMarks, .kern, .stChecklistID, .stSelectionMark, .stIndentShift] { attrs[key] = nil }
         return attrs
     }
 
@@ -1094,6 +1094,17 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             ownedStorage.removeAttribute(.stHighlight, range: inserted)
             return
         }
+        // Return at the end of a line with lines nested under it starts the first of them, at
+        // their indentation and with their marker.
+        if sel.length == 0, sel.location == prefix.contentEnd, !prefix.isContentEmpty, !isInCodeBlock(prefix),
+           NSMaxRange(prefix.paragraphRange) < ns.length {
+            let child = LineParser.parse(ns, paragraphContaining: NSMaxRange(prefix.paragraphRange))
+            if child.indent > prefix.indent {
+                var line = "\n" + String(repeating: "\t", count: child.indent)
+                if let marker = child.marker { line += (marker == .checked ? Marker.unchecked : marker).text }
+                return super.insertText(line, replacementRange: sel)
+            }
+        }
         guard prefix.length > 0, sel.location >= prefix.contentStart else { return super.insertNewline(sender) }
 
         if sel.length == 0 && prefix.isContentEmpty {
@@ -1116,12 +1127,14 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     public override func insertTab(_ sender: Any?) {
         guard !hasMarkedText() else { return super.insertTab(sender) }
         if moveToMathTerm(forward: true) { return }
+        if Settings.shared.tabKey == .typesTab { return insertText("\t", replacementRange: rangeForUserTextChange) }
         shiftIndent(by: 1)
     }
 
     public override func insertBacktab(_ sender: Any?) {
         guard !hasMarkedText() else { return super.insertBacktab(sender) }
         if moveToMathTerm(forward: false) { return }
+        if Settings.shared.tabKey == .typesTab { return }
         shiftIndent(by: -1)
     }
 
@@ -1137,7 +1150,19 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         if childrenEnd > NSMaxRange(selected) {
             starts += LineParser.paragraphStarts(ns, covering: NSRange(location: NSMaxRange(selected), length: childrenEnd - NSMaxRange(selected)))
         }
-        let lines = starts.map { LineParser.parse(ns, paragraphContaining: $0) }
+        var lines = starts.map { LineParser.parse(ns, paragraphContaining: $0) }
+        if delta > 0 {
+            // A nested line goes in with its parent only if it's exactly one level under it:
+            // one indented further than that stays put (and so do the lines under it).
+            let selectedCount = LineParser.paragraphStarts(ns, covering: selected).count
+            var parents: [(indent: Int, moves: Bool)] = []
+            lines = lines.enumerated().filter { i, line in
+                while let last = parents.last, last.indent >= line.indent { parents.removeLast() }
+                let moves = i < selectedCount || (parents.last.map { $0.moves && line.indent == $0.indent + 1 } ?? false)
+                parents.append((line.indent, moves))
+                return moves
+            }.map(\.element)
+        }
         // Indenting a line as far as it goes would flatten what's nested under it, so nothing moves.
         if delta > 0, lines.contains(where: { $0.indent >= LineParser.maxIndent }) { NSSound.beep(); return }
         var edits: [(NSRange, String)] = []
@@ -2438,6 +2463,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             (item as? NSMenuItem)?.state = isEditable && !selectedPrefixes.isEmpty
                 && selectedPrefixes.allSatisfy { $0.isQuote && !isInCodeBlock($0) } ? .on : .off
             return isEditable
+        case #selector(indentLines(_:)), #selector(outdentLines(_:)) where (item as? NSMenuItem)?.tag == MainMenu.arrowIndentTag:
+            return isEditable && Settings.shared.tabKey == .typesTab
         case #selector(toggleBulletList(_:)), #selector(toggleChecklist(_:)), #selector(toggleNumberedList(_:)),
              #selector(indentLines(_:)), #selector(outdentLines(_:)),
              #selector(moveLinesUp(_:)), #selector(moveLinesDown(_:)):
@@ -2781,6 +2808,10 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
            range.location == NSMaxRange(marks) {
             range.location = prefix.start
         }
+        // So do whole lines pasted after a line's tabs, which stay with that line.
+        if range.length == 0, incoming.string.hasSuffix("\n"), prefix.marker == nil, range.location == prefix.contentStart {
+            range.location = prefix.start
+        }
         let mode: NoteDocument.FirstLineMode
         if range.location == prefix.start {
             mode = .convert
@@ -2790,12 +2821,30 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             mode = .keep
         }
         NoteDocument.normalizeLists(incoming, firstLine: mode)
+        Self.reindent(incoming, base: prefix.indent, firstLineAtStart: range.location == prefix.start)
         HeadingLinks.removeDuplicateAnchors(in: incoming, existing: ownedStorage)
         guard shouldChangeText(in: range, replacementString: incoming.string) else { return }
         ownedStorage.replaceCharacters(in: range, with: incoming)
         didChangeText()
         setSelectedRange(NSRange(location: range.location + incoming.length, length: 0))
         scrollRangeToVisible(selectedRange())
+    }
+
+    /// Makes pasted lines' indentation relative to the line they're pasted on: the least
+    /// indented of them goes at its level, the others as much deeper as they were. The first
+    /// line keeps the indentation already there, unless it's pasted at the very start of the line.
+    static func reindent(_ text: NSMutableAttributedString, base: Int, firstLineAtStart: Bool) {
+        let ns = text.string as NSString
+        guard ns.rangeOfCharacter(from: .newlines).location != NSNotFound else { return }
+        let lines = ns.paragraphs(in: NSRange(location: 0, length: ns.length)).map { LineParser.parse(ns, paragraphRange: $0) }
+        guard let least = lines.filter({ !$0.isContentEmpty || $0.indent > 0 }).map(\.indent).min() else { return }
+        for (i, line) in lines.enumerated().reversed() where !(line.isContentEmpty && line.indent == 0) {
+            let indent = i == 0 && !firstLineAtStart ? 0 : base + line.indent - least
+            guard indent != line.indent else { continue }
+            let attrs = line.contentEnd > line.start ? text.attributes(at: line.start, effectiveRange: nil) : [:]
+            text.replaceCharacters(in: NSRange(location: line.start, length: line.indent),
+                                   with: NSAttributedString(string: String(repeating: "\t", count: indent), attributes: attrs))
+        }
     }
 
     // MARK: Context menu

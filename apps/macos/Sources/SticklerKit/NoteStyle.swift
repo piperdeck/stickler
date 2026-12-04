@@ -1,6 +1,73 @@
 import AppKit
 import SticklerCore
 
+extension NSAttributedString.Key {
+    /// Display-only: the paragraph's `IndentShift`, as its `raw` value.
+    static let stIndentShift = NSAttributedString.Key("app.stickler.indentShift")
+}
+
+/// How far right of its tabs a line is drawn, in indent levels, so that a plain line nested
+/// under a list item or quote is indented from the item's text rather than its marker (and so
+/// is everything under it); with where its thread lines go. Worked out from the line above
+/// alone, so a restyle needs only the line before it, and stops at the first line after it
+/// that's unchanged.
+struct IndentShift: Equatable {
+    /// Levels beyond these get no thread lines of their own.
+    static let maxLevels = 24
+
+    var indent = 0
+    var hasMarker = false
+    /// Levels the line is drawn to the right of its tabs.
+    var offset = 0
+    /// Bit `L-1` set: the thread line at level `L` is one level further right than the one at `L-1`.
+    var threads = 0
+    /// Bit `L-1` set: the line's parent at level `L` (the line it's nested under that's
+    /// indented less than `L`) is a list item or quote.
+    var markers = 0
+
+    var raw: Int { offset | (hasMarker ? 1 << 6 : 0) | indent << 7 | threads << 13 | markers << 37 }
+
+    init(raw: Int) {
+        offset = raw & 0x3F
+        hasMarker = raw & (1 << 6) != 0
+        indent = (raw >> 7) & 0x3F
+        threads = (raw >> 13) & 0xFFFFFF
+        markers = (raw >> 37) & 0xFFFFFF
+    }
+
+    /// The line `indent` deep, with a marker or not, straight after `previous`.
+    init(indent: Int, hasMarker: Bool, after previous: IndentShift) {
+        self.indent = min(indent, 63)
+        self.hasMarker = hasMarker
+        guard indent > 0 else { return }
+        func low(_ n: Int) -> Int { (1 << min(n, Self.maxLevels)) - 1 }
+        if previous.indent < indent {
+            // Nested under `previous`.
+            let parentLevel = previous.indent
+            threads = previous.threads & low(parentLevel)
+            markers = previous.markers & low(parentLevel)
+            let childOffset = previous.offset + (previous.hasMarker ? 1 : 0)
+            if parentLevel < Self.maxLevels, childOffset - threads.nonzeroBitCount == 1 { threads |= 1 << parentLevel }
+            if previous.hasMarker { markers |= low(indent) & ~low(parentLevel) }
+            offset = previous.offset + (previous.hasMarker && !hasMarker ? 1 : 0)
+        } else {
+            // Nested under the same line `previous` is nested under at this level.
+            threads = previous.threads & low(indent)
+            markers = previous.markers & low(indent)
+            let parentHasMarker = indent <= Self.maxLevels && markers & (1 << (indent - 1)) != 0
+            offset = threads.nonzeroBitCount - (parentHasMarker ? 1 : 0) + (parentHasMarker && !hasMarker ? 1 : 0)
+        }
+    }
+
+    init() {}
+
+    /// How many levels right the thread line at `level` is drawn.
+    func threadOffset(level: Int) -> Int { (threads & ((1 << min(level, Self.maxLevels)) - 1)).nonzeroBitCount }
+
+    /// How many levels right the quote bar at `level` is drawn: the line's own, or its parent quote's.
+    func quoteOffset(level: Int) -> Int { level >= indent ? offset : max(0, threadOffset(level: level + 1) - 1) }
+}
+
 enum Theme {
     /// The note "paper" of a yellow note, the default color.
     static var paper: NSColor { NotePalette.of(.yellow).paper }
@@ -331,9 +398,10 @@ public final class NoteStyle {
         ("00" as NSString).size(withAttributes: [.font: lineNumberFont]).width
     }
 
+    /// `shift` moves the whole paragraph that many indent levels right (see `IndentShift`).
     func paragraphStyle(indent: Int, hasMarker: Bool, inCodeBlock: Bool = false, heading: Int = 0,
-                        endsCodeBlock: Bool = false) -> NSParagraphStyle {
-        let key = ((indent * 4 + (hasMarker ? 1 : 0) + (inCodeBlock ? 2 : 0)) * 8 + heading) * 2 + (endsCodeBlock ? 1 : 0)
+                        endsCodeBlock: Bool = false, shift: Int = 0) -> NSParagraphStyle {
+        let key = (((indent * 4 + (hasMarker ? 1 : 0) + (inCodeBlock ? 2 : 0)) * 8 + heading) * 2 + (endsCodeBlock ? 1 : 0)) * 64 + shift
         if let cached = paragraphStyles[key] { return cached }
         let style = NSMutableParagraphStyle()
         style.lineSpacing = lineSpacing
@@ -349,8 +417,10 @@ public final class NoteStyle {
         // Inline code is set in a smaller monospaced face, so a line holding nothing else
         // would otherwise come out shorter than its neighbours.
         if !inCodeBlock && heading == 0 { style.minimumLineHeight = textLineHeight }
-        style.firstLineHeadIndent = pad + gutter
-        style.headIndent = CGFloat(indent) * tabWidth + (hasMarker ? markerWidth : 0) + pad + gutter
+        // Tabs then go on to the stops past the shift.
+        let shifted = CGFloat(shift) * indentWidth
+        style.firstLineHeadIndent = pad + gutter + shifted
+        style.headIndent = CGFloat(indent) * tabWidth + (hasMarker ? markerWidth : 0) + pad + gutter + shifted
         style.tailIndent = -pad
         style.lineBreakMode = .byWordWrapping
         paragraphStyles[key] = style
@@ -423,25 +493,52 @@ enum NoteStyler {
             return SyntaxHighlighter.language(ofFence: ns, paragraph: fence).map(SyntaxHighlighter.shared.knows) ?? false
         }
         for block in highlighted { full = NSUnionRange(full, block) }
+        var previous = full.location > 0 ? storedShift(storage, at: full.location - 1) : IndentShift()
+        func shift(of para: NSRange, inCodeBlock: Bool) -> IndentShift {
+            let prefix = LineParser.parse(ns, paragraphRange: para)
+            return IndentShift(indent: prefix.indent, hasMarker: !inCodeBlock && prefix.marker != nil, after: previous)
+        }
         for para in ns.paragraphs(in: full) {
             let block = blocks.first { NSLocationInRange(para.location, $0) }
+            previous = shift(of: para, inCodeBlock: block != nil)
             styleParagraph(storage, ns: ns, paragraph: para, style: style, inCodeBlock: block != nil,
-                           endsCodeBlock: block.map { NSMaxRange(para) >= NSMaxRange($0) } ?? false)
+                           endsCodeBlock: block.map { NSMaxRange(para) >= NSMaxRange($0) } ?? false, shift: previous)
+        }
+        // The lines after, as far as their shift changed (which is only as far as what's
+        // nested under the restyled lines).
+        var location = NSMaxRange(full)
+        while location < ns.length {
+            let para = ns.paragraphRange(for: NSRange(location: location, length: 0))
+            let block = blocks.first { NSLocationInRange(para.location, $0) }
+            let next = shift(of: para, inCodeBlock: block != nil)
+            guard next != storedShift(storage, at: para.location) else { break }
+            previous = next
+            if block != nil {
+                // Code isn't shifted; restyling it would lose its highlighting.
+                storage.addAttribute(.stIndentShift, value: next.raw, range: para)
+            } else {
+                styleParagraph(storage, ns: ns, paragraph: para, style: style, inCodeBlock: false, endsCodeBlock: false, shift: next)
+            }
+            location = NSMaxRange(para)
         }
         for block in highlighted { SyntaxHighlighter.highlight(storage, block: block) }
+    }
+
+    static func storedShift(_ storage: NSTextStorage, at location: Int) -> IndentShift {
+        (storage.attribute(.stIndentShift, at: location, effectiveRange: nil) as? Int).map(IndentShift.init(raw:)) ?? IndentShift()
     }
 
     /// What code is never formatted with.
     static let clearedInCode: [NSAttributedString.Key] = [.stBold, .stItalic, .stStrikethrough, .stHighlight]
 
     private static func styleParagraph(_ storage: NSTextStorage, ns: NSString, paragraph para: NSRange,
-                                       style: NoteStyle, inCodeBlock: Bool, endsCodeBlock: Bool) {
+                                       style: NoteStyle, inCodeBlock: Bool, endsCodeBlock: Bool, shift: IndentShift) {
         var prefix = LineParser.parse(ns, paragraphRange: para)
         if inCodeBlock { prefix = prefix.droppingQuote }
         let heading = inCodeBlock ? 0 : HeadingParser.level(ns, prefix)
         let paragraphStyle = style.paragraphStyle(indent: prefix.indent, hasMarker: prefix.marker != nil,
                                                   inCodeBlock: inCodeBlock, heading: heading,
-                                                  endsCodeBlock: endsCodeBlock)
+                                                  endsCodeBlock: endsCodeBlock, shift: inCodeBlock ? 0 : shift.offset)
         let isFence = inCodeBlock && CodeParser.isFence(ns, prefix)
         // A copy of an unchecked item in a Done section is as faded as the checked items there.
         let isCopy = !inCodeBlock && prefix.marker?.isCheckbox == true && prefix.contentRange.length > 0
@@ -468,6 +565,7 @@ enum NoteStyler {
             next[.paragraphStyle] = paragraphStyle
             if attrs[.stStrikethrough] != nil && !inCodeBlock { next[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
             if inCodeBlock { next[.stCodeBlock] = true }
+            next[.stIndentShift] = shift.raw
             runs.append((run, next))
         }
         for (run, attrs) in runs {

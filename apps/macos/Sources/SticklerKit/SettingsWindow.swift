@@ -108,6 +108,9 @@ struct SettingsView: View {
                     Text("Checking an item checks everything under it, and moves it all to a Done section at the end of its checklist.")
                 }
                 Toggle("Show line numbers in code blocks", isOn: $settings.codeLineNumbers)
+                Picker("Indenting", selection: $settings.tabKey) {
+                    ForEach(Settings.TabKey.allCases, id: \.self) { Text($0.displayName).tag($0) }
+                }
             }
         }
     }

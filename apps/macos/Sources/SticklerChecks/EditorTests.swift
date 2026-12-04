@@ -296,11 +296,12 @@ struct MoveLineTests {
 
     func indentingStopsWhenANestedLineIsAsDeepAsItGoes() {
         let e = Editor()
-        let deepest = String(repeating: "\t", count: LineParser.maxIndent)
-        e.load("A\n" + deepest + "a1")
+        // Each line nested one level under the one before, down to the deepest level.
+        let chain = (0...LineParser.maxIndent).map { String(repeating: "\t", count: $0) + "a\($0)" }.joined(separator: "\n")
+        e.load(chain)
         e.select(0)
         e.press(#selector(NSResponder.insertTab(_:)))
-        expect(e.text == "A\n" + deepest + "a1")
+        expect(e.text == chain)
     }
 }
 
