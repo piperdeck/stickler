@@ -174,9 +174,20 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
 
     /// The note's title as its text stands: its own title, or its first line.
     var liveTitle: String {
-        var probe = NoteDocument.content(of: textView.storedForm)
-        probe.customTitle = note.customTitle
-        return probe.title
+        let custom = note.customTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard custom.isEmpty else { return custom }
+        // The title comes from the first lines, so it's read from growing slices of the top of
+        // the note rather than from the whole note on every keystroke.
+        let storage = textView.ownedStorage
+        let ns = storage.string as NSString
+        var end = 0
+        repeat {
+            end = min(ns.length, max(end * 4, 2000))
+            if end < ns.length { end = NSMaxRange(ns.lineRange(for: NSRange(location: end, length: 0))) }
+            let top = storage.attributedSubstring(from: NSRange(location: 0, length: end))
+            let slice = NoteDocument.content(of: NoteDocument.expandingTags(top))
+            if end == ns.length || !slice.displayLines.isEmpty { return slice.title }
+        } while true
     }
 
     private func updateTitle() {

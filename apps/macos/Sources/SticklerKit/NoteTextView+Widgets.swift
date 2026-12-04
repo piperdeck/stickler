@@ -149,9 +149,11 @@ extension NoteTextView {
         ownedStorage.endEditing()
         isRestyling = false
         hasWidgetDecorations = !found.isEmpty
+        let unchanged = widgetResults == results
         widgetResults = results
         noteLayoutManager.answerSums = results.answerSums
         // The hovered sum may have moved.
+        let oldHover = noteLayoutManager.hoveredSum
         noteLayoutManager.hoveredSum = hoveredSum.flatMap { sum in found.first { $0.1.block === sum }?.0 }
         updateSystemMathCompletion()
         updateClipboardWatch()
@@ -160,7 +162,8 @@ extension NoteTextView {
         for location in changed {
             noteLayoutManager.invalidateLayout(forCharacterRange: NSRange(location: location, length: 1), actualCharacterRange: nil)
         }
-        needsDisplay = true
+        // Redrawing the whole view lays out what's visible again, so only when something widgets show changed.
+        if !changed.isEmpty || !unchanged || oldHover != noteLayoutManager.hoveredSum { needsDisplay = true }
     }
 
     /// Where the room for `answer` goes (the line's last character that isn't a space, its

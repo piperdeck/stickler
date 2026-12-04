@@ -56,7 +56,7 @@ extension Note {
 
     /// The note's lines without list markers or heading marks, leaving out empty lines and
     /// lines of nothing but tags (tags often sit on a line of their own at the top).
-    private var displayLines: [String] {
+    var displayLines: [String] {
         LineParser.contentLines(of: displayText)
             .map { HeadingParser.stripped($0).trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty && !Note.isOnlyTags($0) }
