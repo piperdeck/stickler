@@ -9,6 +9,8 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 
 ## Unreleased
 
+## 0.5 - 2026-12-03
+
 ### Bugs
 
 - Notes keep what newer versions of Stickler (or Stickler for other devices) save in them, instead of losing it when they're edited and saved here.
@@ -21,6 +23,9 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 
 ### Features
 
+- Sync with Stickler Server, your own server for your notes (`apps/server`, run as a Docker image). Settings ▸ Sync signs in, shows your profile (photo, name, color), this Mac's name, storage used, your devices (signing any of them out) and Change Password…. Notes sync both ways, edits made offline go up when you're back, and an open note takes others' changes in place, keeping your caret, scroll and, for changes below your edits, Undo.
+- Others in a note show as colored cursors and selections with name flags, and a dot at the note's bottom right says whether it's synced, with who's in it.
+- Share… (in a note's ⋯ menu and All Notes' right-click menu) gives people a note to edit or just view. A note shared with you arrives without a window, and All Notes says who shared it.
 - Sums, counts and math widgets can look up and down at once, to the nearest `:end` each way, and now do by default (`:sum ↓` or `:sum ↑` for one way). Clicking anywhere on their chip, arrow included, opens their options, where a menu picks Up & Down, Up or Down. Sums can ignore headings, code, collapsed sections, tables or quoted text, worded as a count's options are. Math ignores headings unless told otherwise, and Show fractions puts the fraction after the decimal, as a mixed number (`3.25 (3 + 1/4)`) or, with Show as improper fraction, `3.25 (13/4)`.
 - `:wc` is now `:count` (old notes and pasted `:wc` lines still work). Clicking it picks from a menu what to count: words, characters (with or without spaces and punctuation), lines (with or without blank ones), sentences, or matches of a regular expression (case-insensitive if you like, with a link to a syntax cheat sheet). It reads tables' cells too, and any mode can ignore headings, code, collapsed sections or tables. Widgets, images and links never count. Its chip reads like a sum's: Count, what it counts, then the number.
 - `Update Stickler.command` for beta testers: double-clicked in Finder, it downloads the latest Stickler (into a folder set at its top, the first time), builds it, installs it and reopens it, with no Gatekeeper prompts. `SMALL_SIZE=yes` at its top deletes the build files afterwards. `scripts/build.sh install` now waits for Stickler to quit before replacing it, and a fresh clone's builds get their version number.

@@ -4,6 +4,8 @@ Stickler for Android shares its version line with the other Stickler apps (see "
 
 ## Unreleased
 
+## 0.5 - 2026-12-03
+
 ### Features
 - Phase 1 of the Android app: All Notes as a grid of cards (starred first), search with `#tag` terms, a tag filter, swipe to archive with Undo, and long-press for Star, Color, Archive and Delete.
 - The editor: bold, italic, highlights in five colors, headings, bullets, checklists with tappable boxes, quotes (nested by indent), indenting, inline code and code blocks, tags as chips with suggestions, and link chips that fetch the page's title and icon. Markdown-style typing (`- `, `* `, `-[`, `# `, `> `, ```` ``` ````, `---`), Return continuing lists, and bracket and quote pairing.
