@@ -114,9 +114,9 @@ Typing costs about 5.5 ms per keystroke in a 44,000-character note (release buil
 
 ### Headings ([features/headings.md](../features/headings.md))
 
-**Design.** ⌥⌘1, ⌥⌘2, ⌥⌘3, ⌥⌘0 (body), or the text style button.
+**Design.** Format ▸ H1–H6 (⌥⌘1 to ⌥⌘6), Body (⌥⌘0), or the text style button. Sizes are 1.5×, 1.25× and 1.1× the body for H1–H3, then body size, 0.9× and 0.85× for H4–H6, all bold; export styles `<h4>`–`<h6>` to match.
 
-**Implementation.** Marks get the display-only `.stHeadingMarks` attribute; `NoteLayoutManager` makes them control characters with zero advancement (not `.null`, which TextKit lays out at the end of the previous line fragment). The caret is clamped past them; Left, Backspace, forward delete and copy (`takingHeadingMarks`) handle them.
+**Implementation.** `HeadingParser.maxLevel` (6) sets how many levels there are; `NoteStyle.headingScale` and `headingSpacing` size them. Marks get the display-only `.stHeadingMarks` attribute; `NoteLayoutManager` makes them control characters with zero advancement (not `.null`, which TextKit lays out at the end of the previous line fragment). The caret is clamped past them; Left, Backspace, forward delete and copy (`takingHeadingMarks`) handle them.
 
 ### Lists ([features/lists.md](../features/lists.md))
 
@@ -296,3 +296,4 @@ Typing costs about 5.5 ms per keystroke in a 44,000-character note (release buil
 - 2026-12-02 — Moved into `apps/macos/`; `SticklerCore` split out of `SticklerKit`; unknown keys and unknown widgets kept.
 - 2026-12-03 — 0.5: Stickler Server sync (`SticklerSync`), sharing and live editing.
 - 2026-12-04 — Typing fast in long notes (text edits fast path, derived state out of the text storage, `typing-perf`); see [long/2026-12-04-macos-editor-performance.md](../long/2026-12-04-macos-editor-performance.md). Indenting setting, ⇧⏎, pausing a note, Plain Copy and Paste, the title bar's text style and font pickers, code blocks as a text style, quote Return. This spec written in the specs reorganisation; the Mac is no longer the reference for features.
+- 2026-12-04 — Headings H4–H6 (⌥⌘4 to ⌥⌘6), on `cross-platform/headings/changes`.

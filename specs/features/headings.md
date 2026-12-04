@@ -1,8 +1,8 @@
 # Headings
 
-Three levels of heading, written in the text as Markdown.
+Six levels of heading, written in the text as Markdown.
 
-- `# `, `## ` or `### ` typed at the start of a line makes it a heading of level 1, 2 or 3, in front of existing text too. Typed at the start of a heading, they change its level. Headings can also be set from the [text style](editing.md).
+- `# ` to `###### ` (one to six `#`s and a space) typed at the start of a line makes it a heading of that level, in front of existing text too. Seven or more `#`s are text. Typed at the start of a heading, they change its level. Headings can also be set from the [text style](editing.md).
 - **The marks are hidden.** A heading keeps its `#` marks in the text, but they aren't shown (in the note or in All Notes) and the caret steps over them. Backspace at a heading's start makes it body text. A selection reaching into the marks takes them all.
 - Return at the start of a heading's text moves the heading down a line, leaving an empty line above.
 - List items are never headings.
@@ -12,10 +12,11 @@ Three levels of heading, written in the text as Markdown.
 
 ## Data
 
-Plain text: a paragraph without a list marker whose text starts with `# `, `## ` or `### `. See `format/NoteFormat.md`, "Text".
+Plain text: a paragraph without a list marker whose text starts with one to six `#`s and a space. See `format/NoteFormat.md`, "Text".
 
 ## Changes
 
 - Before 2026-11-19 — Headings, from the start.
 - 2026-12-03 — Heading marks hidden, with the caret stepping over them. Return at a heading's start moves it down a line.
 - 2026-12-04 — Spec written, from the Mac app, in the specs reorganisation.
+- 2026-12-04 — Six levels instead of three (`cross-platform/headings/changes`).
