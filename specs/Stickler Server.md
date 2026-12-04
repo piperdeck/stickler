@@ -58,14 +58,10 @@ There's no sync interval setting: the device keeps a live connection to the serv
 
 ## The sync indicator in a note
 
-At the bottom right of every note (replacing the indicator in Sync Q1 to Q3), a small indicator shows:
+At the bottom right of the note in front (only that one), a small indicator shows:
 
-- **Online**: a green dot. When anyone else is in the note, their badges (photo, or initials on their color) sit next to it, one per person, plus one per other device of yours with its device name.
-- **Offline**: "Last online 5 min ago".
-- **Paused**: "Sync paused".
-- the error states from Sync Q2, where they apply.
-
-Clicking it (tapping on Android) opens a small popover (a bottom sheet on Android) listing who's in the note and on which device, and a **Pause Syncing for This Note** button, which turns into **Resume Syncing**.
+- **Alone in the note**: a faint grey icon, fully opaque under the pointer, whose tooltip says what it means: two arrows in a circle, "Syncing"; a cloud with a checkmark, "Connected"; a cloud with an X, "Disconnected"; a cloud with a pause mark, "Syncing paused for this note". Clicking it pauses syncing the note, or resumes it.
+- **With others in the note**: a green dot, and the badges of whoever else is in it (photo, or initials on their color), one per person, plus one per other device of yours with its device name. Clicking it lists who's in the note and on which device, with a **Pause Syncing for This Note** button.
 
 While a note is paused, its changes stay on the device and changes from others don't arrive. Others just see you leave the note, nothing more. Anyone can pause a note, editor or viewer, on any device, and it pauses for that device only. Resuming merges both ways, as after being offline. A paused note stays paused across relaunches until resumed.
 
