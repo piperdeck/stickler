@@ -22,9 +22,17 @@ else
     echo "▸ Skipping the Android tests: apps/android/gradlew isn't there yet"
 fi
 
+if command -v node >/dev/null && node -e 'const [a,b]=process.versions.node.split(".").map(Number); process.exit(a>24||(a==24&&b>=7)?0:1)'; then
+    run "Server tests" bash -c 'cd apps/server && npm install --silent --no-audit --no-fund && npm test --silent && npm run --silent typecheck'
+else
+    echo "▸ Skipping the server tests: Node 24.7 or later isn't installed"
+fi
+
 if command -v npx >/dev/null; then
     run "Note fixtures against the schema" npx --yes ajv-cli@5.0.0 validate --spec=draft2020 \
         -s format/schema/note.schema.json -d 'format/fixtures/notes/*.json'
+    run "Settings fixture against its schema" npx --yes ajv-cli@5.0.0 validate --spec=draft2020 \
+        -s format/schema/settings.schema.json -d 'format/fixtures/settings/*.json'
 else
     echo "▸ Skipping the schema check: npx (Node.js) isn't installed"
 fi

@@ -1,5 +1,6 @@
 import AppKit
 import SticklerCore
+import SticklerSync
 
 public final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextViewDelegate, NSTextFieldDelegate {
     static let defaultSize = NSSize(width: 420, height: 375)
@@ -11,6 +12,10 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
     weak var notes: NotesController?
 
     private var isDirty = false
+    /// Others' devices in this note, from Stickler Server (`showPeers(_:)`).
+    var peers: [SyncSession.Peer] = []
+    /// A note shared with this person to view only: it can't be edited (spec, "Receiving a shared note").
+    var isReadOnly = false { didSet { textView.isEditable = !isReadOnly } }
     let chrome: NoteChromeView
     /// The note's full height, which a collapsed note opens back up to.
     private var expandedHeight: CGFloat
@@ -193,7 +198,8 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
     private func scheduleSave() {
         isDirty = true
         NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(saveNow), object: nil)
-        perform(#selector(saveNow), with: nil, afterDelay: 0.4, inModes: [.common])
+        // With someone else in the note, changes go up about every 100 ms, so they see them as they're typed.
+        perform(#selector(saveNow), with: nil, afterDelay: peers.isEmpty ? 0.4 : 0.1, inModes: [.common])
     }
 
     /// Writes the note to disk if anything changed. Safe to call at any time.
@@ -202,6 +208,44 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         guard isDirty else { return }
         syncNote()
         if store.save(note) { isDirty = false }
+    }
+
+    /// The note changed on another device (or someone else's): shows it as it now is, with the change put
+    /// in where it happened, so the caret, selection and Undo stay (`NoteTextView.applyChange(from:)`).
+    /// Call `saveNow()` first, so no edit here is lost.
+    func receive(_ incoming: Note) {
+        guard incoming != note else { return }
+        var incoming = incoming
+        incoming.frame = note.frame
+        note = incoming
+        isDirty = false
+        if textView.style.fontSize != CGFloat(note.fontSize) || textView.style.family != note.font {
+            textView.style = NoteStyle(fontSize: CGFloat(note.fontSize), family: note.font)
+        }
+        let content = NoteDocument.attributedString(note)
+        textView.applyChange(from: content)
+        var shown = note
+        shown.takeContent(from: textView)
+        shown.collapsed = note.collapsed
+        if shown != note {
+            // Formatting changed outside the edit, or folds: everything is replaced, keeping the selection.
+            let selection = textView.selectedRange(), length = content.length
+            textView.setContent(content)
+            textView.setSelectedRange(NSRange(location: min(selection.location, length),
+                                              length: min(NSMaxRange(selection), length) - min(selection.location, length)))
+        }
+        applyColor()
+        applyTitle()
+        updateTitle()
+        refreshBar()
+        applySettings()
+        showPeers(peers)
+    }
+
+    /// Share…: who the note is shared with, through Stickler Server.
+    @objc func shareNote(_ sender: Any?) {
+        let id = note.id, title = currentNote().title
+        MainActor.assumeIsolated { SharePanel.show(note: id, title: title) }
     }
 
     /// ⌘S: there's nothing to do but say so (and write any pending edits straight away).
@@ -248,10 +292,16 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         scheduleSave()
         // Formatting can change without the selection moving (a highlight recolored, say).
         chrome.bar.refreshFormatting()
+        showPeers(peers)
     }
 
     public func textViewDidChangeSelection(_ notification: Notification) {
         chrome.bar.refreshFormatting()
+        reportPresence()
+    }
+
+    public func windowWillClose(_ notification: Notification) {
+        leaveNote()
     }
 
     // MARK: Window delegate
@@ -696,7 +746,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
     private var titleBeforeEditing = ""
 
     func beginEditingTitle() {
-        guard let window, !chrome.titleField.isEditing else { return }
+        guard let window, !chrome.titleField.isEditing, !isReadOnly else { return }
         titleBeforeEditing = note.customTitle
         chrome.titleField.isEditing = true
         chrome.updateTitleStrip(hasTitle: true)
@@ -810,6 +860,11 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
             let entry = NSMenuItem(title: name, action: action, keyEquivalent: "")
             entry.target = self
             menu.addItem(entry)
+        }
+        if MainActor.assumeIsolated({ SyncSession.shared.account != nil }) {
+            let share = NSMenuItem(title: "Share…", action: #selector(shareNote(_:)), keyEquivalent: "")
+            share.target = self
+            menu.addItem(share)
         }
         menu.addItem(submenuItem(smartChecklistsMenu()))
         menu.addItem(.separator())

@@ -166,6 +166,18 @@ extension NoteDocument {
         return out
     }
 
+    /// Where `location` in the saved text (tags written out) falls in `s`; inside a tag, at the tag.
+    static func shownLocation(_ location: Int, in s: NSAttributedString) -> Int {
+        var shift = 0
+        for (at, tag) in tagAttachments(in: s) {
+            let start = at + shift, length = (tag.text as NSString).length
+            if location <= start { break }
+            if location < start + length { return at }
+            shift += length - 1
+        }
+        return location - shift
+    }
+
     /// Where `location` in `s` falls once its tags are written out.
     static func expandedLocation(_ location: Int, in s: NSAttributedString) -> Int {
         tagAttachments(in: s).reduce(location) { result, tag in

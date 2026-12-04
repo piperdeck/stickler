@@ -1,5 +1,7 @@
 import AppKit
+import Combine
 import SticklerCore
+import SticklerSync
 
 /// Owns the open note windows and moves notes between windows, All Notes, the archive and the trash.
 public final class NotesController {
@@ -7,6 +9,8 @@ public final class NotesController {
     private var controllers: [UUID: NoteWindowController] = [:]
     private var allNotesController: AllNotesWindowController?
     private var purgeTimer: Timer?
+    private var peersWatch: AnyCancellable?
+    private var notesWatch: AnyCancellable?
 
     public init(store: NoteStore) {
         self.store = store
@@ -24,6 +28,16 @@ public final class NotesController {
         // launch, when no undo can bring them back. Not if some note couldn't be read, though.
         if !store.hadUnreadableNotes {
             ImageStore.shared.removeUnused(keeping: Set(store.notes.values.flatMap(\.imageFiles)))
+        }
+        // Signed in to Stickler Server: picks up the connection (and any changes made offline).
+        MainActor.assumeIsolated {
+            SyncSession.shared.configure(store: store, imagesDirectory: ImageStore.shared.directory, delegate: self)
+            peersWatch = SyncSession.shared.$peers.receive(on: DispatchQueue.main).sink { [weak self] peers in
+                for (id, controller) in self?.controllers ?? [:] { controller.showPeers(peers[id] ?? []) }
+            }
+            notesWatch = SyncSession.shared.$notes.receive(on: DispatchQueue.main).sink { [weak self] notes in
+                for (id, controller) in self?.controllers ?? [:] { controller.isReadOnly = notes[id]?.role == "viewer" }
+            }
         }
         store.purgeTrash()
         // Trash is emptied of notes past their time while Stickler runs, too.
@@ -80,6 +94,9 @@ public final class NotesController {
         let controller = NoteWindowController(note: note, store: store)
         controller.notes = self
         controllers[note.id] = controller
+        controller.installSyncIndicator()
+        controller.reportPresence()
+        controller.isReadOnly = MainActor.assumeIsolated { SyncSession.shared.notes[note.id]?.role == "viewer" }
         if makeKey {
             controller.window?.makeKeyAndOrderFront(nil)
         } else {
@@ -401,5 +418,33 @@ extension NotesController: NoteLinkProvider {
         note.anchors.sort { $0.location < $1.location }
         store.save(note)
         return anchor
+    }
+}
+
+// MARK: - Sync
+
+extension NotesController: @preconcurrency SyncEngineDelegate {
+    public func flushEdits(to id: UUID) { controllers[id]?.saveNow() }
+
+    /// A note changed on another device: its window shows the change, or opens or closes to follow it.
+    public func noteDidArrive(_ note: Note) {
+        if let controller = controllers[note.id] {
+            if note.state == .windowed {
+                controller.receive(note)
+            } else {
+                controllers[note.id] = nil
+                _ = controller.finalNote()  // cancels a pending autosave, which would write the old note back
+                controller.window?.close()
+            }
+        } else if note.state == .windowed {
+            show(note, makeKey: false)
+        }
+    }
+
+    public func sharedNoteArrives(_ note: Note) -> Note {
+        var note = note.moved(to: .active)
+        note.color = Settings.shared.defaultColor
+        note.fontSize = Settings.shared.defaultFontSize
+        return note
     }
 }

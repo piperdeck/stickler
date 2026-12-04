@@ -1,0 +1,169 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://stickler.app/format/settings.schema.json",
+  "title": "Stickler synced settings",
+  "description": "Settings version 1. See format/Settings.md. Unknown keys are allowed: apps keep them.",
+  "type": "object",
+  "properties": {
+    "defaultColor": {
+      "enum": [
+        "yellow",
+        "coral",
+        "peach",
+        "mint",
+        "sage",
+        "fog",
+        "storm",
+        "dusk",
+        "blossom",
+        "clay",
+        "chalk"
+      ]
+    },
+    "defaultFont": {
+      "enum": [
+        "sans",
+        "serif",
+        "mono"
+      ]
+    },
+    "defaultFontSize": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "autoPairs": {
+      "type": "boolean"
+    },
+    "autoPairsOff": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "doubleQuotes",
+          "singleQuotes",
+          "parentheses",
+          "brackets",
+          "braces",
+          "angleBrackets",
+          "backticks"
+        ]
+      },
+      "uniqueItems": true
+    },
+    "spellChecking": {
+      "type": "boolean"
+    },
+    "smartChecklists": {
+      "type": "boolean"
+    },
+    "codeLineNumbers": {
+      "type": "boolean"
+    },
+    "widgetAliases": {
+      "type": "object",
+      "propertyNames": {
+        "enum": [
+          "sum",
+          "count",
+          "math",
+          "end",
+          "hr",
+          "paste",
+          "numlist",
+          "table",
+          "toc",
+          "now",
+          "today"
+        ]
+      },
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "stampFormat": {
+      "enum": [
+        "iso",
+        "isoWeekday",
+        "rfc3339",
+        "short",
+        "medium",
+        "long",
+        "custom"
+      ]
+    },
+    "stampCustomDateTime": {
+      "type": "string"
+    },
+    "stampCustomDate": {
+      "type": "string"
+    },
+    "numlistLevels": {
+      "type": "array",
+      "maxItems": 3,
+      "items": {
+        "type": "object",
+        "required": [
+          "style",
+          "punctuation",
+          "background"
+        ],
+        "properties": {
+          "style": {
+            "enum": [
+              "numbers",
+              "upperRoman",
+              "lowerRoman",
+              "upperLetters",
+              "lowerLetters"
+            ]
+          },
+          "punctuation": {
+            "enum": [
+              "period",
+              "parenthesis",
+              "parentheses",
+              "dash",
+              "none",
+              "circle",
+              "square"
+            ]
+          },
+          "background": {
+            "type": "boolean"
+          },
+          "backgroundColor": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "tagColors": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[^#A-Z\\s]+$"
+      },
+      "additionalProperties": {
+        "enum": [
+          "red",
+          "orange",
+          "yellow",
+          "green",
+          "teal",
+          "blue",
+          "purple",
+          "pink",
+          "gray"
+        ]
+      }
+    },
+    "highlightColor": {
+      "enum": [
+        "yellow",
+        "green",
+        "blue",
+        "pink",
+        "purple"
+      ]
+    }
+  }
+}

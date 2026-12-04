@@ -145,6 +145,30 @@ enum SyncMappingTests {
         }
     }
 
+    /// A save into a repo's documents is one change each, saying who made it, with no new actors; saving
+    /// it again changes nothing.
+    static func savesAreOneChangeBySomeone() throws {
+        let dir = directory.appendingPathComponent("merges/text-and-objects")
+        let (shared, personal) = try documents(load(dir.appendingPathComponent("base.json")))
+        let author = NoteSync.Author(user: "piper", device: "3f2a9c1b77d04e15")
+        let actor = shared.actor, before = shared.getHistory().count
+        var note = try load(dir.appendingPathComponent("a.json"))
+        note.collapsed = [0]
+        let at = Date(timeIntervalSince1970: 1_796_000_000)
+        try NoteSync.save(note, to: shared, personal: personal, by: author, at: at)
+        let history = shared.getHistory()
+        expect(history.count == before + 1)
+        let change = shared.change(hash: history.last!)
+        expect(NoteSync.Author(message: change?.message) == author && change?.actorId == actor)
+        expect(change?.timestamp == at)
+        expect(NoteSync.Author(message: personal.change(hash: personal.getHistory().last!)?.message) == author)
+        let readBack = try bytes(NoteSync.note(shared: shared, personal: personal, device: note)), want = try bytes(note)
+        expect(readBack == want)
+        expect(author.message == #"{"device":"3f2a9c1b77d04e15","user":"piper"}"#)
+        try NoteSync.save(note, to: shared, personal: personal, by: author)
+        expect(shared.getHistory().count == before + 1)
+    }
+
     /// `swift run SticklerChecks sync-fixtures`: writes each note fixture's documents, and each merge
     /// scenario's inputs (in the Mac's form) and `merged.json`. Review the diff.
     static func regenerate() throws {
@@ -174,4 +198,5 @@ let syncMappingChecks: [(String, () throws -> Void)] = [
     ("SyncMappingTests.deviceKeysStayOnTheDevice", { try SyncMappingTests.deviceKeysStayOnTheDevice() }),
     ("SyncMappingTests.onlyTheOwnersTrashIsShared", { try SyncMappingTests.onlyTheOwnersTrashIsShared() }),
     ("SyncMappingTests.offsetsConvertInEveryEncoding", { try SyncMappingTests.offsetsConvertInEveryEncoding() }),
+    ("SyncMappingTests.savesAreOneChangeBySomeone", { try SyncMappingTests.savesAreOneChangeBySomeone() }),
 ]

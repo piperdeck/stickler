@@ -57,6 +57,12 @@ MainActor.assumeIsolated {
             exit(1)
         }
     }
+    if CommandLine.arguments.dropFirst().first == "server-sync" {
+        do { try ServerSyncCheck.run(Array(CommandLine.arguments.dropFirst(2))) } catch {
+            print("Server sync failed: \(error)")
+            exit(1)
+        }
+    }
     if CommandLine.arguments.dropFirst().first == "live" {
         do {
             try Snapshots.runLive(directory: CommandLine.arguments.count > 2 ? CommandLine.arguments[2] : "snapshots")
@@ -69,7 +75,7 @@ MainActor.assumeIsolated {
     let filter = CommandLine.arguments.dropFirst().first
     var ran = 0
     LinkChipTests.stubLookups()  // Checks never look pages up on the network.
-    for (name, body) in allChecks + appChecks + featureChecks + linkChecks + imageChecks + cropChecks + dragChecks + widgetChecks + pasteChecks + foldChecks + tableChecks + tableFormattingChecks + tableImageChecks + tableLinkChecks + exportChecks + collapseChecks + hrChecks + quoteChecks + tagChecks + mathHelperChecks + highlightChecks + stampChecks + multiCursorChecks + tableMultiCursorChecks + headingLinkChecks + numlistChecks + smartChecklistChecks + formatChecks + tocChecks + bugs7Checks + auditChecks + tableWidgetChecks + backAndForthChecks + bugs8Checks + conformanceChecks + syncMappingChecks where filter.map({ name.contains($0) }) ?? true {
+    for (name, body) in allChecks + appChecks + featureChecks + linkChecks + imageChecks + cropChecks + dragChecks + widgetChecks + pasteChecks + foldChecks + tableChecks + tableFormattingChecks + tableImageChecks + tableLinkChecks + exportChecks + collapseChecks + hrChecks + quoteChecks + tagChecks + mathHelperChecks + highlightChecks + stampChecks + multiCursorChecks + tableMultiCursorChecks + headingLinkChecks + numlistChecks + smartChecklistChecks + formatChecks + tocChecks + bugs7Checks + auditChecks + tableWidgetChecks + backAndForthChecks + bugs8Checks + conformanceChecks + syncMappingChecks + syncEngineChecks + liveEditChecks where filter.map({ name.contains($0) }) ?? true {
         currentCheck = name
         ran += 1
         do { try body() } catch { if !(error is RequireError) { failures.append("\(name) threw \(error)") } }

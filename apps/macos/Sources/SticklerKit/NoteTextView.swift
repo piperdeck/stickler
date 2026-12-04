@@ -11,6 +11,11 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     let ownedStorage: NSTextStorage
     var isRestyling = false
     private var isReplacingContent = false
+    /// How far into the text this view's own edits have reached since Undo was last cleared. NSTextView's
+    /// Undo keeps offsets, so a change from elsewhere that starts at or after it leaves them right.
+    var undoReach = 0
+    /// Set while a change from another device goes in (`applyChange(from:)`).
+    var isApplyingChange = false
     /// Whether typing an opening bracket, quote or backtick also inserts its closer.
     public var autoPairsEnabled = true
     /// The straight characters whose pairs close themselves, while `autoPairsEnabled` is on
@@ -296,6 +301,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         refreshNoteLinkChips()
         breakUndoCoalescing()
         undoManager?.removeAllActions()
+        undoReach = 0
         setSelectedRange(NSRange(location: ownedStorage.length, length: 0))
         refreshTypingAttributes()
         if let container = textContainer { layoutManager?.ensureLayout(for: container) }
@@ -342,6 +348,10 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
                             range editedRange: NSRange, changeInLength delta: Int) {
         if editedMask.contains(.editedCharacters) { textDidChangeUnderCursors(editedRange: editedRange, delta: delta) }
         guard !isRestyling else { return }
+        if !isApplyingChange {
+            if undoReach >= NSMaxRange(editedRange) - delta { undoReach += delta }
+            undoReach = max(undoReach, NSMaxRange(editedRange))
+        }
         if let pending = pendingRestyle {
             pendingRestyle = delta == 0 ? NSUnionRange(pending, editedRange)
                                         : NSRange(location: 0, length: textStorage.length)
@@ -352,7 +362,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         }
     }
 
-    private func flushRestyle() {
+    func flushRestyle() {
         guard let pending = pendingRestyle else { return }
         pendingRestyle = nil
         let start = min(pending.location, ownedStorage.length)
