@@ -966,6 +966,11 @@ class NoteEditText(context: Context) : EditText(context) {
         lastTouchX = event.x; lastTouchY = event.y
         if (resize(event)) return true
         if (event.action == MotionEvent.ACTION_DOWN) downAt = event.eventTime
+        // A stuck heading's chevron folds it, leaving it where it is on screen.
+        stuckChevronAt(event.x, event.y)?.let { h ->
+            if (event.action == MotionEvent.ACTION_UP && event.eventTime - downAt < 400) toggleStuckFold(h)
+            return true
+        }
         // A tap on a chevron is the margin's alone: the text doesn't see it, so nothing gets selected.
         if (foldAt(event.x, event.y) != null) {
             if (event.action == MotionEvent.ACTION_UP && event.eventTime - downAt < 400) foldAt(event.x, event.y)?.let(::toggleFold)
@@ -993,16 +998,31 @@ class NoteEditText(context: Context) : EditText(context) {
             color = renderer.colors.muted; style = android.graphics.Paint.Style.STROKE; strokeWidth = density * 2
             strokeCap = android.graphics.Paint.Cap.ROUND; strokeJoin = android.graphics.Paint.Join.ROUND
         }
-        val d = density * 3.5f
-        val cx = totalPaddingLeft - density * 12
-        for (start in renderer.foldable) {
-            if (renderer.folded.any { start >= it.location && start < it.end }) continue
-            val line = l.getLineForOffset(start)
-            val cy = totalPaddingTop + l.getLineBaseline(line) - textSize * 0.35f
+        fun chevron(start: Int, dy: Float = 0f) {
+            val d = density * 3.5f
+            val cx = totalPaddingLeft - density * 12
+            val cy = totalPaddingTop + l.getLineBaseline(l.getLineForOffset(start)) - textSize * 0.35f + dy
             val path = android.graphics.Path()
             if (start in renderer.collapsed) { path.moveTo(cx - d / 2, cy - d); path.lineTo(cx + d / 2, cy); path.lineTo(cx - d / 2, cy + d) }
             else { path.moveTo(cx - d, cy - d / 2); path.lineTo(cx, cy + d / 2); path.lineTo(cx + d, cy - d / 2) }
             canvas.drawPath(path, paint)
+        }
+        for (start in renderer.foldable) {
+            if (renderer.folded.any { start >= it.location && start < it.end }) continue
+            chevron(start)
+        }
+        // Stuck headings, innermost first so one being pushed up slides under the ones above it: the note's color,
+        // then the text laid out again where the heading is drawn, then its chevron.
+        stuck = stickyHeadingsNow()
+        val paperPaint = android.graphics.Paint().apply { color = stickyBackground }
+        for (h in stuck.asReversed()) {
+            canvas.save()
+            canvas.clipRect(scrollX.toFloat(), h.top, (scrollX + width).toFloat(), h.top + h.height)
+            canvas.drawPaint(paperPaint)
+            chevron(h.start, h.offset)
+            canvas.translate(totalPaddingLeft.toFloat(), totalPaddingTop + h.offset)
+            l.draw(canvas)
+            canvas.restore()
         }
         // The resize handle of an image beside the caret.
         resizing?.let { (span, r) ->
@@ -1087,6 +1107,105 @@ class NoteEditText(context: Context) : EditText(context) {
             }
         }
         return resizing != null
+    }
+
+    // MARK: Sticky headings
+
+    /** Whether headings stick to the top as the note scrolls (Settings). */
+    var stickyHeadings = true
+        set(v) { field = v; invalidate() }
+    /** The note's color, drawn behind a stuck heading so the text scrolling under it doesn't show through. */
+    var stickyBackground = 0xFFFFFFFF.toInt()
+
+    /** A heading stuck to the top: where its lines start, where they're laid out and how tall they are, and where they're drawn instead (content coordinates). */
+    class Sticky(val start: Int, val natural: Float, val height: Float, val top: Float) { val offset get() = top - natural }
+
+    /** The headings stuck at the last draw. */
+    var stuck: List<Sticky> = emptyList()
+        private set
+
+    /**
+     * The headings stuck to the top, outermost first: each heading whose line has scrolled up under the ones above it,
+     * while some of its open section still shows. A heading whose section is ending is pushed up, with the ones inside it.
+     * shortcut: walks back from the top to the enclosing headings on every draw; cache the heading list if long notes scroll slowly.
+     */
+    fun stickyHeadingsNow(): List<Sticky> {
+        val e = text ?: return emptyList()
+        val l = layout ?: return emptyList()
+        if (!stickyHeadings || e.isEmpty()) return emptyList()
+        val s = e.toString()
+        val code = CodeParser.codeTest(s)
+        val folded = renderer.folded
+        fun shown(i: Int) = folded.none { i >= it.location && i < it.end }
+        fun level(p: Span) = if (p.length <= 0 || code(p.location)) 0 else HeadingParser.level(s, LineParser.parse(s, p))
+        val pad = totalPaddingTop.toFloat()
+        val top = scrollY.toFloat()
+        fun lineTop(i: Int) = l.getLineTop(l.getLineForOffset(i)) + pad
+        fun lineBottom(i: Int) = l.getLineBottom(l.getLineForOffset(i)) + pad
+        val first = paragraphRange(s, l.getLineStart(l.getLineForVertical(maxOf(0, scrollY - totalPaddingTop))))
+
+        // The headings the top line is inside, from the outermost.
+        val ancestors = ArrayList<Span>()
+        var min = HeadingParser.MAX_LEVEL + 1
+        var para = first
+        while (min > 1) {
+            val lv = if (shown(para.location)) level(para) else 0
+            if (lv in 1 until min) { ancestors.add(0, para); min = lv }
+            if (para.location == 0) break
+            para = paragraphRange(s, para.location - 1)
+        }
+
+        class Entry(val start: Int, val level: Int, val natural: Float, val height: Float, val bottom: Float)
+        var stack = listOf<Entry>()
+        fun height(entries: List<Entry>) = entries.sumOf { it.height.toDouble() }.toFloat()
+        /** Adds `p` to the stack if it's a heading under it; false once headings are below it. */
+        fun consider(p: Span): Boolean {
+            val lv = level(p)
+            if (lv == 0 || p.location !in renderer.foldable || p.location in renderer.collapsed) return true
+            val section = Folding.hidden(s, p.location) ?: return true
+            val kept = stack.filter { it.level < lv }
+            val natural = lineTop(p.location)
+            if (natural >= top + height(kept)) return false
+            var last = section.end - 1
+            folded.firstOrNull { last >= it.location && last < it.end }?.let { last = maxOf(0, it.location - 1) }
+            stack = kept + Entry(p.location, lv, natural, lineBottom(maxOf(p.location, p.end - 1)) - natural, lineBottom(last))
+            return true
+        }
+        ancestors.forEach { consider(it) }
+        // Headings just below the top that have scrolled up under the stack.
+        var next = first.end
+        while (next < s.length) {
+            val hidden = folded.firstOrNull { next >= it.location && next < it.end }
+            if (hidden != null) { next = hidden.end; continue }
+            val p = paragraphRange(s, next)
+            next = p.end
+            if (lineTop(p.location) >= top + height(stack) || !consider(p)) break
+        }
+
+        val result = ArrayList<Sticky>()
+        var limit = top
+        for (entry in stack) {
+            val y = minOf(limit, entry.bottom - entry.height)
+            limit = y + entry.height
+            if (y > entry.natural && limit > top) result += Sticky(entry.start, entry.natural, entry.height, y)
+        }
+        return result
+    }
+
+    /** The stuck heading whose chevron is under a point (view coordinates). */
+    private fun stuckChevronAt(x: Float, y: Float): Sticky? {
+        if (x > totalPaddingLeft + density * 8) return null
+        val at = y + scrollY
+        return stuck.firstOrNull { at >= it.top && at < it.top + it.height }
+    }
+
+    /** Folds or unfolds a stuck heading, scrolling so it stays where it is on screen. */
+    private fun toggleStuckFold(h: Sticky) {
+        val fromTop = h.top - scrollY
+        toggleFold(h.start)
+        val l = layout ?: return
+        scrollTo(0, maxOf(0, (l.getLineTop(l.getLineForOffset(h.start)) + totalPaddingTop - fromTop).toInt()))
+        invalidate()
     }
 
     /** The paragraph whose chevron is under a point in the left margin, if it can be collapsed. */

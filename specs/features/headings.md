@@ -8,6 +8,7 @@ Six levels of heading, written in the text as Markdown.
 - List items are never headings.
 - Copied whole, a heading keeps its marks, so it's still a heading when pasted, here or in a Markdown editor.
 - A heading's section can be [folded](folding.md): everything up to the next heading of the same or a higher level.
+- **Sticky headings.** As the note scrolls, a heading whose line reaches the top of the note sticks there for as long as any of its section (everything up to the next heading of the same or a higher level) still shows. Headings inside it stick below it, one under another, so three headings deep shows three headings at the top. When a section ends, its heading (with any stuck under it) is pushed up and out by the text after it. A heading whose section is [folded](folding.md) doesn't stick. A stuck heading is drawn on the note's color, so the text scrolling under it doesn't show through, and keeps its fold control: folding or unfolding it there scrolls the note so the heading stays where it is on screen. They can be turned off in [Settings](settings.md).
 - Headings can be linked to ([heading-links](heading-links.md)), listed by a [table of contents](table-of-contents.md), and ignored by [widgets](widgets.md) that choose to.
 
 ## Data
@@ -20,3 +21,4 @@ Plain text: a paragraph without a list marker whose text starts with one to six 
 - 2026-12-03 — Heading marks hidden, with the caret stepping over them. Return at a heading's start moves it down a line.
 - 2026-12-04 — Spec written, from the Mac app, in the specs reorganisation.
 - 2026-12-04 — Six levels instead of three (`cross-platform/headings/changes`).
+- 2026-12-04 — Sticky headings (`cross-platform/headings/changes-2`).

@@ -23,6 +23,7 @@ public final class Settings: ObservableObject {
             Key.disableSpellcheck: false,
             Key.smartChecklists: false,
             Key.codeLineNumbers: true,
+            Key.stickyHeadings: true,
         ])
     }
 
@@ -41,6 +42,7 @@ public final class Settings: ObservableObject {
         static let disableSpellcheck = "disableSpellcheck"
         static let smartChecklists = "smartChecklists"
         static let codeLineNumbers = "codeLineNumbers"
+        static let stickyHeadings = "stickyHeadings"
         static let autoPairsOff = "autoPairsOff"
         static let widgetAliases = "widgetAliases"
         static let stampFormat = "stampFormat"
@@ -283,6 +285,12 @@ public final class Settings: ObservableObject {
     public var codeLineNumbers: Bool {
         get { defaults.bool(forKey: Key.codeLineNumbers) }
         set { set(newValue, Key.codeLineNumbers) }
+    }
+
+    /// Headings stick to the top of a note as it scrolls, while their section shows.
+    public var stickyHeadings: Bool {
+        get { defaults.bool(forKey: Key.stickyHeadings) }
+        set { set(newValue, Key.stickyHeadings) }
     }
 
     /// Spelling is checked as you type. (Stored as its opposite, `disableSpellcheck`, which is

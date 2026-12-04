@@ -24,6 +24,8 @@ data class AppSettings(
     val defaultFontSize: Double = Note.DEFAULT_FONT_SIZE,
     val autoPairs: Boolean = true,
     val spellCheck: Boolean = true,
+    /** Headings stick to the top of a note as it scrolls, while their section shows. */
+    val stickyHeadings: Boolean = true,
     val stampFormat: StampFormat = StampFormat.ISO,
     /** Other names for each widget, as typed in Settings, by the name they stand for. */
     val widgetAliases: Map<String, String> = emptyMap(),
@@ -37,6 +39,7 @@ object Prefs {
     private val size = doublePreferencesKey("defaultFontSize")
     private val autoPairs = booleanPreferencesKey("autoPairs")
     private val spellCheck = booleanPreferencesKey("spellCheck")
+    private val stickyHeadings = booleanPreferencesKey("stickyHeadings")
     private val stampFormat = stringPreferencesKey("stampFormat")
     private val widgetAliases = stringPreferencesKey("widgetAliases")
 
@@ -52,6 +55,7 @@ object Prefs {
             defaultFontSize = p[size]?.takeIf { it > 0 } ?: d.defaultFontSize,
             autoPairs = p[autoPairs] ?: d.autoPairs,
             spellCheck = p[spellCheck] ?: d.spellCheck,
+            stickyHeadings = p[stickyHeadings] ?: d.stickyHeadings,
             stampFormat = p[stampFormat]?.let { runCatching { StampFormat.valueOf(it) }.getOrNull() } ?: d.stampFormat,
             widgetAliases = aliases(p[widgetAliases]),
         )
@@ -62,7 +66,7 @@ object Prefs {
             val d = AppSettings()
             val now = AppSettings(
                 p[color] ?: d.defaultColor, p[font] ?: d.defaultFont, p[size] ?: d.defaultFontSize,
-                p[autoPairs] ?: d.autoPairs, p[spellCheck] ?: d.spellCheck,
+                p[autoPairs] ?: d.autoPairs, p[spellCheck] ?: d.spellCheck, p[stickyHeadings] ?: d.stickyHeadings,
                 p[stampFormat]?.let { runCatching { StampFormat.valueOf(it) }.getOrNull() } ?: d.stampFormat,
                 aliases(p[widgetAliases]),
             )
@@ -72,6 +76,7 @@ object Prefs {
             p[size] = new.defaultFontSize
             p[autoPairs] = new.autoPairs
             p[spellCheck] = new.spellCheck
+            p[stickyHeadings] = new.stickyHeadings
             p[stampFormat] = new.stampFormat.name
             p[widgetAliases] = JsonObject(new.widgetAliases.filterValues { it.isNotBlank() }.mapValues { JsonPrimitive(it.value) }).toString()
         }

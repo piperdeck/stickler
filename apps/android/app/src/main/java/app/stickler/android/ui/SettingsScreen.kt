@@ -81,6 +81,10 @@ fun SettingsScreen(back: () -> Unit) {
                 ListItem(headlineContent = { Text("Check spelling") },
                     trailingContent = { Switch(s.spellCheck, { v -> update { it.copy(spellCheck = v) } }) })
             }
+            item {
+                ListItem(headlineContent = { Text("Sticky headings") }, supportingContent = { Text("As you scroll, the headings you're reading under stay at the top") },
+                    trailingContent = { Switch(s.stickyHeadings, { v -> update { it.copy(stickyHeadings = v) } }) })
+            }
             item { Header("Date stamps") }
             item { Text("How date stamps are written when a note is exported or shared.", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 16.dp)) }
             for (format in StampFormat.entries) item {

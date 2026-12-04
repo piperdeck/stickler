@@ -102,6 +102,12 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     /// While a plain click (or drag) in the text is being tracked.
     var isTrackingClick = false
     let chevronView = FoldChevronView()
+    /// The headings stuck to the top of the note as it scrolls.
+    let stickyHeadingView = StickyHeadingView()
+    /// Whether headings stick to the top as the note scrolls (Settings).
+    var stickyHeadingsEnabled = true {
+        didSet { if stickyHeadingsEnabled != oldValue { stickyHeadingView.refresh() } }
+    }
     /// Draws the bold or italic caret, which would be clipped to the text's margins if the
     /// text view drew it itself.
     let caretOverlay = CaretOverlayView()
@@ -239,9 +245,14 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         extraCaretsView.frame = bounds
         extraCaretsView.autoresizingMask = [.width, .height]
         addSubview(extraCaretsView)
+        stickyHeadingView.textView = self
+        stickyHeadingView.frame = bounds
+        stickyHeadingView.autoresizingMask = [.width, .height]
+        addSubview(stickyHeadingView)
         noteLayoutManager.onLayoutComplete = { [weak self] in
             guard let self else { return }
             self.setNeedsTablePositioning()
+            self.stickyHeadingView.refreshSoon()
             // Extra carets move with the text when it's laid out again (when the note is resized, say).
             if self.hasExtraCursors, !self.extraCursorRefreshScheduled {
                 self.extraCursorRefreshScheduled = true
@@ -259,11 +270,13 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     public override func setNeedsDisplay(_ invalidRect: NSRect) {
         super.setNeedsDisplay(invalidRect)
         chevronView.setNeedsDisplay(NSRect(x: bounds.minX, y: invalidRect.minY, width: bounds.width, height: invalidRect.height))
+        stickyHeadingView.redraw()
     }
 
     public override func setNeedsDisplay(_ rect: NSRect, avoidAdditionalLayout flag: Bool) {
         super.setNeedsDisplay(rect, avoidAdditionalLayout: flag)
         chevronView.setNeedsDisplay(NSRect(x: bounds.minX, y: rect.minY, width: bounds.width, height: rect.height))
+        stickyHeadingView.redraw()
     }
 
     public override var needsDisplay: Bool {
@@ -1623,6 +1636,13 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     public override func mouseDown(with event: NSEvent) {
         tagMakingPaused = false
         let point = convert(event.locationInWindow, from: nil)
+        if let sticky = stickyHeading(at: point) {
+            // A stuck heading covers the text under it: only its chevron does anything.
+            if event.modifierFlags.intersection([.shift, .command, .control]).isEmpty, stickyChevron(at: point) != nil {
+                toggleStickyFold(sticky, recursive: event.modifierFlags.contains(.option))
+            }
+            return
+        }
         if !event.modifierFlags.contains(.control), handleImageMouseDown(event, at: point) { return }
         if event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty, let item = doneItemDelete(at: point) {
             deleteDoneItem(at: item)
@@ -1799,7 +1819,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     func isOverClickable(_ point: NSPoint) -> Bool {
         (isEditable && (checkboxParagraph(at: point) != nil || widgetArrow(at: point) != nil || optionsChip(at: point) != nil
                         || stamp(at: point) != nil || numlistLabel(at: point) != nil))
-            || chip(at: point) != nil || chevronParagraph(at: point) != nil || doneHeader(at: point) != nil
+            || chip(at: point) != nil || chevronParagraph(at: point) != nil || stickyChevron(at: point) != nil
+            || doneHeader(at: point) != nil
             || doneItemDelete(at: point) != nil || ellipsis(at: point) != nil || tocHeading(at: point) != nil
     }
 
@@ -1842,7 +1863,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         let hoveredStamp = isEditable ? stamp(at: point) : nil
         setHoveredStamp(hoveredStamp?.attachment)
         setHoveredSum(widgetChip(at: point).flatMap { $0.block.kind == .sum ? $0 : nil })
-        setHoveredFold(foldableParagraph(at: point))
+        setHoveredFold(stickyHeading(at: point)?.paragraph ?? foldableParagraph(at: point))
         setHoveredDone(hoveredDoneSection(at: point))
         setHoveredDoneItem(isEditable ? doneItem(at: point)?.start : nil)
         let overCheckbox = isOverClickable(point)

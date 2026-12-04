@@ -592,7 +592,7 @@ extension NoteTextView {
         return paragraphs
     }
 
-    private func drawChevron(_ para: NSRange, in rect: NSRect) {
+    func drawChevron(_ para: NSRange, in rect: NSRect) {
         do {
             let collapsed = isCollapsed(para)
             let path = NSBezierPath()
@@ -620,6 +620,7 @@ extension NoteTextView {
             if let rect = threadGap(forParagraph: old) { setNeedsDisplay(rect.insetBy(dx: -2, dy: -2)) }
         }
         hoveredFold = para
+        stickyHeadingView.redraw()
     }
 }
 

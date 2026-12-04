@@ -6,6 +6,7 @@ Stickler for Android shares its version line with the other Stickler apps (see "
 
 ### Features
 - Headings go down to H6: type `#### ` to `###### `, or keep tapping Heading, which now cycles H1 to H6 and back to body.
+- Sticky headings: as you scroll, the headings you're reading under stay at the top of the note, one under another, with their fold chevron. Turn them off in Settings ▸ Editing.
 
 ## 0.5 - 2026-12-03
 

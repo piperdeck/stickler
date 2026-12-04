@@ -58,6 +58,9 @@
     "codeLineNumbers": {
       "type": "boolean"
     },
+    "stickyHeadings": {
+      "type": "boolean"
+    },
     "widgetAliases": {
       "type": "object",
       "propertyNames": {

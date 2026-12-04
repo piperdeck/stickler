@@ -9,3 +9,5 @@ The note format as the macOS app wrote it at 0.4 and after, written down: note f
 Schema fix, 2026-12-03: a widget of a kind the schema doesn't know is checked only for `location` and `kind`, since apps keep everything else in it as it is. Its `direction` and options were being checked as if it were a known kind, so `unknown-widget.json` failed.
 
 Six heading levels, 2026-12-04: `#### ` to `###### ` now make headings of levels 4–6 (before, only 1–3). No version change: the marks are plain text, so an older app keeps them and shows the line as text.
+
+Sticky headings, 2026-12-04: the synced settings gain `stickyHeadings` (`format/Settings.md`), on by default. Settings version 1 still: older apps keep the key and ignore it.

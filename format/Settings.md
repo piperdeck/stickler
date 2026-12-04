@@ -18,6 +18,7 @@ Every key is optional: a missing key has its default.
 | `spellChecking` | bool | `true` | Check spelling while typing | `disableSpellcheck`, the opposite way round |
 | `smartChecklists` | bool | `false` | Smart checklists, for notes that don't say (a note's own `smartChecklists` wins) | `smartChecklists` |
 | `codeLineNumbers` | bool | `true` | Number the lines of code blocks | `codeLineNumbers` |
+| `stickyHeadings` | bool | `true` | Headings stick to the top of a note as it scrolls | `stickyHeadings` |
 | `widgetAliases` | object | `{}` | Other names for widgets, by the name they stand for, as typed (see below) | `widgetAliases` |
 | `stampFormat` | string | `iso` | How `:now` and `:today` stamps are written as text (see below) | `stampFormat` |
 | `stampCustomDateTime` | string | `yyyy-MM-dd HH:mm` | A `:now` stamp's pattern, with `stampFormat` `custom` | `stampCustomDateTime` |
