@@ -34,6 +34,16 @@ import SticklerCore
     @Published public private(set) var status: Status = .offline
     @Published public private(set) var lastSynced: Date?
     @Published public private(set) var lastError: String?
+    /// Who else is in each note, from `/api/live`.
+    @Published public private(set) var peers: [UUID: [Peer]] = [:]
+    /// This person's profile, as the server last said it.
+    @Published public private(set) var profile: ServerAPI.Profile?
+    /// The account as `GET /api/me` last said: the profile, quota and storage used.
+    @Published public private(set) var me: ServerAPI.Me?
+    /// Profile photos fetched so far, by their path.
+    @Published public private(set) var photos: [String: Data] = [:]
+    private var fetchingPhotos: Set<String> = []
+    private var token: String?
 
     public private(set) var engine: SyncEngine?
     private var store: NoteStore?
@@ -135,6 +145,7 @@ import SticklerCore
     private func start(_ account: Account, token: String) {
         guard let store, let imagesDirectory else { return }
         self.account = account
+        self.token = token
         let api = ServerAPI(base: account.server, token: token)
         let transport = RepoTransport()
         let engine = SyncEngine(store: store, server: api, transport: transport,
@@ -152,7 +163,12 @@ import SticklerCore
         live.onConnected = { [weak self] up in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                if up { self.syncNow() } else {
+                if up {
+                    self.syncNow()
+                    Task { await self.refreshAccount() }
+                    for (note, ranges) in self.here { self.sendPresence(note, ranges) }
+                } else {
+                    self.peers = [:]
                     self.engine?.disconnected()
                     if case .failed = self.status {} else { self.status = .offline }
                 }
@@ -164,7 +180,30 @@ import SticklerCore
     }
 
     private func received(_ message: [String: Any]) {
-        guard message["type"] as? String == "notice" else { return }
+        switch message["type"] as? String {
+        case "hello":
+            profile = Self.decode(message["user"])
+            myDevice = (message["device"] as? [String: Any])?["id"] as? String
+            return
+        case "presence":
+            guard let note = (message["note"] as? String).flatMap(UUID.init(uuidString:)), here[note] != nil,
+                  let user: ServerAPI.Profile = Self.decode(message["user"]),
+                  let device = message["device"] as? [String: Any], let id = device["id"] as? String else { return }
+            let ranges = (message["ranges"] as? [[Int]] ?? []).compactMap { $0.count == 2 ? NSRange(location: $0[0], length: $0[1]) : nil }
+            let peer = Peer(device: id, deviceName: device["name"] as? String ?? "", user: user,
+                            isMine: user.username == account?.username, ranges: ranges)
+            var list = peers[note] ?? []
+            if let i = list.firstIndex(where: { $0.device == id }) { list[i] = peer } else { list.append(peer) }
+            peers[note] = list
+            return
+        case "left":
+            guard let note = (message["note"] as? String).flatMap(UUID.init(uuidString:)), let device = message["device"] as? String else { return }
+            peers[note]?.removeAll { $0.device == device }
+            if peers[note]?.isEmpty == true { peers[note] = nil }
+            return
+        case "notice": break
+        default: return
+        }
         switch message["kind"] as? String {
         case "signedOut":
             stopConnection()
@@ -201,11 +240,103 @@ import SticklerCore
         }
     }
 
+    private static func decode<T: Decodable>(_ json: Any?) -> T? {
+        guard let json, let data = try? JSONSerialization.data(withJSONObject: json) else { return nil }
+        return try? JSONDecoder().decode(T.self, from: data)
+    }
+
+    // MARK: Presence
+
+    /// Another device in a note: someone else's, or another of this person's own.
+    public struct Peer: Equatable, Sendable {
+        public let device: String
+        public let deviceName: String
+        public let user: ServerAPI.Profile
+        public let isMine: Bool
+        /// Its cursors and selections, as UTF-16 ranges of the note's saved text.
+        public let ranges: [NSRange]
+    }
+
+    /// The notes open here, with where this device's cursors are in each.
+    private var here: [UUID: [NSRange]] = [:]
+    private var myDevice: String?
+    private var presenceToSend: Set<UUID> = []
+
+    /// This device is in `note`, with its cursors and selections at `ranges` (UTF-16, in the saved text).
+    /// Sent at most every 50 ms.
+    public func present(in note: UUID, ranges: [NSRange]) {
+        here[note] = ranges
+        guard presenceToSend.insert(note).inserted else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.presenceToSend.remove(note) != nil, let ranges = self.here[note] else { return }
+                self.sendPresence(note, ranges)
+            }
+        }
+    }
+
+    /// This device closed `note`.
+    public func leave(_ note: UUID) {
+        guard here.removeValue(forKey: note) != nil else { return }
+        peers[note] = nil
+        if engine?.role(of: note) != nil { live?.send(["type": "leave", "note": note.uuidString]) }
+    }
+
+    private func sendPresence(_ note: UUID, _ ranges: [NSRange]) {
+        // A note the server doesn't have yet has nobody else in it.
+        guard engine?.role(of: note) != nil else { return }
+        live?.send(["type": "presence", "note": note.uuidString, "ranges": ranges.prefix(100).map { [$0.location, $0.length] }])
+    }
+
     private func stopConnection() {
+        peers = [:]
         live?.close()
         live = nil
         engine?.stop()
         if let transport { Task { await transport.disconnect() } }
+    }
+
+    // MARK: The account
+
+    /// The API, signed in as this device.
+    public var api: ServerAPI? {
+        guard let account, let token else { return nil }
+        return ServerAPI(base: account.server, token: token)
+    }
+
+    public func refreshAccount() async {
+        guard let api, let me = try? await api.me() else { return }
+        self.me = me
+        profile = ServerAPI.Profile(username: me.username, displayName: me.displayName, color: me.color, photo: me.photo)
+    }
+
+    /// Changes the profile (spec, "Connected"): only what's given; `photo` `.some(nil)` removes it.
+    public func updateProfile(displayName: String? = nil, color: String? = nil, photo: Data?? = nil) async throws {
+        guard let api else { return }
+        try await api.updateProfile(displayName: displayName, color: color, photo: photo)
+        await refreshAccount()
+    }
+
+    public func renameDevice(_ name: String) async throws {
+        guard let api, var account else { return }
+        try await api.renameDevice(name)
+        account.deviceName = name
+        self.account = account
+        if let data = try? JSONEncoder().encode(account) { UserDefaults.standard.set(data, forKey: Self.accountKey) }
+    }
+
+    public func devices() async throws -> [ServerAPI.Device] { try await api?.devices() ?? [] }
+    public func signOut(device id: String) async throws { try await api?.signOut(device: id) }
+    public func changePassword(current: String, new: String) async throws { try await api?.changePassword(current: current, new: new) }
+
+    /// A profile's photo, once fetched; asks for it the first time.
+    public func photo(of profile: ServerAPI.Profile) -> Data? {
+        guard let path = profile.photo else { return nil }
+        if let data = photos[path] { return data }
+        if let api, fetchingPhotos.insert(path).inserted {
+            Task { if let data = try? await api.data(at: path) { photos[path] = data } }
+        }
+        return nil
     }
 
     // MARK: Signing out
@@ -229,6 +360,9 @@ import SticklerCore
         UserDefaults.standard.removeObject(forKey: Self.accountKey)
         engine = nil
         transport = nil
+        token = nil
+        me = nil
+        profile = nil
         self.account = nil
         status = .offline
         lastSynced = nil

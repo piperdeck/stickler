@@ -150,12 +150,15 @@ private struct ConnectedSection: View {
     @ObservedObject var session: SyncSession
     let account: SyncSession.Account
     @State private var confirmingSignOut = false
+    @State private var showingDevices = false
+    @State private var changingPassword = false
 
     var body: some View {
+        ProfileSection(session: session)
         Section {
             LabeledContent("Server", value: "\(account.serverName) (\(account.server.host ?? account.server.absoluteString))")
             LabeledContent("Signed in as", value: account.username)
-            LabeledContent("This Mac", value: account.deviceName)
+            DeviceNameField(session: session, account: account)
             LabeledContent("Status") {
                 HStack(spacing: 6) {
                     Circle().fill(statusColor).frame(width: 8, height: 8)
@@ -170,7 +173,17 @@ private struct ConnectedSection: View {
                 }
             }
             if let error = session.lastError { Text(error).foregroundStyle(.secondary) }
+            if let me = session.me, let quota = me.quota, quota > 0 {
+                LabeledContent("Storage") {
+                    VStack(alignment: .trailing, spacing: 3) {
+                        ProgressView(value: Double(min(me.used, quota)), total: Double(quota)).frame(width: 160)
+                        Text("\(Self.bytes(me.used)) of \(Self.bytes(quota))").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
             HStack {
+                Button("Devices…") { showingDevices = true }
+                Button("Change Password…") { changingPassword = true }
                 Spacer()
                 Button("Sync Now") { session.syncNow() }
                 Button("Sign Out…") { confirmingSignOut = true }
@@ -182,6 +195,8 @@ private struct ConnectedSection: View {
                 .font(.callout).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .sheet(isPresented: $showingDevices) { DevicesSheet(session: session) }
+        .sheet(isPresented: $changingPassword) { ChangePasswordSheet(session: session) }
         .alert("Sign out of \(account.serverName)?", isPresented: $confirmingSignOut) {
             Button("Sign Out", role: .destructive) { session.signOut() }
             Button("Cancel", role: .cancel) {}
@@ -190,7 +205,10 @@ private struct ConnectedSection: View {
             Text("Your notes stay on this Mac."
                 + (shared > 0 ? " Notes shared with you (\(shared)) will be removed from this Mac." : ""))
         }
+        .task { await session.refreshAccount() }
     }
+
+    static func bytes(_ n: Int) -> String { ByteCountFormatter.string(fromByteCount: Int64(n), countStyle: .file) }
 
     private var statusText: String {
         switch session.status {
@@ -208,5 +226,206 @@ private struct ConnectedSection: View {
         case .offline: .gray
         case .failed: .red
         }
+    }
+}
+
+/// Display name, photo and color: what others see on your cursor and in a note's sync indicator.
+private struct ProfileSection: View {
+    @ObservedObject var session: SyncSession
+    @State private var name = ""
+    @State private var problem: String?
+
+    /// The colors to pick from: each reads on every note color, with white initials on it.
+    static let colors = ["#E5484D", "#F76B15", "#D6A000", "#30A46C", "#12A594", "#0090FF", "#6E56CF", "#D6409F"]
+
+    var body: some View {
+        Section("Profile") {
+            if let profile = session.profile {
+                HStack(spacing: 12) {
+                    PersonBadge(session: session, profile: profile, size: 44)
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Button("Choose Photo…", action: choosePhoto)
+                            if profile.photo != nil { Button("Remove Photo") { update { try await session.updateProfile(photo: .some(nil)) } } }
+                        }
+                        HStack(spacing: 6) {
+                            ForEach(Self.colors, id: \.self) { hex in
+                                Button { update { try await session.updateProfile(color: hex) } } label: {
+                                    Circle().fill(Color(hex: hex)).frame(width: 16, height: 16)
+                                        .overlay(Circle().stroke(Color.primary, lineWidth: profile.color.uppercased() == hex ? 2 : 0).padding(-2))
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Color \(hex)")
+                            }
+                        }
+                    }
+                }
+                TextField("Name", text: $name, prompt: Text(profile.username))
+                    .onSubmit { commitName() }
+                    .onAppear { name = profile.displayName }
+                    .onChange(of: profile.displayName) { name = profile.displayName }
+                if let problem { Text(problem).foregroundStyle(.red) }
+            } else {
+                Text("Your profile shows once Stickler has reached the server.").foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func commitName() {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != session.profile?.displayName else { return }
+        update { try await session.updateProfile(displayName: trimmed) }
+    }
+
+    private func update(_ work: @escaping @MainActor () async throws -> Void) {
+        problem = nil
+        Task { do { try await work() } catch { problem = error.localizedDescription } }
+    }
+
+    /// A photo goes up as a square JPEG, 256 points across, well under the server's 1 MB.
+    private func choosePhoto() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        guard panel.runModal() == .OK, let url = panel.url, let image = NSImage(contentsOf: url) else { return }
+        let side: CGFloat = 256
+        let source = image.size, crop = min(source.width, source.height)
+        guard crop > 0, let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(side), pixelsHigh: Int(side), bitsPerSample: 8,
+                                                   samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                                   bytesPerRow: 0, bitsPerPixel: 0) else { return }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        image.draw(in: NSRect(x: 0, y: 0, width: side, height: side),
+                   from: NSRect(x: (source.width - crop) / 2, y: (source.height - crop) / 2, width: crop, height: crop),
+                   operation: .copy, fraction: 1)
+        NSGraphicsContext.restoreGraphicsState()
+        guard let jpeg = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.85]) else { return }
+        update { try await session.updateProfile(photo: jpeg) }
+    }
+}
+
+/// This Mac's name, as others see it on its cursor and the admin in the device list.
+private struct DeviceNameField: View {
+    @ObservedObject var session: SyncSession
+    let account: SyncSession.Account
+    @State private var name = ""
+    @State private var problem: String?
+
+    var body: some View {
+        TextField("This Mac", text: $name)
+            .onAppear { name = account.deviceName }
+            .onSubmit {
+                let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty, trimmed != account.deviceName else { name = account.deviceName; return }
+                problem = nil
+                Task { do { try await session.renameDevice(trimmed) } catch { problem = error.localizedDescription } }
+            }
+        if let problem { Text(problem).foregroundStyle(.red) }
+    }
+}
+
+/// Devices…: this account's other devices, each of which can be signed out.
+private struct DevicesSheet: View {
+    @ObservedObject var session: SyncSession
+    @Environment(\.dismiss) private var dismiss
+    @State private var devices: [ServerAPI.Device] = []
+    @State private var problem: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Devices").font(.headline)
+            List(devices, id: \.id) { device in
+                HStack {
+                    Image(systemName: Self.symbol(device.platform)).frame(width: 20)
+                    VStack(alignment: .leading) {
+                        Text(device.name + (device.current == true ? " (this Mac)" : ""))
+                        Text(details(device)).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if device.current != true {
+                        Button("Sign Out") {
+                            Task {
+                                do { try await session.signOut(device: device.id); await load() } catch { problem = error.localizedDescription }
+                            }
+                        }
+                    }
+                }
+            }
+            .frame(minHeight: 180)
+            if let problem { Text(problem).foregroundStyle(.red) }
+            HStack { Spacer(); Button("Done") { dismiss() }.keyboardShortcut(.defaultAction) }
+        }
+        .padding()
+        .frame(width: 440)
+        .task { await load() }
+    }
+
+    private func load() async {
+        do { devices = try await session.devices() } catch { problem = error.localizedDescription }
+    }
+
+    private func details(_ device: ServerAPI.Device) -> String {
+        var parts = [device.platform]
+        if let version = device.appVersion { parts.append("Stickler \(version)") }
+        if device.current == true {
+            parts.append("online now")
+        } else if let seen = device.lastSeen.flatMap(Self.date) {
+            parts.append("last online \(seen.formatted(.relative(presentation: .named)))")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    static func date(_ text: String) -> Date? {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f.date(from: text) ?? ISO8601DateFormatter().date(from: text)
+    }
+
+    static func symbol(_ platform: String) -> String {
+        switch platform.lowercased() {
+        case "macos": "laptopcomputer"
+        case "android": "candybarphone"
+        default: "desktopcomputer"
+        }
+    }
+}
+
+/// Change Password…
+private struct ChangePasswordSheet: View {
+    @ObservedObject var session: SyncSession
+    @Environment(\.dismiss) private var dismiss
+    @State private var current = ""
+    @State private var new = ""
+    @State private var again = ""
+    @State private var working = false
+    @State private var problem: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Change Password").font(.headline)
+            Form {
+                SecureField("Current password", text: $current)
+                SecureField("New password", text: $new)
+                SecureField("New password again", text: $again)
+            }
+            if !new.isEmpty, new.count < 10 { Text("A password is at least 10 characters.").font(.caption).foregroundStyle(.secondary) }
+            if let problem { Text(problem).foregroundStyle(.red) }
+            HStack {
+                Spacer()
+                if working { ProgressView().controlSize(.small) }
+                Button("Cancel", role: .cancel) { dismiss() }
+                Button("Change Password") {
+                    working = true
+                    problem = nil
+                    Task {
+                        defer { working = false }
+                        do { try await session.changePassword(current: current, new: new); dismiss() } catch { problem = error.localizedDescription }
+                    }
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(current.isEmpty || new.count < 10 || new != again || working)
+            }
+        }
+        .padding()
+        .frame(width: 380)
     }
 }

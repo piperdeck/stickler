@@ -70,6 +70,11 @@ public final class ServerAPI: @unchecked Sendable {
         public let current: Bool?
     }
 
+    public struct Share: Codable, Equatable, Sendable {
+        public let user: Profile
+        public let role: String
+    }
+
     public struct Session: Codable, Sendable { public let token: String; public let device: Device; public let user: Me }
 
     public struct NoteEntry: Codable, Equatable, Sendable {
@@ -125,6 +130,35 @@ public final class ServerAPI: @unchecked Sendable {
     public func renameDevice(_ name: String) async throws { try await send("PATCH", "api/devices/current", ["name": name]) }
     public func signOut(device id: String) async throws { try await send("DELETE", "api/devices/\(id)") }
     public func changePassword(current: String, new: String) async throws { try await send("POST", "api/password", ["current": current, "new": new]) }
+    /// Changes the profile: only what's given. `photo` is PNG or JPEG data, or `.some(nil)` to remove it.
+    public func updateProfile(displayName: String? = nil, color: String? = nil, photo: Data?? = nil) async throws {
+        var body: [String: Any] = [:]
+        if let displayName { body["displayName"] = displayName }
+        if let color { body["color"] = color }
+        if let photo { body["photo"] = photo?.base64EncodedString() ?? NSNull() }
+        try await send("PATCH", "api/me", body)
+    }
+    public func users(matching query: String) async throws -> [Profile] {
+        let q = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? query
+        return try await request("GET", "api/users?query=\(q)")
+    }
+    public func shares(of id: UUID) async throws -> [Share] { try await request("GET", "api/notes/\(id.uuidString.lowercased())/shares") }
+    /// Shares a note, changes someone's role in it (`editor`, `viewer`), or makes them its owner (`owner`).
+    public func share(_ id: UUID, with username: String, role: String) async throws -> [Share] {
+        try await request("PUT", "api/notes/\(id.uuidString.lowercased())/shares", ["username": username, "role": role])
+    }
+    public func unshare(_ id: UUID, from username: String) async throws {
+        let name = username.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? username
+        try await send("DELETE", "api/notes/\(id.uuidString.lowercased())/shares/\(name)")
+    }
+    /// Something at a path the server gave (a profile's `photo`), under the server's address.
+    public func data(at path: String) async throws -> Data {
+        let root = URL(string: base.absoluteString.hasSuffix("/") ? base.absoluteString : base.absoluteString + "/")!
+        guard let url = URL(string: String(path.drop { $0 == "/" }), relativeTo: root) else { throw Failure(status: 0, code: "bad_path", message: "") }
+        var req = URLRequest(url: url)
+        if let token { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        return try await perform(req).0
+    }
     public func notes() async throws -> [NoteEntry] { try await request("GET", "api/notes") }
     public func register(_ id: UUID) async throws -> NoteEntry { try await request("POST", "api/notes", ["id": id.uuidString.lowercased()]) }
     public func delete(_ id: UUID) async throws { try await send("DELETE", "api/notes/\(id.uuidString.lowercased())") }
@@ -143,7 +177,13 @@ public final class ServerAPI: @unchecked Sendable {
     // MARK: Plumbing
 
     /// A URL under the server's address, which may have a path of its own (`https://host/stickler`).
-    public func url(_ path: String) -> URL { base.appendingPathComponent(path) }
+    public func url(_ path: String) -> URL {
+        let parts = path.split(separator: "?", maxSplits: 1)
+        let url = base.appendingPathComponent(String(parts[0]))
+        guard parts.count == 2, var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
+        components.percentEncodedQuery = String(parts[1])
+        return components.url ?? url
+    }
 
     private func urlRequest(_ method: String, _ path: String, _ body: [String: Any]? = nil) throws -> URLRequest {
         var req = URLRequest(url: url(path))
