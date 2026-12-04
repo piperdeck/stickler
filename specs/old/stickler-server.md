@@ -1,3 +1,5 @@
+> **Old spec (moved here 2026-12-04).** Superseded by [features/sync.md](../features/sync.md), [features/sharing.md](../features/sharing.md), [features/live-editing.md](../features/live-editing.md), [apps/server.md](../apps/server.md) and [initiatives/server-sync.md](../initiatives/server-sync.md).
+
 #spec #stickler
 
 Stickler Server is a self-hosted server that syncs Stickler between devices. It runs as a Docker container. It:

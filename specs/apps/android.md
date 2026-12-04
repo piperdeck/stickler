@@ -1,0 +1,234 @@
+# Stickler for Android
+
+A native Android app. On a phone, notes live in a grid and open full screen, rather than in windows. Notes **behave** exactly as the features describe (they hold the same things, compute the same answers, and round-trip byte for byte), but they **look** like native Android notes, built from Material 3, as if Stickler had been designed for Android first. Wherever the Mac follows a macOS convention, Android follows Android's.
+
+Code in `apps/android/`. Build steps and folders in `apps/android/README.md`; user-visible changes in `apps/android/CHANGELOG.md`. The work still to do is in [initiatives/android-app.md](../initiatives/android-app.md).
+
+## Ground rules
+
+1. **Never lose data.** Anything in a note the app doesn't understand or can't show (unknown keys, unknown widget kinds, image formats it can't decode, `frame`, `pinned`, `collapsedToBar`) is kept exactly and written back unchanged. This outranks everything else.
+2. **Meaning comes from the specs, look from Android.** What a note means and computes follows `specs/features/` and `format/`. Interaction and appearance (gestures, menus, layout, colors, type, how chips, checkboxes and tables are drawn) follow Material 3 and this spec. Never copy a Mac look just because the Mac has it.
+
+## Technology
+
+- **Kotlin** 2.4, AGP 9.5, Gradle 9.9 (wrapper committed), Kotlin DSL, version catalog `gradle/libs.versions.toml`. Gradle runs on Android Studio's JBR 21 (`scripts/build.sh` sets it).
+- minSdk 26; compileSdk and targetSdk 37 (current AndroidX needs it). Compose BOM 2026.09.00 (newer BOMs need compileSdk 37.1).
+- **Jetpack Compose with Material 3** for every screen except the note's text.
+- **The editor is a custom `EditText`** (`NoteEditText`), hosted with `AndroidView`: inline objects are spans on U+FFFC, which Compose's text field can't do with IME-correct editing. No WebView editor.
+- kotlinx.serialization (`JsonObject` at the edges, so unknown keys survive); coroutines and Flow; DataStore for settings; no Room (notes are files).
+- `automerge-java` 0.0.9 (with `androidnative`) for the sync mapping.
+- `applicationId` and namespace `app.stickler.android`.
+
+## Structure
+
+- `format/`: the model. `Note` keeps the note's `JsonObject` plus `Note.normalize` (the format's canonical rules); `AppleJson` writes JSON byte-identical to Apple's encoder; `Parsers.kt` ports the line, code, quote, heading, fold and tag parsers with the same names; `Markdown.kt` (export), `NoteHtml.kt` (rich copy), `Paste.kt`, `WidgetEngine.kt` (a line-by-line port), `Completions.kt` (the `:` list, `@` operations, variables), `TableModel.kt`, `Folding.kt`, `NoteDisplay.kt` (titles, previews, search).
+- `editor/`: `NoteEditText`, the data spans (`NoteContent`: `BoldMark`, `ItalicMark`, `StrikeMark`, `ObjectSpan` holding an object's JSON, `PlaceMark` for anchors, checklist items and folds), `Chips.kt` (drawing chips, images and tables), `Styler.kt` (display-only spans, derived from the text).
+- `sync/NoteSync.kt`: the note ↔ Automerge mapping (`format/SyncFormat.md`), with its own LCS text diff since `automerge-java` has no `updateText`. Not used by the app yet.
+- `ui/`: Compose screens: `HomeScreen`, `EditorScreen`, `ArchiveScreen`, `SettingsScreen`, `TableEditor`, `ImageSheet`, `StampSheet`, `WidgetOptions`, `Palette`, `Common`.
+- `Library.kt` (notes on disk, `<filesDir>/library/Notes`, as on the Mac), `Prefs.kt`, `LinkFetcher.kt`, `MainActivity.kt`.
+
+## Look
+
+- **Colors:** the stored names map to an Android palette of its own (`Palette.kt`): Material tonal note backgrounds with light and dark values, not the Mac's RGB. Highlights stay recognisably yellow, green, blue, pink and purple. *Not done: harmonizing with dynamic color.*
+- **Type:** the system sans, serif and monospace faces; the note's `fontSize` is the body size in sp (1 pt = 1 sp; sizes in points are dp at 1 pt = 1 dp). Headings use Material type roles (Headline Small, Title Large, Title Medium).
+- **Spacing:** 16 dp side margins, Material line heights.
+- Material checkboxes (48 dp targets), quote bars in the note's accent, code on a rounded `surfaceContainer` panel, chips as Material 3 chips with Material Symbols, tables as Material data tables (hairlines, tonal frozen header), `expand_more`/`chevron_right` fold icons, bottom sheets for long-press menus, edge-to-edge with predictive back.
+
+## Building and testing
+
+- `scripts/build.sh` builds, installs on the connected device or emulator, and relaunches. Piper's device is a Pixel 8 Pro.
+- `./gradlew :app:testDebugUnitTest`: every fixture loads, saves back byte for byte and exports the Mac's Markdown; the widget engine (ported from the Mac's checks); paste; completions; the sync mapping against `format/fixtures/sync` (`STICKLER_WRITE_SYNC_FIXTURES=1` rewrites Android's documents there).
+- Device tests (`EditorTest`, `SyncOnDeviceTest`): `connectedDebugAndroidTest` **uninstalls the app and its notes**. To keep the notes, run `installDebug`, `installDebugAndroidTest`, then `adb shell am instrument -w -r app.stickler.android.test/androidx.test.runner.AndroidJUnitRunner`. Drive the phone only when it's idle (`dumpsys power`). Test notes can be put in the library with `adb run-as`, then removed.
+- Version: `versionName` from the newest `android/v*` branch HEAD contains, `versionCode` the commit count.
+
+## Features
+
+### Notes ([features/notes.md](../features/notes.md))
+
+**Design.** The editor fills the screen in the note's color. Top app bar: ← (saves), the title (tap to set one), the highlighter, ⋮ (Color, Font, Text size…, Star, Copy link to this note, Export…, Smart checklists (disabled), Archive, Move to trash). A formatting toolbar above the keyboard. Saves 500 ms after the last change, and on leaving or going to the background.
+
+**Implementation.** `EditorScreen`, `Library`. A new note left blank is deleted on leaving.
+
+### Note states ([features/note-states.md](../features/note-states.md))
+
+**Design.** Archive and Trash are tabs of `ArchiveScreen`, with Restore and Delete permanently; Delete on a card moves it to the trash.
+
+**Implementation.** `Note.kt` (`archived()`, `trashed()`, `restored()`), 30-day purge in `Library`.
+
+### All Notes ([features/all-notes.md](../features/all-notes.md))
+
+**Design.** `HomeScreen`: a staggered grid of Material cards in their colors (title, start of text, first image), starred first under headings when there are any, each group newest first. FAB for a new note. Long-press selects for Star, Color, Archive, Delete; swipe to archive with an Undo snackbar. Search (with `#tag` terms; covers archived notes too) and a tag filter in a drawer. No list layout, sorting choices, date filter, tag sorting, renaming or colors yet. *Gap: a card shows only a title set by hand, not a first-line heading as the title.*
+
+**Implementation.** `HomeScreen`, `ArchiveScreen`, `NoteDisplay`.
+
+### Pinning ([features/pinning.md](../features/pinning.md))
+
+**Not built.** Design: pinning gives the note its own bubble and its own window (a separate task in Recents); pins are kept in DataStore, never in the file. Bubbles need a conversation-style notification: a long-lived dynamic shortcut per pinned note, a quiet "Pinned notes" channel allowing bubbles, `BubbleMetadata` opening a note activity with `allowEmbedded`, `resizeableActivity` and `documentLaunchMode="always"`, the notification suppressed. Re-post bubbles at app start and boot; update the shortcut's label as the title changes. Without bubbles (below Android 11, or turned off) the note still opens in its own window. Dismissing a pinned note's bubble unpins it. Ask for notification permission on first pin.
+
+### Collapsed notes ([features/collapsed-notes.md](../features/collapsed-notes.md))
+
+Doesn't apply: notes aren't windows. `collapsedToBar` and `frame` are kept untouched.
+
+### Settings ([features/settings.md](../features/settings.md))
+
+**Design.** `SettingsScreen`: New notes (color, font, text size), Editing (close brackets and quotes, check spelling), Date stamps, Widgets (aliases). No font families (system faces), appearance (follows the system), note size, indenting or code line numbers.
+
+**Implementation.** `Prefs.kt` on DataStore.
+
+### Editing ([features/editing.md](../features/editing.md))
+
+**Design.** Typed triggers as specified. Hardware keyboard: Ctrl for the Mac's ⌘ (Ctrl+Z / Ctrl+Shift+Z or Ctrl+Y, Ctrl+B, Ctrl+I, Ctrl+Shift+X, Ctrl+Shift+H, Ctrl+Alt+C, Ctrl+\\, Ctrl+K, Ctrl+Alt+0–3, Ctrl+Shift+7 bullets, Ctrl+Shift+L checklist, Ctrl+' quote, Ctrl+] / Ctrl+[ indent), Tab / Shift+Tab, Alt+↑/↓. No text style picker, drag and drop, or line breaks typed with Shift+Enter (U+2028 is read and kept).
+
+**Implementation.** `NoteEditText`, with its own undo stack over note snapshots (not `EditText`'s).
+
+### Formatting ([features/formatting.md](../features/formatting.md))
+
+**Design.** Toolbar Bold, Italic; strikethrough by shortcut. Clear formatting by Ctrl+\\.
+
+**Implementation.** `BoldMark`, `ItalicMark`, `StrikeMark` spans.
+
+### Highlights ([features/highlights.md](../features/highlights.md))
+
+**Design.** Toolbar Highlight; long-press it for the color.
+
+### Headings ([features/headings.md](../features/headings.md))
+
+**Design.** Toolbar Heading cycles H1, H2, H3, body.
+
+### Lists ([features/lists.md](../features/lists.md))
+
+**Design.** Toolbar Bullet. Return on an empty item removes the marker but keeps the tabs.
+
+### Checklists ([features/checklists.md](../features/checklists.md))
+
+**Design.** Toolbar Checklist; tap the Material checkbox.
+
+### Smart checklists ([features/smart-checklists.md](../features/smart-checklists.md))
+
+**Not built.** Done sections and copies from other devices are shown and kept (`Obj.Check` spans, folded Done sections), but checking doesn't move items. The ⋮ item is a disabled placeholder.
+
+### Numbered lists ([features/numbered-lists.md](../features/numbered-lists.md))
+
+**Design.** Typed labels and `:numlist` start one; numbers drawn by `Chips.kt`. Defaults per level from `NumlistFormat.levelDefaults`. *Not built: the sequence and style options, and the per-level setting.*
+
+### Quotes ([features/quotes.md](../features/quotes.md))
+
+**Design.** Toolbar Quote; a rounded leading bar.
+
+### Code ([features/code.md](../features/code.md))
+
+**Design.** Toolbar Code. *Not built: syntax coloring and line numbers.*
+
+### Indentation ([features/indentation.md](../features/indentation.md))
+
+**Design.** Toolbar Outdent and Indent; Tab; Alt+↑/↓ moves lines. *Not built: the Tab-types-a-tab setting.*
+
+### Folding ([features/folding.md](../features/folding.md))
+
+**Design.** Material chevrons in the margin, 48 dp targets. *Not built: the ⋯ caret stop; Collapse all and Expand all.*
+
+**Implementation.** `Folding.kt`; folds are `PlaceMark`s.
+
+### Auto-pairing ([features/auto-pairing.md](../features/auto-pairing.md))
+
+**Design.** One setting for all pairs (not per pair).
+
+### Several cursors ([features/multi-cursor.md](../features/multi-cursor.md))
+
+**Not built.**
+
+### Copy and paste ([features/copy-and-paste.md](../features/copy-and-paste.md))
+
+**Design.** Copying gives Markdown text and HTML. Pasting Markdown converts as specified. Share to Stickler: text, links and images from other apps make a new note. *Not built: Plain Copy and Plain Paste; Markdown in pasted table cells stays text.*
+
+**Implementation.** `Paste.kt`, `NoteHtml.kt`.
+
+### Tags ([features/tags.md](../features/tags.md))
+
+**Design.** Material chips; suggestions in a popup above the keyboard from the first `#`. *Not built: tag colors.*
+
+### Links ([features/links.md](../features/links.md))
+
+**Design.** Pasting a URL makes a chip with the favicon as its leading icon. Tap opens the browser; long-press edits. Toolbar Link.
+
+**Implementation.** `LinkFetcher` (title and icon, scaled as on the Mac, stored as PNG).
+
+### Links to notes and headings ([features/heading-links.md](../features/heading-links.md))
+
+**Design.** Copy link to this note in ⋮. Chips with `stickler://` addresses are kept and exported. *Not built: suggestions in the link editor, following a link to a heading, Copy Link to This Heading, dead-link display.*
+
+### Images ([features/images.md](../features/images.md))
+
+**Design.** Toolbar Image (photo picker), paste, camera, share-to-Stickler. Long-press (`ImageSheet`): Fill width, Alignment, Background, Crop, Remove crop, Share, Save to device, Delete. Drag the corner to set the width. *Gaps: animated images don't play; saving needs Android 10 or later.*
+
+**Implementation.** `ImageDecoder`; SVG through a small pinned library; TIFF and PDF shown as labelled placeholders.
+
+### Image cropping ([features/image-cropping.md](../features/image-cropping.md))
+
+**Design.** A full-screen crop editor with draggable edges and corners. *Gap: the image card preview ignores the crop.*
+
+### Date stamps ([features/date-stamps.md](../features/date-stamps.md))
+
+**Design.** Tap a stamp for Material date and time pickers, with Now and Today (`StampSheet`).
+
+### Tables ([features/tables.md](../features/tables.md))
+
+**Design.** Shown inline by a `ReplacementSpan` at the note's width. Tapping a cell opens the full-screen **table editor** (`TableEditor`), confirmed as fine for now: editable cells, the formatting toolbar, add, delete, move, freeze and size rows and columns, tab-separated paste. *Gaps: wide tables are clipped, not scrolled, in the note; frozen rows and columns are tinted but scroll with the rest.*
+
+**Implementation.** `TableModel.kt` keeps tables as raw JSON (no normalising yet), `Chips.kt` draws them.
+
+### Table cells ([features/table-cells.md](../features/table-cells.md))
+
+**Design.** Formatting, link chips, images and stamps in the table editor. *Gaps: cell formatting isn't drawn in the note view; `:paste` in cells isn't built.*
+
+### Widgets ([features/widgets.md](../features/widgets.md))
+
+**Design.** The toolbar's `:` and typed `:` open the list; widgets are Material chips; tap for options (`WidgetOptions`). Unknown widgets show as a grey chip.
+
+**Implementation.** `WidgetEngine.kt` and `Completions.kt`, checked against the Mac's widget tests ported as JVM tests.
+
+### Sum ([features/sum.md](../features/sum.md))
+
+As specified. *Gap: numbers aren't highlighted.*
+
+### Count ([features/count.md](../features/count.md))
+
+As specified.
+
+### Math ([features/math.md](../features/math.md))
+
+As specified, with `@` operations and variable completion.
+
+### Paste widget ([features/paste-widget.md](../features/paste-widget.md))
+
+Works only while its note is open in the foreground (Android doesn't let apps read the clipboard in the background), and says so. *Not built: in table cells.*
+
+### Table of contents ([features/table-of-contents.md](../features/table-of-contents.md))
+
+Shown as a "Contents" chip. *Not built: tapping a heading to go to it.*
+
+### Export ([features/export.md](../features/export.md))
+
+**Design.** Export… saves Markdown or plain text through the system's create-document picker; Share sends it as text; the archive exports several. *Not built: PDF and HTML.*
+
+### Sync ([features/sync.md](../features/sync.md))
+
+**Not built.** The mapping is done and tested (on a device too). Android can't hold a connection in the background: it catches up on opening, and with WorkManager at most every 15 minutes otherwise. `automerge-java` 0.0.9 can't give a change a commit message, which has to be fixed first. See [initiatives/server-sync.md](../initiatives/server-sync.md).
+
+### Sharing ([features/sharing.md](../features/sharing.md))
+
+**Not built**, with sync.
+
+### Live editing ([features/live-editing.md](../features/live-editing.md))
+
+**Not built**, with sync. Presence needs `/api/live`, since `org.automerge.repo` has no ephemeral messages API.
+
+## Later
+
+A home screen widget (Glance) showing one chosen note, read-only, tapping to open it. TalkBack labels for chips, widgets, checkboxes and cells; performance with 50,000-character notes and 30 images.
+
+## Changes
+
+- 2026-12-02 — Android spec written ([old/android-app.md](../old/android-app.md)): Material-native look, pins as bubbles and per platform, stars synced.
+- 2026-12-03 — 0.5: phases 1 and 2 (the grid, editor, archive, full editing). The sync mapping (`NoteSync.kt`), checked against the Mac's documents and on a device.
+- 2026-12-04 — This spec written in the specs reorganisation, from the old spec and the code.

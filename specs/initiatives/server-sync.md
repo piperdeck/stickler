@@ -1,0 +1,45 @@
+# Initiative: sync through Stickler Server
+
+**Goal:** every Stickler app syncs through [Stickler Server](../apps/server.md), with [sharing](../features/sharing.md) and [live editing](../features/live-editing.md), as [features/sync.md](../features/sync.md) describes.
+
+**Started:** 2026-12-03. The original plan, with its reasoning and the questions it answered, is [old/stickler-server.md](../old/stickler-server.md) ("Building it", and "Automerge support" for the libraries' catches).
+
+## Steps
+
+| # | Step | State |
+| --- | --- | --- |
+| 1 | Spike Automerge in Swift and Java (`spikes/automerge/`) | Done 2026-12-03 |
+| 2 | The note ↔ document mapping, `format/SyncFormat.md`, fixtures; Mac then Android | Done 2026-12-03 |
+| 3 | The server (`apps/server/`), protocol, TypeScript reader | Done 2026-12-03 |
+| 4 | Mac sync: connecting, syncing, live changes, the indicator, sharing, presence | Done 2026-12-03 (0.5) |
+| 4.5 | Mac sync, the rest (below) | In progress |
+| 5 | Android sync | Not started |
+| — | Version History | Not designed |
+
+## Step 4.5: Mac, the rest
+
+- [x] **Pausing a note** from the indicator (2026-12-04, `feature/sync-ui-toolbar`): `SyncEngine.pause`/`resume` with forked documents, `State.paused`.
+- [ ] **Finding servers** with Bonjour (`_stickler._tcp`). The server already advertises.
+- [ ] **Self-signed certificates.** Pin the root of the chain (or its public key), not the server's certificate: Caddy's local authority replaces the leaf about every 12 hours and its intermediate weekly. Catch: `automerge-repo-swift` 0.3.2 opens `/api/ws` on `URLSession.shared` (`WebSocketProvider.swift`), which can't trust a certificate, so it needs an upstream change, our fork, or a `NetworkProvider` of our own. Meanwhile a certificate trusted in the Keychain, or a real one, works.
+- [ ] **The "Alex shared “Groceries” with you" notification.**
+- [ ] **Synced settings** (`format/Settings.md`): read on connect and on a `settings` notice; send only changed keys.
+- [ ] **`:paste`'s `device` and `user` keys** ([paste-widget](../features/paste-widget.md)): a minor note format version, with `format/` updated in the same commit.
+
+## Step 5: Android
+
+1. First, `automerge-java` 0.0.9 can't give a change a commit message (`Transaction.commit()` takes none, down to its native layer), which `format/SyncFormat.md` ("Who made a change") requires. Add it upstream, as with Swift's `Cursor(bytes:)`, or build the JNI library ourselves (which could also turn on `utf16-indexing`).
+2. Then the engine, the API client, `org.automerge.repo` on `/api/ws`, `/api/live` (presence has its own socket because `org.automerge.repo` has no ephemeral messages), settings, the indicator, sharing, presence; WorkManager catch-up at most every 15 minutes in the background.
+3. Test the engine against an in-memory fake server that delays, drops and reorders messages and goes offline, as the Mac's `SyncEngineTests` do.
+
+## Things to know
+
+- The Mac's `automerge-swift` is our fork (`stickler/0.7.2-cursor-bytes`, 72d288c), pinned through a SwiftPM mirror, until automerge/automerge-swift#252 (`Cursor(bytes:)`) is released; then depend on the release and delete the mirror (`apps/macos/CLAUDE.md`).
+- Save into documents only through `NoteSync.save(…, by:)`: one change per save, saying who made it.
+- Offsets are code points in both Automerge bindings and UTF-16 in the format; each app's mapping converts in one place.
+- Use `WebSocketProvider(.default)`: `reconnectOnError: false` drops the connection after one message.
+- Each editor keeps its caret on the character before it while others' changes arrive.
+
+## Changes
+
+- 2026-12-03 — Steps 1–4 done; see [old/stickler-server.md](../old/stickler-server.md).
+- 2026-12-04 — Pausing a note done. Initiative written in the specs reorganisation, from the old server spec.

@@ -1,0 +1,20 @@
+# Editing
+
+The basics of typing in a note, shared by every other text feature.
+
+- **Paragraphs and line breaks.** Return starts a new paragraph (carrying on a list or quote: see [lists](lists.md)). A **line break** (Shift-Return on a keyboard) breaks the line without starting a new paragraph, so the text stays in the same bullet, checklist item, heading or quote. It's stored as U+2028.
+- **Typing triggers.** Markdown-style text typed at the start of a line turns into structure: `- ` or `* ` a bullet, `-[` or `- [` a checklist item, `# `/`## `/`### ` a heading, `> ` a quote, `1. ` and the like a numbered item, ```` ``` ```` and Return a code block, `---` (or `***`, `___`) and Return a rule, and `:` on an empty line the [widget](widgets.md) list. Each feature's spec has the details.
+- **Undo and redo** cover everything: text, formatting, objects, and the tidying some features do after an edit (which shares the edit's undo step). A run of typing is undone together.
+- **Text style:** each paragraph has one style, chosen from Body, Heading 1–3, Bullet, Numbered List, Checklist, Code Block and Quote. The current one is shown, and picking another changes the selected paragraphs.
+- **Spell checking** while typing, if turned on in [settings](settings.md), with the platform's corrections.
+- **Find** within a note, with the platform's find.
+- **Room past the end.** A note can always be scrolled a little past its last line, and typing near the bottom scrolls the caret into comfortable view, the same way moving the caret does.
+- **Delete a line and everything nested under it** in one step.
+- **Moving text and images by dragging,** where the platform drags: within a note or into another, moving or (with a modifier) copying, keeping formatting, links and image settings. Images land between paragraphs; text lands where the caret shows. Dragged into another app it's always a copy.
+- Typing stays quick in long notes: a keystroke's work mustn't grow with the length of the note.
+
+## Changes
+
+- Before 2026-11-19 — Typing triggers, undo, spell checking and find, from the start.
+- 2026-11-28 — Notes scroll 100 points past their last line, and typing near the bottom scrolls as moving the caret does. Deleting a line with everything nested under it.
+- 2026-12-04 — Line breaks within a paragraph (⇧⏎). The text style picker, naming the paragraph's style. Typing no longer slows down in long notes (see [long/2026-12-04-macos-editor-performance.md](../long/2026-12-04-macos-editor-performance.md)). Spec written, from the Mac app, in the specs reorganisation.

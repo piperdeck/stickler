@@ -1,0 +1,298 @@
+# Stickler for macOS
+
+The Mac app: notes as small floating windows, like Stickies, with All Notes as the home window. It has every feature in `specs/features/`. Until 2026-12-04 it was the reference for how features behave; now it's one implementation of the specs.
+
+Code in `apps/macos/`. User docs (the "Using it" table) in `apps/macos/README.md`; build steps for sessions in `apps/macos/CLAUDE.md`; user-visible changes in `apps/macos/CHANGELOG.md`.
+
+## Technology
+
+- Swift 6 toolchain in Swift 5 language mode, a Swift package (`Package.swift`), macOS 14 or later. Builds with the Command Line Tools; Xcode isn't needed (it's installed and active on Piper's Mac).
+- **AppKit and TextKit 1**: `NSTextView` with a custom `NSLayoutManager`. No SwiftUI except a few settings views.
+- Dependencies: `automerge-swift` (our fork, pinned through a SwiftPM mirror; see `apps/macos/CLAUDE.md`) and `automerge-repo-swift` 0.3.2, for sync only. highlight.js 11.9.0 (in `Resources/highlight`), run in JavaScriptCore, for code coloring.
+
+## Targets
+
+| Target | What's in it |
+| --- | --- |
+| `SticklerCore` | Foundation only, to share with a future iOS app: the model (`Note`, `NoteImage`, `NoteLink`, `NoteWidget`, `NoteStamp`, `NoteTable`, `NoteAnchor`, `ChecklistMark`, `NumberedList`, `TableObjects`, `UnknownKeys`), parsers (`LineParser`, `CodeParser`, `Tags`), `WidgetEngine`, `MathOperation`, and `NoteStore` (files on disk) |
+| `SticklerSync` | Stickler Server sync: `NoteSync` (the note ↔ Automerge mapping), `ServerAPI`, `SyncEngine`, `RepoTransport`, `LiveSocket`, `SyncSession` |
+| `SticklerKit` | Everything that draws or handles events: windows, the editor, tables, All Notes, settings, export |
+| `Stickler` | `main.swift`, which starts `SticklerApp` |
+| `SticklerChecks` | The checks: `swift run SticklerChecks [name]`, plus `snapshot`, `fixtures`, `sync-fixtures`, `typing-perf` and `server-sync` modes |
+
+Public access in `SticklerCore` was added by a compiler-error-driven script, so some members are public that needn't be.
+
+## Main types
+
+- **`SticklerApp`**: the app delegate and main menu.
+- **`NotesController`**: owns every note and its window controller; opening, closing, archiving, trashing, the hourly trash purge, editing closed notes (an offscreen `NoteTextView`, for renaming tags across notes).
+- **`NoteWindowController`**: one note's window: the auto-hiding title bar and its buttons, collapse to a strip, pinning, sizing, the ⋯ menu, export, title. `NoteWindowController+Sync` adds the sync indicator and presence.
+- **`NoteTextView`**: the editor, an `NSTextView` subclass, split across `NoteTextView+*.swift` files by feature (Paste, Images, Tables, Widgets, Tags, Stamps, Numlists, SmartChecklists, MultiCursor, Highlights, MathDeclarations, TextEdits, Changes, Animation).
+- **`NoteLayoutManager`**: custom drawing: hidden heading marks and folded text (null or zero-advance glyphs), quote bars, thread lines, chevrons, the ⋯ of folded lines, code backgrounds and line numbers, number highlights, math answers and terms.
+- **`NoteStyler`** (in `NoteStyle.swift`): derives every display attribute from the text after each edit.
+- **`NoteDocument`**: converts between a `Note` and the text storage (attachments, ranges), and writes Markdown.
+- **`TableView`**: a table, drawn and edited as its own view inside the note, split across `TableView+*.swift`.
+- **`AllNotesWindowController`**: All Notes.
+
+## How the editor works
+
+- **The text is the truth.** Structure is the plain text (`format/NoteFormat.md`, "Text"); every display attribute (fonts, indents, quote bars, code, tags, heading marks hidden) is derived from it by `NoteStyler` after each edit. Objects are `NSTextAttachment`s on U+FFFC; `BlockAttachment` is the protocol for line objects (images, widgets, tables).
+- **After an edit** (`flushRestyle`): restyle, then folds, numbered lists, anchors, widgets, tables, checklist display, and the smart-checklist tidy, in the same undo group.
+- **Text edits** (`NoteTextView+TextEdits.swift`): an edit inside one line's text that leaves the line's shape alone (indent, marker, heading marks, fence, empty or not) restyles only that line and skips the whole-note passes. Anything else is structural and recomputes everything. Done sections and headings are cached between edits.
+- **Derived values outside the text storage:** number highlights, math answers and terms live in `NoteLayoutManager`, drawn from the widget engine's results, so they don't edit the text and throw away layout. Room for an answer or a ⋯ is kerning, changed only where it changes.
+- Saves are debounced; `savedContent` reads the note once per save.
+
+## Storage
+
+`~/Library/Application Support/Stickler/Notes/<UUID>.json`, images in `Notes/Images/`, sync documents in `Notes/Sync/`. `STICKLER_NOTES_DIR` points the app elsewhere (for testing; never at Piper's library). Unknown keys are kept everywhere (`UnknownKeys`, `extras`). `NoteStore` writes atomically with Apple's `JSONEncoder` (`.prettyPrinted, .sortedKeys`), which defines the format's byte layout.
+
+## Building, checks and distribution
+
+- `scripts/build.sh install` builds, quits Stickler (waiting up to 10 s), installs to `/Applications` and is followed by `open /Applications/Stickler.app`. The version is the newest `macos/v*` (or old `v*`) branch HEAD contains, the build number the commit count. The app icon is `Resources/Stickler.icon`, rendered to `AppIcon.icns` by Icon Composer's `ictool` when it changes.
+- `swift run SticklerChecks` runs about 630 checks (editor behaviour through real `NoteTextView`s and windows, storage, export, the format fixtures, sync mapping, the sync engine against a fake server). `swift run SticklerChecks snapshot out/` renders windows to PNGs.
+- **`Update Stickler.command`** at the repo root, for beta testers: double-clicked, it installs the Command Line Tools if missing, clones or pulls the repo (`--ff-only --autostash`), runs `build.sh install` and reopens Stickler. `SMALL_SIZE=yes` deletes build files afterwards; `REPO_LOCATION` sets where it clones. Testers only get what's pushed to GitHub's `main`.
+
+## Performance
+
+Typing costs about 5.5 ms per keystroke in a 44,000-character note (release build), checked by `swift run -c release -Xswiftc -enable-testing SticklerChecks typing-perf` (an 8 ms budget, and no keystroke may edit more than 2,000 characters of text storage). Signposts (`Signposts.swift`, subsystem `app.stickler`) time every step after an edit in Instruments. Still to do: a cache of fold sections, and widgets that keep their value when an edit didn't touch their part of the note. Full story: [long/2026-12-04-macos-editor-performance.md](../long/2026-12-04-macos-editor-performance.md).
+
+## Features
+
+### Notes ([features/notes.md](../features/notes.md))
+
+**Design.** Each open note is a borderless window in its color. ⌘N makes one, sized from settings, cascaded, never bigger than its screen. The title bar appears when the pointer reaches the top edge (unless auto-hide is off): close button and collapse chevron on the left, then bold, italic, strikethrough, code, highlight, text style, font and color buttons, the archive box, a ⋯ menu (Set Title…, Copy Link to This Note, Smart Checklists, Share…, Export…, Show in Finder, Archive, Move to Trash), and the pin. As a note narrows, buttons move into the ⋯ menu so there's always bar to drag by. Formatting that's on at the caret keeps a faint badge of its button while the bar is hidden (on untitled notes, on small islands of the bar's color). Title: double-click the bar or ⌥⌘T. Text size: ⌘+ / ⌘− / ⌘0. ⌘S saves and says notes save themselves. ⌘\` / ⇧⌘\` cycle through windows in order of use, and closing a note goes back to the one used before.
+
+**Implementation.** `NoteWindowController` (bar, `NoteSizeWindow` for sizing by dragging), `NotesController`, `NoteStore`. Titles: `Note.explicitTitle` and `Note+Display.swift` (title from growing slices of the top 2,000 characters, not the whole note).
+
+### Note states ([features/note-states.md](../features/note-states.md))
+
+**Design.** ⌘W closes a note, keeping it active. Archive: the archive box, Note ▸ Archive or ⌃⌘A. Trash: ⋯ ▸ Move to Trash. Star: ⌃⌘S (Note ▸ Star), in a note or All Notes. Double-clicking a trashed note restores it into a window.
+
+**Implementation.** `Note.State` (windowed, active, archived, trashed) from `closed`, `archivedAt`, `trashedAt`. `NoteStore.purgeTrash` runs at launch and hourly. `NotesController.deletePermanently` cancels any pending autosave itself.
+
+### All Notes ([features/all-notes.md](../features/all-notes.md))
+
+**Design.** ⇧⌘A or clicking the Dock icon; opens at launch unless closed by hand before quitting. Sidebar: Active Notes, Archive, Trash, then Tags (↑↓ button sorts them; right-click to rename, delete or color), and a settings cog. Toolbar: list/grid, sort, the calendar menu (date filter), search (⌘F), the pencil (new note). Hovering a note shows its star and archive buttons; open notes show a window badge. Click selects (⌘/⇧-click for several); double-click, Return or ⌘O opens; ⌃⌘S stars; ⌃⌘A archives or unarchives; ⌘⌫ or Delete trashes (in the trash, deletes for good after asking). Right-click for these, Add Tag…, Color, Share… and Export (⌘E). Notes drag onto the sidebar. No preview pane.
+
+**Implementation.** `AllNotesWindowController` (2,200 lines), `AllNotesSection`. Grid pictures and image thumbnails are cached in `NSCache`. Tag colors in `TagColors`.
+
+### Pinning ([features/pinning.md](../features/pinning.md))
+
+**Design.** The pin at the right of the title bar, or ⌥⌘P (Note ▸ Pin on Top). A pinned note floats above other apps and keeps a faint pin in its corner while the bar is hidden. While Stickler is in use, its front window comes before pinned notes (sheets and popovers keep their window in front).
+
+**Implementation.** `WindowLevels.swift`; `pinned` in the note. Whether two Macs share `pinned` is open: today it's in no synced document, so they don't.
+
+### Collapsed notes ([features/collapsed-notes.md](../features/collapsed-notes.md))
+
+**Design.** The chevron beside the close button (down while open, right while collapsed), Note ▸ Collapse Note, or ⌃⌘C. The strip shows the title (its own, or the first line). ⌘\` to it opens it.
+
+**Implementation.** `NoteWindowController`: opening animates one edge at a time; dragging an open collapsed note shuts it once the pointer moves 3 points and the window then follows the pointer in its own loop (not `performDrag`, since the size changes mid-drag).
+
+### Settings ([features/settings.md](../features/settings.md))
+
+**Design.** Stickler ▸ Settings… (⌘,), a resizable window with sections that scroll when taller than it: **General** (auto-hide title bars, auto-pairing per pair, spell checking, smart checklists, code line numbers), **Indenting** (Tab indents, or Tab types a tab with ⌥⌘→/⌥⌘← to indent), **Appearance** (light/dark/system, font families for sans, serif, mono and code, new notes' font, text size, color and size, with Size by Dragging…), **Widgets** (aliases, numbered list looks, date stamp formats), **Export** (the stylesheet path, Choose…, Show in Finder), **Sync**.
+
+**Implementation.** `Settings` (user defaults; keys in `Settings.Keys`, and `format/Settings.md` names the synced ones), `SettingsWindow`, `NoteSizeWindow`, `SyncSettingsView`. Synced settings aren't sent to the server yet ([initiatives/server-sync.md](../initiatives/server-sync.md)).
+
+### Editing ([features/editing.md](../features/editing.md))
+
+**Design.** ⇧⏎ inserts U+2028. The title bar's text style button names the line's style (Body, H1–H3, Bullet, Numlist, Checklist, Code, Quote) and picks another. Undo: ⌘Z, or the undo arrow in the title bar. ⌥⌘⌫ deletes a line with everything nested under it. Find: ⌘F, with Use Selection for Find on ⌥⌘E (⌘E exports). Spelling is the system's, under Edit ▸ Spelling and Grammar. Dragging a selection moves it, ⌥ copies; images show a drop line between paragraphs. Notes scroll 100 points past their last line, and typing near the bottom scrolls as arrow keys do (centering the caret, eased over 0.18 s).
+
+**Implementation.** `NoteTextView`, `NoteTextView+TextEdits`, `DropTarget`, `NoteTextView+Animation`. Markdown text style changes go through the same paths as typed triggers.
+
+### Formatting ([features/formatting.md](../features/formatting.md))
+
+**Design.** ⌘B, ⌘I, ⇧⌘X, ⌘\\ (Clear Formatting); buttons in the title bar; Format menu; right-click ▸ Format at the top of the menu, each item ticked when it applies and showing its shortcut, with Clear Formatting just below. The caret is thicker for bold, leans for italic, and has a ~ for strikethrough (thicker when bold, level when italic).
+
+**Implementation.** Data attributes on the text storage; `typingAttributes(at:)` gives each caret its formatting. `CodeParser.outside` keeps formatting out of code.
+
+### Highlights ([features/highlights.md](../features/highlights.md))
+
+**Design.** ⇧⌘H or the highlighter in the title bar (right-click it for its color), Format ▸ Highlight Color (and Remove Highlight). Right-clicking inside a highlight recolors or removes all of it. The highlighter and its badge sit on the active color. Menu swatches are drawn into item titles, since some Macs hide images in menus.
+
+**Implementation.** `NoteTextView+Highlights`, `HighlightColor`, `HighlightChoice`, `MenuSwatches`, `NSAttributedString.highlightRun/uniformHighlightColor`.
+
+### Headings ([features/headings.md](../features/headings.md))
+
+**Design.** ⌥⌘1, ⌥⌘2, ⌥⌘3, ⌥⌘0 (body), or the text style button.
+
+**Implementation.** Marks get the display-only `.stHeadingMarks` attribute; `NoteLayoutManager` makes them control characters with zero advancement (not `.null`, which TextKit lays out at the end of the previous line fragment). The caret is clamped past them; Left, Backspace, forward delete and copy (`takingHeadingMarks`) handle them.
+
+### Lists ([features/lists.md](../features/lists.md))
+
+**Design.** Bullets drawn as •; thread lines join an item to its nested lines, with chevrons sitting on them.
+
+**Implementation.** `LineParser` and `NoteStyler`; Return handling in `NoteTextView`.
+
+### Checklists ([features/checklists.md](../features/checklists.md))
+
+**Design.** Circles for boxes. Click a circle, or ⇧⌘U (Mark as Checked); ⌥-click or ⌥⇧⌘U sets nested items the same way. The pointer stays a hand over a checkbox with ⌥ held.
+
+**Implementation.** `NoteTextView`, `NoteStyler`.
+
+### Smart checklists ([features/smart-checklists.md](../features/smart-checklists.md))
+
+**Design.** The Done header shows "Done (n)" with a chevron on the left and a ⋯ on the right, shown on hover. ✕ beside each checked item. ⋯ ▸ Smart Checklists: Use Global Setting, On or Off.
+
+**Implementation.** `SmartChecklists.swift` (groups, Done sections, tidy) and `NoteTextView+SmartChecklists`. The tidy runs in the edit's undo group: `NoteWindow.sendEvent` and `NSMenu.didSendActionNotification` call `flushChecklistTidy()` synchronously, since run-loop ordering alone left it a separate undo step with hardware keys. Copies draw their item's text rather than holding it. `pendingFoldReveal` keeps undo from opening collapsed Done sections.
+
+### Numbered lists ([features/numbered-lists.md](../features/numbered-lists.md))
+
+**Design.** ⇧⌘8 for the selected lines. Click a number for a popover with Sequence (Continue, Start Over) and Style, each choice drawn as it will look.
+
+**Implementation.** `NumberedList` (core: numbering and formats), `NumberedLists.swift`, `NoteTextView+Numlists`, `NumlistOptionsEditor`. Defaults per level from `NumlistFormat.levelDefaults` and the `numlistLevels` setting.
+
+### Quotes ([features/quotes.md](../features/quotes.md))
+
+**Design.** ⌘' (Format ▸ Quote) or the text style button.
+
+**Implementation.** `LineParser` (quote runs), `NoteStyler`, bars drawn by `NoteLayoutManager`.
+
+### Code ([features/code.md](../features/code.md))
+
+**Design.** ⌥⌘C (Format ▸ Code). Code blocks on a rounded panel, line numbers in a gutter.
+
+**Implementation.** `CodeParser` (fences, inline runs), `SyntaxHighlighter` (highlight.js in JavaScriptCore; not used by PDF or HTML export yet). Line numbers and tab stops in `NoteLayoutManager` and `NoteStyler`.
+
+### Indentation ([features/indentation.md](../features/indentation.md))
+
+**Design.** Tab / ⇧Tab, or with the Tab setting changed, ⌥⌘→ / ⌥⌘←. ⌥↑ / ⌥↓ move lines (Edit ▸ Move Line Up/Down).
+
+**Implementation.** `NoteTextView`; `NSString.paragraphs(in:)`.
+
+### Folding ([features/folding.md](../features/folding.md))
+
+**Design.** A chevron in the margin beside a foldable line (⌥-click for everything inside); the ⋯ is clickable.
+
+**Implementation.** `Folding.swift`, `FoldParser`. Folded text is `.null` glyphs at zero height; the ⋯ room is kerning on the line's last character (`stEllipsisRoom`). Fold sections are worked out from the whole note on every edit (not cached yet).
+
+### Auto-pairing ([features/auto-pairing.md](../features/auto-pairing.md))
+
+**Design.** Settings ▸ General ▸ "Automatically close quotation marks and brackets", with a checkbox per pair. Pairs curly with Edit ▸ Substitutions ▸ Smart Quotes on.
+
+**Implementation.** `AutoPair` rules shared by one cursor and many (`pairsAtCaret`, `surroundAtCursors`). Table cells never auto-pair.
+
+### Several cursors ([features/multi-cursor.md](../features/multi-cursor.md))
+
+**Design.** ⌘-click adds a cursor, ⌘-drag a selection, ⌘-double/triple-click a word/paragraph. Extra carets are drawn in the text's color and blink with the real one. Escape or a plain click goes back to one.
+
+**Implementation.** `NoteTextView+MultiCursor` (`TextCursor`, `allSelectedRanges`), `TableView+MultiCursor` (`cellCursorTargets()`). Choices: Code with mixed cursors leaves ones already in code alone; Code can't remove fences at several cursors; table cells don't surround.
+
+### Copy and paste ([features/copy-and-paste.md](../features/copy-and-paste.md))
+
+**Design.** Edit ▸ Plain Copy (⇧⌘C) and Plain Paste (⇧⌘V); Paste and Match Style as usual.
+
+**Implementation.** `NoteTextView+Paste` (Markdown in, Markdown, RTF and HTML out), `NoteHTML` for HTML. Quotes, numbered items, stamps and widget names parsed on paste.
+
+### Tags ([features/tags.md](../features/tags.md))
+
+**Design.** Suggestions in a list under the caret (↑/↓, Return or Tab, Escape). Click a tag in a note to color it.
+
+**Implementation.** `Tags` (core `TagParser`, `isTag`), `TagChip`, `TagColors` (stored under `TagColors` in user defaults), `NoteTextView+Tags`. Renaming and deleting across notes through `NotesController.editText`.
+
+### Links ([features/links.md](../features/links.md))
+
+**Design.** ⌘K inserts or edits; right-click a chip to edit its title, address or icon (Return keeps, Escape discards). Works in table cells.
+
+**Implementation.** `LinkChip` (drawing, fetching with `LinkPresentation`, icon kept as PNG while unchanged), `LinkChipEditor`. After a save, only notes with chips linking to the saved note redraw them.
+
+### Links to notes and headings ([features/heading-links.md](../features/heading-links.md))
+
+**Design.** The suggestion panel under the link editor's Link field. Right-click a heading ▸ Copy Link to This Heading; ⋯ ▸ Copy Link to This Note.
+
+**Implementation.** `HeadingLinks`, `LinkSuggestions` (`LinkSuggestionPanel`), `NoteAnchor`. `revealHeading(at:)` unfolds and scrolls.
+
+### Images ([features/images.md](../features/images.md))
+
+**Design.** Paste, or drag from the Finder, a browser or Photos. Drag an edge or corner to set the maximum width; double-click to fill the width. Click selects (Delete removes, ⌘C copies). Right-click: maximum width, fill width, crop, alignment, background, Copy Image, Save Image….
+
+**Implementation.** `NoteImage` (`ImageStore` with an `NSCache`), `NoteTextView+Images`, `NoteTextView+Animation` (`ImageAnimator`: GIF, APNG, WebP frames, cached). SVG and PDF draw through AppKit.
+
+### Image cropping ([features/image-cropping.md](../features/image-cropping.md))
+
+**Design.** Right-click ▸ Crop; Done or Return keeps, Escape cancels; ⇧ keeps the shape, ⌥ the center. ⌘-drag an edge crops in one go; ⌘-double-click or Remove Crop shows it all.
+
+**Implementation.** `ImageCrop` (core crop maths with CoreGraphics; crops already in the unit square load exactly). Unknown keys in a crop are kept (`cropExtras`).
+
+### Date stamps ([features/date-stamps.md](../features/date-stamps.md))
+
+**Design.** Click a stamp for a date picker (with time for `:now`), Now/Today, and a menu at its top to switch kinds; right-click to switch kinds, set it to now, or copy it as text.
+
+**Implementation.** `NoteStamp` (core), `DateStamp`, `StampFormat`, `NoteTextView+Stamps`.
+
+### Tables ([features/tables.md](../features/tables.md))
+
+**Design.** Tab, ⇧Tab, Return; ⌘ and an arrow to the next cell; ⌥Return and ⌥Tab add a row or column; ⌘Return leaves below, ⌘↑ from the top row above, Escape selects the table. ⌃⌥⌘-arrows move rows and columns; ⌃⌘-arrows size them by 10 points. Grab handles stick with frozen rows below the title bar while it shows. Delete empties cells; ⌘⌫ deletes rows, columns or the table.
+
+**Implementation.** `NoteTable` (core `TableContent` and its normalising), `NoteTable.swift` in Kit, `TableView` (2,400 lines) and `TableView+Formatting`, `+Images`, `+MultiCursor`, `+Widgets`; `NoteTextView+Tables` hosts them. Table positioning lays out the whole note, which is one thing blocking non-contiguous layout.
+
+### Table cells ([features/table-cells.md](../features/table-cells.md))
+
+**Design.** Formatting shortcuts as in the note; ⇧Return breaks a line; ⌘-drag an image's edge crops it.
+
+**Implementation.** `TableView+Formatting` (per-cell attributed text), `TableView+Images`, `TableLinks` (`CellObject<Value: CellPlaced>`; `CellLink` is a typealias), `TableObjects`, `TableView+Widgets`, `TablePaste`.
+
+### Widgets ([features/widgets.md](../features/widgets.md))
+
+**Design.** The `:` list is a completion menu under the caret (↑/↓ and Return, or click). Widgets are chips with an arrow (↕, ↑, ↓); clicking anywhere on one opens its options popover, which has a direction menu. `:hr` is a hairline rule. Unknown widgets: a plain chip "Unknown Widget: <name>", no arrow, no popover.
+
+**Implementation.** `NoteWidget` (core model, `Kind` including `.unknown`, `Direction` with `.both`, `.left`, `.right`), `NoteWidget.swift` in Kit (`WidgetCell` drawing), `NoteTextView+Widgets` (`refreshWidgets`), `WidgetEngine` (core), `Popovers` (`showInPopover`), `CompletionMenu`. Aliases cleaned up in `Settings`.
+
+### Sum ([features/sum.md](../features/sum.md))
+
+**Design.** A grey chip with the total; numbers highlighted in the accent color while the pointer is on it. Popover: Everything / End of line, direction, ignore checkboxes.
+
+**Implementation.** `WidgetEngine` (sums, `tableHighlights` keyed by `TableSpot`); highlights drawn by `NoteLayoutManager`.
+
+### Count ([features/count.md](../features/count.md))
+
+**Design.** Chip "Count  words  N". Popover: a mode pop-up, the mode's options, the ignore checkboxes; a regex field applying on Return or leaving it, with a link to MDN's cheat sheet.
+
+**Implementation.** `WidgetEngine.count` over `countedLines`; `CountOptions`.
+
+### Math ([features/math.md](../features/math.md))
+
+**Design.** Answers in the accent color; terms faintly outlined. `@` or ⌘. (Format ▸ Insert Math Operation…) for the operation list; with ⌘., typing narrows the list without typing into the note. Variable completion under the caret. Popover: Show fractions, Show as improper fraction, Ignore headings, direction. macOS's Math Results are turned off while the caret is in a math area.
+
+**Implementation.** `WidgetEngine` and `MathOperation` (core), `MathOperations` (the list), `NoteTextView+MathDeclarations` (`:=` boxes, `MathLine`).
+
+### Paste widget ([features/paste-widget.md](../features/paste-widget.md))
+
+**Design.** Popover: Insert Lines, Overwrite Lines (and in cells, Back and Forth with "Cells in a row" or Reset Position). A menu bar icon while any is watching.
+
+**Implementation.** `ClipboardWatch` (polls the pasteboard; retries images written late, as Chrome writes big PNGs after announcing them), `PasteMenuBar`, `TablePaste` (`pasteStep`, `overwriteStep`). The `device`/`user` keys for sync aren't built.
+
+### Table of contents ([features/table-of-contents.md](../features/table-of-contents.md))
+
+**Implementation.** `WidgetCell` draws a multi-row chip sized to the headings (`WidgetBlock.toc`, `tocCurrent`, filled in `refreshWidgets` from `HeadingLinks.headings`); the current heading's row gets a faint highlight. `:t` offers table first. Laid out again only when a heading's text or level changes.
+
+### Export ([features/export.md](../features/export.md))
+
+**Design.** ⌘E or ⋯ ▸ Export…: a save panel with a Format menu (Markdown, Plain Text, PDF, HTML, Other…) and, for PDF and HTML, Show Stylesheet. ⋯ ▸ Show in Finder shows the note's file.
+
+**Implementation.** `NoteDocument.markdown`, `NoteExport`, `NoteHTML` (semantic HTML), `ExportStyles` (the base and default stylesheets; `stylesheetOverride` for checks), `NotePDF` (a `WKWebView` print operation). WebKit ignores `@page { size }`, hence `--paper-size`; headings use a `::after` spacer since `break-after: avoid` is unreliable.
+
+### Sync ([features/sync.md](../features/sync.md))
+
+**Design.** Settings ▸ Sync: address, sign in or invite code, plain HTTP only to private addresses with a warning, the first-sync question (backup first, or Replace), profile (photo, name, color from eight that read on every note color), this Mac's name, state, storage, Devices…, Change Password…, Sync Now, Sign Out. The indicator: a faint icon at the bottom right of the front note (arrows in a circle, cloud with ✓, cloud with ✕, cloud with pause), a hand pointer over it; click pauses or resumes.
+
+**Implementation.** `SticklerSync`: `ServerAPI`, `SyncEngine` (documents in `Notes/Sync/`, one change per save via `NoteSync.save(…, by:)`, offline changes kept, catching up each connection, deletes queued offline, images up and down, `pause`/`resume` with forked documents), `RepoTransport` (`automerge-repo-swift` on `/api/ws`, `WebSocketProvider(.default)`), `LiveSocket` (`/api/live`), `SyncSession` (account, Keychain token, presence). Kit: `NoteTextView+Changes` (others' changes found by diffing the text and put in place; undo kept when the change is after everything your own edits reached, else cleared; both marked `shortcut:`), `NoteWindowController+Sync`, `SyncSettingsView`. An owner's note the server no longer lists is uploaded again unless trashed. Not built: Bonjour, self-signed certificates (`automerge-repo-swift` uses `URLSession.shared`, which can't trust one), synced settings, the shared-with-you notification, `:paste` device keys ([initiatives/server-sync.md](../initiatives/server-sync.md)).
+
+### Sharing ([features/sharing.md](../features/sharing.md))
+
+**Design.** Share… in the ⋯ menu and All Notes' right-click menu opens `SharePanel`. Viewers' notes are read-only in the editor and title.
+
+**Implementation.** `SharePanel`, `ServerAPI` shares; the engine never writes a viewer's note. A shared note takes your default color and size only while its personal document is empty.
+
+### Live editing ([features/live-editing.md](../features/live-editing.md))
+
+**Design.** Others' carets and selections in their colors with name flags; badges (`PersonBadge`) in the indicator; click lists who's there with Pause Syncing for This Note.
+
+**Implementation.** `RemoteCursors`, `NoteWindowController+Sync`; presence offsets are UTF-16 as saved. Saves go up every 100 ms while anyone else is in the note.
+
+## Changes
+
+- 2026-11-19 to 2026-11-28 — Versions 0.2.1 to 0.4: see `apps/macos/CHANGELOG.md`.
+- 2026-12-02 — Moved into `apps/macos/`; `SticklerCore` split out of `SticklerKit`; unknown keys and unknown widgets kept.
+- 2026-12-03 — 0.5: Stickler Server sync (`SticklerSync`), sharing and live editing.
+- 2026-12-04 — Typing fast in long notes (text edits fast path, derived state out of the text storage, `typing-perf`); see [long/2026-12-04-macos-editor-performance.md](../long/2026-12-04-macos-editor-performance.md). Indenting setting, ⇧⏎, pausing a note, Plain Copy and Paste, the title bar's text style and font pickers, code blocks as a text style, quote Return. This spec written in the specs reorganisation; the Mac is no longer the reference for features.

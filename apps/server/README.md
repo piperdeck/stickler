@@ -88,4 +88,4 @@ At `/admin`, for admins, signed in with their Stickler username and password. It
 
 ## Developing
 
-See [CLAUDE.md](CLAUDE.md). The protocol devices speak is in [format/SyncFormat.md](../../format/SyncFormat.md), under "Protocol", and the design is in [specs/Stickler Server.md](../../specs/Stickler%20Server.md).
+See [CLAUDE.md](CLAUDE.md). The protocol devices speak is in [format/SyncFormat.md](../../format/SyncFormat.md), under "Protocol", and the design is in [specs/apps/server.md](../../specs/apps/server.md).

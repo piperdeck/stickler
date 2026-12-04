@@ -28,7 +28,7 @@ A note file is UTF-8 JSON in exactly the form Apple's `JSONEncoder` writes with 
 - Numbers: whole numbers without a decimal point (`14`, not `14.0`); others in their shortest round-trip form (`80.5`, `0.25`).
 - Dates: ISO 8601 in UTC with no fractional seconds, `2026-11-22T16:49:16Z`.
 - No newline at the end of the file.
-- Lists in text order: `bold`, `italic`, `strikethrough` and `highlights` sorted by `location`, with no two ranges overlapping or touching (two touching highlights only when their colors differ), and every list of objects (`links` … `checklist`, `anchors`) and `collapsed` sorted by `location`. That's how a note comes back from sync, which doesn't keep order (see "How notes merge" in `specs/Stickler Server.md`). Apps read lists in any order.
+- Lists in text order: `bold`, `italic`, `strikethrough` and `highlights` sorted by `location`, with no two ranges overlapping or touching (two touching highlights only when their colors differ), and every list of objects (`links` … `checklist`, `anchors`) and `collapsed` sorted by `location`. That's how a note comes back from sync, which doesn't keep order (see `format/SyncFormat.md`). Apps read lists in any order.
 
 ## Note keys
 

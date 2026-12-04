@@ -1,3 +1,5 @@
+> **Old spec (moved here 2026-12-04).** On pause since 2026-12-03, in favour of Stickler Server ([features/sync.md](../features/sync.md)). Kept for its questions and answers, which the server spec referred to as "Sync Q1" to "Sync Q30".
+
 #spec #stickler
 
 Stickler can be configured to backup all its notes to a directory of choice, including to a cloud filesystem. The sync directory contains everything needed to have total parity between two devices. Stickler fetches updates from that server at a customizable frequency.

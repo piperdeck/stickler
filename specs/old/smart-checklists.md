@@ -1,3 +1,5 @@
+> **Old spec (moved here 2026-12-04).** Superseded by [features/smart-checklists.md](../features/smart-checklists.md).
+
 #stickler #spec
 # Smart Checklists
 

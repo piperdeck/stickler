@@ -1,3 +1,5 @@
+> **Old spec (moved here 2026-12-04).** Done (2026-12-02). Superseded by [project.md](../project.md).
+
 #spec #stickler
 
 The Stickler repo is currently a single macOS app: a Swift package at the root, with `Sources/`, `Resources/` and `scripts/`. This spec turns it into a monorepo that holds every Stickler app (macOS now, Android next, and later iOS, Windows and Linux), plus Stickler Server, and the things they share: the note format, the sync format, and the tests that prove each app and the server follow them.

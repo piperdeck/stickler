@@ -1,3 +1,5 @@
+> **Old spec (moved here 2026-12-04).** Superseded by [features/all-notes.md](../features/all-notes.md) and [features/note-states.md](../features/note-states.md).
+
 #stickler #spec
 # The All Notes Window
 - Stickler's new home window that shows all your notes

@@ -1,0 +1,16 @@
+# Live editing
+
+Several people (or one person on several devices) editing the same note at once, seeing each other.
+
+- While two or more have a note open, each sees the others' **cursors and selections** in each person's color, with their name in a small flag above the cursor that fades after a couple of seconds without movement. A person's other devices show too, labeled with the device's name.
+- The [sync indicator](sync.md) shows a dot and the badges of whoever else is in the note (photo, or initials on their color), one per person and one per other device of yours. Choosing it lists who's in the note and on which device, with a button to pause syncing the note.
+- Changes go up as you type, about every 100 ms, while anyone else is in the note.
+- **Undo** undoes only your own changes.
+- Nothing else about a note changes because it's being edited together: no per-paragraph authorship.
+- Widgets, numbered lists and tables of contents are worked out on each device from the shared text, so everyone sees the same answers. [Smart checklists](smart-checklists.md)' moves are ordinary edits and merge like any other.
+- Two people typing at the same spot don't interleave letter by letter: each keeps their caret after their own text.
+
+## Changes
+
+- 2026-12-03 — Live editing on the Mac: others' changes in place, cursors and selections with name flags, badges in the indicator. See [old/stickler-server.md](../old/stickler-server.md).
+- 2026-12-04 — Spec written in the specs reorganisation.

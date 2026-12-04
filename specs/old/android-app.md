@@ -1,3 +1,5 @@
+> **Old spec (moved here 2026-12-04).** Superseded by [apps/android.md](../apps/android.md) and [initiatives/android-app.md](../initiatives/android-app.md). Its sync section describes folder sync, which is on pause.
+
 #spec #stickler #android
 
 Stickler for Android is a native Android version of Stickler. It reads and writes the same note files as the Mac app, so the two can share a library through Stickler Sync. It isn't a port of the Mac's window-based design: on a phone, notes live in a grid and open full screen. The notes themselves (their text, formatting, widgets, tables, images, links, tags and stamps) must *behave* the same: they hold the same things, compute the same answers and survive a round trip between platforms byte for byte wherever neither side changed them. But they don't *look* like the Mac's notes. On Android a note should look like a native Android note, built from Material 3 parts, as if Stickler had been designed for Android first (see "Look"). Wherever the Mac follows a macOS design convention, Android follows the Android one instead, as long as the functionality stays the same.
