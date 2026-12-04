@@ -54,62 +54,85 @@ extension NoteWindowController {
     }
 }
 
-/// The indicator at a note's bottom right: a green dot and the badges of whoever else is in the note
-/// while online, "Last online …" while offline, or what went wrong. Clicking it lists who's in the note.
+/// The indicator at a note's bottom right, shown only in the window in front. Alone in the note, it's a
+/// faint icon for the connection that clicking pauses or resumes syncing the note; while others are in
+/// the note, it's their badges and a green dot, and clicking lists who's there.
 struct NoteSyncIndicator: View {
     @ObservedObject var session: SyncSession
     let note: UUID
     @State private var showingPeople = false
+    @State private var hovering = false
+    @Environment(\.controlActiveState) private var activeState
 
     var body: some View {
-        if session.account != nil {
+        if session.account != nil, activeState == .key {
             let peers = session.peers[note] ?? []
-            Button { showingPeople.toggle() } label: {
-                HStack(spacing: 3) {
-                    switch session.status {
-                    case .connected:
+            let paused = session.pausedNotes.contains(note)
+            if peers.isEmpty || paused {
+                Button { session.setPaused(!paused, note: note) } label: {
+                    icon(paused: paused)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .opacity(hovering ? 1 : 0.5)
+                        .padding(3)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .onHover { hovering = $0 }
+                .help(tooltip(paused: paused))
+                .accessibilityLabel(tooltip(paused: paused))
+            } else {
+                Button { showingPeople.toggle() } label: {
+                    HStack(spacing: 3) {
                         ForEach(peers, id: \.device) { PersonBadge(session: session, profile: $0.user, size: 14).help(Self.name($0)) }
                         Circle().fill(Color.green).frame(width: 6, height: 6).padding(.leading, 2)
-                    case .connecting:
-                        Circle().fill(Color.yellow).frame(width: 6, height: 6)
-                    case .offline:
-                        if let last = session.lastSynced {
-                            TimelineView(.periodic(from: .now, by: 30)) { _ in
-                                Text("Last online \(last.formatted(.relative(presentation: .named)))")
-                            }
-                        } else {
-                            Text("Offline")
-                        }
-                    case let .failed(message):
-                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).help(message)
                     }
+                    .padding(3)
+                    .contentShape(Rectangle())
                 }
-                .font(.system(size: 10))
-                .foregroundStyle(.secondary)
-                .padding(3)
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .popover(isPresented: $showingPeople, arrowEdge: .top) { people(peers).padding(12).frame(minWidth: 200) }
             }
-            .buttonStyle(.plain)
-            .popover(isPresented: $showingPeople, arrowEdge: .top) { people(peers).padding(12).frame(minWidth: 200) }
+        }
+    }
+
+    @ViewBuilder private func icon(paused: Bool) -> some View {
+        if paused {
+            // There's no paused cloud symbol: a pause mark sits in the cloud, as the checkmark does in checkmark.icloud.
+            Image(systemName: "icloud").overlay(Image(systemName: "pause.fill").font(.system(size: 5, weight: .bold)).offset(y: 1))
+        } else {
+            switch session.status {
+            case .connecting: Image(systemName: "arrow.triangle.2.circlepath")
+            case .connected: Image(systemName: "checkmark.icloud")
+            case .offline, .failed: Image(systemName: "xmark.icloud")
+            }
+        }
+    }
+
+    private func tooltip(paused: Bool) -> String {
+        if paused { return "Syncing paused for this note" }
+        switch session.status {
+        case .connecting: return "Syncing"
+        case .connected: return "Connected"
+        case .offline: return "Disconnected"
+        case let .failed(message): return "Disconnected: \(message)"
         }
     }
 
     @ViewBuilder private func people(_ peers: [SyncSession.Peer]) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            switch session.status {
-            case let .failed(message): Text(message)
-            case .offline: Text("Offline. Changes are saved on this Mac and go up when it’s back online.")
-            default:
-                if peers.isEmpty { Text("Nobody else is in this note.").foregroundStyle(.secondary) }
-                ForEach(peers, id: \.device) { peer in
-                    HStack(spacing: 8) {
-                        PersonBadge(session: session, profile: peer.user, size: 22)
-                        VStack(alignment: .leading, spacing: 0) {
-                            Text(peer.isMine ? "You" : peer.user.displayName)
-                            Text(peer.deviceName).font(.caption).foregroundStyle(.secondary)
-                        }
+            ForEach(peers, id: \.device) { peer in
+                HStack(spacing: 8) {
+                    PersonBadge(session: session, profile: peer.user, size: 22)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(peer.isMine ? "You" : peer.user.displayName)
+                        Text(peer.deviceName).font(.caption).foregroundStyle(.secondary)
                     }
                 }
+            }
+            Button("Pause Syncing for This Note") {
+                showingPeople = false
+                session.setPaused(true, note: note)
             }
         }
         .fixedSize(horizontal: false, vertical: true)

@@ -54,7 +54,7 @@ private struct ConnectSection: View {
         } header: {
             Text("Stickler Server")
         } footer: {
-            Text("Keep your notes on your own Stickler Server, in sync on every device, and share them with others who use it.")
+            Text("Back up, sync, and share your notes")
                 .font(.callout).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
@@ -191,7 +191,7 @@ private struct ConnectedSection: View {
         } header: {
             Text("Stickler Server")
         } footer: {
-            Text("Notes on this server can be read by whoever runs it.")
+            Text("Stickler does not have at-rest encryption. All notes can be read by the server admin. Do not use Stickler to store sensitive information.")
                 .font(.callout).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }

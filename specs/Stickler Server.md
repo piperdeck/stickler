@@ -40,7 +40,7 @@ While connected, Settings ▸ Sync shows:
 - the server's name and address,
 - **your profile**: display name, photo and color, each changeable here. The photo and color are what other people see on your cursor and in a note's sync indicator. With no photo, your initials on your color are used.
 - **this device's name**, editable. It's what you see on your other devices' cursors and on `:paste` widgets, and what the admin sees in the device list. It defaults to the system's device name.
-- the notice "Notes on this server can be read by whoever runs it." (see "Keeping notes safe"),
+- the notice "Stickler does not have at-rest encryption. All notes can be read by the server admin. Do not use Stickler to store sensitive information." (see "Keeping notes safe"),
 - the connection state: **Connected**, **Connecting…**, **Offline · changes saved here**, or an error (signed out, account locked, server too old or too new, storage full),
 - "Last synced: 2 minutes ago", and the last error when there is one,
 - **storage used**, when the account has a quota: a progress bar with "1.2 GB of 5 GB",
@@ -249,7 +249,7 @@ Every request but `/api/info`, sign-in and accepting an invite carries the devic
 
 ## Keeping notes safe
 
-- Notes on the server are **not end-to-end encrypted**. The server is self-hosted, so whoever runs it is trusted, and connections are encrypted (see "Encrypted and unencrypted connections"). Settings ▸ Sync says so plainly: "Notes on this server can be read by whoever runs it." For encryption at rest, use the host's disk encryption.
+- Notes on the server are **not end-to-end encrypted**. The server is self-hosted, so whoever runs it is trusted, and connections are encrypted (see "Encrypted and unencrypted connections"). Settings ▸ Sync says so plainly: "Stickler does not have at-rest encryption. All notes can be read by the server admin. Do not use Stickler to store sensitive information." For encryption at rest, use the host's disk encryption.
 - The server keeps every note's full history (Automerge keeps it anyway). A note's ⋯ menu has **Version History…** (Sync Q30), listing versions by time and person, with **Restore**, which is itself a new change, so restoring can be undone.
 - **Backups:** back up the `/data` volume. The container also has `stickler-server backup <file>`, which writes a consistent snapshot while the server runs, and `stickler-server export <user> <folder>`, which writes a user's notes as ordinary note files and images, readable by any Stickler without the server.
 
