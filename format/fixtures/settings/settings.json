@@ -32,6 +32,7 @@
   "stampCustomDate" : "d MMM yyyy",
   "stampCustomDateTime" : "d MMM yyyy HH:mm",
   "stampFormat" : "custom",
+  "stickyHeadings" : false,
   "tagColors" : {
     "food-2026" : "green",
     "shopping" : "orange"

@@ -33,6 +33,7 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 - ⇧⏎ breaks a line without starting a new paragraph, so the text stays in the same bullet, checklist item or heading.
 - Edit ▸ Plain Copy (⇧⌘C) copies the selection as plain text, and Edit ▸ Plain Paste (⇧⌘V) pastes the clipboard's plain text exactly as it is.
 - Headings go down to H6: type `#### ` to `###### `, or use Format ▸ H4–H6 (⌥⌘4 to ⌥⌘6) or the text style button. They export to HTML and PDF as `<h4>`–`<h6>`.
+- Sticky headings: as you scroll, the headings you're reading under stay at the top of the note, one under another, with their fold chevron. Turn them off in Settings ▸ General.
 
 ## 0.5 - 2026-12-03
 

@@ -15,6 +15,7 @@ Settings change how Stickler behaves everywhere. Changes apply to open notes str
 | **Spell checking** | On | Yes |
 | **[Smart checklists](smart-checklists.md)** (a note can override it) | Off | Yes |
 | **[Code](code.md) line numbers** | On | Yes |
+| **[Sticky headings](headings.md)** | On | Yes |
 | **[Indenting](indentation.md)**: whether Tab indents or types a tab character | Tab indents | No |
 | **[Widget](widgets.md) aliases** | None | Yes |
 | **[Numbered list](numbered-lists.md) looks** for the first three levels | Numbers, letters, roman numerals | Yes |
@@ -36,3 +37,4 @@ The synced settings, their keys and how devices read and write them are in `form
 - 2026-11-28 — Appearance (light, dark, system), with fonts and new notes beside it; date stamp formats; numbered list looks; code line numbers; the export stylesheet; each pair can close itself or not.
 - 2026-12-03 — Which settings sync, written down in `format/Settings.md`.
 - 2026-12-04 — Indenting: Tab can type a tab character. Spec written, from the Mac app, in the specs reorganisation.
+- 2026-12-04 — Sticky headings can be turned off.

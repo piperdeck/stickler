@@ -90,7 +90,7 @@ Typing costs about 5.5 ms per keystroke in a 44,000-character note (release buil
 
 ### Settings ([features/settings.md](../features/settings.md))
 
-**Design.** Stickler ▸ Settings… (⌘,), a resizable window with sections that scroll when taller than it: **General** (auto-hide title bars, auto-pairing per pair, spell checking, smart checklists, code line numbers), **Indenting** (Tab indents, or Tab types a tab with ⌥⌘→/⌥⌘← to indent), **Appearance** (light/dark/system, font families for sans, serif, mono and code, new notes' font, text size, color and size, with Size by Dragging…), **Widgets** (aliases, numbered list looks, date stamp formats), **Export** (the stylesheet path, Choose…, Show in Finder), **Sync**.
+**Design.** Stickler ▸ Settings… (⌘,), a resizable window with sections that scroll when taller than it: **General** (auto-hide title bars, auto-pairing per pair, spell checking, smart checklists, code line numbers, sticky headings), all under Behavior, **Indenting** (Tab indents, or Tab types a tab with ⌥⌘→/⌥⌘← to indent), **Appearance** (light/dark/system, font families for sans, serif, mono and code, new notes' font, text size, color and size, with Size by Dragging…), **Widgets** (aliases, numbered list looks, date stamp formats), **Export** (the stylesheet path, Choose…, Show in Finder), **Sync**.
 
 **Implementation.** `Settings` (user defaults; keys in `Settings.Keys`, and `format/Settings.md` names the synced ones), `SettingsWindow`, `NoteSizeWindow`, `SyncSettingsView`. Synced settings aren't sent to the server yet ([initiatives/server-sync.md](../initiatives/server-sync.md)).
 
@@ -117,6 +117,8 @@ Typing costs about 5.5 ms per keystroke in a 44,000-character note (release buil
 **Design.** Format ▸ H1–H6 (⌥⌘1 to ⌥⌘6), Body (⌥⌘0), or the text style button. Sizes are 1.5×, 1.25× and 1.1× the body for H1–H3, then body size, 0.9× and 0.85× for H4–H6, all bold; export styles `<h4>`–`<h6>` to match.
 
 **Implementation.** `HeadingParser.maxLevel` (6) sets how many levels there are; `NoteStyle.headingScale` and `headingSpacing` size them. Marks get the display-only `.stHeadingMarks` attribute; `NoteLayoutManager` makes them control characters with zero advancement (not `.null`, which TextKit lays out at the end of the previous line fragment). The caret is clamped past them; Left, Backspace, forward delete and copy (`takingHeadingMarks`) handle them.
+
+**Sticky headings.** `StickyHeadings.swift`: `NoteTextView.stickyHeadings()` works out the stack from the top of `visibleRect` (the window's top edge, so a title bar coming down covers it): it walks back from the top line to the headings enclosing it, then forward through headings that have scrolled up under the stack, and pushes each up by the bottom of the last line showing in its section (`FoldParser.hiddenRange`). A heading's height is its line fragments less the paragraph spacing above and below. `StickyHeadingView`, the text view's topmost subview, redraws them on scroll (the clip view's bounds notification) and after layout (`refreshSoon`), on the window's background color, by calling the layout manager's `drawBackground`/`drawGlyphs` for the heading's glyphs, shifted, and draws its chevron when it shows (on hover, as elsewhere). It ignores clicks; `mouseDown` swallows any click on a stuck heading, except on its chevron, which folds it with `toggleStickyFold` (scrolling to keep it in place). `stickyHeadingsEnabled` follows `Settings.stickyHeadings`. Checks: `StickyHeadingTests`.
 
 ### Lists ([features/lists.md](../features/lists.md))
 
@@ -297,3 +299,4 @@ Typing costs about 5.5 ms per keystroke in a 44,000-character note (release buil
 - 2026-12-03 — 0.5: Stickler Server sync (`SticklerSync`), sharing and live editing.
 - 2026-12-04 — Typing fast in long notes (text edits fast path, derived state out of the text storage, `typing-perf`); see [long/2026-12-04-macos-editor-performance.md](../long/2026-12-04-macos-editor-performance.md). Indenting setting, ⇧⏎, pausing a note, Plain Copy and Paste, the title bar's text style and font pickers, code blocks as a text style, quote Return. This spec written in the specs reorganisation; the Mac is no longer the reference for features.
 - 2026-12-04 — Headings H4–H6 (⌥⌘4 to ⌥⌘6), on `cross-platform/headings/changes`.
+- 2026-12-04 — Sticky headings, with their setting under Settings ▸ General ▸ Behavior. Clicking a stuck heading's text does nothing (its chevron works).

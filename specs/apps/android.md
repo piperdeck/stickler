@@ -71,7 +71,7 @@ Doesn't apply: notes aren't windows. `collapsedToBar` and `frame` are kept untou
 
 ### Settings ([features/settings.md](../features/settings.md))
 
-**Design.** `SettingsScreen`: New notes (color, font, text size), Editing (close brackets and quotes, check spelling), Date stamps, Widgets (aliases). No font families (system faces), appearance (follows the system), note size, indenting or code line numbers.
+**Design.** `SettingsScreen`: New notes (color, font, text size), Editing (close brackets and quotes, check spelling, sticky headings), Date stamps, Widgets (aliases). No font families (system faces), appearance (follows the system), note size, indenting or code line numbers.
 
 **Implementation.** `Prefs.kt` on DataStore.
 
@@ -93,7 +93,9 @@ Doesn't apply: notes aren't windows. `collapsedToBar` and `frame` are kept untou
 
 ### Headings ([features/headings.md](../features/headings.md))
 
-**Design.** Toolbar Heading cycles H1 to H6, then body (`HeadingParser.MAX_LEVEL`).
+**Design.** Toolbar Heading cycles H1 to H6, then body (`HeadingParser.MAX_LEVEL`). Sticky headings are drawn on the note's paper color with their Material chevron. A tap on a stuck heading's chevron folds it in place; anywhere else on it, touches go to the text beneath, so a drag from the top still scrolls.
+
+**Implementation.** Sticky headings: `NoteEditText.stickyHeadingsNow()` (the same stack as the Mac's: back from the top line to the enclosing headings, forward through those under the stack, pushed up by their section's last shown line) runs in `onDraw`, which fills each stuck heading's band with `stickyBackground` and draws the `Layout` again clipped to it and shifted; `toggleStuckFold` keeps a folded one in place. `stickyHeadings` follows `AppSettings.stickyHeadings` (DataStore key `stickyHeadings`). Device check: `EditorTest.stickyHeadings`.
 
 ### Lists ([features/lists.md](../features/lists.md))
 
@@ -233,3 +235,4 @@ A home screen widget (Glance) showing one chosen note, read-only, tapping to ope
 - 2026-12-03 — 0.5: phases 1 and 2 (the grid, editor, archive, full editing). The sync mapping (`NoteSync.kt`), checked against the Mac's documents and on a device.
 - 2026-12-04 — This spec written in the specs reorganisation, from the old spec and the code.
 - 2026-12-04 — Headings H4–H6, on `cross-platform/headings/changes`. Heading now cycles through six levels; if that proves too many taps, keeping the cycle to H1–H3 was the alternative.
+- 2026-12-04 — Sticky headings, with a switch under Settings ▸ Editing (Android has no General section).
