@@ -204,24 +204,11 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         if store.save(note) { isDirty = false }
     }
 
-    /// The note changed on another device (or someone else's): shows it as it now is, keeping the caret
-    /// and selection on the same text. Call `saveNow()` first, so no edit here is lost.
-    /// shortcut: replacing the text clears Undo, and a selection is kept by matching the text around
-    /// it; live editing (spec, "Live editing") will apply others' changes in place with Automerge cursors.
+    /// The note changed on another device (or someone else's): shows it as it now is, with the change put
+    /// in where it happened, so the caret, selection and Undo stay (`NoteTextView.applyChange(from:)`).
+    /// Call `saveNow()` first, so no edit here is lost.
     func receive(_ incoming: Note) {
         guard incoming != note else { return }
-        let old = textView.string as NSString, new = incoming.text as NSString
-        var prefix = 0, suffix = 0
-        while prefix < min(old.length, new.length), old.character(at: prefix) == new.character(at: prefix) { prefix += 1 }
-        while suffix < min(old.length, new.length) - prefix,
-              old.character(at: old.length - 1 - suffix) == new.character(at: new.length - 1 - suffix) { suffix += 1 }
-        func map(_ at: Int) -> Int {
-            if at <= prefix { return at }
-            if at >= old.length - suffix { return at + new.length - old.length }
-            return prefix + (new.length - suffix - prefix)
-        }
-        let selection = textView.selectedRange()
-        let start = map(selection.location), end = map(NSMaxRange(selection))
         var incoming = incoming
         incoming.frame = note.frame
         note = incoming
@@ -229,8 +216,18 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         if textView.style.fontSize != CGFloat(note.fontSize) || textView.style.family != note.font {
             textView.style = NoteStyle(fontSize: CGFloat(note.fontSize), family: note.font)
         }
-        textView.setContent(NoteDocument.attributedString(note))
-        textView.setSelectedRange(NSRange(location: min(start, new.length), length: max(0, min(end, new.length) - min(start, new.length))))
+        let content = NoteDocument.attributedString(note)
+        textView.applyChange(from: content)
+        var shown = note
+        shown.takeContent(from: textView)
+        shown.collapsed = note.collapsed
+        if shown != note {
+            // Formatting changed outside the edit, or folds: everything is replaced, keeping the selection.
+            let selection = textView.selectedRange(), length = content.length
+            textView.setContent(content)
+            textView.setSelectedRange(NSRange(location: min(selection.location, length),
+                                              length: min(NSMaxRange(selection), length) - min(selection.location, length)))
+        }
         applyColor()
         applyTitle()
         updateTitle()
