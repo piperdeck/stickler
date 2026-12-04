@@ -210,6 +210,8 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
         // Setting a key listener resets the input type, so only ever take it away (for archived notes).
         if (readOnly && keyListener != null) keyListener = null
         autoPairs = settings.autoPairs
+        if (stickyHeadings != settings.stickyHeadings) stickyHeadings = settings.stickyHeadings
+        stickyBackground = paper.toArgb()
         // Only set what changed: resetting the font, size or spacing lays the text out again, which ends a selection
         // and its handles, and this runs on every selection change.
         if (currentTextColor != ink.toArgb()) setTextColor(ink.toArgb())

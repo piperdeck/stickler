@@ -69,4 +69,31 @@ class EditorTest {
             assertEquals("• milk\n• bread\n[ ] eggs", e.text.toString())
         }
     }
+
+    /** Headings stick under each other at the top while their section shows, and the next one pushes them up; a stuck heading folded stays put. */
+    @Test fun stickyHeadings() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val e = editor(Note.new())
+            val body = (1..20).joinToString("\n") { "line $it" }
+            e.setText("# A\n$body\n## B\n$body\n# C\n$body")
+            e.measure(android.view.View.MeasureSpec.makeMeasureSpec(1080, android.view.View.MeasureSpec.EXACTLY),
+                android.view.View.MeasureSpec.makeMeasureSpec(600, android.view.View.MeasureSpec.EXACTLY))
+            e.layout(0, 0, 1080, 600)
+            val s = e.text.toString()
+            val l = e.layout!!
+            fun top(i: Int) = l.getLineTop(l.getLineForOffset(i)) + e.totalPaddingTop
+            val b = s.indexOf("## B"); val c = s.indexOf("# C")
+            fun stuck(y: Int): List<NoteEditText.Sticky> { e.scrollTo(0, y); return e.stickyHeadingsNow() }
+
+            assertTrue(stuck(0).isEmpty())
+            assertEquals(listOf(0), stuck((top(0) + top(b)) / 2).map { it.start })
+            val both = stuck(top(b) + 40)
+            assertEquals(listOf(0, b), both.map { it.start })
+            assertEquals(both[0].top + both[0].height, both[1].top, 0.5f)
+            assertTrue(stuck(top(c) - 40).all { it.top + it.height <= top(c) + 0.5f })
+            assertEquals(listOf(c), stuck(top(c) + 40).map { it.start })
+            e.stickyHeadings = false
+            assertTrue(stuck(top(b) + 40).isEmpty())
+        }
+    }
 }
