@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SticklerCore
 import SticklerSync
 
@@ -8,6 +9,7 @@ public final class NotesController {
     private var controllers: [UUID: NoteWindowController] = [:]
     private var allNotesController: AllNotesWindowController?
     private var purgeTimer: Timer?
+    private var peersWatch: AnyCancellable?
 
     public init(store: NoteStore) {
         self.store = store
@@ -27,7 +29,12 @@ public final class NotesController {
             ImageStore.shared.removeUnused(keeping: Set(store.notes.values.flatMap(\.imageFiles)))
         }
         // Signed in to Stickler Server: picks up the connection (and any changes made offline).
-        MainActor.assumeIsolated { SyncSession.shared.configure(store: store, imagesDirectory: ImageStore.shared.directory, delegate: self) }
+        MainActor.assumeIsolated {
+            SyncSession.shared.configure(store: store, imagesDirectory: ImageStore.shared.directory, delegate: self)
+            peersWatch = SyncSession.shared.$peers.receive(on: DispatchQueue.main).sink { [weak self] peers in
+                for (id, controller) in self?.controllers ?? [:] { controller.showPeers(peers[id] ?? []) }
+            }
+        }
         store.purgeTrash()
         // Trash is emptied of notes past their time while Stickler runs, too.
         purgeTimer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in
@@ -83,6 +90,8 @@ public final class NotesController {
         let controller = NoteWindowController(note: note, store: store)
         controller.notes = self
         controllers[note.id] = controller
+        controller.installSyncIndicator()
+        controller.reportPresence()
         if makeKey {
             controller.window?.makeKeyAndOrderFront(nil)
         } else {

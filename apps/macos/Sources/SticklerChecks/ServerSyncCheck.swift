@@ -11,14 +11,31 @@ enum ServerSyncCheck {
         let store: NoteStore
         let engine: SyncEngine
         let transport = RepoTransport()
+        let api: ServerAPI
+        let session: ServerAPI.Session
+        var live: LiveSocket?
+        var heard: [[String: Any]] = []
 
         init(_ api: ServerAPI, _ session: ServerAPI.Session) {
+            self.api = api
+            self.session = session
             let folder = FileManager.default.temporaryDirectory.appendingPathComponent("stickler-server-sync-\(UUID().uuidString)")
             store = NoteStore(directory: folder)
             store.load()
             engine = SyncEngine(store: store, server: api, transport: transport, author: .init(user: session.user.username, device: session.device.id),
                                 directory: SyncEngine.directory(besideNotesIn: folder), imagesDirectory: folder.appendingPathComponent("Images"))
             engine.start()
+        }
+
+        /// `/api/live`, keeping every message that arrives.
+        func openLive() -> Bool {
+            let live = LiveSocket(base: api.base, token: session.token)
+            var up = false
+            live.onConnected = { up = $0 }
+            live.onMessage = { [unowned self] in self.heard.append($0) }
+            live.open()
+            self.live = live
+            return until(5) { up }
         }
     }
 
@@ -73,6 +90,20 @@ enum ServerSyncCheck {
         a.store.save(note)
         step("edits on both at once merge the same on both",
              until(10) { a.store.note(note.id)?.text == "B was here. " + note.text && b.store.note(note.id)?.text == a.store.note(note.id)?.text })
+
+        // Presence: both Macs in the note, each told where the other's cursor is.
+        step("both Macs open /api/live", a.openLive() && b.openLive())
+        let noteID = note.id.uuidString
+        a.live?.send(["type": "presence", "note": noteID, "ranges": [[3, 0]]])
+        b.live?.send(["type": "presence", "note": noteID, "ranges": [[5, 2]]])
+        func presence(_ mac: Mac, from other: Mac) -> [[Int]]? {
+            mac.heard.last { $0["type"] as? String == "presence" && ($0["device"] as? [String: Any])?["id"] as? String == other.session.device.id }?["ranges"] as? [[Int]]
+        }
+        step("each Mac sees where the other's cursor is", until(5) { presence(a, from: b) == [[5, 2]] && presence(b, from: a) == [[3, 0]] })
+        b.live?.send(["type": "leave", "note": noteID])
+        step("leaving says so", until(5) { a.heard.contains { $0["type"] as? String == "left" && $0["device"] as? String == b.session.device.id } })
+        a.live?.close()
+        b.live?.close()
 
         // As in the app: to the Trash first (everyone's, since A owns it), then out of it.
         note = a.store.note(note.id)!

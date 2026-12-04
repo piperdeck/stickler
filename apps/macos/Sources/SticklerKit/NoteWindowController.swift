@@ -1,5 +1,6 @@
 import AppKit
 import SticklerCore
+import SticklerSync
 
 public final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextViewDelegate, NSTextFieldDelegate {
     static let defaultSize = NSSize(width: 420, height: 375)
@@ -11,6 +12,10 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
     weak var notes: NotesController?
 
     private var isDirty = false
+    /// Others' devices in this note, from Stickler Server (`showPeers(_:)`).
+    var peers: [SyncSession.Peer] = []
+    /// A note shared with this person to view only: it can't be edited (spec, "Receiving a shared note").
+    var isReadOnly = false { didSet { textView.isEditable = !isReadOnly } }
     let chrome: NoteChromeView
     /// The note's full height, which a collapsed note opens back up to.
     private var expandedHeight: CGFloat
@@ -193,7 +198,8 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
     private func scheduleSave() {
         isDirty = true
         NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(saveNow), object: nil)
-        perform(#selector(saveNow), with: nil, afterDelay: 0.4, inModes: [.common])
+        // With someone else in the note, changes go up about every 100 ms, so they see them as they're typed.
+        perform(#selector(saveNow), with: nil, afterDelay: peers.isEmpty ? 0.4 : 0.1, inModes: [.common])
     }
 
     /// Writes the note to disk if anything changed. Safe to call at any time.
@@ -233,6 +239,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         updateTitle()
         refreshBar()
         applySettings()
+        showPeers(peers)
     }
 
     /// ⌘S: there's nothing to do but say so (and write any pending edits straight away).
@@ -279,10 +286,16 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         scheduleSave()
         // Formatting can change without the selection moving (a highlight recolored, say).
         chrome.bar.refreshFormatting()
+        showPeers(peers)
     }
 
     public func textViewDidChangeSelection(_ notification: Notification) {
         chrome.bar.refreshFormatting()
+        reportPresence()
+    }
+
+    public func windowWillClose(_ notification: Notification) {
+        leaveNote()
     }
 
     // MARK: Window delegate
