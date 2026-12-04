@@ -303,11 +303,11 @@ struct WidgetEditorTests {
         e.type("12 apples\n30 pears")
         expect(e.widgetValues == ["42"])
         let numberIndex = (e.text as NSString).range(of: "30").location
-        expect(e.attribute(.stNumberHighlight, at: numberIndex) as? [Int] == [0])
+        expect(e.numberHighlight(at: numberIndex) as? [Int] == [0])
         // Deleting the widget clears the highlights.
         e.select(0, 1)
         e.backspace()
-        expect(e.attribute(.stNumberHighlight, at: numberIndex - 1) == nil)
+        expect(e.numberHighlight(at: numberIndex - 1) == nil)
     }
 
     func hoveringASumHighlightsItsNumbers() {
@@ -512,10 +512,10 @@ struct WidgetEditorTests {
         expect(shown == NoteWidget.MathOptions())
         let end = (e.text as NSString).length - 1
         e.event { change?(.init(fractions: true)) }
-        expect(e.attribute(.stMathAnswer, at: end) as? String == "0.25 (1/4)")
+        expect(e.mathAnswer(at: end) as? String == "0.25 (1/4)")
         expect(NoteDocument.widgets(in: e.view.textStorage!).first?.math == .init(fractions: true))
         e.undo.undo()
-        expect(e.attribute(.stMathAnswer, at: end) as? String == "0.25")
+        expect(e.mathAnswer(at: end) as? String == "0.25")
         expect(NoteDocument.widgets(in: e.view.textStorage!).first?.math == nil)
     }
 
@@ -523,7 +523,7 @@ struct WidgetEditorTests {
         let e = Editor()
         e.loadWithWidgets(":math\nx := 6\nx * 7 =")
         let end = (e.text as NSString).length - 1
-        expect(e.attribute(.stMathAnswer, at: end) as? String == "42")
+        expect(e.mathAnswer(at: end) as? String == "42")
     }
 
     /// Lines wrap with room for their answers, and the `=` goes with its answer.
@@ -620,7 +620,7 @@ struct WidgetEditorTests {
         expect(e.view.variableCompletion == nil)
         e.type(" * 2 =")
         let end = (e.text as NSString).length - 1
-        expect(e.attribute(.stMathAnswer, at: end) as? String == "5")
+        expect(e.mathAnswer(at: end) as? String == "5")
     }
 
     func systemMathResultsOffInMathAreas() {

@@ -161,19 +161,21 @@ extension NoteTextView {
             let font = ownedStorage.attribute(.font, at: anchor, effectiveRange: nil) as? NSFont ?? style.regular
             wanted.append((anchor, Self.ellipsisRoom(font)))
         }
-        let current = stale.flatMap { range, room in (range.location..<NSMaxRange(range)).map { ($0, room) } }
-        guard current.map(\.0) != wanted.map(\.0) || current.map(\.1) != wanted.map(\.1) else { return }
+        let current = Dictionary(stale.flatMap { range, room in (range.location..<NSMaxRange(range)).map { ($0, room) } },
+                                 uniquingKeysWith: { a, _ in a })
+        let wantedRooms = Dictionary(wanted, uniquingKeysWith: { a, _ in a })
+        guard current != wantedRooms else { return }
+        // Changed one at a time, only where they change: in one batch, the edit would run from
+        // the first to the last, and TextKit would lay out everything between them again.
         let wasRestyling = isRestyling
         isRestyling = true
-        ownedStorage.beginEditing()
-        for (range, _) in stale {
-            ownedStorage.removeAttribute(.kern, range: range)
-            ownedStorage.removeAttribute(.stEllipsisRoom, range: range)
+        for (location, _) in current where wantedRooms[location] == nil {
+            ownedStorage.removeAttribute(.kern, range: NSRange(location: location, length: 1))
+            ownedStorage.removeAttribute(.stEllipsisRoom, range: NSRange(location: location, length: 1))
         }
-        for (anchor, room) in wanted {
-            ownedStorage.addAttributes([.kern: room, .stEllipsisRoom: room], range: NSRange(location: anchor, length: 1))
+        for (location, room) in wantedRooms where current[location] != room {
+            ownedStorage.addAttributes([.kern: room, .stEllipsisRoom: room], range: NSRange(location: location, length: 1))
         }
-        ownedStorage.endEditing()
         isRestyling = wasRestyling
     }
 
@@ -323,6 +325,12 @@ extension NoteTextView {
     }
 
     static func ellipsisGap(_ font: NSFont) -> CGFloat { (font.pointSize * 0.3).rounded() }
+
+    /// Where the collapsed lines whose ellipsis the selection takes in start.
+    var selectedEllipses: Set<Int> {
+        guard selectedRanges.contains(where: { $0.rangeValue.length > 0 }), !foldedRanges.isEmpty else { return [] }
+        return Set(ellipsisSections.filter(isEllipsisSelected).map(\.paragraph.location))
+    }
 
     /// Whether the selection takes in the ellipsis, and so everything it stands for.
     func isEllipsisSelected(_ section: (paragraph: NSRange, hidden: NSRange)) -> Bool {
@@ -577,7 +585,7 @@ extension NoteTextView {
         // A Done section's chevron shows only while the pointer is over the section.
         paragraphs.removeAll { doneBlock(at: $0.location) != nil }
         if let hovered = hoveredDone,
-           let header = SmartChecklists.doneSections(in: ownedStorage).first(where: { doneBlock(at: $0.header) === hovered }) {
+           let header = doneSections.first(where: { doneBlock(at: $0.header) === hovered }) {
             paragraphs.append(ns.paragraphRange(for: NSRange(location: header.header, length: 0)))
         }
         return paragraphs

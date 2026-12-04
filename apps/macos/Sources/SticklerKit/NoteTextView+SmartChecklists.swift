@@ -84,7 +84,7 @@ extension NoteTextView {
         let opened = undo.map { $0.groupingLevel == 0 } ?? false
         if opened { undo?.beginUndoGrouping() }
         breakUndoCoalescing()
-        tidyChecklists()
+        signpost("Checklist tidy") { tidyChecklists() }
         breakUndoCoalescing()
         if opened { undo?.endUndoGrouping() }
         // Collapsed lines left alone while the tidy was waiting are seen to now.
@@ -99,7 +99,7 @@ extension NoteTextView {
             layoutManager.invalidateLayout(forCharacterRange: range, actualCharacterRange: nil)
             layoutManager.invalidateDisplay(forCharacterRange: range)
         }
-        for section in SmartChecklists.doneSections(in: ownedStorage) {
+        for section in doneSections {
             guard let block = doneBlock(at: section.header) else { continue }
             var count = 0
             for start in LineParser.paragraphStarts(ns, covering: section.range) {
@@ -119,7 +119,7 @@ extension NoteTextView {
     /// take it all, and the header has to stay at the start of its line.
     func allowsChecklistEdit(_ ranges: [NSRange], _ strings: [String]?) -> Bool {
         guard smartChecklistsEnabled, !isTidyingChecklists, !isChangingHistory, ownedStorage.length > 0 else { return true }
-        let sections = SmartChecklists.doneSections(in: ownedStorage)
+        let sections = doneSections
         guard !sections.isEmpty else { return true }
         let ns = self.ns
         for (i, r) in ranges.enumerated() {
@@ -147,13 +147,17 @@ extension NoteTextView {
 
     public override func shouldChangeText(inRanges affectedRanges: [NSValue], replacementStrings: [String]?) -> Bool {
         // Like text that can't be edited on a web page, a Done section just doesn't change: no beep.
-        guard allowsChecklistEdit(affectedRanges.map(\.rangeValue), replacementStrings) else { return false }
-        return super.shouldChangeText(inRanges: affectedRanges, replacementStrings: replacementStrings)
+        guard allowsChecklistEdit(affectedRanges.map(\.rangeValue), replacementStrings),
+              super.shouldChangeText(inRanges: affectedRanges, replacementStrings: replacementStrings) else { return false }
+        proposeTextEdit(affectedRanges.map(\.rangeValue), replacementStrings)
+        return true
     }
 
     public override func shouldChangeText(in affectedCharRange: NSRange, replacementString: String?) -> Bool {
-        guard allowsChecklistEdit([affectedCharRange], replacementString.map { [$0] }) else { return false }
-        return super.shouldChangeText(in: affectedCharRange, replacementString: replacementString)
+        guard allowsChecklistEdit([affectedCharRange], replacementString.map { [$0] }),
+              super.shouldChangeText(in: affectedCharRange, replacementString: replacementString) else { return false }
+        proposeTextEdit([affectedCharRange], replacementString.map { [$0] })
+        return true
     }
 
     /// A move of `block` past `neighbor` that keeps Done sections with their groups: a group's
@@ -298,7 +302,7 @@ extension NoteTextView {
         let glyph = noteLayoutManager.glyphIndexForCharacter(at: index)
         let line = noteLayoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
         guard p.y >= line.minY, p.y < line.maxY else { return nil }
-        guard let section = SmartChecklists.doneSections(in: ownedStorage).first(where: { NSLocationInRange(index, $0.range) }) else { return nil }
+        guard let section = doneSections.first(where: { NSLocationInRange(index, $0.range) }) else { return nil }
         return doneBlock(at: section.header)
     }
 
@@ -326,7 +330,7 @@ extension NoteTextView {
 
     private func doneSection(for sender: Any?) -> SmartChecklists.DoneSection? {
         guard let header = (sender as? NSMenuItem)?.representedObject as? Int else { return nil }
-        return SmartChecklists.doneSections(in: ownedStorage).first { $0.header == header }
+        return doneSections.first { $0.header == header }
     }
 
     @objc func uncheckAllDone(_ sender: Any?) {
@@ -375,7 +379,7 @@ extension NoteTextView {
         guard index < ownedStorage.length, !foldedRanges.contains(where: { NSLocationInRange(index, $0) }) else { return nil }
         let prefix = LineParser.parse(ns, paragraphContaining: index)
         guard prefix.marker == .checked, !isCopy(prefix),
-              SmartChecklists.doneSections(in: ownedStorage).contains(where: {
+              doneSections.contains(where: {
                   NSLocationInRange(prefix.start, $0.range) && prefix.start > $0.header }) else { return nil }
         let glyphs = noteLayoutManager.glyphRange(forCharacterRange: prefix.paragraphRange, actualCharacterRange: nil)
         var band = NSRect.null
@@ -449,7 +453,7 @@ extension NoteTextView {
     /// indented by `delta`: it starts right where the section ends and would then be nested in it.
     func wouldJoinDoneSection(_ line: LinePrefix, indentedBy delta: Int) -> Bool {
         guard smartChecklistsEnabled, line.start > 0,
-              let section = SmartChecklists.doneSections(in: ownedStorage).first(where: { NSMaxRange($0.range) == line.start })
+              let section = doneSections.first(where: { NSMaxRange($0.range) == line.start })
         else { return false }
         if FoldParser.isBlank(ns, line) { return false }
         let base = LineParser.parse(ns, paragraphContaining: section.header).indent
@@ -463,7 +467,7 @@ extension NoteTextView {
     func keepingCaretOffDoneItems(_ ranges: [NSValue], from oldRanges: [NSValue], byMouse: Bool) -> [NSValue] {
         let old = oldRanges.first?.rangeValue.location ?? 0
         guard smartChecklistsEnabled, ranges.count == 1, let r = ranges.first?.rangeValue, r.length == 0 else { return ranges }
-        guard let section = SmartChecklists.doneSections(in: ownedStorage).first(where: {
+        guard let section = doneSections.first(where: {
             let items = NSMaxRange(ns.paragraphRange(for: NSRange(location: $0.header, length: 0)))
             // The end of the note is on the section's last item when the section ends the note
             // (on a line of its own); after a line below the section, it's on that line.
@@ -500,7 +504,7 @@ extension NoteTextView {
         guard line.contentEnd > old.location, new > line.contentEnd else { return }
         let rest = ns.substring(with: NSRange(location: old.location, length: line.contentEnd - old.location))
         let onlyPunctuation = rest.unicodeScalars.allSatisfy { !CharacterSet.alphanumerics.contains($0) }
-        let intoDone = smartChecklistsEnabled && SmartChecklists.doneSections(in: ownedStorage).contains(where: {
+        let intoDone = smartChecklistsEnabled && doneSections.contains(where: {
             $0.header >= NSMaxRange(line.paragraphRange) && $0.header <= new
         })
         guard intoDone || (onlyPunctuation && line.marker?.isCheckbox == true) else { return }
@@ -512,7 +516,7 @@ extension NoteTextView {
     func deleteBackwardAroundDone() -> Bool {
         let sel = selectedRange()
         guard smartChecklistsEnabled, sel.length == 0, selectedRanges.count == 1, !hasMarkedText() else { return false }
-        let sections = SmartChecklists.doneSections(in: ownedStorage)
+        let sections = doneSections
         let prefix = linePrefix(containing: sel.location)
         if let section = sections.first(where: { $0.header == prefix.start }), sel.location == prefix.contentEnd {
             deleteChecked(in: section)
