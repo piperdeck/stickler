@@ -1,6 +1,6 @@
 # Changelog
 
-Stickler for Android shares its version line with the other Stickler apps (see "Versions" in specs/Stickler for Android.md).
+Stickler for Android shares its version line with the other Stickler apps (see "Versions" in specs/project.md).
 
 ## Unreleased
 

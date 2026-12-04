@@ -1,5 +1,5 @@
 #!/bin/bash
-# Every platform, the server included, is on the same release (the Monorepo spec's "Versions"):
+# Every platform, the server included, is on the same release (specs/project.md, "Versions"):
 # the newest macos/v*, android/v* and server/v* branches HEAD contains share their first two
 # digits, and the server's package.json says the server's version. Only the third digit, a
 # one-platform bug fix, may differ.

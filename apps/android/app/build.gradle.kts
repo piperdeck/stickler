@@ -3,7 +3,7 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
-// versionName comes from the newest android/v* branch HEAD contains, as on the Mac (see the Monorepo spec).
+// versionName comes from the newest android/v* branch HEAD contains, as on the Mac (see specs/project.md, "Versions").
 val sticklerVersion: String = runCatching {
     ProcessBuilder("git", "branch", "-a", "--merged", "HEAD", "--format=%(refname:short)", "--list", "android/v*", "*/android/v*")
         .directory(rootDir).start().inputStream.bufferedReader().readText().lines()

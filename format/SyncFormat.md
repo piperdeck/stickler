@@ -1,6 +1,6 @@
 # Stickler sync format
 
-**Mapping version 1.** How a note ([NoteFormat.md](NoteFormat.md)) is kept in Automerge documents for Stickler Server (`specs/Stickler Server.md`, "How notes merge"). The server reads notes back with this mapping too (for the admin panel and export) but never writes them. The macOS app's `apps/macos/Sources/SticklerSync/NoteSync.swift` is the reference implementation, Android's is `apps/android/app/src/main/java/app/stickler/android/sync/NoteSync.kt`, and the fixtures in [`fixtures/sync/`](fixtures/sync) are the tests. When this document and the fixtures disagree, the fixtures win.
+**Mapping version 1.** How a note ([NoteFormat.md](NoteFormat.md)) is kept in Automerge documents for Stickler Server (`specs/features/sync.md`; the server is `specs/apps/server.md`). The server reads notes back with this mapping too (for the admin panel and export) but never writes them. The macOS app's `apps/macos/Sources/SticklerSync/NoteSync.swift` is the reference implementation, Android's is `apps/android/app/src/main/java/app/stickler/android/sync/NoteSync.kt`, and the fixtures in [`fixtures/sync/`](fixtures/sync) are the tests. When this document and the fixtures disagree, the fixtures win.
 
 How devices talk to the server is under "Protocol", below. `apps/server/` is its implementation, and its tests are scripted clients.
 
@@ -97,7 +97,7 @@ All of it is **one change** per document (one commit), so a save syncs as one me
 
 ### Who made a change
 
-Every change a device makes carries a **commit message** saying who made it, for Version History (`specs/Stickler Server.md`, "Keeping notes safe"), whose design is still to come. The message is a JSON object:
+Every change a device makes carries a **commit message** saying who made it, for Version History (`specs/apps/server.md`, "Keeping notes safe"), whose design is still to come. The message is a JSON object:
 
 ```json
 {"user":"piper","device":"3f2a9c1b77d04e15"}

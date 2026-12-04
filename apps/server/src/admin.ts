@@ -8,7 +8,7 @@ import type { User } from "./store.ts"
 import type { Server } from "./server.ts"
 
 /**
- * `/admin`: the admin panel ("The admin panel" in specs/Stickler Server.md). Plain HTML forms, a session
+ * `/admin`: the admin panel ("The admin panel" in specs/apps/server.md). Plain HTML forms, a session
  * cookie (HttpOnly, SameSite=Strict) and a CSRF token on every form.
  */
 type AdminCtx = Ctx & { admin?: User; session?: string }

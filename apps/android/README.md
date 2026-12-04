@@ -1,6 +1,6 @@
 # Stickler for Android
 
-The Android app, built from [the spec](../../specs/Stickler%20for%20Android.md). Kotlin, Jetpack Compose with Material 3 for the screens, and a custom `EditText` (`NoteEditText`) for the note itself.
+The Android app. What each feature does is in [specs/features/](../../specs/features), how this app designs and builds it in [specs/apps/android.md](../../specs/apps/android.md), and what's left to do in [specs/initiatives/android-app.md](../../specs/initiatives/android-app.md). Kotlin, Jetpack Compose with Material 3 for the screens, and a custom `EditText` (`NoteEditText`) for the note itself.
 
 Run everything from this folder (`apps/android`).
 
@@ -18,6 +18,6 @@ Gradle needs a JDK from 17 to 25. `scripts/build.sh` uses Android Studio's own w
 - `ui/`: the Compose screens.
 - `Library.kt`: the notes on disk, `<filesDir>/library/Notes`, as on the Mac.
 
-## Cloud sync keys
+## Sync
 
-None yet: no cloud provider is registered (see the spec's "Providers on Android"). When one is, its client IDs go in `local.properties` (git-ignored), and are listed here.
+Not built yet. Android will sync through Stickler Server, like the Mac (see [specs/initiatives/server-sync.md](../../specs/initiatives/server-sync.md), step 5). Cloud folder sync, which needed provider keys here, is on pause.

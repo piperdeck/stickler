@@ -1,6 +1,6 @@
 # Automerge spike
 
-Step 1 of "Building it" in `specs/Stickler Server.md`: do Stickler notes survive Automerge, in both bindings and between them? Run everything with `./run.sh` (needs Xcode's Swift, Node, and Android Studio's JDK).
+Step 1 of `specs/initiatives/server-sync.md` (originally "Building it" in `specs/old/stickler-server.md`): do Stickler notes survive Automerge, in both bindings and between them? Run everything with `./run.sh` (needs Xcode's Swift, Node, and Android Studio's JDK).
 
 - `swift/`: `automerge-swift` 0.7.2 and `automerge-repo-swift` 0.3.2, as the Mac would use them.
 - `jvm/`: `automerge-java` 0.0.9 (`org.automerge:automerge`, which includes `org.automerge.repo`, plus `automerge-websocket`), in Kotlin on the JVM, using the Android app's `AppleJson` writer. The jar includes native libraries for macOS, Linux and Windows. On Android the same Java code loads `aarch64-linux-android` from `androidnative`, which wasn't run on a device.

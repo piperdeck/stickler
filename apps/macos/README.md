@@ -2,6 +2,8 @@
 
 A small macOS replacement for Stickies. Designed by me (Piper Deck) and built with Claude Code. The rest of this README is currently AI generated. 
 
+This README is for people using and building the app. What each feature does is specified in [specs/features/](../../specs/features), and how this app designs and builds each one in [specs/apps/macos.md](../../specs/apps/macos.md); those specs, not this app, are the source of truth.
+
 ## Build and install
 
 Requires macOS 14 or later and the Xcode Command Line Tools (full Xcode is not needed). From `apps/macos`:

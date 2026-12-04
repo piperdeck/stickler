@@ -1,6 +1,6 @@
 # Changelog
 
-Stickler Server shares its version line with the Stickler apps (the Monorepo spec's "Versions"): Stickler Server 0.5 and Stickler 0.5 are the same release.
+Stickler Server shares its version line with the Stickler apps (`specs/project.md`, "Versions"): Stickler Server 0.5 and Stickler 0.5 are the same release.
 
 ## Unreleased
 

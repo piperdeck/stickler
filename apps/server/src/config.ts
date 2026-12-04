@@ -1,7 +1,7 @@
 import { BlockList, isIP } from "node:net"
 import { readFileSync } from "node:fs"
 
-/** The server's settings, from environment variables ("Running it" in specs/Stickler Server.md). */
+/** The server's settings, from environment variables ("Running it" in specs/apps/server.md). */
 export type Config = {
   dataDir: string
   port: number
@@ -15,7 +15,7 @@ export type Config = {
   advertise: boolean
 }
 
-/** package.json's version, shown as the apps show theirs: 0.5.0 as 0.5 (the Monorepo spec's "Versions"). */
+/** package.json's version, shown as the apps show theirs: 0.5.0 as 0.5 (specs/project.md, "Versions"). */
 export const VERSION: string = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version.replace(/\.0$/, "")
 /** The protocol versions this server speaks, oldest first (format/SyncFormat.md, "Protocol"). */
 export const PROTOCOLS = [1]
