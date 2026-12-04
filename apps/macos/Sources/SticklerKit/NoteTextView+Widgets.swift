@@ -126,14 +126,14 @@ extension NoteTextView {
         let all = NSRange(location: 0, length: ownedStorage.length)
         isRestyling = true
         ownedStorage.beginEditing()
-        ownedStorage.removeAttribute(.stNumberHighlight, range: all)
-        ownedStorage.removeAttribute(.stMathAnswer, range: all)
-        ownedStorage.enumerateAttribute(.stMathAnswerRoom, in: all, options: []) { value, range, _ in
-            guard value != nil else { return }
-            ownedStorage.removeAttribute(.kern, range: range)
-            ownedStorage.removeAttribute(.stMathAnswerRoom, range: range)
+        // Only where they're set: removing one across the whole note relays it all out, on every keystroke.
+        for key in [NSAttributedString.Key.stNumberHighlight, .stMathAnswer, .stMathAnswerRoom, .stMathTerm] {
+            ownedStorage.enumerateAttribute(key, in: all, options: []) { value, range, _ in
+                guard value != nil else { return }
+                ownedStorage.removeAttribute(key, range: range)
+                if key == .stMathAnswerRoom { ownedStorage.removeAttribute(.kern, range: range) }
+            }
         }
-        ownedStorage.removeAttribute(.stMathTerm, range: all)
         for term in results.terms where NSMaxRange(term.range) <= ownedStorage.length {
             ownedStorage.addAttribute(.stMathTerm, value: term.isPlaceholder, range: term.range)
         }
