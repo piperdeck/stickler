@@ -1,0 +1,19 @@
+# Lists
+
+Bulleted lists, and how Return works in every kind of list. [Checklists](checklists.md), [numbered lists](numbered-lists.md) and [quotes](quotes.md) build on this.
+
+- `* ` or `- ` at the start of a line makes a bullet item. It can also be set from the [text style](editing.md), for the selected lines.
+- **Return** on an item starts the next item, at the same indentation, with the same marker. At the end of a line with lines nested under it, Return starts a new line at their level, with their marker.
+- **Return on an empty item** ends the list: the marker goes and the line becomes body text.
+- Backspace at the start of an item's text takes the marker off.
+- Items [indent and outdent](indentation.md), bringing their nested lines along. Plain lines nested under an item are indented from the item's text rather than its marker, and a thread line in the margin joins an item to what's nested under it.
+- Copied to other apps and [exported](export.md), bullets are `- ` lines; pasting Markdown lists makes items again.
+
+## Data
+
+Plain text: a paragraph starting (after its tabs) with `• `. See `format/NoteFormat.md`, "Text".
+
+## Changes
+
+- Before 2026-11-19 — Bulleted lists, from the start.
+- 2026-12-04 — Return at the end of a line with nested lines starts a line at their level. Plain lines under an item indent from its text. Spec written, from the Mac app, in the specs reorganisation.

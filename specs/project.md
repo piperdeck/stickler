@@ -1,0 +1,128 @@
+# The Stickler project
+
+Stickler is sticky notes that do more: lists and checklists, headings that fold, tables, images, link chips, tags, date stamps, and small widgets that add up, count and work out sums. It's one product with several apps, a shared note format, and a self-hosted sync server. Designed by Piper Deck and built with Claude Code.
+
+This file says how the project is organised, how the specs are organised, and the working rules that go with them. Read it first.
+
+## The specs are the source of truth
+
+`specs/` describes what Stickler is and does. When an app and the specs disagree, the specs win: the app has a bug, or the spec is out of date and gets fixed in the same branch. No app (the Mac app included) is the reference for how a feature behaves. The Mac app has every feature so far, and was the reference until 2026-12-04, but from then on it's one implementation among several.
+
+The note file format and the sync protocol are the exception: they're data contracts, kept in `format/` next to the fixtures that test them (see "The repository"). Feature specs link to them rather than repeating them.
+
+## How the specs are organised
+
+```
+specs/
+  project.md        this file
+  features/         one file per feature, platform-neutral
+  apps/             one file per app: how it's built, and how it designs and implements each feature
+  initiatives/      long-running work handed from one session to the next
+  long/             longer writeups of changes, referenced from the changes lists
+  old/              specs that were abandoned, superseded or made irrelevant
+```
+
+### `features/`
+
+One short file per feature, describing what it does for the person using Stickler, on any platform: what it holds, how it behaves, what it computes, what's stored and where. Not how it looks on a particular platform, and not keyboard shortcuts, menus or gestures, which belong to the app specs. Where an interaction matters to the feature ("typing `- ` at the start of a line starts a bullet"), it's described in a way every platform with a keyboard can follow; a platform without one finds its own way in its app spec.
+
+Feature files are atomic: one feature each, with links to the features they touch. Every feature Stickler has is in one. A new feature gets a new file.
+
+The feature files, grouped:
+
+- **Notes and where they live:** [notes](features/notes.md), [note-states](features/note-states.md), [all-notes](features/all-notes.md), [pinning](features/pinning.md), [collapsed-notes](features/collapsed-notes.md), [settings](features/settings.md)
+- **Text:** [editing](features/editing.md), [formatting](features/formatting.md), [highlights](features/highlights.md), [headings](features/headings.md), [lists](features/lists.md), [checklists](features/checklists.md), [smart-checklists](features/smart-checklists.md), [numbered-lists](features/numbered-lists.md), [quotes](features/quotes.md), [code](features/code.md), [indentation](features/indentation.md), [folding](features/folding.md), [auto-pairing](features/auto-pairing.md), [multi-cursor](features/multi-cursor.md), [copy-and-paste](features/copy-and-paste.md)
+- **Objects in the text:** [tags](features/tags.md), [links](features/links.md), [heading-links](features/heading-links.md), [images](features/images.md), [image-cropping](features/image-cropping.md), [date-stamps](features/date-stamps.md), [tables](features/tables.md), [table-cells](features/table-cells.md)
+- **Widgets:** [widgets](features/widgets.md), [sum](features/sum.md), [count](features/count.md), [math](features/math.md), [paste-widget](features/paste-widget.md), [table-of-contents](features/table-of-contents.md)
+- **Out of a note:** [export](features/export.md)
+- **Together:** [sync](features/sync.md), [sharing](features/sharing.md), [live-editing](features/live-editing.md)
+
+### `apps/`
+
+One file per app: [macos](apps/macos.md), [android](apps/android.md), [ios](apps/ios.md), [windows](apps/windows.md), [web](apps/web.md) and [server](apps/server.md). Each client app spec has two parts:
+
+1. **How the app is built**, first: its technology, folders and main types, how it stores notes, how to build, install and test it, its versions, and anything else that's about the app as a whole. Structured however suits the app.
+2. **Features**: a section for every file in `features/`, in the same order as the list above, saying how this app *designs* the feature (its look, shortcuts, menus, gestures, and anything it does differently) and how it *implements* it (the files and types, and the decisions a future session needs to know). A feature the app doesn't have yet says so, and lists what's missing.
+
+**`server.md` is different.** The server isn't a client and doesn't implement features one by one: it stores and relays notes, and never edits them. So it describes everything the server is designed to do (accounts, devices, the API, sync, sharing, storage, the admin panel, deployment) and how it's implemented, without a section per feature. Features that need the server ([sync](features/sync.md), [sharing](features/sharing.md), [live-editing](features/live-editing.md)) link to it.
+
+### `initiatives/`
+
+A long-running piece of work, done across several sessions, gets a file here: its goal, the plan in steps, what's done (with dates and branches), what's next, and what the next session needs to know. Update it at the end of every session that works on it. When it's finished, the feature and app specs say what was built, and the initiative moves to `old/`.
+
+### `long/`
+
+A changes-list entry that takes more than a couple of sentences gets a writeup here, named `YYYY-MM-DD-<subject>.md`, and the entry links to it. Writeups are records of what changed and why; they aren't updated later.
+
+### `old/`
+
+Specs for things that were abandoned, superseded by another spec, or made irrelevant by a change of direction. Each old file gets a line at its top saying why it's there and what replaced it. Nothing in `old/` is current: read it for history only.
+
+### The changes list
+
+Every spec file ends with a `## Changes` section: a list, newest last, of what changed in the thing the spec describes, one entry per change, each starting with its date (`2026-12-04`). An entry says what changed in a sentence or two. A longer one links to its writeup in `long/`. Entries describe the feature or app, not the edits to the spec's wording: fixing a typo needs no entry.
+
+## Working rules
+
+These are also in the root `CLAUDE.md`, which every session reads.
+
+- **Read only the relevant specs.** Before working on something, read this file, then the feature specs and app specs for what you're working on, and nothing else in `specs/`.
+- **One branch per session**, off `main`, named `<platform>/<feature>/<kind>`:
+  - `<platform>` is the app (`macos`, `android`, `ios`, `windows`, `web`), `server`, or `cross-platform` for work on every platform at once.
+  - `<feature>` is the feature you're working on, in kebab-case (its file name in `features/` where there is one), or `various` for several.
+  - `<kind>` is what sort of work it is: `changes`, `tweaks`, `bugs`, `improvements`, and so on.
+  - If the name is taken, add a number: `macos/text-folding/improvements-2`.
+  - Commit regularly on it.
+- **Update the specs when a branch is merged.** When a branch is merged into `main`, update the specs for everything future sessions need to know: the feature spec when what a feature does changed, the app spec when how an app does it changed, and a changes-list entry in each file touched. Anything longer than a couple of sentences goes in a writeup in `long/`, linked from the entry.
+- **Ask which platforms.** When asked to change how a feature behaves, ask, where it isn't clear, whether the change is for every platform (the feature spec changes) or for one (only that app's spec changes).
+- **"From now on" means here too.** When Piper says something like "from now on, we do things this way", record it in this file's working rules (as well as in Claude's memory, and in `CLAUDE.md` where it's a rule for every session).
+
+## The repository
+
+```
+README.md             what Stickler is, and a table of the apps
+CLAUDE.md             rules for every session
+specs/                this library
+format/               the data contracts every app and the server follow, with their fixtures
+  NoteFormat.md       the note file format (formatVersion)
+  SyncFormat.md       notes as Automerge documents, and the server's protocol (mapping and protocol versions)
+  Settings.md         the settings that sync (settings version)
+  CHANGELOG.md        one entry per format version
+  schema/, fixtures/  JSON schemas, and the fixtures each app's conformance tests run
+apps/
+  macos/              the Mac app (Swift, AppKit)
+  android/            the Android app (Kotlin, Compose, a custom EditText)
+  server/             Stickler Server (TypeScript on Node, in Docker)
+spikes/automerge/     the Automerge spike and the multi-client sync simulation
+scripts/
+  check-all.sh        every app's tests and the format checks
+  check-versions.sh   every platform on the same release
+Update Stickler.command   the Mac beta testers' updater
+```
+
+Each app folder has its own `README.md` (for people), `CHANGELOG.md` (user-visible changes, under `## Unreleased` until a release), and `CLAUDE.md` where it has build steps a session needs (Mac and server so far; Android's are in its README).
+
+### The format
+
+Changing the note format, the sync mapping, the protocol or the synced settings means changing the document in `format/`, its fixtures and schema, and `format/CHANGELOG.md`, in the same commit as the code. Every app keeps data it doesn't understand and writes it back unchanged (`format/NoteFormat.md`, "Unknown data"): that rule outranks every other.
+
+### Shared code
+
+Each app is written in its platform's own language. The apps share the format, the fixtures and the sync scenarios, not code, except that a future iOS app shares the Mac's `SticklerCore`. If a platform that can use neither Swift nor Kotlin is added, consider writing the note ↔ Automerge mapping once in Rust with UniFFI bindings, in a `core/` folder.
+
+## Versions
+
+- **One version line for every platform, the server included.** A release (any version that changes the first or second digit) is cut for every platform at once, even one it didn't change, on the same commit: branches `macos/vX.Y`, `android/vX.Y`, `server/vX.Y`. So Stickler 0.5 and Stickler Server 0.5 are the same release.
+- A bug fix for one platform only bumps the third digit on that platform alone (`macos/v0.5.1` while Android stays on 0.5).
+- Cutting a release: on `main`, move each changelog's `## Unreleased` entries under `## X.Y - <date>`, leaving an empty `## Unreleased`, bump the server's `package.json` to `X.Y.0`, commit "Changelog: X.Y", and make the version branches there. `scripts/check-versions.sh` (run by `check-all.sh`) fails when the platforms disagree.
+- Each app reads its version from the newest of its version branches that HEAD contains (`v*` branches from before the monorepo count as the Mac's).
+- Whether a device and a server can sync is decided by the **protocol version** in `format/SyncFormat.md`, not by app versions.
+
+## Merging
+
+Merge with `git merge --no-ff`, message "Merge <branch>: <one-line summary>", after adding the change to the changelog of each app it touched (and `format/CHANGELOG.md` if the format changed). Then update the specs, as above. Before finishing work that changed an app, build and install it, as its `CLAUDE.md` or README says.
+
+## Changes
+
+- 2026-12-02 — The repository became a monorepo, with the Mac app in `apps/macos`, `format/`, and one version line for every platform. See [old/monorepo.md](old/monorepo.md).
+- 2026-12-04 — The specs library: `specs/` reorganised into features, apps, initiatives, long and old, with the specs as the source of truth instead of the Mac app, and branches named `<platform>/<feature>/<kind>`. See [long/2026-12-04-specs-reorg.md](long/2026-12-04-specs-reorg.md).
