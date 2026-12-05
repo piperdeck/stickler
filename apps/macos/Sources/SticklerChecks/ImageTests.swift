@@ -90,6 +90,15 @@ struct ImageTests {
         expect(drawable(in: NSRect(x: 0, y: 0, width: 300, height: 200), scale: 1, toScreen: false) === full)
     }
 
+    /// A block keeps only the image's size: the image (its whole file, and its pixels once drawn)
+    /// stays in the store's limited cache, so open notes don't hold every image they show.
+    func blocksDontKeepTheirImage() throws {
+        let file = try require(ImageStore.shared.add(Self.png(width: 300, height: 100), type: .png))
+        let block = ImageBlock(file: file)
+        expect(block.size == NSSize(width: 300, height: 100) && block.image != nil)
+        expect(!Mirror(reflecting: block).children.contains { "\(type(of: $0.value))".contains("NSImage") })
+    }
+
     /// Copies made in the background: nil until ready, each made once however many ask, and
     /// everyone waiting told when it is.
     func scaledCopiesAreMadeInTheBackground() throws {
@@ -586,6 +595,7 @@ struct ImageTests {
 @MainActor
 let imageChecks: [(String, () throws -> Void)] = [
     ("ImageTests.smallImagesDrawFromScaledCopies", { try ImageTests().smallImagesDrawFromScaledCopies() }),
+    ("ImageTests.blocksDontKeepTheirImage", { try ImageTests().blocksDontKeepTheirImage() }),
     ("ImageTests.scaledCopiesAreMadeInTheBackground", { try ImageTests().scaledCopiesAreMadeInTheBackground() }),
     ("ImageTests.pastedImageGetsItsOwnLine", { try ImageTests().pastedImageGetsItsOwnLine() }),
     ("ImageTests.pastingAtStartOfLineAddsNoBlankLine", { ImageTests().pastingAtStartOfLineAddsNoBlankLine() }),

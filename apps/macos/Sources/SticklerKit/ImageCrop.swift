@@ -203,7 +203,7 @@ extension NoteTextView {
     /// part that's kept, over a faded note.
     @discardableResult
     func beginCrop(_ attachment: ImageAttachment, at index: Int, quick: Bool) -> ImageCropSession? {
-        guard isEditable, attachment.block.image != nil else { return nil }
+        guard isEditable, attachment.block.size != nil else { return nil }
         endCrop(commit: true)
         let overlay = ImageCropOverlay(textView: self, isQuick: quick)
         let session = ImageCropSession(attachment: attachment, isQuick: quick, overlay: overlay)
