@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -80,8 +81,9 @@ fun Modifier.noteBounds(id: String): Modifier {
     return with(shared) {
         this@noteBounds.sharedBounds(rememberSharedContentState("note:$id"), visibility,
             // The incoming side fades in faster than the outgoing side fades out, so the grid doesn't show through mid-way.
-            enter = fadeIn(tween(150)), exit = fadeOut(tween(300)),
-            boundsTransform = { _, _ -> tween(300) },
+            enter = fadeIn(tween(110)), exit = fadeOut(tween(220)),
+            // Material's emphasized easing: a quick start that settles gently.
+            boundsTransform = { _, _ -> tween(220, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)) },
             resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds(ContentScale.None, Alignment.TopStart),
             clipInOverlayDuringTransition = OverlayClip(shape))
     }
