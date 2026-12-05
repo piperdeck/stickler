@@ -88,9 +88,17 @@ Typing costs about 5.5 ms per keystroke in a 44,000-character note (release buil
 
 **Implementation.** `NoteWindowController`: opening animates one edge at a time; dragging an open collapsed note shuts it once the pointer moves 3 points and the window then follows the pointer in its own loop (not `performDrag`, since the size changes mid-drag).
 
+### Reader layout ([features/reader-layout.md](../features/reader-layout.md))
+
+**Design.** Settings ▸ Appearance ▸ Reader Layout: a checkbox and the maximum line length in points (300 to 2,000, 680 to start with). The contents list in the margin is 12-point secondary-colour text, 22 points a row, 120 to 240 points wide, 16 points from the note's edge, and shows once the left margin has room for 120 points of it; it lines up with the top of the text and scrolling over it scrolls the note unless it's too tall to fit.
+
+**Implementation.** `ReaderLayout.swift`. `ReaderTextContainer` (the note's `NSTextContainer`) narrows each line fragment to the centred column in `lineFragmentRect(forProposedRect:at:…)`, so everything drawn relative to line fragments (chevrons, bullets, quote bars, code panels) follows the column with no changes of its own. An image line wider than the column gets a fragment exactly as wide as its cell, centred, so `ImageCell` and `imageRect(inCell:)` are unchanged. Tables keep column-wide cells; `positionTables` centres a wider table's `contentX`. `fillWidth` is the column's content width (`ImageBlock.contentWidth(inCellWidth:)` of the line length), and dragging an image's edge can go up to the note's width. `ReaderContentsView` (an `NSScrollView` of borderless `NSButton`s, added to the note's scroll view so it stays put) updates on width changes, scroll view frame changes and `refreshAnchors`; choosing a row calls `revealHeading(at:)`. `NoteTextView.readerLineLength` follows `Settings.readerLineLengthIfOn` in `applySettings`; All Notes' preview leaves it nil. Checks: `ReaderLayoutTests`; snapshot `note-reader-*.png`.
+
+Choices made without asking: the line length is in points, not characters; the setting is per device (not synced) and lives under Appearance; the margin list doesn't mark the current heading; an image narrower than the column but indented keeps its indent.
+
 ### Settings ([features/settings.md](../features/settings.md))
 
-**Design.** Stickler ▸ Settings… (⌘,), a resizable window with sections that scroll when taller than it: **General** (auto-hide title bars, auto-pairing per pair, spell checking, smart checklists, code line numbers, sticky headings), all under Behavior, **Indenting** (Tab indents, or Tab types a tab with ⌥⌘→/⌥⌘← to indent), **Appearance** (light/dark/system, font families for sans, serif, mono and code, new notes' font, text size, color and size, with Size by Dragging…), **Widgets** (aliases, numbered list looks, date stamp formats), **Export** (the stylesheet path, Choose…, Show in Finder), **Sync**.
+**Design.** Stickler ▸ Settings… (⌘,), a resizable window with sections that scroll when taller than it: **General** (auto-hide title bars, auto-pairing per pair, spell checking, smart checklists, code line numbers, sticky headings), all under Behavior, **Indenting** (Tab indents, or Tab types a tab with ⌥⌘→/⌥⌘← to indent), **Appearance** (light/dark/system, font families for sans, serif, mono and code, new notes' font, text size, color and size, with Size by Dragging…, and Reader Layout), **Widgets** (aliases, numbered list looks, date stamp formats), **Export** (the stylesheet path, Choose…, Show in Finder), **Sync**.
 
 **Implementation.** `Settings` (user defaults; keys in `Settings.Keys`, and `format/Settings.md` names the synced ones), `SettingsWindow`, `NoteSizeWindow`, `SyncSettingsView`. Synced settings aren't sent to the server yet ([initiatives/server-sync.md](../initiatives/server-sync.md)).
 
@@ -166,7 +174,7 @@ Typing costs about 5.5 ms per keystroke in a 44,000-character note (release buil
 
 **Design.** A chevron in the margin beside a foldable line (⌥-click for everything inside); the ⋯ is clickable.
 
-**Implementation.** `Folding.swift`, `FoldParser`. Folded text is `.null` glyphs at zero height; the ⋯ room is kerning on the line's last character (`stEllipsisRoom`). Fold sections are worked out from the whole note on every edit (not cached yet).
+**Implementation.** `Folding.swift`, `FoldParser`. Folded text is `.null` glyphs at zero height; the ⋯ room is kerning on the line's last character (`stEllipsisRoom`), and the ⋯ is kept inside its line fragment's right edge. Fold sections are worked out from the whole note on every edit (not cached yet).
 
 ### Auto-pairing ([features/auto-pairing.md](../features/auto-pairing.md))
 
@@ -300,3 +308,4 @@ Typing costs about 5.5 ms per keystroke in a 44,000-character note (release buil
 - 2026-12-04 — Typing fast in long notes (text edits fast path, derived state out of the text storage, `typing-perf`); see [long/2026-12-04-macos-editor-performance.md](../long/2026-12-04-macos-editor-performance.md). Indenting setting, ⇧⏎, pausing a note, Plain Copy and Paste, the title bar's text style and font pickers, code blocks as a text style, quote Return. This spec written in the specs reorganisation; the Mac is no longer the reference for features.
 - 2026-12-04 — Headings H4–H6 (⌥⌘4 to ⌥⌘6), on `cross-platform/headings/changes`.
 - 2026-12-04 — Sticky headings, with their setting under Settings ▸ General ▸ Behavior. Clicking a stuck heading's text does nothing (its chevron works).
+- 2026-12-04 — Reader layout (`macos/reader-layout/changes`): `ReaderTextContainer` and `ReaderContentsView`, Settings ▸ Appearance ▸ Reader Layout.
