@@ -62,7 +62,12 @@ mv "$APP/Contents/Resources/LICENSE" "$APP/Contents/Resources/highlight.js-LICEN
 SDK_VERSION="$(xcrun --show-sdk-version)"
 BIN_OUT="$APP/Contents/MacOS/Stickler"
 vtool -set-build-version macos 14.0 "$SDK_VERSION" -replace -output "$BIN_OUT" "$BIN_OUT"
-codesign --force --sign - "$APP" 2>/dev/null
+# Signing with the same certificate every build keeps the Keychain's "Always Allow" for the sync
+# token; an ad hoc signature changes with every build, so macOS would ask for the password again.
+# "Stickler Dev" is a self-signed code-signing certificate in the login keychain (specs/apps/macos.md).
+IDENTITY="Stickler Dev"
+security find-identity -p codesigning | grep -q "\"$IDENTITY\"" || IDENTITY=-
+codesign --force --sign "$IDENTITY" "$APP"
 
 if [ "${1:-}" = "install" ]; then
     echo "▸ Installing to /Applications"
