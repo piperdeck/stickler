@@ -52,6 +52,8 @@ final class ReaderContentsView: NSScrollView {
     weak var textView: NoteTextView?
     private let list = ContentsList()
     private var shown: [NoteHeading] = []
+    /// The row of the heading the middle of the note is under.
+    private(set) var current: Int?
 
     static let minWidth: CGFloat = 120
     static let maxWidth: CGFloat = 240
@@ -83,6 +85,8 @@ final class ReaderContentsView: NSScrollView {
         if superview !== scroll {
             scroll.addSubview(self)
             NotificationCenter.default.addObserver(self, selector: #selector(update), name: NSView.frameDidChangeNotification, object: scroll)
+            scroll.contentView.postsBoundsChangedNotifications = true
+            NotificationCenter.default.addObserver(self, selector: #selector(updateCurrent), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
         }
         let margin = textView.textContainerInset.width + container.columnInset
         let width = min(Self.maxWidth, margin - 2 * Self.gap)
@@ -91,6 +95,7 @@ final class ReaderContentsView: NSScrollView {
         guard !headings.isEmpty else { return }
         if headings != shown {
             shown = headings
+            current = nil
             rebuild()
         }
         let top = textView.textContainerInset.height
@@ -103,6 +108,31 @@ final class ReaderContentsView: NSScrollView {
             let indent = min(CGFloat(shown[i].level - 1) * Self.levelIndent, width / 3)
             row.frame = NSRect(x: indent, y: CGFloat(i) * Self.rowHeight, width: width - indent, height: Self.rowHeight)
         }
+        updateCurrent()
+    }
+
+    /// Marks the heading the middle of the note is under: the last one whose line starts above it.
+    @objc func updateCurrent() {
+        guard !isHidden, let textView else { return }
+        let middle = textView.visibleRect.midY
+        var found: Int?
+        for (i, heading) in shown.enumerated() where !textView.noteLayoutManager.isFolded(heading.location) {
+            guard heading.location < textView.ns.length, textView.rect(forCharacterAt: heading.location).minY <= middle else { break }
+            found = i
+        }
+        guard found != current else { return }
+        current = found
+        for case let row as ContentsRow in list.subviews { row.isCurrent = row.tag == found }
+        if let found, list.subviews.indices.contains(found) { list.subviews[found].scrollToVisible(list.subviews[found].bounds) }
+    }
+
+    /// Whether `point`, in the text view's coordinates, is over one of the headings.
+    func isOverRow(_ point: NSPoint) -> Bool {
+        guard !isHidden, let textView, superview != nil else { return false }
+        let here = convert(point, from: textView)
+        guard bounds.contains(here) else { return false }
+        let inList = list.convert(point, from: textView)
+        return list.subviews.contains { $0.frame.contains(inList) }
     }
 
     private func rebuild() {
@@ -110,7 +140,7 @@ final class ReaderContentsView: NSScrollView {
         for (i, heading) in shown.enumerated() {
             let font = NSFont.systemFont(ofSize: 12, weight: heading.level == 1 ? .semibold : .regular)
             let title = heading.text.isEmpty ? " " : heading.text
-            let row = NSButton(title: title, target: self, action: #selector(choose(_:)))
+            let row = ContentsRow(title: title, target: self, action: #selector(choose(_:)))
             row.isBordered = false
             row.alignment = .left
             row.lineBreakMode = .byTruncatingTail
@@ -134,6 +164,24 @@ final class ReaderContentsView: NSScrollView {
 
     private final class ContentsList: NSView {
         override var isFlipped: Bool { true }
+    }
+
+    /// A heading in the list: a hand pointer over it, and faintly marked when it's current.
+    private final class ContentsRow: NSButton {
+        var isCurrent = false {
+            didSet { if isCurrent != oldValue { needsDisplay = true } }
+        }
+
+        override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
+
+        override func draw(_ dirtyRect: NSRect) {
+            if isCurrent {
+                // As the `:toc` chip marks its current heading.
+                NSColor.labelColor.withAlphaComponent(0.08).setFill()
+                NSBezierPath(roundedRect: bounds.insetBy(dx: 0, dy: 1.5), xRadius: 5, yRadius: 5).fill()
+            }
+            super.draw(dirtyRect)
+        }
     }
 }
 

@@ -313,6 +313,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         refreshChecklistDisplay()
         refreshNumlists()
         refreshWidgets()
+        readerContents.update()
         positionTables()
         refreshNoteLinkChips()
         breakUndoCoalescing()
@@ -1803,6 +1804,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         let point = convert(event.locationInWindow, from: nil)
         if coveredTopHeight > 0, !uncoveredRect.contains(point) {
             NSCursor.arrow.set()
+        } else if readerContents.isOverRow(point) {
+            NSCursor.pointingHand.set()
         } else {
             super.cursorUpdate(with: event)
         }
@@ -1851,6 +1854,13 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         if uncoveredRect.contains(point), tableView(atPoint: point) != nil {
             setHoveredChip(nil)
             showingHandCursor = false
+            return
+        }
+        // The headings in the margin: a hand over each.
+        if readerContents.isOverRow(point) {
+            setHoveredChip(nil)
+            NSCursor.pointingHand.set()
+            showingHandCursor = true
             return
         }
         guard uncoveredRect.contains(point) else {

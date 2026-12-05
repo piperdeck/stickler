@@ -94,6 +94,23 @@ struct ReaderLayoutTests {
         expect(!e.view.readerContents.isHidden)
         expect(e.view.readerContents.superview === scroll)
         expect(e.view.readerContents.frame.maxX < line(e, at: 0).minX + e.view.textContainerOrigin.x)
+        // A hand over a heading's row, not beside the list.
+        let contents = e.view.readerContents
+        let firstRow = contents.convert(NSPoint(x: 30, y: contents.isFlipped ? 10 : contents.bounds.height - 10), to: e.view)
+        expect(e.view.readerContents.isOverRow(firstRow))
+        expect(!e.view.readerContents.isOverRow(NSPoint(x: line(e, at: 0).midX, y: firstRow.y)))
+        // The current heading is the one the middle of the note is under.
+        expect(contents.current == 1)  // a short note: its middle is under Two
+        e.load("# One\n" + String(repeating: "text\n", count: 80) + "## Two\n" + String(repeating: "text\n", count: 80))
+        e.view.layoutManager!.ensureLayout(for: e.view.textContainer!)
+        e.view.sizeToFit()
+        e.view.scroll(NSPoint(x: 0, y: 0))
+        contents.updateCurrent()
+        expect(contents.current == 0)
+        let two = (e.text as NSString).range(of: "## Two").location
+        e.view.scroll(NSPoint(x: 0, y: e.view.rect(forCharacterAt: two).minY - 100))
+        contents.updateCurrent()
+        expect(contents.current == 1)
         // Not enough room: hidden.
         e.view.setFrameSize(NSSize(width: 700, height: 400))
         expect(e.view.readerContents.isHidden)
