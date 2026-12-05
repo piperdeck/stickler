@@ -158,13 +158,16 @@ final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSTo
 
     // MARK: State
 
+    /// Active Notes, Archive or Trash: what's shown unless a tag is chosen.
     private(set) var section: AllNotesSection = .active
-    /// The tag notes are filtered by, as its key, if any.
+    /// The tag whose view is shown instead of a section, as its key, if any.
     private(set) var selectedTag: String?
     private var terms: [String] = []
     /// The notes shown, in order.
     private(set) var results: [Note] = []
-    /// The sidebar's tags, in order, the selected one first.
+    /// The collection view's sections: runs of `results`, with a heading or a small gap before each.
+    private(set) var groups: [NoteGroup] = []
+    /// The sidebar's tags (those of active and archived notes), in order.
     private(set) var tags: [SidebarTag] = []
     private var reloadPending = false
 
@@ -265,7 +268,7 @@ final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSTo
             table.backgroundColor = .clear
             table.intercellSpacing = NSSize(width: 0, height: 2)
         }
-        sectionTable.allowsEmptySelection = false
+        sectionTable.allowsEmptySelection = true
         sectionTable.registerForDraggedTypes([.sticklerNotes])
         sectionTable.setDraggingSourceOperationMask(.move, forLocal: true)
         tagTable.allowsEmptySelection = true
@@ -383,22 +386,27 @@ final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSTo
         selectTag(key == selectedTag ? nil : key)
     }
 
+    /// Shows the notes with the tag `key`, or (nil) goes back to the section chosen last.
     func selectTag(_ key: String?) {
+        guard key != selectedTag else { return }
         selectedTag = key
-        reload()
-        tagTable.scrollRowToVisible(0)
-    }
-
-    func setSection(_ new: AllNotesSection) {
-        guard new != section else { return }
-        section = new
         collectionView.deselectAll(nil)
-        updatingSidebar = true
-        sectionTable.selectRowIndexes([new.rawValue], byExtendingSelection: false)
-        updatingSidebar = false
         updateToolbarActions()
         reload()
     }
+
+    func setSection(_ new: AllNotesSection) {
+        guard new != section || selectedTag != nil else { return }
+        section = new
+        selectedTag = nil
+        collectionView.deselectAll(nil)
+        updateToolbarActions()
+        reload()
+    }
+
+    /// The section whose actions apply: the chosen one, or Active Notes in a tag's view
+    /// (where archive and unarchive go by the notes themselves).
+    private var actionSection: AllNotesSection { selectedTag == nil ? section : .active }
 
     private var updatingSidebar = false
 
@@ -414,8 +422,8 @@ final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSTo
         if sectionHeight.constant != height { sectionHeight.constant = height }
     }
 
-    /// Shows the new order of tags. When only their order changed (a tag picked, or let go),
-    /// they slide to their new places.
+    /// Shows the new order of tags. When only their order changed (a new sort, or a tag
+    /// dragged), they slide to their new places.
     private func updateTagTable(from old: [SidebarTag]) {
         let oldKeys = old.map(\.key), newKeys = tags.map(\.key)
         guard oldKeys != newKeys, oldKeys.count == newKeys.count, Set(oldKeys) == Set(newKeys),
@@ -450,7 +458,7 @@ final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSTo
             guard info.draggingPasteboard.types?.contains(.sticklerNotes) == true,
                   AllNotesSection.allCases.indices.contains(row) else { return [] }
             if operation == .above { tableView.setDropRow(row, dropOperation: .on) }
-            return AllNotesSection.allCases[row] == section ? [] : .move
+            return AllNotesSection.allCases[row] == section && selectedTag == nil ? [] : .move
         }
         guard info.draggingPasteboard.types?.contains(.sticklerTag) == true else { return [] }
         if operation == .on { tableView.setDropRow(row, dropOperation: .above) }
@@ -473,7 +481,7 @@ final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSTo
     /// Puts a tag at `row` in the sidebar, switching the tags to the manual order.
     func moveTag(_ key: String, toRow row: Int) {
         var order = tags.map(\.key)
-        // The rest of the manual order (tags not in this section) keeps its place after these.
+        // The rest of the manual order (tags no note has now) keeps its place after these.
         let others = manualTagOrder.filter { !order.contains($0) }
         guard let from = order.firstIndex(of: key) else { return }
         order.remove(at: from)
@@ -643,6 +651,8 @@ final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSTo
         collectionView.delegate = self
         collectionView.register(NoteGridItem.self, forItemWithIdentifier: NoteGridItem.identifier)
         collectionView.register(NoteListItem.self, forItemWithIdentifier: NoteListItem.identifier)
+        collectionView.register(NoteGroupHeader.self, forSupplementaryViewOfKind: NSCollectionView.elementKindSectionHeader,
+                                withIdentifier: NoteGroupHeader.identifier)
         collectionView.setDraggingSourceOperationMask(.move, forLocal: true)
         collectionView.setDraggingSourceOperationMask([], forLocal: false)
         collectionView.controller = self
@@ -704,20 +714,36 @@ final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSTo
 
     func setLayout(_ mode: AllNotesLayout) {
         guard mode != layoutMode else { return }
-        let selected = selectedIDs
         layoutMode = mode
         collectionView.collectionViewLayout = makeFlowLayout()
-        collectionView.reloadData()
-        select(selected)
+        reload()  // starred notes have a gap of their own only in the grid
         DispatchQueue.main.async { [weak self] in self?.refreshHover() }
         (layoutItem.view as? NSSegmentedControl)?.selectedSegment = mode == .list ? 0 : 1
     }
 
-    func collectionView(_ collectionView: NSCollectionView, numberOfItemsInSection section: Int) -> Int { results.count }
+    func numberOfSections(in collectionView: NSCollectionView) -> Int { max(1, groups.count) }
+
+    func collectionView(_ collectionView: NSCollectionView, numberOfItemsInSection section: Int) -> Int {
+        groups.indices.contains(section) ? groups[section].range.count : 0
+    }
+
+    /// Where in `results` the item at `path` is.
+    func index(of path: IndexPath) -> Int? {
+        guard groups.indices.contains(path.section) else { return nil }
+        let i = groups[path.section].range.lowerBound + path.item
+        return groups[path.section].range.contains(i) ? i : nil
+    }
+
+    func indexPath(of index: Int) -> IndexPath? {
+        guard let g = groups.firstIndex(where: { $0.range.contains(index) }) else { return nil }
+        return IndexPath(item: index - groups[g].range.lowerBound, section: g)
+    }
 
     func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt indexPath: IndexPath) -> NSCollectionViewItem {
-        let note = results[indexPath.item]
+        let i = index(of: indexPath)!
+        let note = results[i]
         let isWindowed = note.state == .windowed
+        let section = AllNotesSection(note.state)
         switch layoutMode {
         case .grid:
             let item = collectionView.makeItem(withIdentifier: NoteGridItem.identifier, for: indexPath) as! NoteGridItem
@@ -725,10 +751,39 @@ final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSTo
             return item
         case .list:
             let item = collectionView.makeItem(withIdentifier: NoteListItem.identifier, for: indexPath) as! NoteListItem
-            item.configure(note, section: section, isWindowed: isWindowed, isLast: indexPath.item == results.count - 1, controller: self)
+            item.configure(note, section: section, isWindowed: isWindowed, isLast: i == groups[indexPath.section].range.upperBound - 1,
+                           controller: self)
             return item
         }
     }
+
+    func collectionView(_ collectionView: NSCollectionView, viewForSupplementaryElementOfKind kind: NSCollectionView.SupplementaryElementKind,
+                        at indexPath: IndexPath) -> NSView {
+        let header = collectionView.makeSupplementaryView(ofKind: kind, withIdentifier: NoteGroupHeader.identifier, for: indexPath) as! NoteGroupHeader
+        header.label.stringValue = groups.indices.contains(indexPath.section) ? groups[indexPath.section].title ?? "" : ""
+        header.inset = layoutMode == .grid ? 20 : 16
+        return header
+    }
+
+    func collectionView(_ collectionView: NSCollectionView, layout collectionViewLayout: NSCollectionViewLayout,
+                        referenceSizeForHeaderInSection section: Int) -> NSSize {
+        guard groups.indices.contains(section), groups[section].title != nil else { return .zero }
+        return NSSize(width: collectionView.bounds.width, height: section == 0 ? 36 : 44)
+    }
+
+    func collectionView(_ collectionView: NSCollectionView, layout collectionViewLayout: NSCollectionViewLayout,
+                        insetForSectionAt section: Int) -> NSEdgeInsets {
+        var inset = (collectionViewLayout as? NSCollectionViewFlowLayout)?.sectionInset ?? NSEdgeInsetsZero
+        guard groups.indices.contains(section) else { return inset }
+        if groups[section].title != nil { inset.top = 4 }
+        // A run that follows on (unstarred notes after starred ones) is set off by a small gap.
+        if groups[section].followsOn { inset.top = Self.starredGap }
+        if section + 1 < groups.count, groups[section + 1].followsOn { inset.bottom = 0 }
+        return inset
+    }
+
+    /// The gap between starred and unstarred notes in the grid.
+    static let starredGap: CGFloat = 14
 
     func collectionView(_ collectionView: NSCollectionView, layout collectionViewLayout: NSCollectionViewLayout,
                         sizeForItemAt indexPath: IndexPath) -> NSSize {
@@ -737,7 +792,7 @@ final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSTo
             return NoteGridItem.size(forWidth: collectionView.bounds.width)
         case .list:
             let width = max(1, collectionView.bounds.width - 25)
-            let note = results.indices.contains(indexPath.item) ? results[indexPath.item] : nil
+            let note = index(of: indexPath).map { results[$0] }
             return NSSize(width: width, height: NoteListItem.height(for: note))
         }
     }
@@ -745,9 +800,9 @@ final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSTo
     func collectionView(_ collectionView: NSCollectionView, canDragItemsAt indexPaths: Set<IndexPath>, with event: NSEvent) -> Bool { true }
 
     func collectionView(_ collectionView: NSCollectionView, pasteboardWriterForItemAt indexPath: IndexPath) -> NSPasteboardWriting? {
-        guard results.indices.contains(indexPath.item) else { return nil }
+        guard let i = index(of: indexPath) else { return nil }
         let item = NSPasteboardItem()
-        item.setString(results[indexPath.item].id.uuidString, forType: .sticklerNotes)
+        item.setString(results[i].id.uuidString, forType: .sticklerNotes)
         return item
     }
 
@@ -781,29 +836,43 @@ final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSTo
 
     func reload() {
         let selected = selectedIDs
-        let all = store.notes(in: section.state)
-        var tagList = SidebarTag.tags(of: all, sortedBy: tagSort, manual: manualTagOrder)
-        if let key = selectedTag, let i = tagList.firstIndex(where: { $0.key == key }) {
-            // The tag being filtered by goes to the top.
-            tagList.insert(tagList.remove(at: i), at: 0)
-        } else {
-            selectedTag = nil
-        }
+        let tagged = store.activeNotes + store.archivedNotes
         let oldTags = tags
-        tags = tagList
-        let tag = selectedTag
-        let shown = all.filter { note in
-            (tag == nil || note.tags.contains { TagParser.key($0) == tag })
-                && (terms.isEmpty || note.matches(terms))
+        tags = SidebarTag.tags(of: tagged, sortedBy: tagSort, manual: manualTagOrder)
+        if let key = selectedTag, !tags.contains(where: { $0.key == key }) {
+            // No note has the tag any more: back to the section.
+            selectedTag = nil
+            updateToolbarActions()
         }
+        let tag = selectedTag
         let sort = sort
-        results = shown.sorted { a, b in
-            if a.starred != b.starred { return a.starred }
-            switch (sort.date(of: a), sort.date(of: b)) {
-            case let (x?, y?) where x != y: return x > y
-            case (_?, nil): return true
-            case (nil, _?): return false
-            default: return a.modifiedAt > b.modifiedAt
+        // A tag's view has its active notes, then its archived ones, each under a heading.
+        let parts: [AllNotesSection] = tag == nil ? [section] : [.active, .archive]
+        var all: [Note] = []
+        results = []
+        groups = []
+        for part in parts {
+            let notes = store.notes(in: part.state).filter { tag == nil || $0.tags.contains { TagParser.key($0) == tag } }
+            all += notes
+            let shown = notes.filter { terms.isEmpty || $0.matches(terms) }.sorted { a, b in
+                if a.starred != b.starred { return a.starred }
+                switch (sort.date(of: a), sort.date(of: b)) {
+                case let (x?, y?) where x != y: return x > y
+                case (_?, nil): return true
+                case (nil, _?): return false
+                default: return a.modifiedAt > b.modifiedAt
+                }
+            }
+            guard !shown.isEmpty else { continue }
+            let start = results.count
+            results += shown
+            let starred = layoutMode == .grid ? shown.prefix(while: \.starred).count : 0
+            let title = tag == nil ? nil : part.title
+            if starred > 0, starred < shown.count {
+                groups.append(NoteGroup(range: start..<start + starred, title: title))
+                groups.append(NoteGroup(range: start + starred..<results.count, followsOn: true))
+            } else {
+                groups.append(NoteGroup(range: start..<results.count, title: title))
             }
         }
         collectionView.reloadData()
@@ -811,17 +880,25 @@ final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSTo
 
         updatingSidebar = true
         sectionTable.reloadData()
-        sectionTable.selectRowIndexes([section.rawValue], byExtendingSelection: false)
+        if tag == nil {
+            sectionTable.selectRowIndexes([section.rawValue], byExtendingSelection: false)
+        } else {
+            sectionTable.deselectAll(nil)
+        }
         fitSectionTable()
         updateTagTable(from: oldTags)
-        if selectedTag != nil { tagTable.selectRowIndexes([0], byExtendingSelection: false) } else { tagTable.deselectAll(nil) }
+        if let row = tags.firstIndex(where: { $0.key == tag }) {
+            tagTable.selectRowIndexes([row], byExtendingSelection: false)
+        } else {
+            tagTable.deselectAll(nil)
+        }
         updatingSidebar = false
         tagsHeader.isHidden = tags.isEmpty
         tagSortButton.isHidden = tags.isEmpty
 
         let total = all.count == 1 ? "1 note" : "\(all.count) notes"
-        let filtered = !terms.isEmpty || selectedTag != nil
-        window?.subtitle = section.title + "  ·  " + (filtered ? "\(results.count) of \(total)" : total)
+        let title = tags.first { $0.key == tag }.map { "#" + $0.name } ?? section.title
+        window?.subtitle = title + "  ·  " + (terms.isEmpty ? total : "\(results.count) of \(total)")
         updateEmptyState(total: all.count)
         refreshToolbar()
     }
@@ -829,7 +906,7 @@ final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSTo
     private func updateEmptyState(total: Int) {
         var title: String?, detail: String?
         if results.isEmpty {
-            if total == 0 {
+            if total == 0, selectedTag == nil {
                 switch section {
                 case .active: (title, detail) = ("No Notes", "Press ⌘N to start one.")
                 case .archive: (title, detail) = ("No Archived Notes", "Archived notes are kept here, out of sight.")
@@ -846,20 +923,19 @@ final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSTo
     }
 
     var selectedIDs: [UUID] {
-        collectionView.selectionIndexPaths.map(\.item).sorted().compactMap { results.indices.contains($0) ? results[$0].id : nil }
+        collectionView.selectionIndexPaths.compactMap(index(of:)).sorted().map { results[$0].id }
     }
 
     func select(_ ids: [UUID]) {
         let wanted = Set(ids)
-        let paths = Set(results.indices.filter { wanted.contains(results[$0].id) }.map { IndexPath(item: $0, section: 0) })
-        collectionView.selectionIndexPaths = paths
+        collectionView.selectionIndexPaths = Set(results.indices.filter { wanted.contains(results[$0].id) }.compactMap(indexPath(of:)))
     }
 
     /// Notes the current action applies to: the clicked one if it's outside the selection.
     var targetIDs: [UUID] {
-        if let clicked = collectionView.clickedIndex, results.indices.contains(clicked),
-           !collectionView.selectionIndexPaths.contains(IndexPath(item: clicked, section: 0)) {
-            return [results[clicked].id]
+        if let clicked = collectionView.clickedIndex, let i = index(of: clicked),
+           !collectionView.selectionIndexPaths.contains(clicked) {
+            return [results[i].id]
         }
         return selectedIDs
     }
@@ -890,7 +966,7 @@ final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSTo
     }
 
     @objc func newNote(_ sender: Any?) {
-        if section != .active { setSection(.active) }
+        if section != .active || selectedTag != nil { setSection(.active) }
         notes?.newNote()
     }
 
@@ -920,7 +996,8 @@ final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSTo
     @objc func archiveNote(_ sender: Any?) {
         let ids = targetIDs
         guard !ids.isEmpty else { return NSSound.beep() }
-        move(ids, to: section == .archive ? .active : .archive)
+        let archived = !targetNotes.isEmpty && targetNotes.allSatisfy(\.isArchived)
+        move(ids, to: archived ? .active : .archive)
     }
 
     func toggleArchived(_ id: UUID) {
@@ -931,7 +1008,7 @@ final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSTo
     @objc func moveToTrash(_ sender: Any?) {
         let ids = targetIDs
         guard !ids.isEmpty else { return NSSound.beep() }
-        if section == .trash { return deletePermanently(sender) }
+        if actionSection == .trash { return deletePermanently(sender) }
         move(ids, to: .trash)
     }
 
@@ -1041,7 +1118,8 @@ final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSTo
             color.submenu = notesColorMenu()
             menu.addItem(color)
         }
-        switch section {
+        let archived = !targets.isEmpty && targets.allSatisfy(\.isArchived)
+        switch archived ? .archive : actionSection {
         case .active:
             add(plural ? "Open in Windows" : "Open in Window", #selector(openSelectedNotes(_:)), "o")
             add(targets.allSatisfy(\.starred) ? "Unstar" : "Star", #selector(toggleStarred(_:)), "s", [.command, .control])
@@ -1081,10 +1159,12 @@ final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSTo
             if item.menu?.supermenu != nil || item.menu === NSApp.mainMenu {
                 item.title = !targets.isEmpty && targets.allSatisfy(\.starred) ? "Unstar" : "Star"
             }
-            return section == .active && !targets.isEmpty
+            return actionSection == .active && targets.contains(where: \.isActive)
         case #selector(archiveNote(_:)):
-            if item.menu?.supermenu != nil { item.title = section == .archive ? "Unarchive" : "Archive" }
-            return section != .trash && !targetIDs.isEmpty
+            let targets = targetNotes
+            let archived = !targets.isEmpty && targets.allSatisfy(\.isArchived)
+            if item.menu?.supermenu != nil { item.title = archived ? "Unarchive" : "Archive" }
+            return actionSection != .trash && !targets.isEmpty
         case #selector(addTagToNotes(_:)), #selector(setNotesColor(_:)),
              #selector(openSelectedNotes(_:)), #selector(moveToTrash(_:)), #selector(delete(_:)), #selector(exportNote(_:)),
              #selector(moveToActive(_:)), #selector(moveToArchive(_:)), #selector(deletePermanently(_:)):
@@ -1194,7 +1274,7 @@ final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSTo
 
     private func updateToolbarActions() {
         guard let toolbar = window?.toolbar else { return }
-        let wanted = actionIdentifiers(for: section)
+        let wanted = actionIdentifiers(for: actionSection)
         guard toolbar.items.map(\.itemIdentifier).filter(Self.allActionIdentifiers.contains) != wanted else { return }
         for i in toolbar.items.indices.reversed() where Self.allActionIdentifiers.contains(toolbar.items[i].itemIdentifier) {
             toolbar.removeItem(at: i)
@@ -1205,7 +1285,7 @@ final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSTo
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         [.allNotesNew, .sidebarTrackingSeparator, .allNotesLayout, .allNotesSort, .flexibleSpace]
-            + actionIdentifiers(for: section) + [.allNotesSearch]
+            + actionIdentifiers(for: actionSection) + [.allNotesSearch]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -1231,7 +1311,7 @@ final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSTo
             return makeItem(identifier, label: "Trash", symbol: "trash", tip: "Move the selected notes to the trash (⌘⌫)",
                             action: #selector(moveToTrash(_:)))
         case .allNotesOpen:
-            return makeItem(identifier, label: "Open", symbol: "macwindow", tip: "Open the selected notes in windows, out of the archive (⌘O)",
+            return makeItem(identifier, label: "Open", symbol: "macwindow", tip: "Open the selected notes in windows, keeping them in the archive (⌘O)",
                             action: #selector(openSelectedNotes(_:)))
         case .allNotesUnarchive:
             return makeItem(identifier, label: "Unarchive", symbol: "arrow.up.bin",
@@ -1292,10 +1372,38 @@ private extension NSToolbarItem.Identifier {
 
 /// The notes. Return opens the selected ones, Delete puts them in the trash, and a right-click
 /// offers what can be done with them.
+/// A run of notes in All Notes: under a heading (Active Notes or Archive, in a tag's view),
+/// or following on from the run before, after a small gap (unstarred notes, in the grid).
+struct NoteGroup {
+    var range: Range<Int>
+    var title: String?
+    var followsOn = false
+}
+
+/// The heading over a run of notes.
+final class NoteGroupHeader: NSView, NSCollectionViewElement {
+    static let identifier = NSUserInterfaceItemIdentifier("NoteGroupHeader")
+    let label = NSTextField(labelWithString: "")
+    private var leading: NSLayoutConstraint!
+    var inset: CGFloat = 20 { didSet { leading.constant = inset } }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        label.font = .systemFont(ofSize: 13, weight: .semibold)
+        label.textColor = .secondaryLabelColor
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label)
+        leading = label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: inset)
+        NSLayoutConstraint.activate([leading, label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -6)])
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+}
+
 final class AllNotesCollectionView: NSCollectionView {
     weak var controller: AllNotesWindowController?
     /// The item a right-click landed on, while its menu is open.
-    private(set) var clickedIndex: Int?
+    private(set) var clickedIndex: IndexPath?
 
     override func keyDown(with event: NSEvent) {
         let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.numericPad, .function])
@@ -1319,7 +1427,7 @@ final class AllNotesCollectionView: NSCollectionView {
     override func menu(for event: NSEvent) -> NSMenu? {
         let point = convert(event.locationInWindow, from: nil)
         guard let path = indexPathForItem(at: point), let controller else { return nil }
-        clickedIndex = path.item
+        clickedIndex = path
         return controller.contextMenu()
     }
 

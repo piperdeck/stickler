@@ -205,13 +205,14 @@ struct HeadingLinkTests {
         expect(second.isPeeking)
         expect(second.textView.foldedRanges.isEmpty)
         expect(second.textView.selectedRange().location == deep + 7)
-        // A link to an archived note brings it back.
+        // A link to an archived note opens it, still in the archive.
         notes.store.save(Note(text: "# Kept\nold", archivedAt: Date()))
         let archived = notes.store.archivedNotes[0]
         let back = insertChip(NoteLinkTarget(note: archived.id, fragment: "kept").url, into: first.textView)
         expect(back.displayTitle == "Kept")
         first.textView.open(back)
-        expect(notes.store.note(archived.id)?.isArchived == false)
+        expect(notes.store.note(archived.id)?.isArchived == true)
+        expect(NSApp.windows.contains { $0.isVisible && ($0.windowController as? NoteWindowController)?.note.id == archived.id })
         let ids = [first.note.id, second.note.id, archived.id]
         for window in NSApp.windows where ids.contains((window.windowController as? NoteWindowController)?.note.id ?? UUID()) {
             window.close()

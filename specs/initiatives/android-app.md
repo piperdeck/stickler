@@ -30,7 +30,7 @@
 
 ## Features not built yet
 
-Each one's section in [apps/android.md](../apps/android.md) says what's missing: pinning (bubbles), smart checklists, several cursors, numbered list options, syntax coloring and line numbers, tag colors, links to headings, the ⋯ stop on folded lines, Collapse/Expand all, Plain Copy and Paste, the text style picker, line breaks (⇧⏎), the Tab setting, All Notes' list layout, sorting, date filter and tag management, animated images, PDF and HTML export, palette harmonization with dynamic color.
+Each one's section in [apps/android.md](../apps/android.md) says what's missing: pinning (bubbles), smart checklists, several cursors, numbered list options, syntax coloring and line numbers, tag colors, links to headings, the ⋯ stop on folded lines, Collapse/Expand all, Plain Copy and Paste, the text style picker, line breaks (⇧⏎), the Tab setting, All Notes' list layout, sorting, date filter and tag management, animated images, PDF and HTML export, palette harmonization with dynamic color, break out to a new note, opening archived notes without unarchiving them.
 
 ## Decisions
 
@@ -41,3 +41,4 @@ Confirmed by Piper (2026-12-04): Delete on a card moves it to the trash; a new n
 - 2026-12-02 — Spec written and answered: Material-native look, per-platform pins, shared stars, one version line.
 - 2026-12-03 — Phases 1 and 2 done and merged (654e33a). Sync mapping done (`NoteSync.kt`).
 - 2026-12-04 — Initiative written in the specs reorganisation. Piper confirmed the choices made without asking, and the All Notes title rule (a gap on Android).
+- 2026-12-04 — Added to the features not built: break out to a new note, archived notes opening in the archive (from `cross-platform/various/changes`).

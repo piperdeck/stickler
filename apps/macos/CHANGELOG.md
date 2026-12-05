@@ -22,6 +22,9 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 
 ### Tweaks
 
+- All Notes: a tag in the sidebar is a view of its own, like Active Notes, Archive and Trash: its active notes, then its archived ones, each under a heading. Tags no longer jump to the top of the list when clicked, and the list holds the tags of active and archived notes whichever section is showing.
+- All Notes: in the grid, a small gap sets starred notes apart from the rest.
+- Archived notes open without leaving the archive. While one is open its archive box is lit; click it to unarchive the note, and again to archive and close it. Closing it keeps it archived. Links to an archived note open it the same way.
 - Return at the end of a line with lines nested under it starts a new line at their level (with their marker), not the line's own.
 - Tab no longer pushes nested lines that are already indented more than one level past their parent any further in.
 - Pasted lines go in at the level of the line they're pasted on, keeping how much deeper each was than the others.
@@ -36,6 +39,8 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 
 ### Features
 
+- Break Out to New Note (right-click a selection, or File ▸ Break Out to New Note): the selected text, or each cursor's selection a line apiece, moves into a new note, and a link chip to it takes the place of the main selection.
+- Hovering over a link chip shows its address in a tooltip.
 - Settings ▸ Indenting: Tab can type a tab character instead, with ⌥⌘→ and ⌥⌘← to indent and outdent.
 - Clicking a note's sync icon pauses syncing that note on this Mac, until it's clicked again: edits stay here, others' don't arrive, and resuming merges both.
 - ⇧⏎ breaks a line without starting a new paragraph, so the text stays in the same bullet, checklist item or heading.

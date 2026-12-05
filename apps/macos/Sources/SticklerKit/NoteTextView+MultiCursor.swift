@@ -47,7 +47,7 @@ extension NSAttributedString {
 /// The kinds of change made at every cursor at once. Runs of typing (or of deleting) are
 /// undone together, as NSTextView does for a single caret.
 enum MultiEditKind {
-    case typing, deleting, paste, cut, indent, outdent, surround, code
+    case typing, deleting, paste, cut, indent, outdent, surround, code, breakOut
 
     var actionName: String {
         switch self {
@@ -59,6 +59,7 @@ enum MultiEditKind {
         case .outdent: "Outdent"
         case .surround: "Typing"
         case .code: "Code"
+        case .breakOut: "Break Out to New Note"
         }
     }
 
@@ -707,6 +708,28 @@ extension NoteTextView {
         var wrote = false
         for type in writablePasteboardTypes { wrote = writeSelection(to: pboard, type: type) || wrote }
         return wrote
+    }
+
+    /// Break Out to New Note: every cursor's selection goes into a new note, a line each, and
+    /// a link chip to that note takes the primary cursor's place.
+    @objc func breakOutToNewNote(_ sender: Any?) {
+        let (cursors, primary) = cursorsWithPrimary()
+        let pieces = cursors.map(\.range).filter { $0.length > 0 }
+        guard isEditable, !pieces.isEmpty, let notes = Self.noteLinks else { return NSSound.beep() }
+        let taken = NSMutableAttributedString()
+        for range in pieces {
+            if taken.length > 0 { taken.append(NSAttributedString(string: "\n")) }
+            taken.append(ownedStorage.attributedSubstring(from: range))
+        }
+        let content = NoteDocument.content(of: taken)
+        let at = cursors[primary].range
+        let attrs = ownedStorage.length > 0 ? ownedStorage.attributes(at: min(at.location, ownedStorage.length - 1), effectiveRange: nil) : typingAttributes
+        let chip = LinkChipAttachment.string(for: LinkChip(url: NoteLinkTarget(note: content.id).url), attributes: attrs)
+        let edits = cursors.enumerated().map { i, cursor -> (NSRange, NSAttributedString)? in
+            i == primary ? (cursor.range, chip) : (cursor.range, NSAttributedString())
+        }
+        guard performMultiEdit(edits, cursors: cursors, primary: primary, kind: .breakOut) else { return NSSound.beep() }
+        notes.makeNote(from: content)
     }
 
     func cutAtCursors(to pboard: NSPasteboard) {

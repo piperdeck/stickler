@@ -5,8 +5,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridScope
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
@@ -175,17 +177,13 @@ fun HomeScreen(open: (String) -> Unit, openDrawer: () -> Unit) {
                 Text(if (tag == null) "No notes yet. Tap + to write one." else "No notes match.",
                     style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(20.dp))
             }
-            fun section(title: String, notes: List<Note>) {
-                if (notes.isEmpty()) return
-                // Headings only when there are starred notes to set apart.
-                if (starred.isNotEmpty()) item(span = StaggeredGridItemSpan.FullLine) {
-                    Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(start = 4.dp, top = 8.dp))
-                }
-                cards(notes, selected, { selected = it }, open) { note -> change(listOf(note), "Note archived") { it.archived() } }
+            val archive = { note: Note -> change(listOf(note), "Note archived") { it.archived() } }
+            cards(starred, selected, { selected = it }, open, archive)
+            // Starred notes are set apart from the others by a gap of their own, without a heading.
+            if (starred.isNotEmpty() && others.isNotEmpty()) item(span = StaggeredGridItemSpan.FullLine) {
+                Spacer(Modifier.height(4.dp))
             }
-            section("Starred", starred)
-            section("Others", others)
+            cards(others, selected, { selected = it }, open, archive)
         }
     }
 

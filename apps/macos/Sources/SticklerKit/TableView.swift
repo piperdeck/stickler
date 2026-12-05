@@ -1491,6 +1491,8 @@ final class TableView: NSView {
             ? editor.attachmentHit(at: editor.convert(point, from: self)) : nil
         let editorChip = editorHit?.attachment as? LinkChipAttachment
         editor.setHoveredChip(editorChip ?? (editable ? editorHit?.attachment as? StampAttachment : nil))
+        toolTip = chip.flatMap { link(in: $0.cell, at: $0.index)?.url }
+        editor.toolTip = editorChip?.chip.url
         if let special = specialCursor(at: point, modifiers: event.modifierFlags) {
             special.set()
         } else if chip != nil || editorChip != nil || isOverCellWidgetOrStamp(point) {
