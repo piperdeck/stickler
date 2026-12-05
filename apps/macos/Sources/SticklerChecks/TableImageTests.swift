@@ -468,6 +468,41 @@ struct TableImageTests {
         expect(table.stickyOffset == 0)
     }
 
+    func frozenRowsStickBelowStuckHeadings() throws {
+        var content = TableContent(cells: (1...40).map { ["row \($0)", "x"] })
+        content.frozenRows = 1
+        let text = "# Heading\n\u{FFFC}\n" + String(repeating: "more\n", count: 80)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("stickler-sticky-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let controller = NoteWindowController(note: Note(text: text, tables: [NoteTable(location: 10, content: content)]),
+                                              store: NoteStore(directory: directory))
+        defer { controller.window?.close() }
+        let view = try require(controller.window?.contentView?.firstDescendant(of: NoteTextView.self))
+        view.stickyHeadingsEnabled = true
+        view.titleBarCover = 0
+        view.stickyHeadingsInset = 0
+        view.positionTables()
+        let table = try require(view.tableView(at: 10))
+        let clip = try require(view.enclosingScrollView?.contentView)
+        func scroll(to y: CGFloat) {
+            clip.scroll(to: NSPoint(x: 0, y: view.convert(NSPoint(x: 0, y: y), from: table).y))
+            view.enclosingScrollView?.reflectScrolledClipView(clip)
+            view.stickyHeadingView.refresh()
+        }
+        scroll(to: table.rect(of: TableView.Cell(row: 10, column: 0)).minY)
+        let headings = view.stickyHeadingView.area
+        expect(!headings.isNull)
+        // The frozen row starts where the stuck heading ends, not under it.
+        let frozenTop = view.convert(NSPoint(x: 0, y: table.layout.metrics.topPad + table.stickyOffset), from: table).y
+        expect(abs(frozenTop - headings.maxY) <= 1)
+        // A bar that never hides pushes the heading, and so the frozen row, down below it.
+        view.stickyHeadingsInset = 28
+        expect(abs(view.stickyHeadingView.area.minY - (view.visibleRect.minY + 28)) <= 1)
+        let lowered = view.convert(NSPoint(x: 0, y: table.layout.metrics.topPad + table.stickyOffset), from: table).y
+        expect(abs(lowered - (frozenTop + 28)) <= 1)
+        view.stickyHeadingsInset = 0
+    }
+
     private func menuItem(_ action: Selector) -> NSMenuItem {
         NSMenuItem(title: "", action: action, keyEquivalent: "")
     }
@@ -487,5 +522,6 @@ let tableImageChecks: [(String, () throws -> Void)] = [
     ("TableImageTests.croppingACellsImage", { try TableImageTests().croppingACellsImage() }),
     ("TableImageTests.severalImagesCopiedOrDraggedOut", { try TableImageTests().severalImagesCopiedOrDraggedOut() }),
     ("TableImageTests.cellBeingEditedKeepsItsMenuAndCropCursor", { try TableImageTests().cellBeingEditedKeepsItsMenuAndCropCursor() }),
+    ("TableImageTests.frozenRowsStickBelowStuckHeadings", { try TableImageTests().frozenRowsStickBelowStuckHeadings() }),
     ("TableImageTests.shortContentsStayInSightInTallRows", { try TableImageTests().shortContentsStayInSightInTallRows() }),
 ]
