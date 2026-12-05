@@ -34,7 +34,7 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 - Edit ▸ Plain Copy (⇧⌘C) copies the selection as plain text, and Edit ▸ Plain Paste (⇧⌘V) pastes the clipboard's plain text exactly as it is.
 - Headings go down to H6: type `#### ` to `###### `, or use Format ▸ H4–H6 (⌥⌘4 to ⌥⌘6) or the text style button. They export to HTML and PDF as `<h4>`–`<h6>`.
 - Sticky headings: as you scroll, the headings you're reading under stay at the top of the note, one under another, with their fold chevron. Turn them off in Settings ▸ General.
-- Reader layout: in a wide note, lines stop at a comfortable length in a column down the middle, with the note's headings listed in the left margin once there's room, the one you're reading marked. Wide images and tables are centred in the note, and filling an image's width fills the column. Turn it off or set the line length in Settings ▸ Appearance.
+- Reader layout: in a wide note, lines stop at a comfortable length in a column down the middle, with the note's headings listed in the left margin once there's room, the one you're reading marked. Wide images and tables are centred in the note, and filling an image's width fills the column. New images start no wider than the column. Turn it off, set the line length or turn off the table of contents in Settings ▸ Appearance, or hide the table of contents in one note from its ⋯ menu.
 
 ## 0.5 - 2026-12-03
 

@@ -54,6 +54,8 @@ final class ReaderContentsView: NSScrollView {
     private var shown: [NoteHeading] = []
     /// The row of the heading the middle of the note is under.
     private(set) var current: Int?
+    /// Set from the note's ⋯ menu.
+    var isHiddenByNote = false
 
     static let minWidth: CGFloat = 120
     static let maxWidth: CGFloat = 240
@@ -90,7 +92,7 @@ final class ReaderContentsView: NSScrollView {
         }
         let margin = textView.textContainerInset.width + container.columnInset
         let width = min(Self.maxWidth, margin - 2 * Self.gap)
-        let headings = width >= Self.minWidth ? textView.headings : []
+        let headings = width >= Self.minWidth && !isHiddenByNote ? textView.headings : []
         isHidden = headings.isEmpty
         guard !headings.isEmpty else { return }
         if headings != shown {
@@ -101,12 +103,13 @@ final class ReaderContentsView: NSScrollView {
         let top = textView.textContainerInset.height
         let height = max(0, min(CGFloat(shown.count) * Self.rowHeight, scroll.bounds.height - top - Self.gap))
         let y = scroll.isFlipped ? top : scroll.bounds.height - top - height
-        let frame = NSRect(x: Self.gap, y: y, width: width, height: height)
+        // Rows start `textPad` before their text, so the current one's mark reaches past it.
+        let frame = NSRect(x: Self.gap - ContentsRow.textPad, y: y, width: width + ContentsRow.textPad, height: height)
         if self.frame != frame { self.frame = frame }
-        list.frame = NSRect(x: 0, y: 0, width: width, height: CGFloat(shown.count) * Self.rowHeight)
+        list.frame = NSRect(x: 0, y: 0, width: frame.width, height: CGFloat(shown.count) * Self.rowHeight)
         for (i, row) in list.subviews.enumerated() {
             let indent = min(CGFloat(shown[i].level - 1) * Self.levelIndent, width / 3)
-            row.frame = NSRect(x: indent, y: CGFloat(i) * Self.rowHeight, width: width - indent, height: Self.rowHeight)
+            row.frame = NSRect(x: indent, y: CGFloat(i) * Self.rowHeight, width: frame.width - indent, height: Self.rowHeight)
         }
         updateCurrent()
     }
@@ -168,6 +171,23 @@ final class ReaderContentsView: NSScrollView {
 
     /// A heading in the list: a hand pointer over it, and faintly marked when it's current.
     private final class ContentsRow: NSButton {
+        /// Room before the title, inside the row.
+        static let textPad: CGFloat = 8
+
+        override class var cellClass: AnyClass? { get { ContentsCell.self } set {} }
+
+        final class ContentsCell: NSButtonCell {
+            override func titleRect(forBounds rect: NSRect) -> NSRect {
+                var r = super.titleRect(forBounds: rect)
+                r.origin.x = rect.minX + ContentsRow.textPad
+                r.size.width = max(0, rect.width - ContentsRow.textPad - 4)
+                return r
+            }
+            override func drawTitle(_ title: NSAttributedString, withFrame frame: NSRect, in controlView: NSView) -> NSRect {
+                super.drawTitle(title, withFrame: titleRect(forBounds: controlView.bounds), in: controlView)
+            }
+        }
+
         var isCurrent = false {
             didSet { if isCurrent != oldValue { needsDisplay = true } }
         }
@@ -186,6 +206,16 @@ final class ReaderContentsView: NSScrollView {
 }
 
 extension NoteTextView {
+    /// Whether this note hides its headings in the margin (its ⋯ menu).
+    var readerContentsHidden: Bool {
+        get { readerContents.isHiddenByNote }
+        set {
+            guard newValue != readerContents.isHiddenByNote else { return }
+            readerContents.isHiddenByNote = newValue
+            readerContents.update()
+        }
+    }
+
     /// The line length lines keep to (Settings ▸ Appearance ▸ Reader Layout); nil: they fill the note.
     var readerLineLength: CGFloat? {
         get { (textContainer as? ReaderTextContainer)?.lineLength }

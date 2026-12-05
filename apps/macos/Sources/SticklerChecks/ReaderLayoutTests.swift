@@ -111,9 +111,28 @@ struct ReaderLayoutTests {
         e.view.scroll(NSPoint(x: 0, y: e.view.rect(forCharacterAt: two).minY - 100))
         contents.updateCurrent()
         expect(contents.current == 1)
+        // Hidden for this note (its ⋯ menu, or Settings for every note).
+        e.view.readerContentsHidden = true
+        expect(contents.isHidden)
+        e.view.readerContentsHidden = false
+        expect(!contents.isHidden)
         // Not enough room: hidden.
         e.view.setFrameSize(NSSize(width: 700, height: 400))
         expect(e.view.readerContents.isHidden)
+    }
+}
+
+extension ReaderLayoutTests {
+    func newImagesStartNoWiderThanTheColumn() {
+        let file = ImageStore.shared.add(ImageTests.png(width: 1600, height: 100), type: .png)!
+        let big = ImageBlock(file: file)
+        big.setStartingWidth(lineLength: 500)
+        expect(big.maxWidth == ImageBlock.contentWidth(inCellWidth: 500))
+        big.setStartingWidth(lineLength: nil)
+        expect(big.maxWidth == big.naturalSize.width.rounded())
+        let small = ImageBlock(file: ImageStore.shared.add(ImageTests.png(width: 40, height: 40), type: .png)!)
+        small.setStartingWidth(lineLength: 500)
+        expect(small.maxWidth == small.naturalSize.width.rounded())
     }
 }
 
@@ -123,4 +142,5 @@ let readerLayoutChecks: [(String, () throws -> Void)] = [
     ("ReaderLayoutTests.imagesWiderThanTheColumnAreCentred", { ReaderLayoutTests().imagesWiderThanTheColumnAreCentred() }),
     ("ReaderLayoutTests.tablesWiderThanTheColumnAreCentred", { ReaderLayoutTests().tablesWiderThanTheColumnAreCentred() }),
     ("ReaderLayoutTests.contentsShowInAWideMargin", { ReaderLayoutTests().contentsShowInAWideMargin() }),
+    ("ReaderLayoutTests.newImagesStartNoWiderThanTheColumn", { ReaderLayoutTests().newImagesStartNoWiderThanTheColumn() }),
 ]

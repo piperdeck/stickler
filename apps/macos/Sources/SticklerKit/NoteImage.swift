@@ -339,6 +339,14 @@ final class ImageBlock: NSObject {
     static let padBottom: CGFloat = 8
     static let minWidth: CGFloat = 24
 
+    /// Gives a new image its own width as its maximum, or with Reader Layout's `lineLength`,
+    /// no more than the column's width.
+    func setStartingWidth(lineLength: CGFloat?) {
+        guard image != nil else { return }
+        let natural = naturalSize.width.rounded()
+        maxWidth = lineLength.map { min(natural, Self.contentWidth(inCellWidth: $0)) } ?? natural
+    }
+
     /// The widest the image can be in a cell `cellWidth` wide.
     static func contentWidth(inCellWidth cellWidth: CGFloat) -> CGFloat { max(minWidth, cellWidth - 2 * padX) }
 

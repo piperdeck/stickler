@@ -180,10 +180,19 @@ struct AppearanceSettingsView: View {
                 }
                 if settings.readerLayout {
                     LabeledContent("Maximum line length") {
-                        HStack(spacing: 6) {
-                            dimensionField("Maximum line length", $settings.readerLineLength, Settings.readerLineLengthRange)
-                            Text("pt").foregroundStyle(.secondary)
+                        HStack(spacing: 8) {
+                            Slider(value: $settings.readerLineLength, in: Settings.readerLineLengthRange, step: 20)
+                                .frame(minWidth: 160)
+                                .accessibilityLabel("Maximum line length")
+                            Text("\(Int(settings.readerLineLength)) pt")
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                                .frame(width: 56, alignment: .trailing)
                         }
+                    }
+                    Toggle(isOn: $settings.readerContents) {
+                        Text("Show table of contents")
+                        Text("Lists the note’s headings in the left margin when there’s room. Each note can hide it from its ⋯ menu.")
                     }
                 }
             } header: {

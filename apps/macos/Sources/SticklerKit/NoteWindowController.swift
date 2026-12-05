@@ -683,6 +683,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         textView.autoPairsEnabled = settings.autoPairs
         textView.stickyHeadingsEnabled = settings.stickyHeadings
         textView.readerLineLength = settings.readerLineLengthIfOn
+        textView.readerContentsHidden = !settings.readerContents || settings.contentsHidden(for: note.id)
         textView.autoPairOpeners = settings.autoPairOpeners
         textView.smartChecklistsEnabled = note.smartChecklists ?? settings.smartChecklists
         // Numbered lists left as they come take their look from Settings.
@@ -889,6 +890,12 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
             menu.addItem(share)
         }
         menu.addItem(submenuItem(smartChecklistsMenu()))
+        if Settings.shared.readerLayout, Settings.shared.readerContents {
+            let contents = NSMenuItem(title: Settings.shared.contentsHidden(for: note.id) ? "Show Table of Contents" : "Hide Table of Contents",
+                                      action: #selector(toggleReaderContents(_:)), keyEquivalent: "")
+            contents.target = self
+            menu.addItem(contents)
+        }
         menu.addItem(.separator())
         let archive = NSMenuItem(title: "Archive", action: #selector(archiveNote(_:)), keyEquivalent: "")
         archive.target = self
@@ -901,6 +908,11 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         ])
         menu.addItem(trash)
         return menu
+    }
+
+    /// Shows or hides the headings in the margin, for this note on this Mac.
+    @objc func toggleReaderContents(_ sender: Any?) {
+        Settings.shared.setContentsHidden(!Settings.shared.contentsHidden(for: note.id), for: note.id)
     }
 
     /// The ⋯ menu's Smart Checklists: whether this note goes by Settings or has them on or off.

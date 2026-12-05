@@ -536,8 +536,8 @@ extension NoteTextView {
         let blocks = items.compactMap { item -> ImageBlock? in
             guard let file = ImageStore.shared.add(item.data, type: item.type) else { return nil }
             let block = ImageBlock(file: file)
-            // Shown at its own size, or narrower to fit the note.
-            if block.image != nil { block.maxWidth = block.naturalSize.width.rounded() }
+            // Shown at its own size, or narrower to fit the note (or the column, with Reader Layout).
+            block.setStartingWidth(lineLength: readerLineLength)
             return block
         }
         guard !blocks.isEmpty else { return NSSound.beep() }

@@ -16,7 +16,7 @@ Settings change how Stickler behaves everywhere. Changes apply to open notes str
 | **[Smart checklists](smart-checklists.md)** (a note can override it) | Off | Yes |
 | **[Code](code.md) line numbers** | On | Yes |
 | **[Sticky headings](headings.md)** | On | Yes |
-| **[Reader layout](reader-layout.md)** (desktop), and its maximum line length | On, 680 points | No |
+| **[Reader layout](reader-layout.md)** (desktop), its maximum line length, and whether its table of contents shows | On, 680 points, shown | No |
 | **[Indenting](indentation.md)**: whether Tab indents or types a tab character | Tab indents | No |
 | **[Widget](widgets.md) aliases** | None | Yes |
 | **[Numbered list](numbered-lists.md) looks** for the first three levels | Numbers, letters, roman numerals | Yes |
