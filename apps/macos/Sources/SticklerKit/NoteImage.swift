@@ -67,10 +67,34 @@ public final class ImageStore {
 
     func image(for file: String) -> NSImage? {
         if let cached = cache.object(forKey: file as NSString) { return cached }
-        guard let image = NSImage(contentsOf: url(for: file)) else { return nil }
-        let pixels = image.representations.map { $0.pixelsWide * $0.pixelsHigh }.max() ?? 0
-        cache.setObject(image, forKey: file as NSString, cost: pixels * 4)
+        // Mapped, the file's bytes (which the image keeps) are the file's pages, not the app's
+        // memory. Image files are never changed in place: they're named by their contents.
+        guard let data = try? Data(contentsOf: url(for: file), options: .alwaysMapped),
+              let image = NSImage(data: data) else { return nil }
+        cache.setObject(image, forKey: file as NSString, cost: Self.cost(of: image))
         return image
+    }
+
+    /// An image's size in points, and the most pixels along a side if it's a bitmap (nil for
+    /// vectors). Kept for every image read, so laying notes and tables out never reads a file
+    /// again once the image itself has left the cache.
+    struct Info { let size: NSSize; let bitmapPixels: Int? }
+    private var infos: [String: Info] = [:]
+
+    /// The image's `Info`, or nil if its file can't be read.
+    func info(for file: String) -> Info? {
+        if let info = infos[file] { return info }
+        guard let image = image(for: file) else { return nil }
+        let reps = image.representations
+        let info = Info(size: image.size, bitmapPixels: reps.allSatisfy { $0 is NSBitmapImageRep }
+                            ? reps.map { max($0.pixelsWide, $0.pixelsHigh) }.max() : nil)
+        infos[file] = info
+        return info
+    }
+
+    /// Bytes of decoded pixels.
+    private static func cost(of image: NSImage) -> Int {
+        (image.representations.map { $0.pixelsWide * $0.pixelsHigh }.max() ?? 0) * 4
     }
 
     /// Copies of images decoded about as small as they're shown, so scrolling doesn't redraw
@@ -86,7 +110,7 @@ public final class ImageStore {
     func scaled(_ file: String, maxPixels: Int) -> NSImage? {
         let key = "\(file)|\(maxPixels)" as NSString
         if let cached = scaledCache.object(forKey: key) { return cached }
-        guard let size = image(for: file)?.size else { return nil }
+        guard let size = info(for: file)?.size else { return nil }
         return keep(Self.decode(url(for: file), maxPixels: maxPixels, size: size), file: file, key: key)
     }
 
@@ -100,7 +124,7 @@ public final class ImageStore {
             decoding[key]?.append(ready)
             return nil
         }
-        guard let size = image(for: file)?.size else { return nil }
+        guard let size = info(for: file)?.size else { return nil }
         decoding[key] = [ready]
         let url = url(for: file)
         DispatchQueue.global(qos: .userInitiated).async {
@@ -118,9 +142,9 @@ public final class ImageStore {
 
     /// Caches a copy, or the image itself when there's no copy (so it isn't tried again).
     private func keep(_ decoded: CGImage?, file: String, key: NSString) -> NSImage? {
-        guard let decoded, let size = image(for: file)?.size else {
+        guard let decoded, let size = info(for: file)?.size else {
             let image = image(for: file)
-            if let image { scaledCache.setObject(image, forKey: key, cost: 0) }
+            if let image { scaledCache.setObject(image, forKey: key, cost: Self.cost(of: image)) }
             return image
         }
         let scaled = NSImage(cgImage: decoded, size: size)
@@ -152,6 +176,7 @@ public final class ImageStore {
         for file in files where !used.contains(file) && !file.hasPrefix(".") {
             try? FileManager.default.removeItem(at: url(for: file))
             cache.removeObject(forKey: file as NSString)
+            infos[file] = nil
             animations.removeObject(forKey: file as NSString)
         }
     }
@@ -274,10 +299,14 @@ final class ImageBlock: NSObject {
     var cropExtras = UnknownKeys()
     /// The part of the image shown, in the unit square from the top left (see `NoteImage.Crop`).
     /// Nil: all of it.
-    var crop: NSRect? {
-        didSet { if crop != oldValue { croppedCache = nil } }
-    }
-    let image: NSImage?
+    var crop: NSRect?
+    /// The image, from the store's cache. Blocks don't keep it: an NSImage holds its whole file
+    /// (and its pixels once drawn full size), so open notes kept every image they showed.
+    var image: NSImage? { size == nil ? nil : store.image(for: file) }
+    /// The image's size in points, or nil when its file wasn't found.
+    let size: NSSize?
+    /// The most pixels along a side of a still bitmap; nil for vectors and animations.
+    private let bitmapPixels: Int?
     /// The frames, for an animated image.
     let animation: ImageAnimation?
     /// The frame last drawn, so the note only redraws an animated image when its frame changes.
@@ -289,7 +318,6 @@ final class ImageBlock: NSObject {
     /// While it's being cropped: the crop being dragged and the width it shows at (nil: it fills
     /// the width), so the note lays it out as it will be once the crop is done.
     var cropPreview: (crop: NSRect, width: CGFloat?)?
-    private var croppedCache: NSImage?
     private let store: ImageStore
 
     init(file: String, maxWidth: CGFloat? = nil, alignment: NoteImage.Alignment = .left,
@@ -300,15 +328,17 @@ final class ImageBlock: NSObject {
         self.background = background
         self.crop = crop.flatMap(Self.normalized)
         self.store = store
-        image = store.image(for: file)
+        let info = store.info(for: file)
+        size = info?.size
         animation = store.animation(for: file)
+        bitmapPixels = animation == nil ? info?.bitmapPixels : nil
     }
 
     /// The image to draw now: an animated image's current frame.
     var currentImage: NSImage? {
         guard let animation else { return image }
         frameShown = animation.frameIndex(at: CACurrentMediaTime())
-        return animation.frame(frameShown, size: image?.size)
+        return animation.frame(frameShown, size: size)
     }
 
     /// What to draw in `rect` (points, in the current context): for a still bitmap drawn on
@@ -316,16 +346,15 @@ final class ImageBlock: NSObject {
     /// Drawn in `view` in a window on screen, it's nil (draw a placeholder) until the copy is
     /// ready, and the view is redrawn then; anywhere else (All Notes' previews), it waits for it.
     func drawable(in rect: NSRect, view: NSView? = nil) -> NSImage? {
-        guard animation == nil, let image, rect.width > 0, let context = NSGraphicsContext.current, context.isDrawingToScreen,
-              image.representations.allSatisfy({ $0 is NSBitmapImageRep }),
-              let pixels = image.representations.map({ max($0.pixelsWide, $0.pixelsHigh) }).max(), pixels > 0
+        guard animation == nil, let size, rect.width > 0, let context = NSGraphicsContext.current, context.isDrawingToScreen,
+              let pixels = bitmapPixels, pixels > 0
         else { return currentImage }
         let t = context.cgContext.userSpaceToDeviceSpaceTransform
         let deviceWidth = rect.width * max(hypot(t.a, t.b), hypot(t.c, t.d))
         // Pixels needed along the whole image's longer side, rounded up to a step so resizing
         // doesn't decode it again at every width.
-        let shownWidth = image.size.width * (crop?.width ?? 1)
-        let needed = deviceWidth / shownWidth * max(image.size.width, image.size.height)
+        let shownWidth = size.width * (crop?.width ?? 1)
+        let needed = deviceWidth / shownWidth * max(size.width, size.height)
         let step = 256
         let maxPixels = (Int(needed.rounded(.up)) + step - 1) / step * step
         guard maxPixels < pixels * 3 / 4 else { return image }
@@ -363,7 +392,7 @@ final class ImageBlock: NSObject {
 
     /// The whole image's own size in points; a stand-in for a missing file.
     var fullSize: NSSize {
-        guard let size = image?.size, size.width > 0, size.height > 0 else { return NSSize(width: 160, height: 90) }
+        guard let size, size.width > 0, size.height > 0 else { return NSSize(width: 160, height: 90) }
         return size
     }
 
@@ -378,7 +407,7 @@ final class ImageBlock: NSObject {
     var sourceRect: NSRect { sourceRect(for: crop) }
 
     func sourceRect(for crop: NSRect?) -> NSRect {
-        guard let crop, let size = image?.size else { return .zero }
+        guard let crop, let size else { return .zero }
         return NSRect(x: crop.minX * size.width, y: (1 - crop.maxY) * size.height,
                       width: crop.width * size.width, height: crop.height * size.height)
     }
@@ -388,7 +417,6 @@ final class ImageBlock: NSObject {
     var shownImage: NSImage? {
         guard let image else { return nil }
         guard let crop else { return image }
-        if let croppedCache { return croppedCache }
         var result: NSImage?
         if image.representations.allSatisfy({ $0 is NSBitmapImageRep }),
            let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
@@ -413,7 +441,7 @@ final class ImageBlock: NSObject {
                 result = out
             }
         }
-        croppedCache = result
+        // Not kept: a cropped CGImage holds on to the whole image's decoded pixels.
         return result
     }
 
@@ -442,7 +470,7 @@ final class ImageBlock: NSObject {
     /// Gives a new image its own width as its maximum, or with Reader Layout's `lineLength`,
     /// no more than the column's width.
     func setStartingWidth(lineLength: CGFloat?) {
-        guard image != nil else { return }
+        guard size != nil else { return }
         let natural = naturalSize.width.rounded()
         maxWidth = lineLength.map { min(natural, Self.contentWidth(inCellWidth: $0)) } ?? natural
     }
@@ -646,7 +674,7 @@ final class ImageCell: NSTextAttachmentCell {
             rect.fill()
         }
         NSGraphicsContext.restoreGraphicsState()
-        if block.image == nil {
+        if block.size == nil {
             let text = "Image not found" as NSString
             let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor]
             let size = text.size(withAttributes: attrs)
