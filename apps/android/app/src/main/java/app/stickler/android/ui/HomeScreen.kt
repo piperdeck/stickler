@@ -217,7 +217,7 @@ private fun LazyStaggeredGridScope.cards(notes: List<Note>, selected: Set<String
             if (it != SwipeToDismissBoxValue.Settled) archive(note)
         }) {
             fun toggle() = select(if (note.id in selected) selected - note.id else selected + note.id)
-            NoteCard(note, note.id in selected, onClick = { if (selected.isEmpty()) open(note.id) else toggle() }, onLongClick = ::toggle)
+            NoteCard(note, note.id in selected, onClick = { if (selected.isEmpty()) open(note.id) else toggle() }, onLongClick = ::toggle, modifier = Modifier.noteBounds(note.id))
         }
     }
 }

@@ -50,7 +50,18 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
+import app.stickler.android.ui.LocalScreenVisibility
+import app.stickler.android.ui.LocalSharedTransition
+import app.stickler.android.ui.noteBounds
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -109,7 +120,7 @@ fun SticklerTheme(content: @Composable () -> Unit) {
  * The screens, as a back stack: one of the drawer's sections (`home`, `archive`, `trash`) at the bottom, then
  * `settings` or `note:<id>` on top.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class)
 @Composable
 fun App(shared: Shared? = null, done: () -> Unit = {}) {
     var stack by rememberSaveable { mutableStateOf(listOf("home")) }
@@ -137,11 +148,20 @@ fun App(shared: Shared? = null, done: () -> Unit = {}) {
                 modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding).padding(bottom = 12.dp))
         }
     }) {
-        when {
-            top == "home" -> HomeScreen(open = { push("note:$it") }, openDrawer = openDrawer)
-            top == "archive" || top == "trash" -> key(top) { ArchiveScreen(trash = top == "trash", open = { push("note:$it") }, openDrawer = openDrawer) }
-            top == "settings" -> SettingsScreen(back = ::pop)
-            top.startsWith("note:") -> EditorScreen(id = top.removePrefix("note:"), back = ::pop, open = { push("note:$it") })
+        // Screens switch at once, except that a note grows out of its card and shrinks back into it (`noteBounds`).
+        SharedTransitionLayout {
+            AnimatedContent(top, transitionSpec = { EnterTransition.None togetherWith ExitTransition.KeepUntilTransitionsFinished }, label = "screens") { screen ->
+                CompositionLocalProvider(LocalSharedTransition provides this@SharedTransitionLayout, LocalScreenVisibility provides this) {
+                    when {
+                        screen == "home" -> HomeScreen(open = { push("note:$it") }, openDrawer = openDrawer)
+                        screen == "archive" || screen == "trash" -> ArchiveScreen(trash = screen == "trash", open = { push("note:$it") }, openDrawer = openDrawer)
+                        screen == "settings" -> SettingsScreen(back = ::pop)
+                        screen.startsWith("note:") -> Box(Modifier.fillMaxSize().noteBounds(screen.removePrefix("note:"))) {
+                            EditorScreen(id = screen.removePrefix("note:"), back = ::pop, open = { push("note:$it") })
+                        }
+                    }
+                }
+            }
         }
     }
 
