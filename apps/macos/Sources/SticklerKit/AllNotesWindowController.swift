@@ -1502,8 +1502,12 @@ class HoverView: NSView {
     }
 
     /// The pointer stays an arrow over a note, text and all.
+    /// Not within a few points of the window's edges, though: there the resize pointer
+    /// belongs, and a cursor rect over it makes the two take turns, so the window can't be resized.
     override func resetCursorRects() {
-        addCursorRect(bounds, cursor: .arrow)
+        guard let content = window?.contentView else { return }
+        let rect = bounds.intersection(convert(content.bounds.insetBy(dx: 6, dy: 6), from: content))
+        if !rect.isEmpty { addCursorRect(rect, cursor: .arrow) }
     }
 }
 
