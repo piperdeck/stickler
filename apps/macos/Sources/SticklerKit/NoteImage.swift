@@ -72,6 +72,23 @@ public final class ImageStore {
         return image
     }
 
+    /// An image's size in points, and the most pixels along a side if it's a bitmap (nil for
+    /// vectors). Kept for every image read, so laying notes and tables out never reads a file
+    /// again once the image itself has left the cache.
+    struct Info { let size: NSSize; let bitmapPixels: Int? }
+    private var infos: [String: Info] = [:]
+
+    /// The image's `Info`, or nil if its file can't be read.
+    func info(for file: String) -> Info? {
+        if let info = infos[file] { return info }
+        guard let image = image(for: file) else { return nil }
+        let reps = image.representations
+        let info = Info(size: image.size, bitmapPixels: reps.allSatisfy { $0 is NSBitmapImageRep }
+                            ? reps.map { max($0.pixelsWide, $0.pixelsHigh) }.max() : nil)
+        infos[file] = info
+        return info
+    }
+
     /// Bytes of decoded pixels.
     private static func cost(of image: NSImage) -> Int {
         (image.representations.map { $0.pixelsWide * $0.pixelsHigh }.max() ?? 0) * 4
@@ -90,7 +107,7 @@ public final class ImageStore {
     func scaled(_ file: String, maxPixels: Int) -> NSImage? {
         let key = "\(file)|\(maxPixels)" as NSString
         if let cached = scaledCache.object(forKey: key) { return cached }
-        guard let size = image(for: file)?.size else { return nil }
+        guard let size = info(for: file)?.size else { return nil }
         return keep(Self.decode(url(for: file), maxPixels: maxPixels, size: size), file: file, key: key)
     }
 
@@ -104,7 +121,7 @@ public final class ImageStore {
             decoding[key]?.append(ready)
             return nil
         }
-        guard let size = image(for: file)?.size else { return nil }
+        guard let size = info(for: file)?.size else { return nil }
         decoding[key] = [ready]
         let url = url(for: file)
         DispatchQueue.global(qos: .userInitiated).async {
@@ -122,7 +139,7 @@ public final class ImageStore {
 
     /// Caches a copy, or the image itself when there's no copy (so it isn't tried again).
     private func keep(_ decoded: CGImage?, file: String, key: NSString) -> NSImage? {
-        guard let decoded, let size = image(for: file)?.size else {
+        guard let decoded, let size = info(for: file)?.size else {
             let image = image(for: file)
             if let image { scaledCache.setObject(image, forKey: key, cost: Self.cost(of: image)) }
             return image
@@ -156,6 +173,7 @@ public final class ImageStore {
         for file in files where !used.contains(file) && !file.hasPrefix(".") {
             try? FileManager.default.removeItem(at: url(for: file))
             cache.removeObject(forKey: file as NSString)
+            infos[file] = nil
             animations.removeObject(forKey: file as NSString)
         }
     }
@@ -307,13 +325,10 @@ final class ImageBlock: NSObject {
         self.background = background
         self.crop = crop.flatMap(Self.normalized)
         self.store = store
-        let image = store.image(for: file)
-        size = image?.size
+        let info = store.info(for: file)
+        size = info?.size
         animation = store.animation(for: file)
-        bitmapPixels = image.flatMap { image in
-            image.representations.allSatisfy { $0 is NSBitmapImageRep }
-                ? image.representations.map { max($0.pixelsWide, $0.pixelsHigh) }.max() : nil
-        }
+        bitmapPixels = animation == nil ? info?.bitmapPixels : nil
     }
 
     /// The image to draw now: an animated image's current frame.
