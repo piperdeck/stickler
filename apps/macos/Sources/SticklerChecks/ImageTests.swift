@@ -47,6 +47,64 @@ struct ImageTests {
         return a.block.imageRect(inCell: e.view.rect(forCharacterAt: index))
     }
 
+    /// A big image shown small is drawn on screen from a copy decoded about as small, with the
+    /// same size in points (so crops still apply); printing and PDFs get the image itself.
+    func smallImagesDrawFromScaledCopies() throws {
+        let file = try require(ImageStore.shared.add(Self.png(width: 3000, height: 2000), type: .png))
+        let block = ImageBlock(file: file)
+        let full = try require(block.image)
+        func drawable(in rect: NSRect, scale: CGFloat, toScreen: Bool) -> NSImage? {
+            var result: NSImage?
+            if toScreen {
+                let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(400 * scale), pixelsHigh: Int(400 * scale),
+                                           bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                           colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+                rep.size = NSSize(width: 400, height: 400)
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+                result = block.drawable(in: rect)
+                NSGraphicsContext.restoreGraphicsState()
+            } else {
+                let data = NSMutableData()
+                var box = CGRect(x: 0, y: 0, width: 400, height: 400)
+                let pdf = CGContext(consumer: CGDataConsumer(data: data)!, mediaBox: &box, nil)!
+                pdf.beginPDFPage(nil)
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = NSGraphicsContext(cgContext: pdf, flipped: false)
+                result = block.drawable(in: rect)
+                NSGraphicsContext.restoreGraphicsState()
+                pdf.endPDFPage()
+            }
+            return result
+        }
+        let pixels = { (image: NSImage?) in image?.representations.first?.cgImage(forProposedRect: nil, context: nil, hints: nil)?.width ?? 0 }
+        // 300 points wide on a Retina screen needs 600 pixels: rounded up to a step of 256.
+        let small = drawable(in: NSRect(x: 0, y: 0, width: 300, height: 200), scale: 2, toScreen: true)
+        expect(small !== full && pixels(small) == 768 && small?.size == full.size)
+        // Cropped to a third of its width, it needs three times as many pixels (1,800, rounded up).
+        block.crop = NSRect(x: 0, y: 0, width: 1.0 / 3, height: 1)
+        expect(pixels(drawable(in: NSRect(x: 0, y: 0, width: 300, height: 600), scale: 2, toScreen: true)) == 2048)
+        block.crop = nil
+        // Nearly full size, and in a PDF: the image itself.
+        expect(drawable(in: NSRect(x: 0, y: 0, width: 1200, height: 800), scale: 2, toScreen: true) === full)
+        expect(drawable(in: NSRect(x: 0, y: 0, width: 300, height: 200), scale: 1, toScreen: false) === full)
+    }
+
+    /// Copies made in the background: nil until ready, each made once however many ask, and
+    /// everyone waiting told when it is.
+    func scaledCopiesAreMadeInTheBackground() throws {
+        let file = try require(ImageStore.shared.add(Self.png(width: 2000, height: 1000, color: .systemBlue), type: .png))
+        var told = 0
+        expect(ImageStore.shared.scaled(file, maxPixels: 512) { told += 1 } == nil)
+        expect(ImageStore.shared.scaled(file, maxPixels: 512) { told += 1 } == nil)
+        let deadline = Date().addingTimeInterval(5)
+        while told < 2, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        expect(told == 2)
+        let copy = ImageStore.shared.scaled(file, maxPixels: 512) { told += 1 }
+        expect(copy?.size == NSSize(width: 2000, height: 1000))
+        expect(copy?.representations.first?.cgImage(forProposedRect: nil, context: nil, hints: nil)?.width == 512)
+    }
+
     func pastedImageGetsItsOwnLine() throws {
         let e = Editor()
         e.type("before")
@@ -527,6 +585,8 @@ struct ImageTests {
 
 @MainActor
 let imageChecks: [(String, () throws -> Void)] = [
+    ("ImageTests.smallImagesDrawFromScaledCopies", { try ImageTests().smallImagesDrawFromScaledCopies() }),
+    ("ImageTests.scaledCopiesAreMadeInTheBackground", { try ImageTests().scaledCopiesAreMadeInTheBackground() }),
     ("ImageTests.pastedImageGetsItsOwnLine", { try ImageTests().pastedImageGetsItsOwnLine() }),
     ("ImageTests.pastingAtStartOfLineAddsNoBlankLine", { ImageTests().pastingAtStartOfLineAddsNoBlankLine() }),
     ("ImageTests.textOnClipboardWinsOverImage", { ImageTests().textOnClipboardWinsOverImage() }),
