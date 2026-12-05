@@ -4,7 +4,7 @@ All Notes is Stickler's home: every note in one place, to find, open and sort ou
 
 ## What it shows
 
-- **Which notes:** Active Notes, Archive or Trash, one at a time (see [note-states](note-states.md)), or a tag's view (see Tags, below). Exactly one is chosen.
+- **Which notes:** Active Notes, Archive or Trash, one at a time (see [note-states](note-states.md)). Exactly one is chosen (apps may also show a tag as a view of its own: see the app specs).
 - **Two layouts:** a list (each note's title, if it has one, with its tags beside it, then as much of its text as fits, and small thumbnails of its images) and a grid (the top of each note as it looks, with its title and date). Heading marks aren't shown in either.
 - **Order:** by when notes were last changed, when they were made, or by their [date stamps](date-stamps.md) (notes without one last). **Starred notes always come first**, set apart from the rest by a small gap, without a heading.
 - **A note's title** in All Notes is the title set by hand; without one, a heading on its first line (skipping a line of nothing but tags); otherwise the note shows no title, and its entry starts with its text.
@@ -12,9 +12,9 @@ All Notes is Stickler's home: every note in one place, to find, open and sort ou
 
 ## Tags
 
-Beside the notes, a list of the tags used by active and archived notes, with how many notes use each.
+Beside the notes, a list of the tags used by the notes being shown, with how many notes use each.
 
-- Each tag is a view of its own, chosen instead of Active Notes, Archive or Trash: every active note with the tag, then every archived one, under the headings Active Notes and Archive (a heading whose part is empty isn't shown). Choosing the tag again, or a section, leaves it.
+- Choosing a tag shows only notes with it; choosing it again shows them all.
 - Tags stay where they are in the list when chosen.
 - Tags sort alphabetically, by how many notes use them, by when they were last used, or by hand.
 - A tag can be renamed or deleted in every note it's in, or given a color ([tags](tags.md)).
@@ -38,4 +38,4 @@ Beside the notes, a list of the tags used by active and archived notes, with how
 - 2026-12-03 — Notes shared with you say who shared them.
 - 2026-12-04 — Spec written, from the Mac app, in the specs reorganisation. Confirmed by Piper: a note without a title of its own shows its first-line heading as its title, or no title.
 - 2026-12-04 — The date filter was removed: it didn't work well, and a calendar view is to take its place (to be designed).
-- 2026-12-04 — Tags are views of their own (active notes, then archived ones, under headings) and stay in place when chosen; the tag list covers active and archived notes. Starred notes are set apart by a gap, not a heading. Opening an archived note keeps it archived. On `cross-platform/various/changes`.
+- 2026-12-04 — Tags stay in place when chosen (they used to move to the top). Starred notes are set apart by a gap, not a heading. Opening an archived note keeps it archived. On `cross-platform/various/changes`.
