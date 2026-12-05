@@ -167,7 +167,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
     }
 
     func refreshBar() {
-        chrome.bar.refresh(pinned: isPinned, collapsed: isCollapsed, color: note.color)
+        chrome.bar.refresh(pinned: isPinned, collapsed: isCollapsed, color: note.color, archived: note.isArchived)
         chrome.setPinBadgeVisible(isPinned)
         chrome.setCollapseBadgeVisible(isCollapsed)
     }
@@ -946,9 +946,14 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
     }
 
     /// The Archive button, Note ▸ Archive or ⌃⌘A: closes the window and keeps the note out of
-    /// sight in the archive.
+    /// sight in the archive. In an archived note opened from the archive, takes it out of the
+    /// archive instead, leaving it open.
     @objc func archiveNote(_ sender: Any?) {
-        notes?.archive([note.id])
+        guard note.isArchived else { return notes?.archive([note.id]) ?? () }
+        note = note.moved(to: .windowed)
+        syncNote()
+        if store.save(note) { isDirty = false }
+        refreshBar()
     }
 
     /// The ⋯ menu's Move to Trash: closes the window and puts the note in the trash, where
@@ -964,7 +969,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
 
     /// Stars or unstars the note.
     func setStarred(_ starred: Bool) {
-        guard note.starred != starred else { return }
+        guard note.isActive, note.starred != starred else { return }
         note.starred = starred
         syncNote()
         if store.save(note) { isDirty = false }
@@ -1002,6 +1007,9 @@ extension NoteWindowController: NSMenuItemValidation {
             return true
         case #selector(toggleStarred(_:)):
             item.title = note.starred ? "Unstar" : "Star"
+            return note.isActive
+        case #selector(archiveNote(_:)):
+            item.title = note.isArchived ? "Unarchive" : "Archive"
             return true
         case #selector(setNoteColor(_:)):
             item.state = item.representedObject as? String == note.color.rawValue ? .on : .off
@@ -1104,7 +1112,7 @@ final class NoteChromeView: NSView {
 
     /// The bar buttons that leave a badge behind while they're on.
     private var badgeButtons: [BarButton] {
-        [bar.pinButton, bar.collapseButton] + NoteTitleBar.Item.formatting.map(bar.button)
+        [bar.pinButton, bar.collapseButton, bar.archiveButton] + NoteTitleBar.Item.formatting.map(bar.button)
     }
 
     private func badge(for button: BarButton) -> BadgeView? { badges[ObjectIdentifier(button)] }
@@ -1600,7 +1608,10 @@ final class NoteTitleBar: NSView {
         dragRegion = NSRect(x: dragStart, y: 0, width: max(0, freeEnd - dragStart), height: bounds.height)
     }
 
-    func refresh(pinned: Bool, collapsed: Bool, color: NoteColor) {
+    func refresh(pinned: Bool, collapsed: Bool, color: NoteColor, archived: Bool) {
+        // Lit while the note is in the archive (opened from it), like formatting that's on.
+        archiveButton.isActive = archived
+        archiveButton.toolTip = archived ? "Unarchive, back to Active Notes (⌃⌘A)" : "Archive, out of sight in All Notes (⌃⌘A)"
         pinButton.setSymbol(pinned ? "pin.fill" : "pin")
         pinButton.isActive = pinned
         pinButton.toolTip = pinned ? "Unpin, to stop floating over other apps (⌥⌘P)" : "Pin, to float over other apps (⌥⌘P)"

@@ -184,7 +184,8 @@ public final class NotesController {
         if note.isBlank {
             store.delete(note.id)
         } else {
-            store.save(note.moved(to: .active))
+            // An archived note opened from the archive stays there.
+            store.save(note.isArchived ? note : note.moved(to: .active))
         }
     }
 
@@ -198,6 +199,10 @@ public final class NotesController {
     func move(_ ids: [UUID], to state: Note.State) {
         for id in ids {
             guard let note = current(id) else { continue }
+            if state == .active || state == .windowed, let controller = controllers[id], controller.note.isArchived {
+                controller.archiveNote(nil)  // unarchives it, keeping its window open
+                continue
+            }
             if state != .windowed, let controller = controllers[id] {
                 controllers[id] = nil
                 controller.window?.close()
@@ -208,8 +213,17 @@ public final class NotesController {
         }
     }
 
-    /// Opens notes in windows of their own, bringing them back from the archive or the trash if need be.
-    func restore(_ ids: [UUID]) { move(ids, to: .windowed) }
+    /// Opens notes in windows of their own, bringing them back from the trash if need be.
+    /// Archived notes open where they are, staying in the archive until unarchived.
+    func restore(_ ids: [UUID]) {
+        for id in ids {
+            if let note = store.note(id), note.isArchived {
+                show(note, makeKey: true)
+            } else {
+                move([id], to: .windowed)
+            }
+        }
+    }
 
     func archive(_ ids: [UUID]) { move(ids, to: .archived) }
 
@@ -298,7 +312,7 @@ public final class NotesController {
 
     func emptyTrash() { deletePermanently(store.trashedNotes.map(\.id)) }
 
-    /// Brings a note to the front, restoring it from the archive if need be, and shows the
+    /// Brings a note to the front, opening it (in the archive, if it's there) if need be, and shows the
     /// heading `heading` names (its anchor, or its Markdown name or text), if it's given.
     /// Used by stickler://note/<id> and stickler://note/<id>#<heading> links. Notes in the
     /// trash aren't opened.
@@ -429,7 +443,8 @@ extension NotesController: @preconcurrency SyncEngineDelegate {
     /// A note changed on another device: its window shows the change, or opens or closes to follow it.
     public func noteDidArrive(_ note: Note) {
         if let controller = controllers[note.id] {
-            if note.state == .windowed {
+            // An archived note opened here stays open while it stays archived.
+            if note.state == .windowed || (note.isArchived && controller.note.isArchived) {
                 controller.receive(note)
             } else {
                 controllers[note.id] = nil

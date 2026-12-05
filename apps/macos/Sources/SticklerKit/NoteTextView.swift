@@ -2667,6 +2667,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             redraw(candidate.chip, relayout: false)
         }
         hoveredChip = attachment
+        toolTip = attachment?.chip.url
     }
 
     func open(_ chip: LinkChip) {
