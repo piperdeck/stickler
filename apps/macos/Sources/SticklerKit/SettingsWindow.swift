@@ -132,7 +132,7 @@ struct AppearanceSettingsView: View {
     var body: some View {
         SettingsPane {
             Section {
-                Picker("Appearance", selection: $settings.theme) {
+                Picker("Theme", selection: $settings.theme) {
                     ForEach(Settings.Theme.allCases, id: \.self) { Text($0.displayName).tag($0) }
                 }
             }

@@ -1766,6 +1766,11 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         }
     }
 
+    /// How far below the top of the visible text headings stick: under a title bar that never hides.
+    var stickyHeadingsInset: CGFloat = 0 {
+        didSet { if stickyHeadingsInset != oldValue { stickyHeadingView.refresh() } }
+    }
+
     /// Height of the strip along the top of the visible text that something else (the hover
     /// title bar) is covering. The pointer there is an arrow, not an I-beam.
     var coveredTopHeight: CGFloat = 0 {

@@ -158,13 +158,16 @@ final class TableView: NSView {
     }
 
     /// The top of the part of the table that can be seen: the top of the note's visible text,
-    /// or below the title bar while it's showing. Nil when none of the table shows.
+    /// or below the title bar while it's showing, and below any headings stuck to the top.
+    /// Nil when none of the table shows.
     private var visibleTop: CGFloat? {
         let visible = visibleRect
         guard !visible.isEmpty else { return nil }
-        guard let textView, barCover > 0 else { return visible.minY }
-        let barBottom = convert(NSPoint(x: 0, y: textView.visibleRect.minY + barCover), from: textView).y
-        return max(visible.minY, barBottom)
+        guard let textView else { return visible.minY }
+        var top = textView.visibleRect.minY + barCover
+        let headings = textView.stickyHeadingView.area
+        if !headings.isNull { top = max(top, headings.maxY) }
+        return max(visible.minY, convert(NSPoint(x: 0, y: top), from: textView).y)
     }
 
     /// The title bar's cover, as what sticks to the top of the note keeps clear of it. When
