@@ -67,7 +67,10 @@ public final class ImageStore {
 
     func image(for file: String) -> NSImage? {
         if let cached = cache.object(forKey: file as NSString) { return cached }
-        guard let image = NSImage(contentsOf: url(for: file)) else { return nil }
+        // Mapped, the file's bytes (which the image keeps) are the file's pages, not the app's
+        // memory. Image files are never changed in place: they're named by their contents.
+        guard let data = try? Data(contentsOf: url(for: file), options: .alwaysMapped),
+              let image = NSImage(data: data) else { return nil }
         cache.setObject(image, forKey: file as NSString, cost: Self.cost(of: image))
         return image
     }
