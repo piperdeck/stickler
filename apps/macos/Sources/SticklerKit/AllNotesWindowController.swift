@@ -162,8 +162,6 @@ final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSTo
     /// The tag notes are filtered by, as its key, if any.
     private(set) var selectedTag: String?
     private var terms: [String] = []
-    /// Only notes with a date stamp (`:now`, `:today`) in this span are listed.
-    private(set) var dateFilter: StampFilter = .any
     /// The notes shown, in order.
     private(set) var results: [Note] = []
     /// The sidebar's tags, in order, the selected one first.
@@ -184,7 +182,6 @@ final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSTo
     private let emptyDetail = NSTextField(labelWithString: "")
     private let emptyStack = NSStackView()
     private let searchItem = NSSearchToolbarItem(itemIdentifier: .allNotesSearch)
-    private lazy var dateItem = makeDateItem()
     private lazy var sortItem = makeSortItem()
     private lazy var layoutItem = makeLayoutItem()
 
@@ -785,8 +782,6 @@ final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSTo
     func reload() {
         let selected = selectedIDs
         let all = store.notes(in: section.state)
-        let filter = dateFilter
-        let now = Date()
         var tagList = SidebarTag.tags(of: all, sortedBy: tagSort, manual: manualTagOrder)
         if let key = selectedTag, let i = tagList.firstIndex(where: { $0.key == key }) {
             // The tag being filtered by goes to the top.
@@ -799,7 +794,7 @@ final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSTo
         let tag = selectedTag
         let shown = all.filter { note in
             (tag == nil || note.tags.contains { TagParser.key($0) == tag })
-                && (terms.isEmpty || note.matches(terms)) && filter.matches(note, now: now)
+                && (terms.isEmpty || note.matches(terms))
         }
         let sort = sort
         results = shown.sorted { a, b in
@@ -825,14 +820,8 @@ final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSTo
         tagSortButton.isHidden = tags.isEmpty
 
         let total = all.count == 1 ? "1 note" : "\(all.count) notes"
-        let filtered = !terms.isEmpty || filter != .any || selectedTag != nil
-        var subtitle = section.title + "  ·  " + (filtered ? "\(results.count) of \(total)" : total)
-        if filter != .any { subtitle += "  ·  " + filter.title }
-        window?.subtitle = subtitle
-        dateItem.image = NSImage(systemSymbolName: filter == .any ? "calendar" : "calendar.badge.checkmark",
-                                 accessibilityDescription: "Date")
-        dateItem.toolTip = filter == .any ? "Show notes with a date stamp in a span of days"
-            : "Showing notes with a date stamp: \(filter.title)"
+        let filtered = !terms.isEmpty || selectedTag != nil
+        window?.subtitle = section.title + "  ·  " + (filtered ? "\(results.count) of \(total)" : total)
         updateEmptyState(total: all.count)
         refreshToolbar()
     }
@@ -846,9 +835,6 @@ final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSTo
                 case .archive: (title, detail) = ("No Archived Notes", "Archived notes are kept here, out of sight.")
                 case .trash: (title, detail) = ("Trash Is Empty", "Notes in the trash are deleted after \(Note.trashDays) days.")
                 }
-            } else if dateFilter != .any {
-                title = "No Results"
-                detail = dateFilter == .stamped ? "No notes here have a date stamp." : "No notes here have a date stamp in that span."
             } else {
                 (title, detail) = ("No Results", "No notes here match.")
             }
@@ -1114,7 +1100,7 @@ final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSTo
 
     func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
         switch item.itemIdentifier {
-        case .allNotesNew, .allNotesDateFilter, .allNotesSort: return true
+        case .allNotesNew, .allNotesSort: return true
         case .allNotesEmptyTrash: return !store.trashedNotes.isEmpty
         case .allNotesStar:
             let targets = targetNotes
@@ -1129,7 +1115,6 @@ final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSTo
     // MARK: Menus
 
     func menuNeedsUpdate(_ menu: NSMenu) {
-        if menu === dateItem.menu { return updateDateMenu(menu) }
         if menu === sortItem.menu { return updateSortMenu(menu) }
         if menu === tagSortButton.menu { return updateTagSortMenu(menu) }
         if menu === tagMenu { return updateTagMenu(menu) }
@@ -1163,18 +1148,6 @@ final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSTo
         }
     }
 
-    private func makeDateItem() -> NSMenuToolbarItem {
-        let item = NSMenuToolbarItem(itemIdentifier: .allNotesDateFilter)
-        item.label = "Date"
-        item.paletteLabel = "Date Filter"
-        item.image = NSImage(systemSymbolName: "calendar", accessibilityDescription: "Date")
-        item.showsIndicator = true
-        let menu = NSMenu()
-        menu.delegate = self
-        item.menu = menu
-        return item
-    }
-
     private func makeSortItem() -> NSMenuToolbarItem {
         let item = NSMenuToolbarItem(itemIdentifier: .allNotesSort)
         item.label = "Sort"
@@ -1203,68 +1176,6 @@ final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSTo
         return item
     }
 
-    private func updateDateMenu(_ menu: NSMenu) {
-        menu.removeAllItems()
-        let header = NSMenuItem(title: "Notes with a Date Stamp In", action: nil, keyEquivalent: "")
-        header.isEnabled = false
-        for (n, filter) in StampFilter.menu.enumerated() {
-            guard let filter else { menu.addItem(.separator()); continue }
-            if n == 2 { menu.addItem(header) }
-            let item = menu.addItem(withTitle: filter.title, action: #selector(chooseDateFilter(_:)), keyEquivalent: "")
-            item.target = self
-            item.tag = n
-            item.state = filter == dateFilter ? .on : .off
-        }
-        menu.addItem(.separator())
-        var custom = "Custom Range…"
-        if case .range = dateFilter { custom = dateFilter.title + "…" }
-        let item = menu.addItem(withTitle: custom, action: #selector(chooseDateRange(_:)), keyEquivalent: "")
-        item.target = self
-        if case .range = dateFilter { item.state = .on }
-    }
-
-    @objc private func chooseDateFilter(_ sender: NSMenuItem) {
-        guard StampFilter.menu.indices.contains(sender.tag), let filter = StampFilter.menu[sender.tag] else { return }
-        setDateFilter(filter)
-    }
-
-    func setDateFilter(_ filter: StampFilter) {
-        dateFilter = filter
-        reload()
-    }
-
-    /// Asks for the first and last days of a span.
-    @objc private func chooseDateRange(_ sender: Any?) {
-        guard let window else { return }
-        let today = Calendar.current.startOfDay(for: Date())
-        var from = Calendar.current.date(byAdding: .day, value: -7, to: today)!
-        var to = today
-        if case .range(let a, let b) = dateFilter { (from, to) = (a, b) }
-        let pickers = [from, to].map { date -> NSDatePicker in
-            let picker = NSDatePicker()
-            picker.datePickerStyle = .textFieldAndStepper
-            picker.datePickerElements = .yearMonthDay
-            picker.dateValue = date
-            return picker
-        }
-        let grid = NSGridView(views: [[NSTextField(labelWithString: "From:"), pickers[0]],
-                                      [NSTextField(labelWithString: "To:"), pickers[1]]])
-        grid.rowSpacing = 8
-        grid.column(at: 0).xPlacement = .trailing
-        grid.frame.size = grid.fittingSize
-        let alert = NSAlert()
-        alert.messageText = "Show Notes Stamped Between"
-        alert.informativeText = "Notes with a :now or :today stamp on any of these days, both included."
-        alert.accessoryView = grid
-        alert.addButton(withTitle: "Show")
-        alert.addButton(withTitle: "Cancel")
-        alert.beginSheetModal(for: window) { [weak self] response in
-            guard response == .alertFirstButtonReturn else { return }
-            let (a, b) = (pickers[0].dateValue, pickers[1].dateValue)
-            self?.setDateFilter(.range(min(a, b), max(a, b)))
-        }
-    }
-
     // MARK: Toolbar
 
     /// The buttons for the selected notes, which depend on the section.
@@ -1288,25 +1199,23 @@ final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSTo
         for i in toolbar.items.indices.reversed() where Self.allActionIdentifiers.contains(toolbar.items[i].itemIdentifier) {
             toolbar.removeItem(at: i)
         }
-        let at = (toolbar.items.firstIndex { $0.itemIdentifier == .allNotesDateFilter }) ?? toolbar.items.count
+        let at = (toolbar.items.firstIndex { $0.itemIdentifier == .allNotesSearch }) ?? toolbar.items.count
         for (n, id) in wanted.enumerated() { toolbar.insertItem(withItemIdentifier: id, at: at + n) }
     }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         [.allNotesNew, .sidebarTrackingSeparator, .allNotesLayout, .allNotesSort, .flexibleSpace]
-            + actionIdentifiers(for: section) + [.allNotesDateFilter, .allNotesSearch]
+            + actionIdentifiers(for: section) + [.allNotesSearch]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.allNotesNew, .sidebarTrackingSeparator, .allNotesLayout, .allNotesSort, .flexibleSpace, .allNotesDateFilter,
-         .allNotesSearch] + Array(Self.allActionIdentifiers)
+        [.allNotesNew, .sidebarTrackingSeparator, .allNotesLayout, .allNotesSort, .flexibleSpace, .allNotesSearch] + Array(Self.allActionIdentifiers)
     }
 
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier,
                  willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
         switch identifier {
         case .allNotesSearch: return searchItem
-        case .allNotesDateFilter: return dateItem
         case .allNotesSort: return sortItem
         case .allNotesLayout: return layoutItem
         case .allNotesNew:
@@ -1366,7 +1275,6 @@ final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSTo
 
 private extension NSToolbarItem.Identifier {
     static let allNotesSearch = NSToolbarItem.Identifier("allNotesSearch")
-    static let allNotesDateFilter = NSToolbarItem.Identifier("allNotesDateFilter")
     static let allNotesSort = NSToolbarItem.Identifier("allNotesSort")
     static let allNotesLayout = NSToolbarItem.Identifier("allNotesLayout")
     static let allNotesNew = NSToolbarItem.Identifier("allNotesNew")

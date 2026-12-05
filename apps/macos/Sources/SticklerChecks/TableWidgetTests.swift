@@ -50,9 +50,8 @@ struct TableWidgetTests {
         // Tables without them are saved as they always were.
         let plain = String(data: try JSONEncoder().encode(NoteTable(location: 0, content: TableContent(cells: [["a"]]))), encoding: .utf8) ?? ""
         expect(!plain.contains("widgets") && !plain.contains("stamps"))
-        // A note's stamps include its tables', for All Notes' calendar menu.
+        // A note's stamps include its tables'.
         expect(decoded.latestStamp == Self.date)
-        expect(StampFilter.any.matches(decoded))
         // They move with their rows and columns.
         content.insertColumn(at: 0)
         content.insertRow(at: 0)

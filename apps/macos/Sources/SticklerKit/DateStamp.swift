@@ -370,69 +370,6 @@ final class StampEditor: NSViewController {
     }
 }
 
-// MARK: - Finding notes by their stamps
-
-/// All Notes' date filter: notes with a stamp in a span of days.
-public enum StampFilter: Equatable {
-    case any
-    /// Notes with any stamp at all.
-    case stamped
-    case today, yesterday, thisWeek, past7Days, thisMonth, past30Days, thisYear
-    /// Days from one to the other, both included.
-    case range(Date, Date)
-
-    /// The choices in All Notes' date menu, in order. `nil` is a separator.
-    static let menu: [StampFilter?] = [.any, nil, .stamped, nil, .today, .yesterday, .thisWeek, .past7Days, .thisMonth,
-                                       .past30Days, .thisYear]
-
-    public var title: String {
-        switch self {
-        case .any: return "Any Date"
-        case .stamped: return "Any Date Stamp"
-        case .today: return "Today"
-        case .yesterday: return "Yesterday"
-        case .thisWeek: return "This Week"
-        case .past7Days: return "Past 7 Days"
-        case .thisMonth: return "This Month"
-        case .past30Days: return "Past 30 Days"
-        case .thisYear: return "This Year"
-        case .range(let from, let to):
-            let f = Date.FormatStyle(date: .abbreviated, time: .omitted)
-            return Calendar.current.isDate(from, inSameDayAs: to) ? from.formatted(f) : "\(from.formatted(f)) – \(to.formatted(f))"
-        }
-    }
-
-    /// The span of time a stamp must fall in, or nil when any stamp (or none) will do.
-    public func interval(now: Date = Date(), calendar: Calendar = .current) -> DateInterval? {
-        let today = calendar.startOfDay(for: now)
-        func days(_ start: Date, _ count: Int) -> DateInterval {
-            DateInterval(start: start, end: calendar.date(byAdding: .day, value: count, to: start)!)
-        }
-        switch self {
-        case .any, .stamped: return nil
-        case .today: return days(today, 1)
-        case .yesterday: return days(calendar.date(byAdding: .day, value: -1, to: today)!, 1)
-        case .thisWeek: return calendar.dateInterval(of: .weekOfYear, for: now)
-        case .past7Days: return DateInterval(start: calendar.date(byAdding: .day, value: -6, to: today)!, end: days(today, 1).end)
-        case .thisMonth: return calendar.dateInterval(of: .month, for: now)
-        case .past30Days: return DateInterval(start: calendar.date(byAdding: .day, value: -29, to: today)!, end: days(today, 1).end)
-        case .thisYear: return calendar.dateInterval(of: .year, for: now)
-        case .range(let a, let b):
-            let from = calendar.startOfDay(for: min(a, b))
-            let to = calendar.startOfDay(for: max(a, b))
-            return DateInterval(start: from, end: calendar.date(byAdding: .day, value: 1, to: to)!)
-        }
-    }
-
-    /// Whether `note` has a stamp this filter lets through. Every span is whole days, so a
-    /// `:today` counts on its day whatever time it keeps.
-    public func matches(_ note: Note, now: Date = Date(), calendar: Calendar = .current) -> Bool {
-        if self == .any { return true }
-        guard let interval = interval(now: now, calendar: calendar) else { return !note.allStamps.isEmpty }
-        return note.allStamps.contains { $0.date >= interval.start && $0.date < interval.end }
-    }
-}
-
 extension NoteStamp {
     /// As shown on its chip: `Thu, Nov 19, 2026, 2:30 PM`.
     public var displayText: String { StampFormat.display(date, kind: kind) }
