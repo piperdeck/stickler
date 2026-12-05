@@ -83,7 +83,7 @@ import kotlinx.coroutines.launch
 /** All Notes: the open notes as cards, starred ones first, each group most recently changed first. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun HomeScreen(open: (String) -> Unit, openDrawer: () -> Unit) {
+fun HomeScreen(open: (String) -> Unit, openNew: (String) -> Unit, openDrawer: () -> Unit, hidden: String? = null) {
     val library = Library.shared
     val all by library.notes.collectAsState()
     val context = LocalContext.current
@@ -96,7 +96,7 @@ fun HomeScreen(open: (String) -> Unit, openDrawer: () -> Unit) {
     val search = rememberSearchBarState()
     val query = rememberTextFieldState()
 
-    val notes = library.sorted(all.values.filter { it.isActive }).filter { note ->
+    val notes = library.sorted(all.values.filter { it.isActive && it.id != hidden }).filter { note ->
         tag == null || note.tags().any { TagParser.key(it) == TagParser.key(tag!!) }
     }
     val picked = selected.mapNotNull { all[it] }
@@ -152,9 +152,9 @@ fun HomeScreen(open: (String) -> Unit, openDrawer: () -> Unit) {
                     val s = Prefs.settings(context).first()
                     val note = Note.new(s.defaultColor, s.defaultFont, s.defaultFontSize)
                     library.save(note)
-                    open(note.id)
+                    openNew(note.id)
                 }
-            }) { Icon(Icons.Filled.Add, "New note", Modifier.size(FloatingActionButtonDefaults.MediumIconSize)) }
+            }, Modifier.noteBounds("new")) { Icon(Icons.Filled.Add, "New note", Modifier.size(FloatingActionButtonDefaults.MediumIconSize)) }
         },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->

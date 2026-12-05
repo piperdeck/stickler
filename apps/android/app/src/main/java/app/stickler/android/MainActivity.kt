@@ -125,7 +125,9 @@ fun SticklerTheme(content: @Composable () -> Unit) {
 fun App(shared: Shared? = null, done: () -> Unit = {}) {
     var stack by rememberSaveable { mutableStateOf(listOf("home")) }
     fun push(screen: String) { stack = stack + screen }
-    fun pop() { if (stack.size > 1) stack = stack.dropLast(1) }
+    // A note just made with the + button: it grows out of the button, and its card stays out of the grid until it's closed.
+    var fresh by rememberSaveable { mutableStateOf<String?>(null) }
+    fun pop() { if (stack.size > 1) { stack = stack.dropLast(1); fresh = null } }
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     BackHandler(stack.size > 1 && drawer.isClosed) { pop() }
@@ -153,11 +155,14 @@ fun App(shared: Shared? = null, done: () -> Unit = {}) {
             AnimatedContent(top, transitionSpec = { EnterTransition.None togetherWith ExitTransition.KeepUntilTransitionsFinished }, label = "screens") { screen ->
                 CompositionLocalProvider(LocalSharedTransition provides this@SharedTransitionLayout, LocalScreenVisibility provides this) {
                     when {
-                        screen == "home" -> HomeScreen(open = { push("note:$it") }, openDrawer = openDrawer)
+                        screen == "home" -> HomeScreen(open = { push("note:$it") }, openNew = { fresh = it; push("note:$it") }, openDrawer = openDrawer, hidden = fresh)
                         screen == "archive" || screen == "trash" -> ArchiveScreen(trash = screen == "trash", open = { push("note:$it") }, openDrawer = openDrawer)
                         screen == "settings" -> SettingsScreen(back = ::pop)
-                        screen.startsWith("note:") -> Box(Modifier.fillMaxSize().noteBounds(screen.removePrefix("note:"))) {
-                            EditorScreen(id = screen.removePrefix("note:"), back = ::pop, open = { push("note:$it") })
+                        screen.startsWith("note:") -> {
+                            val id = screen.removePrefix("note:")
+                            Box(Modifier.fillMaxSize().noteBounds(if (id == fresh) "new" else id)) {
+                                EditorScreen(id = id, back = ::pop, open = { push("note:$it") })
+                            }
                         }
                     }
                 }
