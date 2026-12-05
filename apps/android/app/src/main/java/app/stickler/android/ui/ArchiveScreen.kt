@@ -115,7 +115,7 @@ fun ArchiveScreen(trash: Boolean, open: (String) -> Unit, openDrawer: () -> Unit
         ) {
             items(notes, key = { it.id }) { note ->
                 fun toggle() { selected = if (note.id in selected) selected - note.id else selected + note.id }
-                NoteCard(note, selected = note.id in selected, onClick = { if (selected.isEmpty()) open(note.id) else toggle() }, onLongClick = ::toggle)
+                NoteCard(note, selected = note.id in selected, onClick = { if (selected.isEmpty()) open(note.id) else toggle() }, onLongClick = ::toggle, modifier = Modifier.noteBounds(note.id))
             }
         }
     }

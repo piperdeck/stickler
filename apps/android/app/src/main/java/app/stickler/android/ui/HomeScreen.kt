@@ -1,14 +1,15 @@
 package app.stickler.android.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridScope
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
@@ -33,13 +34,15 @@ import androidx.compose.material3.ExpandedFullScreenSearchBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FabPosition
-import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.InputChip
+import androidx.compose.material3.FloatingActionButtonDefaults
+import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MediumFloatingActionButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SearchBar
 import androidx.compose.material3.SearchBarDefaults
@@ -64,6 +67,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import app.stickler.android.Library
@@ -76,10 +80,10 @@ import app.stickler.android.format.tags
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
-/** All Notes: the open notes as cards, starred ones in their own section above the rest, each most recently changed first. */
+/** All Notes: the open notes as cards, starred ones first, each group most recently changed first. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun HomeScreen(open: (String) -> Unit, openDrawer: () -> Unit) {
+fun HomeScreen(open: (String) -> Unit, openNew: (String) -> Unit, openDrawer: () -> Unit, hidden: String? = null) {
     val library = Library.shared
     val all by library.notes.collectAsState()
     val context = LocalContext.current
@@ -92,7 +96,7 @@ fun HomeScreen(open: (String) -> Unit, openDrawer: () -> Unit) {
     val search = rememberSearchBarState()
     val query = rememberTextFieldState()
 
-    val notes = library.sorted(all.values.filter { it.isActive }).filter { note ->
+    val notes = library.sorted(all.values.filter { it.isActive && it.id != hidden }).filter { note ->
         tag == null || note.tags().any { TagParser.key(it) == TagParser.key(tag!!) }
     }
     val picked = selected.mapNotNull { all[it] }
@@ -119,18 +123,23 @@ fun HomeScreen(open: (String) -> Unit, openDrawer: () -> Unit) {
 
     Scaffold(
         topBar = {
-            Column {
-                TopAppBar(
-                    title = { Text("Stickler") },
-                    navigationIcon = { IconButton(openDrawer) { Icon(Icons.Filled.Menu, "Menu") } },
-                    actions = { if (selected.isNotEmpty()) TextButton({ selected = emptySet() }) { Text("Cancel") } },
-                )
-                SearchBar(search, inputField, Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp))
-            }
+            TopAppBar(
+                title = { SearchBar(search, inputField, Modifier.fillMaxWidth()) },
+                navigationIcon = { IconButton(openDrawer) { Icon(Icons.Filled.Menu, "Menu") } },
+                actions = {
+                    if (selected.isEmpty()) Box {
+                        IconToggleButton(tag != null, { tagMenu = true }) { Icon(Icons.Outlined.Tag, "Filter by tag") }
+                        TagMenu(tagMenu, { tagMenu = false }) { tag = it }
+                    }
+                },
+            )
         },
-        floatingActionButtonPosition = FabPosition.Center,
+        floatingActionButtonPosition = FabPosition.End,
         floatingActionButton = {
-            if (selected.isNotEmpty()) HorizontalFloatingToolbar(expanded = true) {
+            // While selecting, the actions with Cancel at their end, where the new-note button was.
+            if (selected.isNotEmpty()) HorizontalFloatingToolbar(expanded = true, floatingActionButton = {
+                FloatingToolbarDefaults.VibrantFloatingActionButton({ selected = emptySet() }) { Icon(Icons.Filled.Close, "Cancel") }
+            }) {
                 val allStarred = picked.all { it.starred }
                 IconButton({ change(picked, null) { it.with("starred" to json(!allStarred)) } }) {
                     Icon(if (allStarred) Icons.Outlined.StarBorder else Icons.Filled.Star, if (allStarred) "Unstar" else "Star")
@@ -138,35 +147,24 @@ fun HomeScreen(open: (String) -> Unit, openDrawer: () -> Unit) {
                 IconButton({ colorDialog = true }) { Icon(Icons.Outlined.Palette, "Color") }
                 IconButton({ change(picked, "${plural(picked.size)} archived") { it.archived() }; selected = emptySet() }) { Icon(Icons.Outlined.Archive, "Archive") }
                 IconButton({ change(picked, "${plural(picked.size)} moved to the trash") { it.trashed() }; selected = emptySet() }) { Icon(Icons.Outlined.Delete, "Delete") }
-            } else HorizontalFloatingToolbar(
-                expanded = true,
-                floatingActionButton = {
-                    FloatingToolbarDefaults.VibrantFloatingActionButton({
-                        scope.launch {
-                            val s = Prefs.settings(context).first()
-                            val note = Note.new(s.defaultColor, s.defaultFont, s.defaultFontSize)
-                            library.save(note)
-                            open(note.id)
-                        }
-                    }) { Icon(Icons.Filled.Add, "New note") }
-                },
-            ) {
-                Box {
-                    IconToggleButton(tag != null, { tagMenu = true }) { Icon(Icons.Outlined.Tag, "Filter by tag") }
-                    TagMenu(tagMenu, { tagMenu = false }) { tag = it }
+            } else MediumFloatingActionButton({
+                scope.launch {
+                    val s = Prefs.settings(context).first()
+                    val note = Note.new(s.defaultColor, s.defaultFont, s.defaultFontSize)
+                    library.save(note)
+                    openNew(note.id)
                 }
-            }
+            }, Modifier.noteBounds("new")) { Icon(Icons.Filled.Add, "New note", Modifier.size(FloatingActionButtonDefaults.MediumIconSize)) }
         },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
-        val starred = notes.filter { it.starred }
-        val others = notes.filter { !it.starred }
         LazyVerticalStaggeredGrid(
             columns = StaggeredGridCells.Adaptive(168.dp),
-            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = padding.calculateTopPadding() + 4.dp, bottom = padding.calculateBottomPadding() + 104.dp),
+            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = padding.calculateTopPadding() + 12.dp, bottom = padding.calculateBottomPadding() + 104.dp),
             verticalItemSpacing = 12.dp,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.fillMaxSize(),
+            // A tap on empty space ends selecting; taps on cards are theirs.
+            modifier = Modifier.fillMaxSize().then(if (selected.isEmpty()) Modifier else Modifier.pointerInput(Unit) { detectTapGestures { selected = emptySet() } }),
         ) {
             tag?.let { t ->
                 item(span = StaggeredGridItemSpan.FullLine) {
@@ -178,11 +176,10 @@ fun HomeScreen(open: (String) -> Unit, openDrawer: () -> Unit) {
                     style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(20.dp))
             }
             val archive = { note: Note -> change(listOf(note), "Note archived") { it.archived() } }
+            val (starred, others) = notes.partition { it.starred }
             cards(starred, selected, { selected = it }, open, archive)
-            // Starred notes are set apart from the others by a gap of their own, without a heading.
-            if (starred.isNotEmpty() && others.isNotEmpty()) item(span = StaggeredGridItemSpan.FullLine) {
-                Spacer(Modifier.height(4.dp))
-            }
+            // A full-width break, so the unstarred notes start below every starred one rather than filling in beside them.
+            if (starred.isNotEmpty() && others.isNotEmpty()) item(span = StaggeredGridItemSpan.FullLine) { Spacer(Modifier.height(4.dp)) }
             cards(others, selected, { selected = it }, open, archive)
         }
     }
@@ -220,7 +217,7 @@ private fun LazyStaggeredGridScope.cards(notes: List<Note>, selected: Set<String
             if (it != SwipeToDismissBoxValue.Settled) archive(note)
         }) {
             fun toggle() = select(if (note.id in selected) selected - note.id else selected + note.id)
-            NoteCard(note, note.id in selected, onClick = { if (selected.isEmpty()) open(note.id) else toggle() }, onLongClick = ::toggle)
+            NoteCard(note, note.id in selected, onClick = { if (selected.isEmpty()) open(note.id) else toggle() }, onLongClick = ::toggle, modifier = Modifier.noteBounds(note.id))
         }
     }
 }

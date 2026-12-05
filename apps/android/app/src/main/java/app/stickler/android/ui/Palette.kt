@@ -8,8 +8,6 @@ import androidx.compose.ui.graphics.Color
  * yellow, green, blue, pink and purple in both modes. Not the Mac's RGB values.
  */
 object Palette {
-    /** The border of a selected card: bright enough to stand out on every note color, light or dark. */
-    val selection = Color(0xFF2E7DFF)
     private val notes = mapOf(
         "yellow" to (0xFFFFF3C4 to 0xFF4A4118),
         "coral" to (0xFFFFDAD3 to 0xFF5B2D26),

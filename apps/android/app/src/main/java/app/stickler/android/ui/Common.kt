@@ -2,6 +2,13 @@ package app.stickler.android.ui
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -33,6 +40,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
@@ -54,6 +62,33 @@ import kotlinx.coroutines.withContext
 import java.time.Duration
 import java.time.Instant
 
+/** The screen transition the note cards and the editor take part in, set by `App`; null where there's none. */
+@OptIn(ExperimentalSharedTransitionApi::class)
+val LocalSharedTransition = compositionLocalOf<SharedTransitionScope?> { null }
+val LocalScreenVisibility = compositionLocalOf<AnimatedVisibilityScope?> { null }
+
+/**
+ * Pairs a note's card in a grid with the open note: opening grows the card to fill the screen, and closing
+ * shrinks it back. Neither is scaled: the card's contents fade out at their size while the open note's fade in
+ * at full size, clipped to the growing shape.
+ */
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+fun Modifier.noteBounds(id: String): Modifier {
+    val shared = LocalSharedTransition.current ?: return this
+    val visibility = LocalScreenVisibility.current ?: return this
+    val shape = CardDefaults.shape
+    return with(shared) {
+        this@noteBounds.sharedBounds(rememberSharedContentState("note:$id"), visibility,
+            // The incoming side fades in faster than the outgoing side fades out, so the grid doesn't show through mid-way.
+            enter = fadeIn(tween(110)), exit = fadeOut(tween(220)),
+            // Material's emphasized easing: a quick start that settles gently.
+            boundsTransform = { _, _ -> tween(220, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)) },
+            resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds(ContentScale.None, Alignment.TopStart),
+            clipInOverlayDuringTransition = OverlayClip(shape))
+    }
+}
+
 /** A note's card: its color, title, the start of its text, and its first image. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -62,7 +97,7 @@ fun NoteCard(note: Note, selected: Boolean = false, onClick: () -> Unit, onLongC
     Card(
         colors = CardDefaults.cardColors(containerColor = Palette.note(note.color, dark), contentColor = Palette.onNote(dark)),
         modifier = modifier.fillMaxWidth()
-            .then(if (selected) Modifier.border(5.dp, Palette.selection, CardDefaults.shape) else Modifier)
+            .then(if (selected) Modifier.border(2.dp, Palette.note(note.color, !dark), CardDefaults.shape) else Modifier)
             .clip(CardDefaults.shape)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
     ) {
