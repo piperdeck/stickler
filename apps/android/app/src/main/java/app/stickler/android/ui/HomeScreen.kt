@@ -3,6 +3,8 @@ package app.stickler.android.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -168,7 +170,12 @@ fun HomeScreen(open: (String) -> Unit, openDrawer: () -> Unit) {
                 Text(if (tag == null) "No notes yet. Tap + to write one." else "No notes match.",
                     style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(20.dp))
             }
-            cards(notes, selected, { selected = it }, open) { note -> change(listOf(note), "Note archived") { it.archived() } }
+            val archive = { note: Note -> change(listOf(note), "Note archived") { it.archived() } }
+            val (starred, others) = notes.partition { it.starred }
+            cards(starred, selected, { selected = it }, open, archive)
+            // A full-width break, so the unstarred notes start below every starred one rather than filling in beside them.
+            if (starred.isNotEmpty() && others.isNotEmpty()) item(span = StaggeredGridItemSpan.FullLine) { Spacer(Modifier.height(4.dp)) }
+            cards(others, selected, { selected = it }, open, archive)
         }
     }
 
