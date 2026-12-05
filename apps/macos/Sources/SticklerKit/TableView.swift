@@ -158,63 +158,16 @@ final class TableView: NSView {
     }
 
     /// The top of the part of the table that can be seen: the top of the note's visible text,
-    /// or below the title bar while it's showing. Nil when none of the table shows.
+    /// below a title bar that never hides and below any headings stuck to the top. (A bar
+    /// showing for a moment covers what's stuck instead of moving it.) Nil when none of the table shows.
     private var visibleTop: CGFloat? {
         let visible = visibleRect
         guard !visible.isEmpty else { return nil }
-        guard let textView, barCover > 0 else { return visible.minY }
-        let barBottom = convert(NSPoint(x: 0, y: textView.visibleRect.minY + barCover), from: textView).y
-        return max(visible.minY, barBottom)
-    }
-
-    /// The title bar's cover, as what sticks to the top of the note keeps clear of it. When
-    /// the bar hides with the pointer over the handles or frozen rows it moved down (on its
-    /// way to them, from the bar), they stay put until the pointer leaves them.
-    private var barCover: CGFloat { heldBarCover ?? appliedBarCover }
-    private var heldBarCover: CGFloat?
-    /// The bar's cover as last followed: the note's own has already changed by the time the
-    /// table hears of it, and the table's still laid out for the old one.
-    private var appliedBarCover: CGFloat = 0
-
-    /// The handles along the top and the frozen rows, as drawn: what sticks to the top of the note.
-    private var stuckArea: NSRect {
-        let sticky = stickyOffset
-        let top = layout.metrics.topPad + sticky
-        let area = tableArea
-        return NSRect(x: area.minX, y: top, width: area.width, height: max(0, frozenBottom(sticky) - top))
-    }
-
-    /// Whether the pointer is over the handles or frozen rows.
-    private var isPointerOverStuckArea: Bool {
-        guard stickyOffset > 0, let pointer = pointerLocation else { return false }
-        return stuckArea.contains(pointer)
-    }
-
-    /// Where the pointer is, in this view. Checks stand in their own.
-    var pointerLocation: NSPoint? {
-        get { pointerOverride ?? window.map { convert($0.mouseLocationOutsideOfEventStream, from: nil) } }
-        set { pointerOverride = newValue }
-    }
-    private var pointerOverride: NSPoint?
-
-    /// Follows the title bar coming and going (see `barCover`).
-    func titleBarCoverDidChange() {
-        let cover = textView?.titleBarCover ?? 0
-        // Checked against where things are now, before they move.
-        if cover < barCover, isPointerOverStuckArea {
-            if heldBarCover == nil { heldBarCover = barCover }
-        } else {
-            heldBarCover = nil
-        }
-        appliedBarCover = cover
-        updateStickiness()
-    }
-
-    /// Lets what was held below the title bar go back up, once the pointer has left it.
-    func releaseHeldCover() {
-        guard heldBarCover != nil, !isPointerOverStuckArea else { return }
-        heldBarCover = nil
-        updateStickiness()
+        guard let textView else { return visible.minY }
+        var top = textView.visibleRect.minY + textView.stickyInset
+        let headings = textView.stickyHeadingView.area
+        if !headings.isNull { top = max(top, headings.maxY) }
+        return max(visible.minY, convert(NSPoint(x: 0, y: top), from: textView).y)
     }
 
     /// Where the cells that scroll can first be seen: below the visible top, and below the
@@ -1520,7 +1473,6 @@ final class TableView: NSView {
     var isCropping: Bool { textView?.cropSession != nil }
 
     override func mouseMoved(with event: NSEvent) {
-        releaseHeldCover()
         guard !isCropping else { return }
         let point = convert(event.locationInWindow, from: nil)
         guard tableArea.contains(point) else {
@@ -1599,7 +1551,6 @@ final class TableView: NSView {
     }
 
     override func mouseExited(with event: NSEvent) {
-        releaseHeldCover()
         setHovered(nil)
         setHoveredChip(nil)
         editor.setHoveredChip(nil)
@@ -1652,7 +1603,7 @@ final class TableView: NSView {
     /// Scrolling the note moves the frozen rows and the handles along the top of the note.
     @objc private func clipBoundsChanged(_ notification: Notification) { updateStickiness() }
 
-    /// Redraws what sticks in place as the note scrolls, or as the title bar comes and goes:
+    /// Redraws what sticks in place as the note scrolls, or as what it sticks below moves:
     /// the frozen rows and handles, and the contents of cells in rows taller than they are.
     func updateStickiness() {
         let sticky = stickyOffset

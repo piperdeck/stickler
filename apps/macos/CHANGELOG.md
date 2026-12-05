@@ -15,6 +15,10 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 - Typing stays quick in long notes with widgets, collapsed sections and Done sections: typing in a line's text no longer works out the whole note's structure again, sums' highlights and math answers no longer change the text's layout on every keystroke, and moving the caret no longer lays out the note to find every collapsed line's ellipsis.
 - Stickler no longer slowly takes up hundreds of megabytes after browsing All Notes or opening notes with big images: images and note previews it isn't showing are let go past 64 MB each.
 - Scrolling a note with many big images no longer stutters. Images shown smaller than they are draw from a copy made at the size they show, prepared in the background, with a light placeholder for a moment the first time one comes into view.
+- Stickler ▸ About Stickler opens in front of Stickler's other windows, not behind them.
+- All Notes can be resized from its edges again on Macs where the pointer flickered back to an arrow there.
+- Frozen table rows stick below any stuck headings instead of under them, and stay put when the title bar shows for a moment.
+- With auto-hiding title bars off, stuck headings and frozen table rows sit below the title bar instead of partly behind it.
 
 ### Tweaks
 
@@ -27,6 +31,8 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 - The title bar's text style button names the line's style (also while the bar is hidden), and offers Body, H1–H6, Bullet, Numbered List, Checklist, Code Block and Quote. The font button names the note's font. Long names are shortened on the buttons (Numlist, Code, Sans, Mono).
 - A code block is a text style, not code formatting: in one, Code isn't on, and Bold, Italic, Strikethrough, Highlight and Code are all unavailable, in the title bar, the menus and by shortcut. Take a block away with the text style picker.
 - Return on an empty quote line under text keeps the quote going, with a blank line in it; Return on a second empty quote line ends the quote, turning both lines back into body text (a nested quote steps out a level).
+- All Notes' date filter is gone, until a calendar view takes its place.
+- Settings ▸ Appearance ▸ Appearance is now called Theme.
 
 ### Features
 

@@ -8,8 +8,7 @@ extension Editor {
     }
 }
 
-/// `:now` and `:today` date stamps: typing, copying out and pasting back, editing, and the
-/// All Notes' date filter.
+/// `:now` and `:today` date stamps: typing, copying out and pasting back, and editing.
 @MainActor
 struct StampTests {
     /// 2026-11-19 14:30 local time.
@@ -168,48 +167,6 @@ struct StampTests {
         expect(e.stamp(at: 3)?.date == Self.sample)
         expect(e.text == "on \u{FFFC} ok")
     }
-
-    func filterFindsNotesByTheirStamps() {
-        let now = Self.sample
-        let day: TimeInterval = 86_400
-        func note(_ dates: [Date], kind: NoteStamp.Kind = .now) -> Note {
-            Note(text: String(repeating: "\u{FFFC}", count: dates.count),
-                 stamps: dates.enumerated().map { NoteStamp(location: $0.offset, kind: kind, date: $0.element) })
-        }
-        let plain = Note(text: "nothing")
-        let today = note([now.addingTimeInterval(-3600 * 10)], kind: .today)
-        let lastWeek = note([now.addingTimeInterval(-day * 6)])
-        let old = note([now.addingTimeInterval(-day * 400)])
-        let both = [plain, today, lastWeek, old]
-        func found(_ filter: StampFilter) -> [Bool] { both.map { filter.matches($0, now: now) } }
-        expect(found(.any) == [true, true, true, true])
-        expect(found(.stamped) == [false, true, true, true])
-        expect(found(.today) == [false, true, false, false])
-        expect(found(.yesterday) == [false, false, false, false])
-        expect(found(.past7Days) == [false, true, true, false])
-        expect(found(.thisYear) == [false, true, true, false])
-        expect(found(.range(now.addingTimeInterval(-day * 6), now.addingTimeInterval(-day * 6))) == [false, false, true, false])
-        expect(found(.range(now, now.addingTimeInterval(-day * 500))) == [false, true, true, true])
-    }
-
-    func archiveListsOnlyNotesInTheSpan() {
-        let app = AppTests()
-        defer { app.cleanUp() }
-        let notes = app.makeNotes()
-        notes.store.load()
-        notes.store.save(Note(text: "plain", archivedAt: Date()))
-        notes.store.save(Note(text: "stamped \u{FFFC}", stamps: [NoteStamp(location: 8, kind: .now, date: Date())], archivedAt: Date()))
-        let archive = AllNotesWindowController(store: notes.store, notes: notes)
-        archive.setSection(.archive)
-        expect(archive.window?.subtitle == "Archive  ·  2 notes")
-        archive.setDateFilter(.today)
-        expect(archive.window?.subtitle == "Archive  ·  1 of 2 notes  ·  Today")
-        archive.setDateFilter(.yesterday)
-        expect(archive.window?.subtitle == "Archive  ·  0 of 2 notes  ·  Yesterday")
-        archive.setDateFilter(.any)
-        expect(archive.window?.subtitle == "Archive  ·  2 notes")
-        archive.window?.close()
-    }
 }
 
 @MainActor
@@ -223,6 +180,4 @@ let stampChecks: [(String, () throws -> Void)] = [
     ("StampTests.copyAndPasteRoundTrip", { try StampTests().copyAndPasteRoundTrip() }),
     ("StampTests.savedWithTheNote", { try StampTests().savedWithTheNote() }),
     ("StampTests.clickingOpensThePickerAndChangesAreUndoable", { try StampTests().clickingOpensThePickerAndChangesAreUndoable() }),
-    ("StampTests.filterFindsNotesByTheirStamps", { StampTests().filterFindsNotesByTheirStamps() }),
-    ("StampTests.archiveListsOnlyNotesInTheSpan", { StampTests().archiveListsOnlyNotesInTheSpan() }),
 ]

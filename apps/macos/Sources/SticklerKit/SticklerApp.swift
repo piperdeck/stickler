@@ -81,6 +81,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate()
     }
 
+    @objc func showAbout(_ sender: Any?) {
+        NSApp.orderFrontStandardAboutPanel(sender)
+        // The panel is an NSPanel, which WindowLevels leaves alone, so it'd open behind the floating window in use.
+        MainActor.assumeIsolated {
+            WindowLevels.aboutPanel = NSApp.keyWindow as? NSPanel
+            WindowLevels.updateAll()
+        }
+    }
+
     @objc func showAllNotes(_ sender: Any?) {
         notes.showAllNotes()
         NSApp.activate()
@@ -114,7 +123,7 @@ enum MainMenu {
     private static func appMenu() -> NSMenu {
         let name = "Stickler"
         let menu = NSMenu(title: name)
-        menu.addItem(item("About \(name)", #selector(NSApplication.orderFrontStandardAboutPanel(_:))))
+        menu.addItem(item("About \(name)", #selector(AppDelegate.showAbout(_:))))
         menu.addItem(.separator())
         menu.addItem(item("Settings…", #selector(AppDelegate.showSettings(_:)), ","))
         menu.addItem(.separator())

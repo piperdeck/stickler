@@ -10,6 +10,8 @@ import SticklerCore
 /// notes.
 enum WindowLevels {
     private static var observers: [NSObjectProtocol] = []
+    /// The About panel, managed like a document window so it comes in front of the others.
+    @MainActor static weak var aboutPanel: NSWindow?
 
     /// Starts keeping levels up to date as windows gain and lose focus and the app is
     /// entered and left.
@@ -67,7 +69,7 @@ enum WindowLevels {
     /// Ordinary document-style windows: notes, All Notes, Settings. Menus, panels and
     /// other system windows keep their own levels.
     @MainActor static func manages(_ window: NSWindow) -> Bool {
-        if window.windowController is NoteWindowController { return true }
+        if window.windowController is NoteWindowController || window === aboutPanel { return true }
         return !(window is NSPanel) && window.styleMask.contains(.titled)
             && (window.level == .normal || window.level == .floating)
     }

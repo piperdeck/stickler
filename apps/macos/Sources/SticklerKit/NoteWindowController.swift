@@ -797,7 +797,8 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
     private func updateCoveredTop() {
         let covered = isTitleBarVisible ? chrome.barHeight : chrome.hotZone.height
         textView.coveredTopHeight = max(0, covered - chrome.titleStripHeight)
-        textView.titleBarCover = isTitleBarVisible ? max(0, chrome.barHeight - chrome.titleStripHeight) : 0
+        textView.stickyInset = isTitleBarVisible && !Settings.shared.autoHideTitleBars
+            ? max(0, chrome.barHeight - chrome.titleStripHeight) : 0
     }
 
     public func controlTextDidEndEditing(_ obj: Notification) {

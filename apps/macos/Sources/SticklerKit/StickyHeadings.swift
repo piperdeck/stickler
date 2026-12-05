@@ -53,7 +53,7 @@ extension NoteTextView {
         guard stickyHeadingsEnabled, ownedStorage.length > 0, enclosingScrollView != nil,
               let container = textContainer else { return [] }
         let lm = noteLayoutManager
-        let top = visibleRect.minY
+        let top = visibleRect.minY + stickyInset
         let folded = foldedRanges
         func shown(_ location: Int) -> Bool { !folded.contains { NSLocationInRange(location, $0) } }
 
@@ -172,6 +172,8 @@ final class StickyHeadingView: NSView {
         headings = textView.stickyHeadings()
         let new = area
         if !old.isNull || !new.isNull { setNeedsDisplay(old.union(new)) }
+        // Frozen table rows stick below the headings, so they move when the headings do.
+        if old != new { textView.tableViews.values.forEach { $0.updateStickiness() } }
     }
 
     /// Refreshes once the current pass of layout is over.
