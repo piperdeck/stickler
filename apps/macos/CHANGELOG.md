@@ -15,6 +15,7 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 - Typing stays quick in long notes with widgets, collapsed sections and Done sections: typing in a line's text no longer works out the whole note's structure again, sums' highlights and math answers no longer change the text's layout on every keystroke, and moving the caret no longer lays out the note to find every collapsed line's ellipsis.
 - Stickler no longer slowly takes up hundreds of megabytes after browsing All Notes or opening notes with big images: images and note previews it isn't showing are let go past 64 MB each.
 - Scrolling a note with many big images no longer stutters. Images shown smaller than they are draw from a copy made at the size they show, prepared in the background, with a light placeholder for a moment the first time one comes into view.
+- Stickler uses far less memory with big images in notes and tables: about 120 MB instead of 400–800 MB with many large screenshots. Open notes no longer keep every image's file in memory, and tables no longer read their images' files again each time they're laid out.
 - Stickler ▸ About Stickler opens in front of Stickler's other windows, not behind them.
 - All Notes can be resized from its edges again on Macs where the pointer flickered back to an arrow there.
 - Frozen table rows stick below any stuck headings instead of under them, and stay put when the title bar shows for a moment.
