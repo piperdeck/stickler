@@ -7,6 +7,9 @@ Stickler for Android shares its version line with the other Stickler apps (see "
 ### Features
 - Headings go down to H6: type `#### ` to `###### `, or keep tapping Heading, which now cycles H1 to H6 and back to body.
 - Sticky headings: as you scroll, the headings you're reading under stay at the top of the note, one under another, with their fold chevron. Turn them off in Settings ▸ Editing.
+- All Notes redesigned: search sits in the app bar beside the menu, with the tag filter after it; starred notes have their own area above the rest, without headings; and a larger + button in the bottom right corner.
+- Selecting notes: Cancel is at the bottom right with the selection's actions, tapping empty space stops selecting, and a selected note gets a thin border in its own color.
+- Notes grow out of their card when opened and shrink back into it when closed; a new note grows out of the + button.
 
 ## 0.5 - 2026-12-03
 
