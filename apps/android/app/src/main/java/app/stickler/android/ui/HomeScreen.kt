@@ -1,6 +1,7 @@
 package app.stickler.android.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
@@ -39,6 +40,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.FloatingActionButtonDefaults
+import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MediumFloatingActionButton
 import androidx.compose.material3.Scaffold
@@ -65,6 +67,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import app.stickler.android.Library
@@ -124,18 +127,19 @@ fun HomeScreen(open: (String) -> Unit, openDrawer: () -> Unit) {
                 title = { SearchBar(search, inputField, Modifier.fillMaxWidth()) },
                 navigationIcon = { IconButton(openDrawer) { Icon(Icons.Filled.Menu, "Menu") } },
                 actions = {
-                    if (selected.isNotEmpty()) TextButton({ selected = emptySet() }) { Text("Cancel") }
-                    else Box {
+                    if (selected.isEmpty()) Box {
                         IconToggleButton(tag != null, { tagMenu = true }) { Icon(Icons.Outlined.Tag, "Filter by tag") }
                         TagMenu(tagMenu, { tagMenu = false }) { tag = it }
                     }
                 },
             )
         },
-        // The selection toolbar sits centred; the new-note button in the corner.
-        floatingActionButtonPosition = if (selected.isNotEmpty()) FabPosition.Center else FabPosition.End,
+        floatingActionButtonPosition = FabPosition.End,
         floatingActionButton = {
-            if (selected.isNotEmpty()) HorizontalFloatingToolbar(expanded = true) {
+            // While selecting, the actions with Cancel at their end, where the new-note button was.
+            if (selected.isNotEmpty()) HorizontalFloatingToolbar(expanded = true, floatingActionButton = {
+                FloatingToolbarDefaults.VibrantFloatingActionButton({ selected = emptySet() }) { Icon(Icons.Filled.Close, "Cancel") }
+            }) {
                 val allStarred = picked.all { it.starred }
                 IconButton({ change(picked, null) { it.with("starred" to json(!allStarred)) } }) {
                     Icon(if (allStarred) Icons.Outlined.StarBorder else Icons.Filled.Star, if (allStarred) "Unstar" else "Star")
@@ -156,10 +160,11 @@ fun HomeScreen(open: (String) -> Unit, openDrawer: () -> Unit) {
     ) { padding ->
         LazyVerticalStaggeredGrid(
             columns = StaggeredGridCells.Adaptive(168.dp),
-            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = padding.calculateTopPadding() + 4.dp, bottom = padding.calculateBottomPadding() + 104.dp),
+            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = padding.calculateTopPadding() + 12.dp, bottom = padding.calculateBottomPadding() + 104.dp),
             verticalItemSpacing = 12.dp,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.fillMaxSize(),
+            // A tap on empty space ends selecting; taps on cards are theirs.
+            modifier = Modifier.fillMaxSize().then(if (selected.isEmpty()) Modifier else Modifier.pointerInput(Unit) { detectTapGestures { selected = emptySet() } }),
         ) {
             tag?.let { t ->
                 item(span = StaggeredGridItemSpan.FullLine) {
