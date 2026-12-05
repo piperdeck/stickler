@@ -51,13 +51,13 @@ Code in `apps/android/`. Build steps and folders in `apps/android/README.md`; us
 
 ### Note states ([features/note-states.md](../features/note-states.md))
 
-**Design.** Archive and Trash are tabs of `ArchiveScreen`, with Restore and Delete permanently; Delete on a card moves it to the trash.
+**Design.** Archive and Trash are tabs of `ArchiveScreen`, with Restore and Delete permanently; Delete on a card moves it to the trash. *Not built: opening an archived note without unarchiving it, with the archive action shown as on while it's open (the Mac lights its archive box).*
 
 **Implementation.** `Note.kt` (`archived()`, `trashed()`, `restored()`), 30-day purge in `Library`.
 
 ### All Notes ([features/all-notes.md](../features/all-notes.md))
 
-**Design.** `HomeScreen`: a staggered grid of Material cards in their colors (title, start of text, first image), starred first under headings when there are any, each group newest first. FAB for a new note. Long-press selects for Star, Color, Archive, Delete; swipe to archive with an Undo snackbar. Search (with `#tag` terms; covers archived notes too) and a tag filter in a drawer. No list layout, sorting choices, date filter, tag sorting, renaming or colors yet. *Gap: a card shows only a title set by hand, not a first-line heading as the title.*
+**Design.** `HomeScreen`: a staggered grid of Material cards in their colors (title, start of text, first image), starred first, set apart from the rest by a gap (a full-width spacer, no headings), each group newest first. FAB for a new note. Long-press selects for Star, Color, Archive, Delete; swipe to archive with an Undo snackbar. Search (with `#tag` terms; covers archived notes too) and a tag filter in a drawer. No list layout, sorting choices, date filter, tag sorting, renaming or colors yet. *Gap: a card shows only a title set by hand, not a first-line heading as the title.*
 
 **Implementation.** `HomeScreen`, `ArchiveScreen`, `NoteDisplay`.
 
@@ -148,6 +148,10 @@ Not on Android: it's a desktop feature, since a phone's note is never wider than
 **Design.** Copying gives Markdown text and HTML. Pasting Markdown converts as specified. Share to Stickler: text, links and images from other apps make a new note. *Not built: Plain Copy and Plain Paste; Markdown in pasted table cells stays text.*
 
 **Implementation.** `Paste.kt`, `NoteHtml.kt`.
+
+### Break out to a new note ([features/break-out.md](../features/break-out.md))
+
+**Not built.** To do: Break Out to New Note in the text selection's action menu (and with several cursors, once those exist).
 
 ### Tags ([features/tags.md](../features/tags.md))
 
@@ -241,3 +245,4 @@ A home screen widget (Glance) showing one chosen note, read-only, tapping to ope
 - 2026-12-04 — Headings H4–H6, on `cross-platform/headings/changes`. Heading now cycles through six levels; if that proves too many taps, keeping the cycle to H1–H3 was the alternative.
 - 2026-12-04 — Sticky headings, with a switch under Settings ▸ Editing (Android has no General section).
 - 2026-12-04 — Reader layout noted as desktop-only.
+- 2026-12-04 — The home grid's "Starred" and "Others" headings were removed, leaving a gap, on `cross-platform/various/changes`. Break out to a new note and opening archived notes in the archive noted as not built.

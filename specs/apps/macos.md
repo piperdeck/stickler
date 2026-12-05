@@ -66,15 +66,15 @@ Typing costs about 5.5 ms per keystroke in a 44,000-character note (release buil
 
 ### Note states ([features/note-states.md](../features/note-states.md))
 
-**Design.** ⌘W closes a note, keeping it active. Archive: the archive box, Note ▸ Archive or ⌃⌘A. Trash: ⋯ ▸ Move to Trash. Star: ⌃⌘S (Note ▸ Star), in a note or All Notes. Double-clicking a trashed note restores it into a window.
+**Design.** ⌘W closes a note, keeping it active. Archive: the archive box, Note ▸ Archive or ⌃⌘A. Trash: ⋯ ▸ Move to Trash. Star: ⌃⌘S (Note ▸ Star), in a note or All Notes. Double-clicking a trashed note restores it into a window. Double-clicking an archived note (or following a link to it) opens it in the archive: its archive box is lit (`BarButton.isActive`, with a badge while the bar is hidden, like formatting), and the box, Note ▸ Unarchive or ⌃⌘A unarchives it, leaving it open; unarchiving it from All Notes also keeps its window.
 
-**Implementation.** `Note.State` (windowed, active, archived, trashed) from `closed`, `archivedAt`, `trashedAt`. `NoteStore.purgeTrash` runs at launch and hourly. `NotesController.deletePermanently` cancels any pending autosave itself.
+**Implementation.** `Note.State` (windowed, active, archived, trashed) from `closed`, `archivedAt`, `trashedAt`. `NoteStore.purgeTrash` runs at launch and hourly. `NotesController.deletePermanently` cancels any pending autosave itself. An open archived note is a window whose `note` still has `archivedAt` (its `closed` stays true): `NotesController.restore` shows archived notes without moving them, `close` saves them unmoved, `NoteWindowController.archiveNote` unarchives in place when the note is archived, and `noteDidArrive` keeps the window while the arriving note is still archived. Choice made without asking: an archived note open at quit doesn't reopen at launch (only `windowed` notes do).
 
 ### All Notes ([features/all-notes.md](../features/all-notes.md))
 
-**Design.** ⇧⌘A or clicking the Dock icon; opens at launch unless closed by hand before quitting. Sidebar: Active Notes, Archive, Trash, then Tags (↑↓ button sorts them; right-click to rename, delete or color), and a settings cog. Toolbar: list/grid, sort, search (⌘F), the pencil (new note). Hovering a note shows its star and archive buttons; open notes show a window badge. Click selects (⌘/⇧-click for several); double-click, Return or ⌘O opens; ⌃⌘S stars; ⌃⌘A archives or unarchives; ⌘⌫ or Delete trashes (in the trash, deletes for good after asking). Right-click for these, Add Tag…, Color, Share… and Export (⌘E). Notes drag onto the sidebar. No preview pane.
+**Design.** ⇧⌘A or clicking the Dock icon; opens at launch unless closed by hand before quitting. Sidebar: Active Notes, Archive, Trash, then Tags (↑↓ button sorts them; right-click to rename, delete or color), and a settings cog. Choosing a tag deselects the section and shows the tag's view, with "Active Notes" and "Archive" headings over its parts; its toolbar buttons are Active Notes' (star, archive, trash), and archive or unarchive goes by whether the selected notes are all archived. In the grid, starred notes are a run of their own, followed by a 14-point gap (`starredGap`); the list has no gap. Toolbar: list/grid, sort, search (⌘F), the pencil (new note). Hovering a note shows its star and archive buttons; open notes show a window badge. Click selects (⌘/⇧-click for several); double-click, Return or ⌘O opens; ⌃⌘S stars; ⌃⌘A archives or unarchives; ⌘⌫ or Delete trashes (in the trash, deletes for good after asking). Right-click for these, Add Tag…, Color, Share… and Export (⌘E). Notes drag onto the sidebar. No preview pane.
 
-**Implementation.** `AllNotesWindowController` (2,200 lines), `AllNotesSection`. Grid pictures and image thumbnails are cached in `NSCache`. Tag colors in `TagColors`. Notes keep the arrow pointer over their text (`HoverView.resetCursorRects`), except within 6 points of the window's edges, where a cursor rect would fight the resize pointer.
+**Implementation.** `AllNotesWindowController` (2,200 lines), `AllNotesSection`. `results` is the flat list of notes shown; `groups` (`NoteGroup`: a range of `results`, a heading title, or `followsOn` for the gap) are the collection view's sections, with `NoteGroupHeader` as their header view and `index(of:)`/`indexPath(of:)` converting between the two. `actionSection` is the section whose actions apply (Active Notes in a tag's view). Grid pictures and image thumbnails are cached in `NSCache`. Tag colors in `TagColors`. Notes keep the arrow pointer over their text (`HoverView.resetCursorRects`), except within 6 points of the window's edges, where a cursor rect would fight the resize pointer.
 
 ### Pinning ([features/pinning.md](../features/pinning.md))
 
@@ -194,6 +194,12 @@ Choices made without asking: the line length is in points, not characters; a sma
 
 **Implementation.** `NoteTextView+Paste` (Markdown in, Markdown, RTF and HTML out), `NoteHTML` for HTML. Quotes, numbered items, stamps and widget names parsed on paste.
 
+### Break out to a new note ([features/break-out.md](../features/break-out.md))
+
+**Design.** Break Out to New Note: at the top of the right-click menu when there's a selection, and in the File menu. No shortcut. The new note opens in front, beside the one it came from.
+
+**Implementation.** `NoteTextView.breakOutToNewNote` (in `NoteTextView+MultiCursor`): builds the new note with `NoteDocument.content(of:)` from the selections joined by `\n`, then one `performMultiEdit` (kind `.breakOut`) that puts a `stickler://note/<id>` chip at the primary cursor and removes the rest; `NoteLinkProvider.makeNote(from:)` (`NotesController.newNote(content:)`) saves and opens it.
+
 ### Tags ([features/tags.md](../features/tags.md))
 
 **Design.** Suggestions in a list under the caret (↑/↓, Return or Tab, Escape). Click a tag in a note to color it.
@@ -204,7 +210,9 @@ Choices made without asking: the line length is in points, not characters; a sma
 
 **Design.** ⌘K inserts or edits; right-click a chip to edit its title, address or icon (Return keeps, Escape discards). Works in table cells.
 
-**Implementation.** `LinkChip` (drawing, fetching with `LinkPresentation`, icon kept as PNG while unchanged), `LinkChipEditor`. After a save, only notes with chips linking to the saved note redraw them.
+Hovering a chip shows its address as a tooltip, in tables' cells too.
+
+**Implementation.** `LinkChip` (drawing, fetching with `LinkPresentation`, icon kept as PNG while unchanged), `LinkChipEditor`. The tooltip is the text view's (or `TableView`'s, or the cell editor's) `toolTip`, set as the hovered chip changes. After a save, only notes with chips linking to the saved note redraw them.
 
 ### Links to notes and headings ([features/heading-links.md](../features/heading-links.md))
 
@@ -313,3 +321,4 @@ Choices made without asking: the line length is in points, not characters; a sma
 - 2026-12-04 — Memory: the image cache and All Notes' card previews hold at most 64 MB each (they had no limit, so every image All Notes or a note ever drew stayed decoded, about 580 MB with Piper's notes), on `macos/images/bugs`.
 - 2026-12-04 — Images shown smaller than their pixels draw from copies decoded at about the size they show, made in the background: scrolling a note with 52 big images went from 385 ms at worst to 31 ms, on `macos/images/bugs`.
 - 2026-12-04 — On `macos/various/bugs`: All Notes' date filter removed (`StampFilter` went with it); the About window opens in front of the floating window in use; All Notes' arrow-pointer cursor rects keep 6 points clear of the window's edges, so the window can be resized (a guess at a bug seen on another Mac, not reproduced here); stuck headings and frozen table rows sit below the title bar when auto-hide is off and are covered by it otherwise (Piper confirmed: neither moves when the bar shows for a moment), which replaced tables' held bar cover; frozen rows stick below stuck headings; Settings ▸ Appearance ▸ Appearance is now Theme.
+- 2026-12-04 — On `cross-platform/various/changes`: Break Out to New Note; link chip tooltips; All Notes' tag views (`NoteGroup` sections with headings) with tags kept in place, and the grid's gap after starred notes; archived notes open without being unarchived, with the archive box lit.
