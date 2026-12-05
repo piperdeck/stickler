@@ -435,37 +435,22 @@ struct TableImageTests {
         let m = table.layout.metrics
         let cellRect = table.rect(of: short)
         expect(table.contentShift(of: short) <= cellRect.height - 2 * m.padY - table.contentHeight(row: 0, column: 1))
-        // While the title bar shows, what sticks to the top of the note moves down out from under it.
+        // Below a bar that never hides, what sticks to the top of the note moves down out from under it.
         clip.scroll(to: NSPoint(x: 0, y: view.convert(NSPoint(x: 0, y: rowTop + 20), from: table).y))
         view.enclosingScrollView?.reflectScrolledClipView(clip)
-        // (The bar may be showing for good, if an earlier check turned auto-hiding off.)
-        view.titleBarCover = 0
+        view.stickyInset = 0
         let sticky = table.stickyOffset
-        table.pointerLocation = NSPoint(x: table.rect(of: short).midX, y: table.rect(of: short).maxY + 500)
-        view.titleBarCover = 28
+        view.stickyInset = 28
         expect(table.stickyOffset == sticky + 28)
-        view.titleBarCover = 0
+        view.stickyInset = 0
         expect(table.stickyOffset == sticky)
-        // With the pointer on the handles moved down, they stay put as the bar hides…
-        view.titleBarCover = 28
-        let m2 = table.layout.metrics
-        let handles = NSPoint(x: table.rect(of: short).midX, y: m2.topPad + table.stickyOffset + m2.handle / 2)
-        table.pointerLocation = handles
-        view.titleBarCover = 0
-        expect(table.stickyOffset == sticky + 28)
-        table.releaseHeldCover()
-        expect(table.stickyOffset == sticky + 28)
-        // …and go back once it moves off them.
-        table.pointerLocation = NSPoint(x: handles.x, y: handles.y + 200)
-        table.releaseHeldCover()
-        expect(table.stickyOffset == sticky)
-        table.pointerLocation = nil
         // A table below the bar isn't moved by it.
         clip.scroll(to: .zero)
         view.enclosingScrollView?.reflectScrolledClipView(clip)
         let top = view.convert(NSPoint.zero, from: table).y
-        view.titleBarCover = max(0, top - 10)
+        view.stickyInset = max(0, top - 10)
         expect(table.stickyOffset == 0)
+        view.stickyInset = 0
     }
 
     func frozenRowsStickBelowStuckHeadings() throws {
@@ -479,8 +464,7 @@ struct TableImageTests {
         defer { controller.window?.close() }
         let view = try require(controller.window?.contentView?.firstDescendant(of: NoteTextView.self))
         view.stickyHeadingsEnabled = true
-        view.titleBarCover = 0
-        view.stickyHeadingsInset = 0
+        view.stickyInset = 0
         view.positionTables()
         let table = try require(view.tableView(at: 10))
         let clip = try require(view.enclosingScrollView?.contentView)
@@ -496,11 +480,11 @@ struct TableImageTests {
         let frozenTop = view.convert(NSPoint(x: 0, y: table.layout.metrics.topPad + table.stickyOffset), from: table).y
         expect(abs(frozenTop - headings.maxY) <= 1)
         // A bar that never hides pushes the heading, and so the frozen row, down below it.
-        view.stickyHeadingsInset = 28
+        view.stickyInset = 28
         expect(abs(view.stickyHeadingView.area.minY - (view.visibleRect.minY + 28)) <= 1)
         let lowered = view.convert(NSPoint(x: 0, y: table.layout.metrics.topPad + table.stickyOffset), from: table).y
         expect(abs(lowered - (frozenTop + 28)) <= 1)
-        view.stickyHeadingsInset = 0
+        view.stickyInset = 0
     }
 
     private func menuItem(_ action: Selector) -> NSMenuItem {

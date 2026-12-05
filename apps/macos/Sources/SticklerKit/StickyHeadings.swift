@@ -53,7 +53,7 @@ extension NoteTextView {
         guard stickyHeadingsEnabled, ownedStorage.length > 0, enclosingScrollView != nil,
               let container = textContainer else { return [] }
         let lm = noteLayoutManager
-        let top = visibleRect.minY + stickyHeadingsInset
+        let top = visibleRect.minY + stickyInset
         let folded = foldedRanges
         func shown(_ location: Int) -> Bool { !folded.contains { NSLocationInRange(location, $0) } }
 
