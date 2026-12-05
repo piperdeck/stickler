@@ -216,7 +216,7 @@ Choices made without asking: the line length is in points, not characters; a sma
 
 **Design.** Paste, or drag from the Finder, a browser or Photos. Drag an edge or corner to set the maximum width; double-click to fill the width. Click selects (Delete removes, ⌘C copies). Right-click: maximum width, fill width, crop, alignment, background, Copy Image, Save Image….
 
-**Implementation.** `NoteImage` (`ImageStore` with an `NSCache` of up to 64 MB of decoded pixels; an image a note shows is kept by its block), `NoteTextView+Images`, `NoteTextView+Animation` (`ImageAnimator`: GIF, APNG, WebP frames, cached). SVG and PDF draw through AppKit.
+**Implementation.** `NoteImage` (`ImageStore` with an `NSCache` of up to 64 MB of decoded pixels; an image a note shows is kept by its block). A still bitmap shown on screen smaller than its pixels is drawn from a copy decoded about that small (`ImageBlock.drawable(in:view:)`, `ImageStore.scaled`, up to 128 MB, sizes in steps of 256 pixels); in a visible window the copy is made in the background and the image shows as a light placeholder until it's ready, while All Notes' previews wait for it. Printing, PDF export, animations and vectors draw the image itself. `NoteTextView+Images`, `NoteTextView+Animation` (`ImageAnimator`: GIF, APNG, WebP frames, cached). SVG and PDF draw through AppKit.
 
 ### Image cropping ([features/image-cropping.md](../features/image-cropping.md))
 
@@ -311,3 +311,4 @@ Choices made without asking: the line length is in points, not characters; a sma
 - 2026-12-04 — Reader layout (`macos/reader-layout/changes`): `ReaderTextContainer` and `ReaderContentsView`, Settings ▸ Appearance ▸ Reader Layout.
 - 2026-12-04 — Reader layout: the line length on a slider, Show table of contents in Settings and per note in the ⋯ menu, new images no wider than the column, a wider mark on the current heading.
 - 2026-12-04 — Memory: the image cache and All Notes' card previews hold at most 64 MB each (they had no limit, so every image All Notes or a note ever drew stayed decoded, about 580 MB with Piper's notes), on `macos/images/bugs`.
+- 2026-12-04 — Images shown smaller than their pixels draw from copies decoded at about the size they show, made in the background: scrolling a note with 52 big images went from 385 ms at worst to 31 ms, on `macos/images/bugs`.

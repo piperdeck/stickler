@@ -73,6 +73,74 @@ public final class ImageStore {
         return image
     }
 
+    /// Copies of images decoded about as small as they're shown, so scrolling doesn't redraw
+    /// them from their full size each time.
+    private let scaledCache: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.totalCostLimit = 128 << 20  // bytes of decoded pixels
+        return cache
+    }()
+
+    /// The image at `file` decoded at most `maxPixels` on its longer side. It keeps the whole
+    /// image's size in points, so crops (in points) apply to it as they do to the image.
+    func scaled(_ file: String, maxPixels: Int) -> NSImage? {
+        let key = "\(file)|\(maxPixels)" as NSString
+        if let cached = scaledCache.object(forKey: key) { return cached }
+        guard let size = image(for: file)?.size else { return nil }
+        return keep(Self.decode(url(for: file), maxPixels: maxPixels, size: size), file: file, key: key)
+    }
+
+    /// Like `scaled`, but without waiting: nil until the copy is made, in the background, and
+    /// `ready` is called once it is. (Decoding a big image takes tens of milliseconds, too long
+    /// to do while scrolling.)
+    func scaled(_ file: String, maxPixels: Int, ready: @escaping () -> Void) -> NSImage? {
+        let key = "\(file)|\(maxPixels)" as NSString
+        if let cached = scaledCache.object(forKey: key) { return cached }
+        if decoding[key] != nil {
+            decoding[key]?.append(ready)
+            return nil
+        }
+        guard let size = image(for: file)?.size else { return nil }
+        decoding[key] = [ready]
+        let url = url(for: file)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let decoded = Self.decode(url, maxPixels: maxPixels, size: size)
+            DispatchQueue.main.async {
+                _ = self.keep(decoded, file: file, key: key)
+                for ready in self.decoding.removeValue(forKey: key) ?? [] { ready() }
+            }
+        }
+        return nil
+    }
+
+    /// Copies being made in the background, with who's waiting for each.
+    private var decoding: [NSString: [() -> Void]] = [:]
+
+    /// Caches a copy, or the image itself when there's no copy (so it isn't tried again).
+    private func keep(_ decoded: CGImage?, file: String, key: NSString) -> NSImage? {
+        guard let decoded, let size = image(for: file)?.size else {
+            let image = image(for: file)
+            if let image { scaledCache.setObject(image, forKey: key, cost: 0) }
+            return image
+        }
+        let scaled = NSImage(cgImage: decoded, size: size)
+        scaledCache.setObject(scaled, forKey: key, cost: decoded.bytesPerRow * decoded.height)
+        return scaled
+    }
+
+    private static func decode(_ url: URL, maxPixels: Int, size: NSSize) -> CGImage? {
+        guard size.width > 0, size.height > 0, let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                        kCGImageSourceCreateThumbnailWithTransform: true,
+                                        kCGImageSourceShouldCacheImmediately: true,
+                                        kCGImageSourceThumbnailMaxPixelSize: maxPixels]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
+              // Turned differently from how AppKit reads it (EXIF orientation): use the image itself.
+              abs(CGFloat(cg.width) / CGFloat(cg.height) - size.width / size.height) < 0.05 * size.width / size.height
+        else { return nil }
+        return cg
+    }
+
     /// The file's type, from its extension.
     public func type(of file: String) -> UTType? {
         UTType(filenameExtension: (file as NSString).pathExtension)
@@ -222,6 +290,7 @@ final class ImageBlock: NSObject {
     /// the width), so the note lays it out as it will be once the crop is done.
     var cropPreview: (crop: NSRect, width: CGFloat?)?
     private var croppedCache: NSImage?
+    private let store: ImageStore
 
     init(file: String, maxWidth: CGFloat? = nil, alignment: NoteImage.Alignment = .left,
          background: NoteImage.Background? = nil, crop: NSRect? = nil, store: ImageStore = .shared) {
@@ -230,6 +299,7 @@ final class ImageBlock: NSObject {
         self.alignment = alignment
         self.background = background
         self.crop = crop.flatMap(Self.normalized)
+        self.store = store
         image = store.image(for: file)
         animation = store.animation(for: file)
     }
@@ -239,6 +309,31 @@ final class ImageBlock: NSObject {
         guard let animation else { return image }
         frameShown = animation.frameIndex(at: CACurrentMediaTime())
         return animation.frame(frameShown, size: image?.size)
+    }
+
+    /// What to draw in `rect` (points, in the current context): for a still bitmap drawn on
+    /// screen smaller than its own pixels, a copy decoded about that small; otherwise the image.
+    /// Drawn in `view` in a window on screen, it's nil (draw a placeholder) until the copy is
+    /// ready, and the view is redrawn then; anywhere else (All Notes' previews), it waits for it.
+    func drawable(in rect: NSRect, view: NSView? = nil) -> NSImage? {
+        guard animation == nil, let image, rect.width > 0, let context = NSGraphicsContext.current, context.isDrawingToScreen,
+              image.representations.allSatisfy({ $0 is NSBitmapImageRep }),
+              let pixels = image.representations.map({ max($0.pixelsWide, $0.pixelsHigh) }).max(), pixels > 0
+        else { return currentImage }
+        let t = context.cgContext.userSpaceToDeviceSpaceTransform
+        let deviceWidth = rect.width * max(hypot(t.a, t.b), hypot(t.c, t.d))
+        // Pixels needed along the whole image's longer side, rounded up to a step so resizing
+        // doesn't decode it again at every width.
+        let shownWidth = image.size.width * (crop?.width ?? 1)
+        let needed = deviceWidth / shownWidth * max(image.size.width, image.size.height)
+        let step = 256
+        let maxPixels = (Int(needed.rounded(.up)) + step - 1) / step * step
+        guard maxPixels < pixels * 3 / 4 else { return image }
+        guard let view, view.window?.isVisible == true else { return store.scaled(file, maxPixels: maxPixels) ?? image }
+        return store.scaled(file, maxPixels: maxPixels) { [weak view] in
+            guard let view else { return }
+            view.setNeedsDisplay(view.visibleRect)
+        }
     }
 
     convenience init(_ image: NoteImage) {
@@ -509,7 +604,7 @@ final class ImageCell: NSTextAttachmentCell {
             // Outlined whenever it's selected, alone or with other images and text.
             selected = view.selectedRanges.contains { NSLocationInRange(charIndex, $0.rangeValue) }
         }
-        draw(cellFrame, selected: selected)
+        draw(cellFrame, selected: selected, in: controlView)
     }
 
     static let shadow: NSShadow = {
@@ -520,7 +615,7 @@ final class ImageCell: NSTextAttachmentCell {
         return shadow
     }()
 
-    private func draw(_ cellFrame: NSRect, selected: Bool) {
+    private func draw(_ cellFrame: NSRect, selected: Bool, in view: NSView? = nil) {
         let rect = block.imageRect(inCell: cellFrame)
         // While it's being moved, everything here is faded together. (NSImage drawing ignores
         // the context's alpha, so it takes a transparency layer.)
@@ -543,7 +638,7 @@ final class ImageCell: NSTextAttachmentCell {
             rect.fill()
             NSShadow().set()
         }
-        if let image = block.currentImage {
+        if let image = block.drawable(in: rect, view: view) {
             image.draw(in: rect, from: block.sourceRect, operation: .sourceOver, fraction: 1, respectFlipped: true,
                        hints: [.interpolation: NSImageInterpolation.high.rawValue])
         } else {

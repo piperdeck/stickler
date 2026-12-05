@@ -2149,10 +2149,13 @@ final class NotePreviewRenderer {
     func thumbnail(_ file: String, size: CGFloat) -> NSImage? {
         let key = "\(file)|\(size)" as NSString
         if let cached = thumbnails.object(forKey: key) { return cached }
-        guard let image = ImageStore.shared.image(for: file), image.size.width > 0, image.size.height > 0 else { return nil }
+        guard let full = ImageStore.shared.image(for: file), full.size.width > 0, full.size.height > 0 else { return nil }
         // A square from the middle of the image, at twice the size for Retina screens, drawn
         // once into pixels of its own so the whole image needn't be kept for it.
         let side = size * 2
+        // Decoded only as big as the square needs: its shorter side fills the square.
+        let long = max(full.size.width, full.size.height) / min(full.size.width, full.size.height)
+        let image = ImageStore.shared.scaled(file, maxPixels: Int((side * long).rounded(.up))) ?? full
         let pixels = Int(side.rounded(.up))
         guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels, bitsPerSample: 8,
                                          samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,

@@ -495,12 +495,14 @@ final class TableView: NSView {
             background.color.setFill()
             rect.fill()
         }
-        if let picture = block.currentImage {
+        if let picture = block.drawable(in: rect, view: self) {
             picture.draw(in: rect, from: block.sourceRect, operation: .sourceOver, fraction: 1, respectFlipped: true,
                          hints: [.interpolation: NSImageInterpolation.high.rawValue])
         } else {
             NSColor.labelColor.withAlphaComponent(0.06).setFill()
             rect.fill()
+        }
+        if block.image == nil {
             let text = "Image not found" as NSString
             let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor]
             let size = text.size(withAttributes: attrs)
