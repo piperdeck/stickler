@@ -2409,6 +2409,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     }
 
     public override func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(breakOutToNewNote(_:)) { return isEditable && !copyRanges.isEmpty }
         if item.action == #selector(copy(_:)), selectedAnswer != nil { return true }
         if hasExtraCursors, item.action == #selector(copy(_:)) || item.action == #selector(cut(_:)) {
             return !copyRanges.isEmpty && (item.action == #selector(copy(_:)) || isEditable)
@@ -3012,6 +3013,11 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         }
         guard let menu = super.menu(for: event) else { return nil }
         addHeadingLinkItem(to: menu, for: event)
+        if isEditable, !copyRanges.isEmpty {
+            let item = NSMenuItem(title: "Break Out to New Note", action: #selector(breakOutToNewNote(_:)), keyEquivalent: "")
+            item.target = self
+            menu.insertItem(item, at: 0)
+        }
         let format = isEditable ? MainMenu.contextFormatMenu(target: self, highlightColors: contextHighlightColorMenu(for: event)) : nil
         let clear = MainMenu.clearFormattingItem()
         clear.target = self

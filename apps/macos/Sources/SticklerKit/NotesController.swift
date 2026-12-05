@@ -61,10 +61,14 @@ public final class NotesController {
 
     // MARK: Opening
 
+    /// A new note, in a window: empty, or holding `content` (with its id).
     @discardableResult
-    public func newNote() -> NoteWindowController {
+    public func newNote(content: Note? = nil) -> NoteWindowController {
         let settings = Settings.shared
-        var note = Note(fontSize: settings.defaultFontSize, color: settings.defaultColor, font: settings.defaultFont)
+        var note = content ?? Note()
+        note.fontSize = settings.defaultFontSize
+        note.color = settings.defaultColor
+        note.font = settings.defaultFont
         let others = controllers.values.compactMap { $0.window?.frame }
         if let key = keyNoteController, let window = key.window {
             // Beside the note being used, or as near to it as there's room.
@@ -422,6 +426,8 @@ extension NotesController: NoteLinkProvider {
         }
         return open + archived
     }
+
+    func makeNote(from content: Note) { newNote(content: content) }
 
     func anchor(for heading: NoteHeading, inNote id: UUID) -> String? {
         if let controller = controllers[id] { return controller.textView.ensureAnchor(forParagraphAt: heading.location) }

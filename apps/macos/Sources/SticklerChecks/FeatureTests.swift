@@ -488,7 +488,8 @@ struct NoteChromeTests {
         expect(onlyTags.liveTitle == Note(text: tags).title)
     }
 
-    func openingByIDRestoresArchivedNote() {
+    /// A link opens an archived note where it is, in the archive.
+    func openingByIDOpensArchivedNote() {
         defer { app.cleanUp() }
         let notes = app.makeNotes()
         notes.store.load()
@@ -499,7 +500,7 @@ struct NoteChromeTests {
         expect(!notes.hasOpenNotes)
         expect(notes.store.note(id)?.isArchived == true)
         notes.open(id)
-        expect(notes.store.note(id)?.isArchived == false)
+        expect(notes.store.note(id)?.isArchived == true)
         expect(notes.hasOpenNotes)
     }
 
@@ -770,7 +771,7 @@ let featureChecks: [(String, () throws -> Void)] = [
     ("NoteChromeTests.pinningFloatsAndLeavesABadge", { NoteChromeTests().pinningFloatsAndLeavesABadge() }),
     ("NoteChromeTests.colorFontAndTitlePersist", { NoteChromeTests().colorFontAndTitlePersist() }),
     ("NoteChromeTests.liveTitleLooksPastTagsAtTheTop", { NoteChromeTests().liveTitleLooksPastTagsAtTheTop() }),
-    ("NoteChromeTests.openingByIDRestoresArchivedNote", { NoteChromeTests().openingByIDRestoresArchivedNote() }),
+    ("NoteChromeTests.openingByIDOpensArchivedNote", { NoteChromeTests().openingByIDOpensArchivedNote() }),
     ("NoteChromeTests.titledNoteHotZoneCoversTitle", { NoteChromeTests().titledNoteHotZoneCoversTitle() }),
     ("SettingsTests.newNotesUseDefaults", { SettingsTests().newNotesUseDefaults() }),
     ("SettingsTests.fontFamiliesFollowSettings", { SettingsTests().fontFamiliesFollowSettings() }),

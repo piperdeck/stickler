@@ -798,6 +798,7 @@ extension NSView {
 
 /// Titles for the links in the snapshots: "Books # Reading", and nothing for any other heading.
 final class SnapshotNoteLinks: NoteLinkProvider {
+    func makeNote(from content: Note) {}
     func linkTitle(for target: NoteLinkTarget) -> LinkTitle? {
         target.fragment == "hreading" ? LinkTitle(note: "Books", heading: "Reading") : nil
     }

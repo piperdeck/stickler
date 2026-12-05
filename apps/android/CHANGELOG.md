@@ -4,6 +4,9 @@ Stickler for Android shares its version line with the other Stickler apps (see "
 
 ## Unreleased
 
+### Tweaks
+- The home grid no longer has "Starred" and "Others" headings: a gap sets starred notes apart instead.
+
 ### Features
 - Headings go down to H6: type `#### ` to `###### `, or keep tapping Heading, which now cycles H1 to H6 and back to body.
 - Sticky headings: as you scroll, the headings you're reading under stay at the top of the note, one under another, with their fold chevron. Turn them off in Settings ▸ Editing.

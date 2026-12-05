@@ -73,6 +73,8 @@ protocol NoteLinkProvider: AnyObject {
     func linkableNotes() -> [LinkableNote]
     /// The heading's anchor in that note, given it one if it has none yet.
     func anchor(for heading: NoteHeading, inNote id: UUID) -> String?
+    /// Makes a new note holding `content` (keeping its id), and opens it.
+    func makeNote(from content: Note)
 }
 
 extension NoteLinkProvider {

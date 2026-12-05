@@ -156,6 +156,75 @@ struct AppTests {
         expect(savedNote(id)?.state == .trashed)
     }
 
+    /// An archived note opens from the archive without leaving it, its archive button lit;
+    /// the button unarchives it, and again archives and closes it. Closing it keeps it archived.
+    func archivedNotesOpenWithoutUnarchiving() {
+        defer { cleanUp() }
+        let notes = makeNotes()
+        notes.store.load()
+        let note = Note(text: "kept away", archivedAt: Date())
+        notes.store.save(note)
+        func window() -> NoteWindowController? {
+            NSApp.windows.lazy.filter(\.isVisible).compactMap { $0.windowController as? NoteWindowController }.first { $0.note.id == note.id }
+        }
+        notes.restore([note.id])
+        guard let controller = window() else { return expect(false) }
+        expect(savedNote(note.id)?.state == .archived)
+        expect(controller.chrome.bar.archiveButton.isActive)
+        type("!", into: controller.textView)
+        controller.saveNow()
+        expect(savedNote(note.id)?.state == .archived)
+        expect(savedNote(note.id)?.text.contains("!") == true)
+        notes.setStarred([note.id], true)
+        expect(savedNote(note.id)?.starred == false)  // archived notes can't be starred
+
+        controller.archiveNote(nil)
+        expect(savedNote(note.id)?.state == .windowed)
+        expect(!controller.chrome.bar.archiveButton.isActive)
+        expect(window() != nil)
+        controller.archiveNote(nil)
+        expect(savedNote(note.id)?.state == .archived)
+        expect(window() == nil)
+
+        notes.restore([note.id])
+        guard let again = window(), let w = again.window else { return expect(false) }
+        expect(again.windowShouldClose(w))
+        w.close()
+        expect(savedNote(note.id)?.state == .archived)
+        expect(!notes.hasOpenNotes)
+
+        // Unarchived from All Notes while open, it stays open.
+        notes.restore([note.id])
+        notes.move([note.id], to: .active)
+        expect(window() != nil)
+        expect(savedNote(note.id)?.state == .windowed)
+        notes.deletePermanently([note.id])
+    }
+
+    /// Break Out to New Note: each cursor's selection goes into a new note, a line each, and a
+    /// link to it takes the primary cursor's place.
+    func breakOutMakesANoteAndLinksToIt() {
+        defer { cleanUp() }
+        let notes = makeNotes()
+        notes.store.load()
+        let controller = notes.newNote()
+        let view = controller.textView
+        type("keep one two three", into: view)
+        view.setSelectedRange(NSRange(location: 5, length: 3))
+        view.addCursor(TextCursor(NSRange(location: 13, length: 5)), to: view.cursorsWithPrimary())
+        expect(view.validateMenuItem(NSMenuItem(title: "", action: #selector(NoteTextView.breakOutToNewNote(_:)), keyEquivalent: "")))
+        view.breakOutToNewNote(nil)
+        controller.saveNow()
+        guard let made = notes.store.notes.values.first(where: { $0.id != controller.note.id }) else { return expect(false) }
+        expect(made.text == "one\nthree")
+        expect(savedNote(made.id)?.state == .windowed)
+        let source = savedNote(controller.note.id)
+        expect(source?.text == "keep  two \u{FFFC}")
+        expect(source?.links.map(\.url) == [NoteLinkTarget(note: made.id).url])
+        expect(source?.links.first?.location == 10)
+        notes.deletePermanently([made.id, controller.note.id])
+    }
+
     /// Notes in the trash are deleted for good after 30 days.
     func trashEmptiesItselfAfterThirtyDays() {
         defer { cleanUp() }
@@ -646,8 +715,9 @@ struct AppTests {
         all.window?.close()
     }
 
-    /// The sidebar's tags are those of the section's notes; picking one filters by it and
-    /// moves it to the top, and dragging one sorts them by hand.
+    /// The sidebar's tags are those of active and archived notes. Picking one shows its own view
+    /// (active notes, then archived ones, under headings) without moving it in the list, and
+    /// dragging one sorts them by hand.
     func allNotesFiltersByTag() {
         defer { cleanUp() }
         let notes = makeNotes()
@@ -656,7 +726,8 @@ struct AppTests {
         notes.store.save(Note(text: "one #Garden #work", modifiedAt: now, isOpen: false))
         notes.store.save(Note(text: "two #garden", modifiedAt: now.addingTimeInterval(-10), isOpen: false))
         notes.store.save(Note(text: "three #apples", modifiedAt: now.addingTimeInterval(-20), isOpen: false))
-        notes.store.save(Note(text: "old #travel", archivedAt: now))
+        notes.store.save(Note(text: "old #travel #garden", modifiedAt: now.addingTimeInterval(-30), archivedAt: now))
+        notes.store.save(Note(text: "gone #trashed", trashedAt: now))
         let all = AllNotesWindowController(store: notes.store, notes: notes)
         let keep = (all.tagSort, UserDefaults.standard.stringArray(forKey: "AllNotesTagOrder"))
         defer {
@@ -665,27 +736,56 @@ struct AppTests {
             all.window?.close()
         }
         all.setTagSort(.count)
-        expect(all.tags.map(\.name) == ["Garden", "apples", "work"])
-        expect(all.tags.first?.count == 2)
+        expect(all.tags.map(\.name) == ["Garden", "apples", "travel", "work"])
+        expect(all.tags.first?.count == 3)
         all.setTagSort(.alphabetical)
-        expect(all.tags.map(\.name) == ["apples", "Garden", "work"])
+        expect(all.tags.map(\.name) == ["apples", "Garden", "travel", "work"])
         all.setTagSort(.recent)
-        expect(all.tags.map(\.name) == ["Garden", "work", "apples"])
+        expect(all.tags.map(\.name) == ["Garden", "work", "apples", "travel"])
         all.setTagSort(.alphabetical)
         all.selectTag("work")
-        expect(all.tags.map(\.name) == ["work", "apples", "Garden"])
+        expect(all.tags.map(\.name) == ["apples", "Garden", "travel", "work"])
+        expect(all.tagTable.selectedRow == 3)
+        expect(all.sectionTable.selectedRow == -1)
         expect(all.results.map(\.text) == ["one #Garden #work"])
+        all.selectTag("garden")
+        expect(all.results.map(\.text) == ["one #Garden #work", "two #garden", "old #travel #garden"])
+        expect(all.groups.compactMap(\.title) == ["Active Notes", "Archive"])
+        expect(all.collectionView.numberOfSections == 2)
         all.selectTag(nil)
         expect(all.results.count == 3)
+        expect(all.groups.allSatisfy { $0.title == nil })
         all.moveTag("work", toRow: 0)
         expect(all.tagSort == .manual)
-        expect(all.tags.map(\.name) == ["work", "apples", "Garden"])
-        all.setSection(.archive)
-        expect(all.tags.map(\.name) == ["travel"])
-        // A tag no note in the section has is let go.
+        expect(all.tags.map(\.name) == ["work", "apples", "Garden", "travel"])
+        // Choosing a section leaves the tag's view.
         all.selectTag("travel")
-        all.setSection(.active)
+        expect(all.groups.compactMap(\.title) == ["Archive"])
+        all.setSection(.archive)
         expect(all.selectedTag == nil)
+        expect(all.results.map(\.text) == ["old #travel #garden"])
+        expect(all.sectionTable.selectedRow == 1)
+    }
+
+    /// In the grid, starred notes are a run of their own, with a small gap after them.
+    func allNotesGridSetsStarredNotesApart() {
+        defer { cleanUp() }
+        let notes = makeNotes()
+        notes.store.load()
+        notes.store.save(Note(text: "starred", isOpen: false, starred: true))
+        notes.store.save(Note(text: "plain", isOpen: false))
+        let all = AllNotesWindowController(store: notes.store, notes: notes)
+        let keep = all.layoutMode
+        defer { all.setLayout(keep); all.window?.close() }
+        all.setLayout(.list)
+        all.setLayout(.grid)
+        expect(all.groups.map(\.range) == [0..<1, 1..<2])
+        expect(all.groups.map(\.followsOn) == [false, true])
+        all.select([notes.store.notes.values.first { !$0.starred }!.id])
+        expect(all.selectedIDs.count == 1 && all.collectionView.selectionIndexPaths == [IndexPath(item: 0, section: 1)])
+        all.setLayout(.list)
+        expect(all.groups.map(\.range) == [0..<2])
+        expect(all.selectedIDs.count == 1)
     }
 
     /// Dropping notes on a section of the sidebar moves them there.
@@ -808,6 +908,9 @@ let appChecks: [(String, () throws -> Void)] = [
     ("AppTests.allNotesSearchFiltersNotes", { AppTests().allNotesSearchFiltersNotes() }),
     ("AppTests.allNotesSortsStarredFirst", { AppTests().allNotesSortsStarredFirst() }),
     ("AppTests.allNotesFiltersByTag", { AppTests().allNotesFiltersByTag() }),
+    ("AppTests.allNotesGridSetsStarredNotesApart", { AppTests().allNotesGridSetsStarredNotesApart() }),
+    ("AppTests.archivedNotesOpenWithoutUnarchiving", { AppTests().archivedNotesOpenWithoutUnarchiving() }),
+    ("AppTests.breakOutMakesANoteAndLinksToIt", { AppTests().breakOutMakesANoteAndLinksToIt() }),
     ("AppTests.droppingNotesOnSidebarMovesThem", { AppTests().droppingNotesOnSidebarMovesThem() }),
     ("AppTests.scrollingClearsStaleHover", { AppTests().scrollingClearsStaleHover() }),
     ("AppTests.dockIconBringsBackAllNotes", { AppTests().dockIconBringsBackAllNotes() }),
