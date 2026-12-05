@@ -21,7 +21,6 @@ Beside the notes, a list of the tags used by the notes being shown, with how man
 ## Search and filters
 
 - Search matches notes' text, titles, link titles and addresses, text in tables, and date stamps (as shown, or as written out, `2026-11-19`). A word starting with `#` finds notes with a tag that starts with the rest (`#gard` finds `#garden`).
-- A date filter shows only notes with a date stamp on the chosen days: today, yesterday, this week, the past 7 days, this month, the past 30 days, this year, a custom range, or any stamp at all. It works together with search.
 
 ## Acting on notes
 
@@ -37,3 +36,4 @@ Beside the notes, a list of the tags used by the notes being shown, with how man
 - 2026-11-28 — All Notes replaced the archive: Active Notes, Archive and Trash; list and grid; sorting with starred notes first; the tag sidebar with sorting, renaming, deleting and colors; date stamp filters; Add Tag; dragging to the sidebar. See [old/all-notes-window.md](../old/all-notes-window.md).
 - 2026-12-03 — Notes shared with you say who shared them.
 - 2026-12-04 — Spec written, from the Mac app, in the specs reorganisation. Confirmed by Piper: a note without a title of its own shows its first-line heading as its title, or no title.
+- 2026-12-04 — The date filter was removed: it didn't work well, and a calendar view is to take its place (to be designed).

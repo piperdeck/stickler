@@ -6,7 +6,7 @@ Settings change how Stickler behaves everywhere. Changes apply to open notes str
 
 | Setting | Default | Synced |
 | --- | --- | --- |
-| **Appearance**: light, dark or matching the system | Match the system | No |
+| **Theme**: light, dark or matching the system | Match the system | No |
 | **Font families** for sans, serif and mono notes, and for code | The system's | No |
 | **New notes**: font, text size and color | Sans, 14, yellow | Yes |
 | **New notes**: size (width and height, where notes are windows) | The app's | No |
@@ -40,3 +40,4 @@ The synced settings, their keys and how devices read and write them are in `form
 - 2026-12-04 — Indenting: Tab can type a tab character. Spec written, from the Mac app, in the specs reorganisation.
 - 2026-12-04 — Sticky headings can be turned off.
 - 2026-12-04 — Reader layout and its maximum line length (desktop, not synced).
+- 2026-12-04 — The light/dark/system setting is called Theme (it was Appearance, the same as its section).

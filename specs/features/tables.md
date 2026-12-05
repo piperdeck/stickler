@@ -19,7 +19,7 @@ A small spreadsheet in the note. What a cell can hold is in [table-cells](table-
 
 - A slim grab handle sits above each column and beside each row: drag it to move the column or row, drag its outer edge to set the maximum size (double-click the edge for the automatic size again), or open its menu to insert, delete, freeze, or type an exact maximum. Rows and columns can also be moved and sized from the keyboard, 10 points at a time.
 - Each column is as wide as its widest cell, up to a maximum (about 16 characters until set), past which its text wraps; each row is as tall as its tallest cell, or a maximum.
-- **Freezing:** up to three rows and three columns. Frozen columns stay put while the rest scrolls sideways under them, and frozen rows stick to the top of the note as the table scrolls up past them.
+- **Freezing:** up to three rows and three columns. Frozen columns stay put while the rest scrolls sideways under them, and frozen rows stick to the top of the note as the table scrolls up past them, below any [headings stuck](headings.md) there.
 - With [reader layout](reader-layout.md), a table wider than the column of text is centred in the note.
 - A table wider than the note scrolls sideways. In a tall row, the shorter contents of its other cells slide down to stay in sight while the row scrolls.
 
@@ -42,3 +42,4 @@ A small spreadsheet in the note. What a cell can hold is in [table-cells](table-
 - 2026-11-28 — Extending a selection on from a cell's text into cells; deleting rows, columns and tables; double-click for automatic size.
 - 2026-12-04 — Spec written, from the Mac app, in the specs reorganisation.
 - 2026-12-04 — With reader layout, a table wider than the column is centred in the note (Mac).
+- 2026-12-04 — Frozen rows stick below stuck headings, not under them.
