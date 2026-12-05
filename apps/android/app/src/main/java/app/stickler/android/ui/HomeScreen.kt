@@ -3,7 +3,7 @@ package app.stickler.android.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -31,13 +31,14 @@ import androidx.compose.material3.ExpandedFullScreenSearchBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FabPosition
-import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.InputChip
+import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MediumFloatingActionButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SearchBar
 import androidx.compose.material3.SearchBarDefaults
@@ -74,7 +75,7 @@ import app.stickler.android.format.tags
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
-/** All Notes: the open notes as cards, starred ones in their own section above the rest, each most recently changed first. */
+/** All Notes: the open notes as cards, starred ones first, each group most recently changed first. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun HomeScreen(open: (String) -> Unit, openDrawer: () -> Unit) {
@@ -117,16 +118,20 @@ fun HomeScreen(open: (String) -> Unit, openDrawer: () -> Unit) {
 
     Scaffold(
         topBar = {
-            Column {
-                TopAppBar(
-                    title = { Text("Stickler") },
-                    navigationIcon = { IconButton(openDrawer) { Icon(Icons.Filled.Menu, "Menu") } },
-                    actions = { if (selected.isNotEmpty()) TextButton({ selected = emptySet() }) { Text("Cancel") } },
-                )
-                SearchBar(search, inputField, Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp))
-            }
+            TopAppBar(
+                title = { SearchBar(search, inputField, Modifier.fillMaxWidth()) },
+                navigationIcon = { IconButton(openDrawer) { Icon(Icons.Filled.Menu, "Menu") } },
+                actions = {
+                    if (selected.isNotEmpty()) TextButton({ selected = emptySet() }) { Text("Cancel") }
+                    else Box {
+                        IconToggleButton(tag != null, { tagMenu = true }) { Icon(Icons.Outlined.Tag, "Filter by tag") }
+                        TagMenu(tagMenu, { tagMenu = false }) { tag = it }
+                    }
+                },
+            )
         },
-        floatingActionButtonPosition = FabPosition.Center,
+        // The selection toolbar sits centred; the new-note button in the corner.
+        floatingActionButtonPosition = if (selected.isNotEmpty()) FabPosition.Center else FabPosition.End,
         floatingActionButton = {
             if (selected.isNotEmpty()) HorizontalFloatingToolbar(expanded = true) {
                 val allStarred = picked.all { it.starred }
@@ -136,29 +141,17 @@ fun HomeScreen(open: (String) -> Unit, openDrawer: () -> Unit) {
                 IconButton({ colorDialog = true }) { Icon(Icons.Outlined.Palette, "Color") }
                 IconButton({ change(picked, "${plural(picked.size)} archived") { it.archived() }; selected = emptySet() }) { Icon(Icons.Outlined.Archive, "Archive") }
                 IconButton({ change(picked, "${plural(picked.size)} moved to the trash") { it.trashed() }; selected = emptySet() }) { Icon(Icons.Outlined.Delete, "Delete") }
-            } else HorizontalFloatingToolbar(
-                expanded = true,
-                floatingActionButton = {
-                    FloatingToolbarDefaults.VibrantFloatingActionButton({
-                        scope.launch {
-                            val s = Prefs.settings(context).first()
-                            val note = Note.new(s.defaultColor, s.defaultFont, s.defaultFontSize)
-                            library.save(note)
-                            open(note.id)
-                        }
-                    }) { Icon(Icons.Filled.Add, "New note") }
-                },
-            ) {
-                Box {
-                    IconToggleButton(tag != null, { tagMenu = true }) { Icon(Icons.Outlined.Tag, "Filter by tag") }
-                    TagMenu(tagMenu, { tagMenu = false }) { tag = it }
+            } else MediumFloatingActionButton({
+                scope.launch {
+                    val s = Prefs.settings(context).first()
+                    val note = Note.new(s.defaultColor, s.defaultFont, s.defaultFontSize)
+                    library.save(note)
+                    open(note.id)
                 }
-            }
+            }) { Icon(Icons.Filled.Add, "New note", Modifier.size(FloatingActionButtonDefaults.MediumIconSize)) }
         },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
-        val starred = notes.filter { it.starred }
-        val others = notes.filter { !it.starred }
         LazyVerticalStaggeredGrid(
             columns = StaggeredGridCells.Adaptive(168.dp),
             contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = padding.calculateTopPadding() + 4.dp, bottom = padding.calculateBottomPadding() + 104.dp),
@@ -175,17 +168,7 @@ fun HomeScreen(open: (String) -> Unit, openDrawer: () -> Unit) {
                 Text(if (tag == null) "No notes yet. Tap + to write one." else "No notes match.",
                     style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(20.dp))
             }
-            fun section(title: String, notes: List<Note>) {
-                if (notes.isEmpty()) return
-                // Headings only when there are starred notes to set apart.
-                if (starred.isNotEmpty()) item(span = StaggeredGridItemSpan.FullLine) {
-                    Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(start = 4.dp, top = 8.dp))
-                }
-                cards(notes, selected, { selected = it }, open) { note -> change(listOf(note), "Note archived") { it.archived() } }
-            }
-            section("Starred", starred)
-            section("Others", others)
+            cards(notes, selected, { selected = it }, open) { note -> change(listOf(note), "Note archived") { it.archived() } }
         }
     }
 
