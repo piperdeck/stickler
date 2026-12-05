@@ -173,6 +173,22 @@ struct AppearanceSettingsView: View {
             } header: {
                 Text("New Notes")
             }
+            Section {
+                Toggle(isOn: $settings.readerLayout) {
+                    Text("Reader layout")
+                    Text("In a wide note, lines stop at a comfortable length, with margins either side and the note’s headings listed in the left one.")
+                }
+                if settings.readerLayout {
+                    LabeledContent("Maximum line length") {
+                        HStack(spacing: 6) {
+                            dimensionField("Maximum line length", $settings.readerLineLength, Settings.readerLineLengthRange)
+                            Text("pt").foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            } header: {
+                Text("Reader Layout")
+            }
         }
     }
 

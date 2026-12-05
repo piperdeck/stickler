@@ -682,6 +682,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         }
         textView.autoPairsEnabled = settings.autoPairs
         textView.stickyHeadingsEnabled = settings.stickyHeadings
+        textView.readerLineLength = settings.readerLineLengthIfOn
         textView.autoPairOpeners = settings.autoPairOpeners
         textView.smartChecklistsEnabled = note.smartChecklists ?? settings.smartChecklists
         // Numbered lists left as they come take their look from Settings.

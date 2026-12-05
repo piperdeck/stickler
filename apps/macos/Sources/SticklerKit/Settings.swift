@@ -24,6 +24,8 @@ public final class Settings: ObservableObject {
             Key.smartChecklists: false,
             Key.codeLineNumbers: true,
             Key.stickyHeadings: true,
+            Key.readerLayout: true,
+            Key.readerLineLength: 680.0,
         ])
     }
 
@@ -43,6 +45,8 @@ public final class Settings: ObservableObject {
         static let smartChecklists = "smartChecklists"
         static let codeLineNumbers = "codeLineNumbers"
         static let stickyHeadings = "stickyHeadings"
+        static let readerLayout = "readerLayout"
+        static let readerLineLength = "readerLineLength"
         static let autoPairsOff = "autoPairsOff"
         static let widgetAliases = "widgetAliases"
         static let stampFormat = "stampFormat"
@@ -292,6 +296,23 @@ public final class Settings: ObservableObject {
         get { defaults.bool(forKey: Key.stickyHeadings) }
         set { set(newValue, Key.stickyHeadings) }
     }
+
+    /// In a wide note, lines stop at `readerLineLength`, with margins either side.
+    public var readerLayout: Bool {
+        get { defaults.bool(forKey: Key.readerLayout) }
+        set { set(newValue, Key.readerLayout) }
+    }
+
+    public static let readerLineLengthRange = 300.0...2000
+
+    /// The longest a line gets with Reader Layout on, in points.
+    public var readerLineLength: Double {
+        get { Self.clamp(defaults.double(forKey: Key.readerLineLength), Self.readerLineLengthRange, fallback: 680) }
+        set { set(Self.clamp(newValue, Self.readerLineLengthRange, fallback: 680), Key.readerLineLength) }
+    }
+
+    /// The line length notes keep to, or nil with Reader Layout off.
+    public var readerLineLengthIfOn: CGFloat? { readerLayout ? CGFloat(readerLineLength) : nil }
 
     /// Spelling is checked as you type. (Stored as its opposite, `disableSpellcheck`, which is
     /// how the setting used to be worded, so an earlier choice carries over.)

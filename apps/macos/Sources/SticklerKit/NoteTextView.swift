@@ -104,6 +104,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     let chevronView = FoldChevronView()
     /// The headings stuck to the top of the note as it scrolls.
     let stickyHeadingView = StickyHeadingView()
+    /// The headings in the left margin, with Reader Layout on.
+    let readerContents = ReaderContentsView()
     /// Whether headings stick to the top as the note scrolls (Settings).
     var stickyHeadingsEnabled = true {
         didSet { if stickyHeadingsEnabled != oldValue { stickyHeadingView.refresh() } }
@@ -189,7 +191,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         let layout = NoteLayoutManager()
         layout.style = style
         ownedStorage.addLayoutManager(layout)
-        let container = NSTextContainer(size: NSSize(width: frame.width, height: .greatestFiniteMagnitude))
+        let container = ReaderTextContainer(size: NSSize(width: frame.width, height: .greatestFiniteMagnitude))
         container.widthTracksTextView = true
         container.lineFragmentPadding = 0
         layout.addTextContainer(container)
@@ -235,6 +237,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         textContainerInset = NSSize(width: 14, height: 6)
         chevronView.textView = self
+        readerContents.textView = self
         chevronView.frame = bounds
         chevronView.autoresizingMask = [.width, .height]
         addSubview(chevronView)
@@ -506,7 +509,9 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             let lastLine = noteLayoutManager.usedRect(for: container).height + textContainerInset.height
             size.height = max(size.height, (lastLine + max(space, textContainerInset.height)).rounded(.up))
         }
+        let widthChanged = size.width != frame.width
         super.setFrameSize(size)
+        if widthChanged { readerContents.update() }
     }
 
     /// After an edit, the caret is brought into view as arrow keys bring it: AppKit picks the
@@ -2420,6 +2425,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         super.viewDidMoveToWindow()
         updateClipboardWatch()
         updateImageAnimation()
+        readerContents.update()
     }
 
     /// The caret stays out of sight while an answer is selected. While bold is on it's thicker,

@@ -319,7 +319,7 @@ extension NoteTextView {
             ? ownedStorage.attribute(.stEllipsisRoom, at: prefix.contentEnd - 1, effectiveRange: nil) as? CGFloat : nil
         var x = line.minX + at.x + Self.ellipsisGap(font) - (room ?? 0)
         // Kept inside the text's right edge.
-        x = min(x, line.minX + container.size.width - container.lineFragmentPadding - width)
+        x = min(x, line.maxX - container.lineFragmentPadding - width)
         return NSRect(x: x, y: (centerY - height / 2).rounded(), width: width, height: height)
             .offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
     }
