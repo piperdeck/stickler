@@ -69,6 +69,10 @@ Code in `apps/android/`. Build steps and folders in `apps/android/README.md`; us
 
 Doesn't apply: notes aren't windows. `collapsedToBar` and `frame` are kept untouched.
 
+### Reader layout ([features/reader-layout.md](../features/reader-layout.md))
+
+Not on Android: it's a desktop feature, since a phone's note is never wider than a line should be. (A tablet in landscape might want it later.)
+
 ### Settings ([features/settings.md](../features/settings.md))
 
 **Design.** `SettingsScreen`: New notes (color, font, text size), Editing (close brackets and quotes, check spelling, sticky headings), Date stamps, Widgets (aliases). No font families (system faces), appearance (follows the system), note size, indenting or code line numbers.
@@ -236,3 +240,4 @@ A home screen widget (Glance) showing one chosen note, read-only, tapping to ope
 - 2026-12-04 — This spec written in the specs reorganisation, from the old spec and the code.
 - 2026-12-04 — Headings H4–H6, on `cross-platform/headings/changes`. Heading now cycles through six levels; if that proves too many taps, keeping the cycle to H1–H3 was the alternative.
 - 2026-12-04 — Sticky headings, with a switch under Settings ▸ Editing (Android has no General section).
+- 2026-12-04 — Reader layout noted as desktop-only.

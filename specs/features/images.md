@@ -10,7 +10,7 @@ Pictures in a note, kept exactly as they were added.
 
 ## Size and look
 
-- An image is shown at its own size, or narrower to fit the note. Its **maximum width** can be set by dragging its edge or corner. It can be set to **fill the note's width**, growing and shrinking with the note.
+- An image is shown at its own size, or narrower to fit the note. Its **maximum width** can be set by dragging its edge or corner. It can be set to **fill the note's width**, growing and shrinking with the note. With [reader layout](reader-layout.md), filling the width sets the maximum width to the line length, and an image can be wider than the column of text.
 - **Alignment:** left, center or right.
 - **Background:** white, light, gray, dark or black, behind transparent images.
 - **Cropping:** see [image-cropping](image-cropping.md).
@@ -32,3 +32,4 @@ Pictures in a note, kept exactly as they were added.
 - 2026-11-19 — Shift-click selects through an image; several images copied together paste whole.
 - 2026-11-28 — Cropping. Images stop piling up in memory.
 - 2026-12-04 — Spec written, from the Mac app, in the specs reorganisation.
+- 2026-12-04 — With reader layout, images can be wider than the column, and filling the width fills the column (Mac).

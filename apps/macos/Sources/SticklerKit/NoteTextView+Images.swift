@@ -85,7 +85,8 @@ extension NoteTextView {
         if event.clickCount == 1, sel.length > 1, NSLocationInRange(hit.index, sel) { return false }
         setSelectedRange(NSRange(location: hit.index, length: 1))
         if event.clickCount == 2 {
-            updateImage(at: hit.index, actionName: "Fill Width") { $0.maxWidth = nil }
+            let width = fillWidth
+            updateImage(at: hit.index, actionName: "Fill Width") { $0.maxWidth = width }
         } else {
             trackMove(hit, from: event)
         }
@@ -469,7 +470,8 @@ extension NoteTextView {
         let block = hit.attachment.block
         let original = block.maxWidth
         let origin = convert(event.locationInWindow, from: nil)
-        let room = ImageBlock.contentWidth(inCellWidth: hit.cell.width)
+        // With Reader Layout, an image can be wider than the column, up to the note's width.
+        let room = ImageBlock.contentWidth(inCellWidth: readerColumnInset > 0 ? max(hit.cell.width, textContainer?.size.width ?? 0) : hit.cell.width)
         var moved = false
         edge.cursor.set()
         while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]), next.type == .leftMouseDragged {
@@ -534,8 +536,8 @@ extension NoteTextView {
         let blocks = items.compactMap { item -> ImageBlock? in
             guard let file = ImageStore.shared.add(item.data, type: item.type) else { return nil }
             let block = ImageBlock(file: file)
-            // Shown at its own size, or narrower to fit the note.
-            if block.image != nil { block.maxWidth = block.naturalSize.width.rounded() }
+            // Shown at its own size, or narrower to fit the note (or the column, with Reader Layout).
+            block.setStartingWidth(lineLength: readerLineLength)
             return block
         }
         guard !blocks.isEmpty else { return NSSound.beep() }
@@ -762,7 +764,7 @@ extension NoteTextView {
             return item
         }
         _ = add("Maximum Width…", #selector(chooseImageMaxWidth(_:)))
-        _ = add("Fill Width", #selector(toggleImageFillsWidth(_:)), on: block.maxWidth == nil)
+        _ = add("Fill Width", #selector(toggleImageFillsWidth(_:)), on: imageFillsWidth(block))
         menu.addItem(.separator())
         if block.image != nil {
             _ = add("Crop", #selector(cropImage(_:)))
@@ -822,11 +824,18 @@ extension NoteTextView {
 
     @objc func toggleImageFillsWidth(_ sender: Any?) {
         guard let (index, attachment) = imageIndex(sender) else { return }
-        let fills = attachment.block.maxWidth == nil
+        let fills = imageFillsWidth(attachment.block)
+        let width = fillWidth
         updateImage(at: index, actionName: "Fill Width") { block in
-            block.maxWidth = fills ? (block.image != nil ? block.naturalSize.width.rounded() : 320) : nil
+            block.maxWidth = fills ? (block.image != nil ? block.naturalSize.width.rounded() : 320) : width
         }
     }
+
+    /// What filling the width sets an image's maximum width to: the line length with Reader
+    /// Layout on, else nothing, so it follows the note's width.
+    var fillWidth: CGFloat? { readerLineLength.map { ImageBlock.contentWidth(inCellWidth: $0) } }
+
+    func imageFillsWidth(_ block: ImageBlock) -> Bool { block.maxWidth == nil || block.maxWidth == fillWidth }
 
     @objc func alignImage(_ sender: Any?) {
         guard let (index, _) = imageIndex(sender), let tag = (sender as? NSMenuItem)?.tag,

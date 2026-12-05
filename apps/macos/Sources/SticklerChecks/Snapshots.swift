@@ -448,6 +448,18 @@ enum Snapshots {
             try capture(linked.window!, to: out.appendingPathComponent("note-links-\(name).png"))
             NoteTextView.noteLinks = nil
 
+            // Reader Layout in a wide note: a column of text, a wide image centred, the contents in the margin.
+            var reader = imagesNote()
+            let prose = String(repeating: "Reader layout keeps lines to a length that's comfortable to read. ", count: 6)
+            reader.text = "# Moodboard\n\(prose)\n## Pictures\n" + reader.text + "\n### Notes\n\(prose)"
+            let shift = ("# Moodboard\n\(prose)\n## Pictures\n" as NSString).length
+            for i in reader.images.indices { reader.images[i].location += shift }
+            reader.images[0].maxWidth = 900
+            reader.frame = NSRect(x: 100, y: 100, width: 1300, height: 900)
+            let readerController = NoteWindowController(note: reader, store: store)
+            readerController.window?.appearance = NSAppearance(named: appearance)
+            try capture(readerController.window!, to: out.appendingPathComponent("note-reader-\(name).png"))
+
             let pictured = NoteWindowController(note: imagesNote(), store: store)
             pictured.window?.appearance = NSAppearance(named: appearance)
             try capture(pictured.window!, to: out.appendingPathComponent("note-images-\(name).png"))

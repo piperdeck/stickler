@@ -224,7 +224,7 @@ extension NoteTextView {
             for item in images {
                 guard let file = ImageStore.shared.add(item.data, type: item.type) else { continue }
                 let block = ImageBlock(file: file)
-                if block.image != nil { block.maxWidth = block.naturalSize.width.rounded() }
+                block.setStartingWidth(lineLength: Settings.shared.readerLineLengthIfOn)
                 if out.length > 0 { out.append(NSAttributedString(string: "\n")) }
                 out.append(ImageAttachment.string(for: block))
             }

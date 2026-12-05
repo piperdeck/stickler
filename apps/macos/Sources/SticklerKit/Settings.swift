@@ -24,6 +24,9 @@ public final class Settings: ObservableObject {
             Key.smartChecklists: false,
             Key.codeLineNumbers: true,
             Key.stickyHeadings: true,
+            Key.readerLayout: true,
+            Key.readerLineLength: 680.0,
+            Key.readerContents: true,
         ])
     }
 
@@ -43,6 +46,10 @@ public final class Settings: ObservableObject {
         static let smartChecklists = "smartChecklists"
         static let codeLineNumbers = "codeLineNumbers"
         static let stickyHeadings = "stickyHeadings"
+        static let readerLayout = "readerLayout"
+        static let readerLineLength = "readerLineLength"
+        static let contentsHiddenNotes = "contentsHiddenNotes"
+        static let readerContents = "readerContents"
         static let autoPairsOff = "autoPairsOff"
         static let widgetAliases = "widgetAliases"
         static let stampFormat = "stampFormat"
@@ -292,6 +299,41 @@ public final class Settings: ObservableObject {
         get { defaults.bool(forKey: Key.stickyHeadings) }
         set { set(newValue, Key.stickyHeadings) }
     }
+
+    /// In a wide note, lines stop at `readerLineLength`, with margins either side.
+    public var readerLayout: Bool {
+        get { defaults.bool(forKey: Key.readerLayout) }
+        set { set(newValue, Key.readerLayout) }
+    }
+
+    public static let readerLineLengthRange = 400.0...1200
+
+    /// The longest a line gets with Reader Layout on, in points.
+    public var readerLineLength: Double {
+        get { Self.clamp(defaults.double(forKey: Key.readerLineLength), Self.readerLineLengthRange, fallback: 680) }
+        set { set(Self.clamp(newValue, Self.readerLineLengthRange, fallback: 680), Key.readerLineLength) }
+    }
+
+    /// With Reader Layout, notes list their headings in the left margin when there's room.
+    public var readerContents: Bool {
+        get { defaults.bool(forKey: Key.readerContents) }
+        set { set(newValue, Key.readerContents) }
+    }
+
+    /// Whether the note with `id` hides its headings in the margin (its ⋯ menu). Kept on this
+    /// Mac, not in the note, as `pinned` is in spirit, so the sync mapping needn't change.
+    public func contentsHidden(for id: UUID) -> Bool {
+        defaults.stringArray(forKey: Key.contentsHiddenNotes)?.contains(id.uuidString) ?? false
+    }
+
+    public func setContentsHidden(_ hidden: Bool, for id: UUID) {
+        var ids = Set(defaults.stringArray(forKey: Key.contentsHiddenNotes) ?? [])
+        if hidden { ids.insert(id.uuidString) } else { ids.remove(id.uuidString) }
+        set(ids.sorted(), Key.contentsHiddenNotes)
+    }
+
+    /// The line length notes keep to, or nil with Reader Layout off.
+    public var readerLineLengthIfOn: CGFloat? { readerLayout ? CGFloat(readerLineLength) : nil }
 
     /// Spelling is checked as you type. (Stored as its opposite, `disableSpellcheck`, which is
     /// how the setting used to be worded, so an earlier choice carries over.)

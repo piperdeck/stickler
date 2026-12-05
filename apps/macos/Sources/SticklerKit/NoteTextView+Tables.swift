@@ -62,7 +62,11 @@ extension NoteTextView {
             let line = rect(forCharacterAt: index)
             let frame = NSRect(x: 0, y: line.minY, width: bounds.width, height: view.layout.size.height)
             if view.frame != frame { view.frame = frame }
-            view.contentX = line.minX
+            // With Reader Layout, a table wider than the column is centred in the note.
+            let tableWidth = view.layout.size.width
+            view.contentX = readerColumnInset > 0 && tableWidth > line.width
+                ? max(textContainerInset.width, ((bounds.width - tableWidth) / 2).rounded())
+                : line.minX
             view.isSelectedAsObject = selection == NSRange(location: index, length: 1)
         }
         for (id, view) in tableViews where !kept.contains(id) {

@@ -355,6 +355,7 @@ extension NoteTextView {
         let old = headingCache
         headingCache = nil
         let new = headings
+        readerContents.update()
         if old.map({ $0.map(\.text) }) != new.map(\.text) || old.map({ $0.map(\.location) }) != new.map(\.location) {
             NotificationCenter.default.post(name: .noteHeadingsDidChange, object: self)
         }
