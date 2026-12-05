@@ -2078,7 +2078,7 @@ final class TagPillsView: NSView {
 
 /// Draws the top of a note as it looks in its window, for the grid, and makes thumbnails
 /// of images for the list. Each note keeps one picture (for each of light and dark) until it
-/// changes, and the system can let go of them when memory runs short.
+/// changes, up to a limit, past which the least used are drawn again when next shown.
 final class NotePreviewRenderer {
     static let shared = NotePreviewRenderer()
 
@@ -2092,7 +2092,11 @@ final class NotePreviewRenderer {
         init(key: String, image: NSImage) { self.key = key; self.image = image }
     }
     /// By note and appearance, so a note that changes replaces its old picture.
-    private let previews = NSCache<NSString, Preview>()
+    private let previews: NSCache<NSString, Preview> = {
+        let cache = NSCache<NSString, Preview>()
+        cache.totalCostLimit = 64 << 20  // bytes of pixels: a screenful of cards, and more
+        return cache
+    }()
     private let thumbnails = NSCache<NSString, NSImage>()
     private lazy var window: NSWindow = {
         let window = NSWindow(contentRect: NSRect(x: -20000, y: -20000, width: Self.renderWidth, height: 400),

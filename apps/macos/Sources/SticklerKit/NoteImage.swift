@@ -16,9 +16,13 @@ public final class ImageStore {
     }
 
     public let directory: URL
-    /// Images read lately, which the system can let go of when memory runs short (an image
-    /// a note shows is kept by its block anyway).
-    private let cache = NSCache<NSString, NSImage>()
+    /// Images read lately, up to a limit of decoded pixels (an image a note shows is kept by
+    /// its block anyway). Unlimited, it kept every image All Notes or a note ever drew.
+    private let cache: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.totalCostLimit = 64 << 20  // bytes of decoded pixels
+        return cache
+    }()
 
     public init(directory: URL) {
         self.directory = directory
@@ -64,7 +68,8 @@ public final class ImageStore {
     func image(for file: String) -> NSImage? {
         if let cached = cache.object(forKey: file as NSString) { return cached }
         guard let image = NSImage(contentsOf: url(for: file)) else { return nil }
-        cache.setObject(image, forKey: file as NSString)
+        let pixels = image.representations.map { $0.pixelsWide * $0.pixelsHigh }.max() ?? 0
+        cache.setObject(image, forKey: file as NSString, cost: pixels * 4)
         return image
     }
 

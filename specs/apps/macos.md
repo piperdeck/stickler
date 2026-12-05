@@ -216,7 +216,7 @@ Choices made without asking: the line length is in points, not characters; a sma
 
 **Design.** Paste, or drag from the Finder, a browser or Photos. Drag an edge or corner to set the maximum width; double-click to fill the width. Click selects (Delete removes, ⌘C copies). Right-click: maximum width, fill width, crop, alignment, background, Copy Image, Save Image….
 
-**Implementation.** `NoteImage` (`ImageStore` with an `NSCache`), `NoteTextView+Images`, `NoteTextView+Animation` (`ImageAnimator`: GIF, APNG, WebP frames, cached). SVG and PDF draw through AppKit.
+**Implementation.** `NoteImage` (`ImageStore` with an `NSCache` of up to 64 MB of decoded pixels; an image a note shows is kept by its block), `NoteTextView+Images`, `NoteTextView+Animation` (`ImageAnimator`: GIF, APNG, WebP frames, cached). SVG and PDF draw through AppKit.
 
 ### Image cropping ([features/image-cropping.md](../features/image-cropping.md))
 
@@ -310,3 +310,4 @@ Choices made without asking: the line length is in points, not characters; a sma
 - 2026-12-04 — Sticky headings, with their setting under Settings ▸ General ▸ Behavior. Clicking a stuck heading's text does nothing (its chevron works).
 - 2026-12-04 — Reader layout (`macos/reader-layout/changes`): `ReaderTextContainer` and `ReaderContentsView`, Settings ▸ Appearance ▸ Reader Layout.
 - 2026-12-04 — Reader layout: the line length on a slider, Show table of contents in Settings and per note in the ⋯ menu, new images no wider than the column, a wider mark on the current heading.
+- 2026-12-04 — Memory: the image cache and All Notes' card previews hold at most 64 MB each (they had no limit, so every image All Notes or a note ever drew stayed decoded, about 580 MB with Piper's notes), on `macos/images/bugs`.
